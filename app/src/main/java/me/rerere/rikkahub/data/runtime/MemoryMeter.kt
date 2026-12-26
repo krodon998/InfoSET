@@ -32,10 +32,11 @@ class MemoryMeter(context: Context) {
 
     private suspend fun change(register: String? = null, block: (MemorySpending) -> MemorySpending) = withContext(Dispatchers.IO) {
         lock.withLock {
-            val old = state.value ?: try { disk.read(key) }
+            val persisted = state.value ?: try { disk.read(key) }
                 catch (_: java.io.FileNotFoundException) { MemorySpending() }
+            val old = persisted.recoverInterrupted(active)
             val next = block(old)
-            if (next !== old) disk.write(key, next)
+            if (next !== persisted) disk.write(key, next)
             if (register != null) active += register
             state.value = next
             next
@@ -61,7 +62,7 @@ class MemoryMeter(context: Context) {
             val price = old.limits.prices[model]?.takeIf { it.valid() }
             val row = MemoryCharge(id, day.toString(), work, stage, model,
                 price?.quote(prompt, max), price, System.currentTimeMillis())
-            old.copy(charges = old.charges.filter { it.day >= earliest || it.id in active }).reserve(row)
+            old.retainSince(earliest).reserve(row)
         }
         return id
     }

@@ -12,6 +12,14 @@ class WakePinsTest {
         assertTrue(runCatching { six.toggle(all.last(), true, all) }.isFailure)
         assertEquals(5, six.toggle(all.first(), false, all).refs.size)
     }
+    @Test fun withdrawnPinsDoNotReappearWhenTaskReturns() {
+        val ref = all.first()
+        val pinned = WakePins(listOf(ref))
+        assertSame(pinned, pinned.prune(all))
+        val pruned = pinned.prune(all.drop(1))
+        assertTrue(pruned.live(all).isEmpty())
+        assertEquals(listOf(ref), pruned.toggle(ref, true, all).refs)
+    }
     @Test fun hiddenEditedOrRecreatedTasksCannotLeak() {
         val ref = all.first()
         val notes = WakePins(listOf(ref, ref))

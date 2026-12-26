@@ -38,6 +38,7 @@ internal data class MemoryCharge(
     val output: Int? = null, val hits: Int? = null, val reasoning: Int? = null,
 ) {
     val counted get() = estimate ?: reserved
+    val unresolved get() = status != "用量估算" && status != "手动核对"
 }
 
 internal class MemoryBudgetStop(message: String) : IllegalStateException(message)
@@ -50,7 +51,8 @@ internal data class MemorySpending(
     fun reserve(request: MemoryCharge): MemorySpending {
         if (limits.paused) throw MemoryBudgetStop("记忆模型请求已暂停")
         check(charges.none { it.id == request.id })
-        val today = charges.filter { it.day == request.day }
+        // Outstanding holds and unknown charges cannot disappear at a date rollover.
+        val today = charges.filter { it.day == request.day || it.unresolved }
         if (limits.enabled) {
             val amount = request.reserved ?: throw MemoryBudgetStop("请先填写当前记忆模型的人民币单价")
             val work = charges.filter { it.task == request.task }
@@ -69,12 +71,25 @@ internal data class MemorySpending(
         return copy(charges = charges + request)
     }
 
+    /** Recover process-death reservations without releasing possibly billed work. */
+    fun recoverInterrupted(active: Set<String>): MemorySpending {
+        if (charges.none { it.status == "请求中" && it.id !in active }) return this
+        return copy(charges = charges.map {
+            if (it.status == "请求中" && it.id !in active) it.copy(status = "中断待核") else it
+        })
+    }
+
+    fun retainSince(earliest: String): MemorySpending =
+        copy(charges = charges.filter { it.day >= earliest || it.unresolved })
+
     fun finish(id: String, prompt: Int?, output: Int?, hits: Int?, reasoning: Int?, failed: Boolean): MemorySpending =
         copy(charges = charges.map { row ->
             if (row.id != id || row.status != "请求中") return@map row
-            val valid = !failed && prompt != null && prompt > 0 && output != null && output > 0
-            val charge = if (valid) row.price?.quote(prompt, maxOf(output, reasoning ?: 0),
-                hits?.takeIf { it in 0..prompt } ?: 0) else null
+            val valid = !failed && prompt != null && prompt > 0 && output != null && output > 0 &&
+                (hits == null || hits in 0..prompt) && (reasoning == null || reasoning >= 0)
+            val charge = if (valid) row.price?.let { price ->
+                runCatching { price.quote(requireNotNull(prompt), maxOf(requireNotNull(output), reasoning ?: 0), hits ?: 0) }.getOrNull()
+            } else null
             row.copy(input = prompt, output = output, hits = hits, reasoning = reasoning, estimate = charge,
                 status = when {
                     failed -> "失败待核"
