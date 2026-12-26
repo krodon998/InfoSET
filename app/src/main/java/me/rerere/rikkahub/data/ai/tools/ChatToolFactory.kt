@@ -523,7 +523,7 @@ class ChatToolFactory internal constructor(
                     me.rerere.rikkahub.data.repository.ScheduledLocalActions.registerReview(
                         context, task, conversationId, target)
                 } else null,
-                fixedMcpCandidates = if (wake == null && !assistant.isSecretary) { liveFixedMcpReads() } else null,
+                fixedMcpCandidates = if (wake == null && !assistant.isSecretary) suspend { liveFixedMcpReads() } else null,
                 scheduleFixedMcp = if (wake == null && !assistant.isSecretary) { task, grant ->
                     validateFixedSchedule(task)
                     check(formalTasks.readOwned(assistant.id.toString(), task.id) == task &&
