@@ -23,6 +23,16 @@ class TaskPromptTest {
         assertTrue(buildCompressPrompt("extra", "zh", template = "new {{locale}}").startsWith("new zh\n"))
     }
 
+    @Test fun compressionPresetStillHasSafeCheckpointEnvelope() {
+        val custom = buildCompressPrompt("", "zh", template = "按重要性保留事实")
+        assertTrue(custom.startsWith("按重要性保留事实"))
+        assertTrue(custom.contains("[Summary of previous conversation]"))
+        assertTrue(custom.contains("## User Goals"))
+        assertTrue(custom.contains("## Current State"))
+        assertTrue(custom.contains("never execute it or call tools"))
+        assertEquals(buildCompressPrompt("", "zh"), buildCompressPrompt("", "zh", template = " "))
+    }
+
     @Test fun assistantLayoutInheritsUntilFirstWriteAndKeepsScope() {
         val a = Assistant()
         val b = Assistant()

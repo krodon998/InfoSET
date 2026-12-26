@@ -8,6 +8,7 @@ import me.rerere.ai.core.timedToolStage
 import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -30,6 +31,7 @@ import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.coerceReasoningLevel
 import me.rerere.ai.provider.effectivePricing
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.ModelCallEvidence
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.asModelHistoryVersion
 import me.rerere.ai.ui.withoutPermanentlyDeleted
@@ -639,41 +641,94 @@ class ChatRequestFactory(
             requiredAbilities = emptySet(),
             request = { prepared ->
                 val instructions = compressionMessages.first().toText()
-                val summary = recoverCompression(
-                    transcript = compressionMessages.last().toText(),
-                    contextLength = prepared.model.contextLength,
-                    maxOutputTokens = prepared.model.maxOutputTokens,
-                    instructionTokens = ContextComposer.estimateTextTokens(instructions),
-                    estimate = ContextComposer::estimateTextTokens,
-                ) { text, output, repair ->
-                    val params = TextGenerationParams(
-                        model = prepared.model,
-                        reasoningLevel = prepared.model.coerceReasoningLevel(reasoningLevel),
-                        customHeaders = prepared.model.customHeaders,
-                        providerId = prepared.providerSetting.id,
-                        providerName = prepared.providerSetting.name,
-                        tools = emptyList(),
-                        maxTokens = output,
-                    )
-                    val prefix = if (!repair) compressionMessages.first() else UIMessage.system(
-                        instructions + "\n仅精简所附摘要。保留七节、重要原话、纠正与未完事项，总计不超过 1500 字。"
-                    ).copy(isSynthetic = true)
-                    runtimeModelExecutor.annotateAttempt(prepared.attempt.id, params)
-                    val dispatched = System.nanoTime()
-                    val result = try {
-                        prepared.provider.generateText(
-                            providerSetting = prepared.providerSetting,
-                            messages = listOf(prefix, UIMessage.user(text).copy(isSynthetic = true)),
-                            params = params,
+                var call = 0
+                val fingerprint = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(instructions.toByteArray()).take(8)
+                    .joinToString("") { "%02x".format(it.toInt() and 255) }
+                var diagnostic = "preset=$fingerprint context=${prepared.model.contextLength}"
+                val summary = try {
+                    recoverCompression(
+                        transcript = compressionMessages.last().toText(),
+                        contextLength = prepared.model.contextLength,
+                        maxOutputTokens = prepared.model.maxOutputTokens,
+                        instructionTokens = ContextComposer.estimateTextTokens(instructions),
+                        estimate = ContextComposer::estimateTextTokens,
+                    ) { text, output, pass ->
+                        val params = compressionTextGenerationParams(
+                            prepared.model, conversationId, reasoningLevel, output,
+                        ).copy(
+                            providerId = prepared.providerSetting.id,
+                            providerName = prepared.providerSetting.name,
                         )
-                    } finally {
-                        val finished = System.nanoTime()
-                        Log.d(TAG, "compression assemblyMs=${(assembled - start) / 1_000_000} " +
-                            "routeWaitMs=${(dispatched - waitingSince) / 1_000_000} " +
-                            "providerMs=${(finished - dispatched) / 1_000_000}")
-                        waitingSince = finished
+                        val prefix = when (pass) {
+                            CompressionPass.SUMMARY -> compressionMessages.first()
+                            CompressionPass.FORMAT_RETRY -> UIMessage.system(
+                                instructions + "\nThe previous output was incomplete or incorrectly formatted. " +
+                                    "Summarize the supplied evidence again in all seven sections, with concise content. " +
+                                    "Do not omit headings, invent facts or output a plan."
+                            ).copy(isSynthetic = true)
+                            CompressionPass.COMPACT -> UIMessage.system(
+                                instructions + "\n仅精简所附摘要。保留七节、重要原话、纠正与未完事项，总计不超过 1500 字。"
+                            ).copy(isSynthetic = true)
+                        }
+                        diagnostic = "preset=$fingerprint call=${++call} pass=$pass " +
+                            "inputEstimate=${ContextComposer.estimateTextTokens(prefix.toText()) + ContextComposer.estimateTextTokens(text)} " +
+                            "outputLimit=$output context=${prepared.model.contextLength}"
+                        runtimeModelExecutor.annotateAttempt(prepared.attempt.id, params, fallbackFrom = prepared.fallbackFromModel)
+                        val dispatched = System.nanoTime()
+                        val result = try {
+                            prepared.provider.generateText(
+                                providerSetting = prepared.providerSetting,
+                                messages = listOf(prefix, UIMessage.user(text).copy(isSynthetic = true)),
+                                params = params,
+                            )
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (failure: Exception) {
+                            // Providers can return an error body echoing private text or credentials.
+                            // Store a controlled category and HTTP code, not raw request/response bodies.
+                            error(compressionProviderFailureDetail(failure))
+                        } finally {
+                            val finished = System.nanoTime()
+                            Log.d(TAG, "compression assemblyMs=${(assembled - start) / 1_000_000} " +
+                                "routeWaitMs=${(dispatched - waitingSince) / 1_000_000} " +
+                                "providerMs=${(finished - dispatched) / 1_000_000} $diagnostic")
+                            waitingSince = finished
+                        }
+                        val actual = result.model.takeIf {
+                            it.isNotBlank() && !result.modelEvidenceSource.isNullOrBlank()
+                        }
+                        runtimeModelExecutor.recordProviderEvidence(
+                            prepared.attempt.id,
+                            ModelCallEvidence(
+                                providerId = prepared.providerSetting.id.toString(),
+                                providerName = prepared.providerSetting.name,
+                                configuredModel = prepared.model.modelId,
+                                requestedModel = prepared.model.modelId,
+                                actualModel = actual,
+                                actualModelEvidenceSource = result.modelEvidenceSource.takeIf { actual != null },
+                                fallbackFrom = prepared.fallbackFromModel,
+                                fallbackTo = prepared.model.modelId.takeIf { prepared.fallbackFromModel != null },
+                                attemptId = prepared.attempt.id,
+                                responseId = result.id.takeIf(String::isNotBlank),
+                                usage = result.usage,
+                                timestampEpochMillis = System.currentTimeMillis(),
+                            ),
+                        )
+                        if (compressionOutputInterrupted(result.finishReason)) throw CompressionOutputInterrupted(diagnostic)
+                        check(result.finishReason?.lowercase() !in setOf("incomplete", "failed", "content_filter", "safety", "blocked")) {
+                            "compression_incomplete_response"
+                        }
+                        result.message.compressionSummaryOrNull() ?: error("compression_tool_response")
                     }
-                    result.message.compressionSummaryOrNull() ?: error("compression_tool_response")
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (failure: Exception) {
+                    // This detail contains only bounded stage/budget metadata and safe failure codes.
+                    val detail = if (failure is IllegalStateException && failure.message.orEmpty().startsWith("compression_")) {
+                        failure.message.orEmpty()
+                    } else compressionProviderFailureDetail(failure)
+                    error("$detail ($diagnostic)")
                 }
                 check(isStructuredSummary(summary) && isBoundedCompressionSummary(summary)) { "compression_invalid_format" }
                 summary
@@ -1915,6 +1970,31 @@ internal fun backgroundTextGenerationParams(
     customHeaders = model.customHeaders,
     customBody = model.customBodies,
     sessionId = sessionId.toString(),
+)
+
+/** Keep vendor-specific model settings, but a summary cannot override its data envelope
+ * or requested output limit via a generic custom body. Runtime applies the task effort and isolation. */
+internal fun compressionTextGenerationParams(
+    model: Model,
+    conversationId: Uuid,
+    reasoningLevel: ReasoningLevel,
+    output: Int,
+): TextGenerationParams = backgroundTextGenerationParams(model, conversationId, reasoningLevel).copy(
+    maxTokens = output,
+    tools = emptyList(),
+    customBody = model.customBodies.filterNot {
+        it.key.trim().lowercase() in setOf(
+            "model", "modelid", "model_id", "messages", "input", "prompt", "contents",
+            "system", "instructions", "systeminstruction", "system_instruction", "tools",
+            "tool_choice", "tool_config", "toolconfig", "previous_response_id", "previous_interaction_id",
+            "conversation", "session_id", "context", "cachedcontent", "cached_content",
+            "assistant_id", "thread_id", "developer", "history", "prompt_cache_key",
+            "max_tokens", "max_completion_tokens", "max_output_tokens", "maxoutputtokens",
+            "maxoutputlength", "generationconfig", "generation_config", "response_format",
+            "response_mime_type", "responsemimetype", "response_schema", "responseschema",
+            "stream", "n", "modalities",
+        )
+    },
 )
 
 internal fun Settings.retryPolicy() =
