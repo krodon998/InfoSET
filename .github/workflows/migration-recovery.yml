@@ -63,7 +63,7 @@ jobs:
             --tests '*HistoryPressureTest' --tests '*RuntimeToolDispatchTest' --tests '*RuntimeWaitingGuidanceTest' --tests '*MemoryOrganizationTest' \
             --tests '*MemoryConsolidationSchedulerTest' --tests '*MemoryConsolidationRetryTest' --tests '*SettingCatalogTest' \
             --tests '*ContextTransportTest' --tests '*ContextProviderAdapterTest' --tests '*ContextSlotsTest' --tests '*ContextSlotOrderTest' --tests '*WindowPlacementTest' --tests '*WindowOrderTest' --tests '*ContextPresetMarkdownTest' --tests '*TimelinePagingTest' \
-            --tests '*ContextComposerV2Test' --tests '*ContextSnapshotsTest' --tests '*CompressionSummaryTest' --tests '*CompressionRecoveryTest' --tests '*TimeReminderTransformerTest' --tests '*StyleProfileTest' --tests '*SegmentEvidenceVersionsTest' --tests '*StarDepthOpacityTest' --tests '*SetAxisTest' --tests '*GlassLabTest' --tests '*GlassMotionTest' --tests '*ReasoningScaleTest' \
+            --tests '*ContextComposerV2Test' --tests '*ContextSnapshotsTest' --tests '*CompressionSummaryTest' --tests '*CompressionRecoveryTest' --tests '*BackgroundTextGenerationParamsTest' --tests '*TimeReminderTransformerTest' --tests '*StyleProfileTest' --tests '*SegmentEvidenceVersionsTest' --tests '*StarDepthOpacityTest' --tests '*SetAxisTest' --tests '*GlassLabTest' --tests '*GlassMotionTest' --tests '*ReasoningScaleTest' \
             --tests '*BookLiftTest' --tests '*SkyMotionTest' --tests '*BubbleMotionTest' --tests '*BubbleVisibilityTest' --tests '*ChatExportContentTest' --tests '*MessageHitActionsTest' \
             --tests '*GalaxyRecordTest' --tests '*GalaxyNamerTest' --tests '*GalaxyLedgerRecallTest' --tests '*RecallPolicyTest' --tests '*RecallSettingsToolTest' --tests '*RecallIntentTest' --tests '*ArchivePreviewBudgetTest' --tests '*AtomicMemoryRecallEngineTest' --tests '*AtomicMemoryRecallObservationTest' --tests '*ContextComposerTest' --tests '*DreamRulesTest' --tests '*AtomEvidenceTest' --tests '*MemoryDecisionPolicyTest' --tests '*WakeBudgetTest' --tests '*AtlasMemoryTest' --tests '*GalaxyEventsTest' --tests '*PrivateIntentReviewTest' \
             --tests '*AffinityGraphTest' --tests '*ClusterDetectorTest' --tests '*ProposalPlannerTest' --tests '*UniverseAnalyzerTest' --tests '*MemoryGalaxySyncV2Test' --tests '*GalaxySyncV2CodecTest' \
@@ -104,19 +104,19 @@ jobs:
           retention-days: 7
 
 
-  # Single approved 1241 rc.1 preview. Normal pushes still run the migration suite.
+  # Single approved 1242 rc.1 preview. Normal pushes still run the migration suite.
   sign:
-    name: 1241 rc.1 APK · Build and sign ARM64 release
+    name: 1242 rc.1 APK · Build and sign ARM64 release
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
       github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
-      github.event.before == '2180b2383450424e047dd94c498bab5cbb8935b0'
+      github.event.before == '799aa859b1ff686ff072a071d2fe7dba3f354b03'
     runs-on: ubuntu-latest
     timeout-minutes: 80
     permissions:
       contents: read
     env:
-      INFOSET_VERSION_NAME: 0.1.0-preview.1241-rc.1
+      INFOSET_VERSION_NAME: 0.1.0-preview.1242-rc.1
     steps:
       - uses: actions/checkout@v4
         with:
@@ -125,7 +125,7 @@ jobs:
       - name: Check preview scope
         run: |
           case "$(git rev-parse HEAD^)" in
-            2180b2383450424e047dd94c498bab5cbb8935b0) ;;
+            799aa859b1ff686ff072a071d2fe7dba3f354b03) ;;
             *) exit 1 ;;
           esac
           git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/migration-recovery.yml'
@@ -201,8 +201,8 @@ jobs:
           }
           signing=$(cert "$apk")
           [[ "$signing" =~ ^[[:xdigit:]]{64}$ ]]
-          old=v0.1.0-preview.1240-rc.1
-          baseline_sha=ae8ba5fae8dba902d2d802074fa8e94ac08423b1deba1556ff28d4e3073506a6
+          old=v0.1.0-preview.1241-rc.1
+          baseline_sha=a0f4f0e892bbef20ca34ba1a94fc87e88dde57457af5155a23d4600b0c1429b5
           gh release download "$old" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir baseline
           for prior in baseline/*.apk; do
             [[ "$(sha256sum "$prior" | cut -d' ' -f1)" == "$baseline_sha" ]]
@@ -243,7 +243,7 @@ jobs:
           overwrite: true
 
   preview:
-    name: 1241 rc.1 APK · Publish GitHub Release
+    name: 1242 rc.1 APK · Publish GitHub Release
     needs: sign
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
