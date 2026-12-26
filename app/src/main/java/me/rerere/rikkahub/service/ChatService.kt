@@ -69,6 +69,9 @@ import me.rerere.rikkahub.data.ai.chatCacheAuthorizationVersion
 import me.rerere.rikkahub.data.ai.UsageRecorder
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.providers.openai.ResponseAPI
+import me.rerere.rikkahub.data.datastore.TaskModelKey
+import me.rerere.rikkahub.data.datastore.TaskModelProfile
+import me.rerere.rikkahub.data.datastore.taskModelProfile
 import me.rerere.rikkahub.data.datastore.contextFor
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.ai.ChatRequestFactory
@@ -517,7 +520,7 @@ class ChatService(
                 .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
         }
         if (!isForeground() || session.getJob() != null || session.inbox.state.value.items.isNotEmpty() ||
-            baseline.isAwaitingToolApproval) return false
+            baseline.isAwaitingToolApproval || baseline.modeInjectionIds.isNotEmpty() || baseline.lorebookIds.isNotEmpty()) return false
         return manager.start(baseline.assistantId, conversationId, expectedMinutes, budgetMicros,
             live = live@{ task, due ->
                 if (!isForeground() || sessionManager.get(conversationId) !== session ||
@@ -527,7 +530,8 @@ class ChatService(
                 val conversation = session.state.value
                 // Any new message, branch edit or checkpoint changes the real continuation.
                 if (conversation.messageNodes !== baseline.messageNodes || conversation.assistantId != baseline.assistantId ||
-                    conversation.isAwaitingToolApproval) return@live null
+                    conversation.config != baseline.config || conversation.modeInjectionIds.isNotEmpty() ||
+                    conversation.lorebookIds.isNotEmpty() || conversation.isAwaitingToolApproval) return@live null
                 val settings = settingsStore.settingsFlow.value
                 val assistant = settings.getAssistantOf(conversation)
                 val model = settings.getChatModelOf(conversation) ?: return@live null
@@ -1168,6 +1172,7 @@ class ChatService(
             val next = session.inbox.takeNext() ?: return null
             // Normal requests always win; an unexpected new turn invalidates a keep-warm plan.
             cacheKeepAlive?.stop(conversationId)
+            cacheKeepAlive?.api?.stopCacheObservation(conversationId.toString())
             return when (next) {
                 is InboxTurn.Message -> {
                     session.submittingMessage = next.message
@@ -2335,6 +2340,7 @@ class ChatService(
         val promptOwner = sourceSettings.assistants.singleOrNull { it.id == conversation.assistantId }
             ?: error(context.getString(R.string.chat_page_compress_conversation_changed))
         val sourcePermission = sourceSettings.contextConfiguration.adultPermissionEnabled()
+        val sourceTaskProfile = sourceSettings.taskModelProfile(conversation.assistantId, TaskModelKey.COMPRESSION)
         val nodes = conversation.messageNodes
         val checkpointIndex = nodes.indexOfLast { it.currentMessage.isContextCheckpoint && !it.currentMessage.isPermanentlyDeleted }
         // 压缩范围是 (checkpointIndex, endIndex)，之后的节点原样保留
@@ -2385,6 +2391,7 @@ class ChatService(
             add(sourceSettings.getChatModelOf(conversation)?.id?.toString())
             add(JsonInstant.encodeToString(me.rerere.rikkahub.data.datastore.ModelRoutingPolicy.serializer(), sourceSettings.modelRoutingPolicy))
             add(JsonInstant.encodeToString(me.rerere.rikkahub.data.datastore.ModelRoutingPolicy.serializer(), promptOwner.taskRouting))
+            add(sourceTaskProfile?.let { JsonInstant.encodeToString(TaskModelProfile.serializer(), it) })
             add(sourceSettings.compressionOutputTokens.toString())
             add(sourceSettings.compressionSummaryTargetTokens.toString())
             // A checkpoint's true provenance includes earlier selected raw messages. Hash local
@@ -2394,15 +2401,10 @@ class ChatService(
                 add(node.selectIndex.toString())
                 add(JsonInstant.encodeToString(UIMessage.serializer(), node.currentMessage))
             }
+            // Hash the real transport configuration, including route and model override fields,
+            // without persisting or logging any raw credential, header, or source content.
             for (provider in sourceSettings.providers.sortedBy { it.id.toString() }) {
-                add(provider.id.toString())
-                add(provider.enabled.toString())
-                for (model in provider.models.sortedBy { it.id.toString() }) {
-                    add(model.id.toString())
-                    add(model.modelId)
-                    add(model.contextLength.toString())
-                    add(model.maxOutputTokens?.toString())
-                }
+                add(JsonInstant.encodeToString(ProviderSetting.serializer(), provider))
             }
             add(compressPrompt)
             for (message in messages) add(JsonInstant.encodeToString(UIMessage.serializer(), message))
@@ -2480,6 +2482,7 @@ class ChatService(
                             val sourceStillAllowed = liveOwner != null &&
                                 liveOwner.promptBook == promptOwner.promptBook &&
                                 liveOwner.taskRouting == promptOwner.taskRouting &&
+                                live.taskModelProfile(conversation.assistantId, TaskModelKey.COMPRESSION) == sourceTaskProfile &&
                                 live.modelRoutingPolicy == sourceSettings.modelRoutingPolicy &&
                                 live.providers == sourceSettings.providers &&
                                 live.fastModelId == sourceSettings.fastModelId &&

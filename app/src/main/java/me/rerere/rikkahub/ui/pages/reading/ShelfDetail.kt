@@ -565,6 +565,9 @@ private fun BookDraft(book: ReadingItemEntity, repository: ReadingRepository, cl
     var title by remember { mutableStateOf(book.title) }
     var author by remember { mutableStateOf(book.author.orEmpty()) }
     var body by remember { mutableStateOf<String?>(null) }
+    var initialBody by remember { mutableStateOf<String?>(null) }
+    var otherGroups by remember { mutableStateOf(listOf<ReadingGroupEntity>()) }
+    var newGroupName by remember { mutableStateOf<String?>(null) }
     var groups by remember { mutableStateOf(listOf<ReadingGroupEntity>()) }
     var before by remember { mutableStateOf(setOf<String>()) }
     var after by remember { mutableStateOf(setOf<String>()) }
@@ -574,10 +577,11 @@ private fun BookDraft(book: ReadingItemEntity, repository: ReadingRepository, cl
     LaunchedEffect(Unit) {
         try {
             body = repository.editableText(book)
-            groups = repository.observeGroups().first().filter { it.ownerActorId == INFOSET_USER_ACTOR_ID }
-            before = groups.filter { g -> repository.groupMembers(g.groupId).any {
-                it.readingItemId == book.readingItemId
-            } }.map { it.groupId }.toSet()
+            initialBody = body
+            val classification = repository.bookClassifications(book.readingItemId)
+            groups = classification.ownGroups
+            otherGroups = classification.otherGroups
+            before = classification.selected
             after = before
             ready = true
         } catch (e: CancellationException) { throw e }
@@ -588,12 +592,35 @@ private fun BookDraft(book: ReadingItemEntity, repository: ReadingRepository, cl
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(title, { title = it }, label = { Text("书名") }, singleLine = true)
                 OutlinedTextField(author, { author = it }, label = { Text("作者") }, singleLine = true)
+                Text("我的分类 · 适用于整本书", style = MaterialTheme.typography.labelMedium)
+                if (otherGroups.isNotEmpty()) Text("其他读者的分类（保留）：" + otherGroups.joinToString("、") { it.name },
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     groups.forEach { g ->
                         val selected = g.groupId in after
                         FilterChip(selected, { after = if (selected) after - g.groupId else after + g.groupId },
                             label = { Text(g.name) })
                     }
+                }
+                if (newGroupName == null) TextButton({ newGroupName = "" }, enabled = ready && !saving) {
+                    Text("新建我的分类")
+                } else Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(newGroupName.orEmpty(), { newGroupName = it }, modifier = Modifier.weight(1f),
+                        singleLine = true, label = { Text("分类名称") }, enabled = !saving)
+                    TextButton(enabled = !saving && !newGroupName.isNullOrBlank(), onClick = {
+                        val name = newGroupName.orEmpty()
+                        saving = true
+                        scope.launch {
+                            try {
+                                val g = repository.createGroup(INFOSET_USER_ACTOR_ID, name)
+                                groups = groups + g
+                                after = after + g.groupId
+                                newGroupName = null
+                            } catch (e: CancellationException) { throw e }
+                            catch (e: Exception) { error = e.message ?: "新建分类失败" }
+                            finally { saving = false }
+                        }
+                    }) { Text("创建") }
                 }
                 body?.let { OutlinedTextField(it, { value -> body = value }, enabled = !saving, minLines = 4, maxLines = 9,
                     label = { Text("正文 · 保存新版本") }) }
@@ -606,7 +633,9 @@ private fun BookDraft(book: ReadingItemEntity, repository: ReadingRepository, cl
                 saving = true
                 scope.launch {
                     try {
-                        repository.editBook(book, title, author, body, before, after)
+                        val metadataChanged = title.trim() != book.title || author.trim() != book.author.orEmpty() || body != initialBody
+                        if (metadataChanged) repository.editBook(book, title, author, body, before, after)
+                        else if (before != after) repository.updateMyBookClassifications(book.readingItemId, before, after)
                         close()
                     } catch (e: CancellationException) { throw e }
                     catch (e: Exception) { saving = false; error = e.message ?: "保存失败，请核对原书版本与来源" }

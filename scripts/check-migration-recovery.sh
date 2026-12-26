@@ -18,6 +18,9 @@ run_case() {
     grep -Eq '^OK \([1-9][0-9]* tests?\)' <<< "$result"
 }
 run_case me.rerere.rikkahub.ui.pages.setting.ModelSelectionPageTest both
+run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#humanVisiblePartnerAdministrationRemovesLinksOnlyAndRejectsAgentOrForeignGroup' both
+run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#wholeBookClassificationEditMovesOnlyMyLinksEvenWhenAnotherChapterCarriesMembership' both
+run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#readingToolSourcesUseSameMaterializedPathsAsShelfAndNeverConfusePersonalGroups' both
 run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#copyingPartnerClassificationKeepsSourceMembershipAndBothReadingPositions' both
 run_case 'me.rerere.rikkahub.data.repository.HomeLifeRoomTest#agendaToolBrowsesOwnedMonthsAndExactDetails' both
 run_case 'me.rerere.rikkahub.data.db.fts.MessageFtsManagerTest#favoriteToolKeepsAssistantOwnershipAndRollsBackBulkChanges' both

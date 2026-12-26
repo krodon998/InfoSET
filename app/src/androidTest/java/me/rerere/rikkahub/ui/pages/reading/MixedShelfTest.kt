@@ -75,7 +75,7 @@ class MixedShelfTest {
             it.config.getOrElse(SemanticsProperties.TestTag) { "" }.startsWith("reading.book.")
         }
         compose.onAllNodes(cards).assertCountEquals(1)
-        compose.onNodeWithText("未分组").performClick()
+        compose.onNodeWithText("我的未分组").performClick()
         compose.waitUntil(15_000) { compose.onAllNodes(cards).fetchSemanticsNodes().isEmpty() }
         compose.onNodeWithText("收藏").performClick()
         waitFor(card)
@@ -129,9 +129,31 @@ class MixedShelfTest {
         compose.onNodeWithText("删除分类").assertIsDisplayed()
         compose.onNodeWithText("取消").performClick()
         waitFor(hasTestTag("reading.group." + other.groupId))
+        compose.onNodeWithTag("reading.group." + other.groupId).performClick()
+        val bookCard = hasTestTag("reading.book." + book.readingItemId)
+        waitFor(bookCard)
+        compose.onNode(bookCard).performTouchInput { longClick(center) }
+        compose.onNodeWithContentDescription("归类").performClick()
+        compose.onNodeWithText("加入 自己的分类").performScrollTo().performClick()
+        waitFor(hasTestTag("reading.group." + mine.groupId) and isSelected())
+        waitFor(bookCard)
+        runBlocking {
+            assertEquals(listOf(book.readingItemId), books.groupMembers(mine.groupId).map { it.readingItemId })
+            assertEquals(listOf(book.readingItemId), books.groupMembers(other.groupId).map { it.readingItemId })
+        }
+        compose.onNode(bookCard).performTouchInput { longClick(center) }
+        compose.onNodeWithContentDescription("归类").performClick()
+        compose.onNodeWithText("移出 自己的分类").performScrollTo().performClick()
+        compose.waitUntil(15_000) { compose.onAllNodes(bookCard).fetchSemanticsNodes().isEmpty() }
+        runBlocking {
+            assertTrue(books.groupMembers(mine.groupId).isEmpty())
+            assertEquals(listOf(book.readingItemId), books.groupMembers(other.groupId).map { it.readingItemId })
+        }
+        compose.onNodeWithText("我的未分组").performClick()
+        waitFor(bookCard)
         compose.onNodeWithTag("reading.group." + other.groupId).performTouchInput { longClick(center) }
         compose.onNodeWithText("Aire 的分类").assertIsDisplayed()
-        compose.onNodeWithText("删除分类").assertDoesNotExist()
+        compose.onNodeWithText("删除分类").assertIsDisplayed()
         compose.onNodeWithText("复制为我的分类").performClick()
         waitFor(hasText("已复制为我的分类，原分类未改动"))
         waitFor(hasText("伙伴分类（我的副本）"))
@@ -144,6 +166,24 @@ class MixedShelfTest {
             assertEquals(listOf(book.readingItemId), books.groupMembers(copied.groupId).map { it.readingItemId })
             assertEquals(1, books.progress(partner, book.readingItemId, 1)?.anchorOffset)
             assertEquals(1, books.allItems().size)
+        }
+        // Unlink the selected book from Aire's group, then delete only the empty relation.
+        compose.onNodeWithTag("reading.group." + other.groupId).performClick()
+        waitFor(bookCard)
+        compose.onNode(bookCard).performTouchInput { longClick(center) }
+        compose.onNodeWithContentDescription("归类").performClick()
+        compose.onNodeWithText("移出 Aire 的分类").performScrollTo().performClick()
+        compose.onNodeWithText("确认移出").performClick()
+        waitFor(hasText("已移出此分类，书籍与阅读记录保留"))
+        compose.waitUntil(15_000) { compose.onAllNodes(bookCard).fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithTag("reading.group." + other.groupId).performTouchInput { longClick(center) }
+        compose.onNodeWithText("删除分类").performClick()
+        compose.onNodeWithText("确认删除分类（保留书籍）").performClick()
+        waitFor(hasText("分类已删除，全部书籍和阅读记录保留"))
+        runBlocking {
+            assertTrue(books.observeGroups().first().none { it.groupId == other.groupId })
+            assertEquals(1, books.allItems().size)
+            assertEquals(1, books.progress(partner, book.readingItemId, 1)?.anchorOffset)
         }
     }
 

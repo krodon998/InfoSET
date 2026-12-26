@@ -123,8 +123,7 @@ class ReadingRepository(
             documentVersion = version, updatedAt = System.currentTimeMillis())
         dao.upsertItem(edited)
         verifyReadingWrite(edited, body)
-        for (group in before - after) removeFromGroup(INFOSET_USER_ACTOR_ID, group, current.readingItemId)
-        for (group in after - before) addToGroup(INFOSET_USER_ACTOR_ID, group, current.readingItemId)
+        if (before != after) changeMyBookClassifications(current.readingItemId, before, after)
     }
 
     private suspend fun verifyReadingWrite(item: ReadingItemEntity, body: String?) {
@@ -140,6 +139,53 @@ class ReadingRepository(
         dao.observeSeriesActivity(removedReadingGroupId(INFOSET_USER_ACTOR_ID)).distinctUntilChanged()
     fun observeGroups(): Flow<List<ReadingGroupEntity>> = dao.observeGroups()
     fun observeGroupedIds() = dao.observeGroupedItems().map { it.toSet() }
+    internal fun observeOwnedGroupMemberships(actor: String) = dao.observeOwnedGroupMemberships(actor)
+
+    internal data class BookClassificationSnapshot(
+        val ownGroups: List<ReadingGroupEntity>,
+        val selected: Set<String>,
+        val otherGroups: List<ReadingGroupEntity>,
+    )
+
+    /** Classification follows the whole visible book, not whichever chapter represents its card. */
+    private suspend fun classifiableBookIds(itemId: String): List<String> {
+        val book = requireNotNull(dao.getItem(itemId)) { "该条目已不存在" }
+        val removed = dao.groupMembers(removedReadingGroupId(INFOSET_USER_ACTOR_ID)).mapTo(hashSetOf()) { it.readingItemId }
+        require(itemId !in removed) { "请先恢复书籍再修改分类" }
+        return (book.seriesId?.let { id -> dao.seriesMembers(id).map { it.readingItemId } }.orEmpty() + itemId)
+            .distinct().filter { it !in removed }
+    }
+
+    internal suspend fun bookClassifications(itemId: String): BookClassificationSnapshot = db.withTransaction {
+        val ids = classifiableBookIds(itemId).toSet()
+        val groups = dao.groupsNow()
+        val selected = groups.filter { group -> dao.groupMembers(group.groupId).any { it.readingItemId in ids } }
+        BookClassificationSnapshot(
+            ownGroups = groups.filter { it.ownerActorId == INFOSET_USER_ACTOR_ID },
+            selected = selected.filter { it.ownerActorId == INFOSET_USER_ACTOR_ID }.mapTo(hashSetOf()) { it.groupId },
+            otherGroups = selected.filter { it.ownerActorId != INFOSET_USER_ACTOR_ID },
+        )
+    }
+
+    /** Classification-only save does not touch the book record, edition, or any foreign links. */
+    internal suspend fun updateMyBookClassifications(itemId: String, before: Set<String>, after: Set<String>) =
+        db.withTransaction { changeMyBookClassifications(itemId, before, after) }
+
+    private suspend fun changeMyBookClassifications(itemId: String, before: Set<String>, after: Set<String>) {
+        val ids = classifiableBookIds(itemId)
+        val groups = dao.groupsNow().filter { it.ownerActorId == INFOSET_USER_ACTOR_ID }
+        val allowed = groups.mapTo(hashSetOf()) { it.groupId }
+        require(allowed.containsAll(before) && allowed.containsAll(after)) { "只能管理自己的分类" }
+        val idSet = ids.toSet()
+        suspend fun membership() = groups.filter { group ->
+            dao.groupMembers(group.groupId).any { it.readingItemId in idSet }
+        }.mapTo(hashSetOf()) { it.groupId }
+        check(membership() == before) { "分类已变化，请重新打开书籍后再编辑" }
+        for (group in before - after) changeMemberships(group, ids, included = false)
+        for (group in after - before) changeMemberships(group, ids, included = true)
+        check(membership() == after) { "分类保存后核对失败，已撤回本次修改" }
+    }
+
     fun observeRemovedIds(actorId: String): Flow<Set<String>> =
         dao.observeGroupItemIds(removedReadingGroupId(actorId), actorId).map { it.toSet() }
 
@@ -547,6 +593,38 @@ class ReadingRepository(
         result
     }
 
+    /** Human shelf UI only: explicitly authorized administration of the currently visible partner.
+     * This removes category links only and never touches source documents, reading data or trash.
+     * Keep the ordinary owner-only methods and Agent tool contract unchanged. */
+    private suspend fun requireHumanPartnerGroup(actorId: String, visiblePartner: String, groupId: String): ReadingGroupEntity {
+        require(actorId == INFOSET_USER_ACTOR_ID && visiblePartner.isNotBlank() && visiblePartner != actorId) {
+            "仅当前人类读者可以管理正在查看的伴侣分类"
+        }
+        return requireNotNull(dao.getGroup(ordinaryReadingGroup(groupId))) { "原分类已移除，请刷新" }.also {
+            requireReadingGroupOwner(visiblePartner, it.ownerActorId)
+        }
+    }
+
+    internal suspend fun humanRemovePartnerGroup(actorId: String, visiblePartner: String, groupId: String) =
+        db.withTransaction {
+            val group = requireHumanPartnerGroup(actorId, visiblePartner, groupId)
+            dao.deleteMembershipsForGroup(group.groupId)
+            check(dao.deleteGroup(group.groupId) == 1 && dao.getGroup(group.groupId) == null &&
+                dao.groupMembers(group.groupId).isEmpty()) { "分类关系仍有残留，本次删除已撤回" }
+        }
+
+    internal suspend fun humanUnlinkPartnerGroupBooks(actorId: String, visiblePartner: String, groupId: String,
+        itemIds: Collection<String>): Int = db.withTransaction {
+        val group = requireHumanPartnerGroup(actorId, visiblePartner, groupId)
+        val ids = itemIds.distinct()
+        require(ids.isNotEmpty()) { "请先选择书籍" }
+        val changed = changeMemberships(group.groupId, ids, included = false)
+        check(dao.groupMembers(group.groupId).none { it.readingItemId in ids }) {
+            "分类关系核对失败，本次修改已撤回"
+        }
+        changed
+    }
+
     suspend fun renameGroup(actorId: String, groupId: String, name: String) = db.withTransaction {
         val group = requireNotNull(dao.getGroup(ordinaryReadingGroup(groupId)))
         requireReadingGroupOwner(actorId, group.ownerActorId)
@@ -585,7 +663,10 @@ class ReadingRepository(
         return db.withTransaction {
             val group = requireNotNull(dao.getGroup(ordinaryReadingGroup(groupId)))
             requireReadingGroupOwner(actorId, group.ownerActorId)
-            changeMemberships(group.groupId, ids, included)
+            val changed = changeMemberships(group.groupId, ids, included)
+            val after = dao.groupMembers(group.groupId).mapTo(hashSetOf()) { it.readingItemId }
+            check(ids.all { (it in after) == included }) { "分类归属核对失败，操作已撤回" }
+            changed
         }
     }
 
@@ -814,6 +895,17 @@ class ReadingRepository(
     internal suspend fun shelfSnapshot() = db.withTransaction {
         dao.importSeriesSnapshot().associate { it.seriesId to it.title } to dao.allItems()
     }
+
+    /** Resolve only the currently visible shelf items requested by the reading tool, never the registry as a whole. */
+    internal suspend fun sourceLocations(items: List<ReadingItemEntity>): Map<String, ReadingSourceLocation> =
+        db.withTransaction {
+            items.mapNotNull { item ->
+                // Resolve provider/repository scope from the item's actual materialized source binding.
+                val row = sourceDao.getObject(item.sourceObjectId) ?: return@mapNotNull null
+                // Membership follows the already materialized visible ReadingItem, not the import target label.
+                item.readingItemId to ReadingSourceLocation(row.sourceBindingId, row.sourceRepo, item.sourcePath)
+            }.toMap()
+        }
 
     suspend fun search(query: String): List<ReadingSearchHit> = withContext(Dispatchers.IO) {
         val needle = query.trim()
