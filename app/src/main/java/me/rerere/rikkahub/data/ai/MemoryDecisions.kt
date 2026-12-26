@@ -243,7 +243,7 @@ internal class MemoryDecisions(
             }
         }
         val sync = store.awaitLoaded().memorySync[library]
-        if ((changed || decide) && sync?.enabled == true && sync.categories.isNotEmpty()) onChange(library)
+        if (decide && sync?.canonicalWriteEnabled == true) onChange(library)
         return submitted
     }
 

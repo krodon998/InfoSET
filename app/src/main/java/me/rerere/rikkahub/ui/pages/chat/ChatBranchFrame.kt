@@ -61,6 +61,12 @@ import kotlin.uuid.Uuid
 /** Unsent drafts stay with their route, in memory, for the lifetime of the chat host. */
 internal class ChatBranchDrafts : androidx.lifecycle.ViewModel() {
     private val drafts = mutableMapOf<Uuid, ChatInputState>()
+    private val readingPositions = mutableMapOf<Pair<Uuid, Boolean>, ReadingPosition>()
+
+    // The host outlives a transient NavDisplay destination during axis navigation.
+    fun positionFor(id: Uuid, unified: Boolean): ReadingPosition =
+        readingPositions.getOrPut(id to unified) { ReadingPosition() }
+
     private var keyboardTarget: Uuid? = null
     // The destination ViewModel owns the live input. Keep it only if a share replaces its route.
     private var currentInput: Pair<Uuid, java.lang.ref.WeakReference<ChatInputState>>? = null

@@ -628,7 +628,7 @@ class MemoryConsolidator(
         // the last page and the cross-galaxy decision have both been committed.
         if (!review) projectUniverse(memoryId, driftOnly)
         val sync = settingsStore.awaitLoaded().memorySync[memoryId]
-        if ((consolidation.hasChanges || (idle && !review)) && sync?.enabled == true && sync.categories.isNotEmpty()) {
+        if ((consolidation.hasChanges || (idle && !review)) && sync?.legacyMirrorEnabled == true && sync.categories.isNotEmpty()) {
             runCatching { onMemoryChanged(memoryId) }.onFailure {
                 Logging.log(TAG, "Could not schedule memory sync: $it")
             }

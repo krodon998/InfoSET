@@ -21,7 +21,7 @@ import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Clock01
 
 @Composable
-internal fun DreamReceipts(library: String, actor: Assistant, atoms: List<MemoryAtom>) {
+internal fun DreamReceipts(library: String, actor: Assistant, atoms: List<MemoryAtom>, showHistory: Boolean = true) {
     val service = koinInject<DreamMaintenance>()
     val entries by remember(library) { service.receipts(library) }.collectAsState(emptyList())
     val scope = rememberCoroutineScope()
@@ -49,16 +49,39 @@ internal fun DreamReceipts(library: String, actor: Assistant, atoms: List<Memory
             runWrite({ service.setEnabled(library, enabled) }, { allowed = enabled; status = "" })
         }, enabled = allowed != null && !busy)
     }
-    var allowDelete by remember(library) { mutableStateOf(service.deleteEnabled(library)) }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text("主动整理时允许单独删除")
+    listOf("rewrite" to "修订表述", "merge" to "合并原子",
+        "move" to "调整归属", "retag" to "整理标签", "retire" to "删除无效记忆",
+        "provenance" to "整理来源", "assign" to "归类").forEach { (operation, label) ->
+        key(library, operation) {
+            var enabled by remember { mutableStateOf(service.operationEnabled(library, operation)) }
+            var expiry by remember { mutableStateOf(service.operationExpiry(library, operation)) }
+            var choosing by remember { mutableStateOf(false) }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(label)
+                    expiry?.let { Text("至 " + android.text.format.DateFormat.format("MM-dd HH:mm", it),
+                        style = MaterialTheme.typography.labelSmall) }
+                }
+                TextButton({ choosing = true }, enabled = allowed == true && !busy) { Text("期限") }
+                SetGlassSwitch(allowed == true && enabled, { on ->
+                    runWrite({ service.setOperation(library, operation, on) },
+                        { enabled = on; expiry = null })
+                }, enabled = allowed == true && !busy)
+                DropdownMenu(choosing, { choosing = false }) {
+                    listOf("持续启用" to null, "一小时" to 3600000L, "一天" to 86400000L).forEach { (title, duration) ->
+                        DropdownMenuItem(text = { Text(title) }, onClick = {
+                            choosing = false
+                            val end = duration?.let { System.currentTimeMillis() + it }
+                            runWrite({ service.setOperation(library, operation, true, end) },
+                                { enabled = true; expiry = end })
+                        })
+                    }
+                }
+            }
         }
-        SetGlassSwitch(allowed == true && allowDelete, { enabled ->
-            runWrite({ service.setDeleteEnabled(library, enabled) }, { allowDelete = enabled })
-        }, enabled = allowed == true && !busy)
     }
     MemoryNotice(status) { status = "" }
+    if (!showHistory) return
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
         Text(entries.size.toString(), style = MaterialTheme.typography.labelSmall)
         IconButton(onClick = { open = true; status = "" }) {

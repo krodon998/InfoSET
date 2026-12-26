@@ -46,7 +46,7 @@ do not move Later product work into an autonomy-only task.
 ## Design Language
 
 **Current authority for visual and interaction work across InfoSET:** the most recent explicit
-product feedback and the [current visual authority](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/共通/视觉与表达原意总档.md#visual-authority) in Aire-memory, as located from [docs/README.md](docs/README.md). The points below only summarize engineering consequences; they do not form a second product design brief. The existing implementation, a screenshot or a prototype
+product feedback and the [current visual authority](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/参考库/共通/视觉与表达原意总档.md#visual-authority) in Aire-memory, as located from [docs/README.md](docs/README.md). The points below only summarize engineering consequences; they do not form a second product design brief. The existing implementation, a screenshot or a prototype
 alone does not decide the product; old examples remain useful evidence, not new instructions.
 
 - Read the actual relevant reference image/video and the current rendered page; reason from

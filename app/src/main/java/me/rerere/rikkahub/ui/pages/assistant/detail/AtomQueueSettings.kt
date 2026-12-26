@@ -13,6 +13,7 @@ import me.rerere.hugeicons.stroke.Clock01
 import me.rerere.hugeicons.stroke.Cancel01
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import me.rerere.rikkahub.ui.components.ui.SetGlassSwitch
@@ -156,6 +157,21 @@ internal fun AtomQueueSettings(
             Text("实际执行由 Android 调度，不保证准点；未完成的原文与断点保留。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+    if (section == "dream") {
+        androidx.activity.compose.BackHandler { navigate() }
+        Surface(Modifier.fillMaxSize().testTag("memory.dream.settings")) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp).verticalScroll(rememberScrollState())) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton({ navigate() }) { Icon(HugeIcons.ArrowLeft01, "返回") }
+                    Text("做梦设置", style = MaterialTheme.typography.titleLarge)
+                }
+                mainWindow?.let { IdleDream(it.toString()) } ?: Text("暂无主时间线")
+                DreamReceipts(actor.memoryId, actor, emptyList(), showHistory = false)
+                MemoryNotice(note) { note = "" }
+            }
+        }
+        return
     }
     fun back() {
         when {
@@ -317,22 +333,12 @@ internal fun AtomQueueSettings(
                             return if (cursor.position > n) "原文已变 · $n 条" else "${cursor.position}/$n 条"
                         }
                         if (selected == null) {
-                            val waiting = cursors.values.sumOf { it.pending.size }
-                            if (waiting > 0) {
-                                FilledTonalButton({
-                                    selected = cursors.entries.first { it.value.pending.isNotEmpty() }.key
-                                    pendingOnly = true
-                                }, modifier = Modifier.fillMaxWidth().testTag("memory.window.inbox")) {
-                                    Text("本页待审 $waiting 条 · 打开首个待审窗口  ›")
-                                }
-                            } else Text(if (list.items.isEmpty()) "这里还没有窗口" else "本页 " + list.items.size + " 个窗口 · 已审完",
-                                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             list.items.forEachIndexed { number, window ->
                                 val id = window.id.toString()
                                 val cursor = cursors.getValue(id)
                                 val shape = RoundedCornerShape(20.dp)
                                 Surface(
-                                    onClick = { selected = id; pendingOnly = cursor.pending.isNotEmpty() },
+                                    onClick = { selected = id; pendingOnly = false },
                                     color = MaterialTheme.colorScheme.surfaceContainer, shape = shape,
                                     modifier = Modifier.fillMaxWidth().runningLight(!cursor.paused && "atomize/$id" in running)
                                 ) {
@@ -477,9 +483,6 @@ internal fun AtomQueueSettings(
                                     Icon(HugeIcons.Refresh01, "从头重读", Modifier.size(21.dp))
                                 }
                             }
-                            if (window.id == mainWindow && actor.enableMemory && actor.atomizationEnabled && actor.atomizationModelEnabled) {
-                                IdleDream(id)
-                            }
                             if (cursor.writing.isEmpty() && "atomize/$id" !in queued) {
                                 if (reset) SoftwareAlertDialog(onDismissRequest = { reset = false },
                                     title = { Text("重新整理这个窗口？") },
@@ -511,38 +514,18 @@ internal fun AtomQueueSettings(
                                     Text("继续回填 ${cursor.writing.size} 条")
                                 }
                             } else if (cursor.pending.isNotEmpty()) {
-                                val lanes = remember(cursor.pending) { cursor.pending.groupBy { it.reviewLane() } }
-                                var filter by rememberSaveable(id) { mutableStateOf("") }
-                                val lane = AtomLane.entries.firstOrNull { it.name == filter && it in lanes }
-                                    ?: AtomLane.entries.first { it in lanes }
-                                val choices = lanes.getValue(lane)
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
-                                    AtomLane.entries.forEach { option ->
-                                        val count = lanes[option]?.size ?: 0
-                                        FilterChip(
-                                            selected = option == lane, enabled = count > 0 && !busy,
-                                            onClick = { filter = option.name },
-                                            label = { Text("${option.label} $count") },
-                                        )
-                                    }
-                                }
-                                Text(when (lane) {
-                                    AtomLane.KEEP -> "明确的偏好、约定或已有记忆的新来源"
-                                    AtomLane.CHECK -> "助手发言、可能的冲突或含义不确定的内容，逐条选择"
-                                    AtomLane.QUIET -> "可能是提示词或技术片段，默认不收录，可逐条保留"
-                                },
-                                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                                val choices = cursor.pending
+                                Text("待审 ${choices.size}", style = MaterialTheme.typography.titleSmall)
                                 val selectedRows = cursor.pending.filter { it in approved }
                                 val batch = selectedRows.take(200)
                                 val updates = batch.filter { it.action == "update" }.map { it.target }
                                 val unique = updates.all { target -> batch.count { it.target == target } == 1 }
-                                if (!unique) Text("同一条记忆有多个更新，请先跳过不保留的版本。")
+                                if (!unique) Text("同一条记忆有多个更新，请只选择一个版本。")
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
                                     verticalAlignment = Alignment.CenterVertically) {
                                     TextButton({
-                                        approved = if (selectedRows.isEmpty()) cursor.pending.toSet() else emptySet()
-                                    }, enabled = !busy) { Text(if (selectedRows.isEmpty()) "全选" else "取消全选") }
-                                    TextButton({ approved = choices.toSet() }, enabled = !busy) { Text("只选本类") }
+                                        approved = if (selectedRows.size == cursor.pending.size) emptySet() else cursor.pending.toSet()
+                                    }, enabled = !busy) { Text(if (selectedRows.size == cursor.pending.size) "取消全选" else "全选") }
                                     Button({
                                         change {
                                             val fingerprint =
@@ -561,7 +544,7 @@ internal fun AtomQueueSettings(
                                 val appeared = remember(id) { mutableSetOf<AtomCandidate>() }
                                 androidx.compose.foundation.lazy.LazyColumn(
                                     modifier = Modifier.weight(1f).fillMaxWidth(),
-                                    state = key(id, lane) { androidx.compose.foundation.lazy.rememberLazyListState() },
+                                    state = key(id) { androidx.compose.foundation.lazy.rememberLazyListState() },
                                 ) {
                                     items(choices.size) { index ->
                                         val item = choices[index]
@@ -589,10 +572,8 @@ internal fun AtomQueueSettings(
                                                 Row(Modifier.fillMaxWidth().background(
                                                     if (item in approved) colors.primary.copy(alpha = .065f) else Color.Transparent,
                                                     RoundedCornerShape(16.dp),
-                                                ), verticalAlignment = Alignment.CenterVertically) {
-                                                    Checkbox(item in approved, { select ->
-                                                        approved = if (select) approved + item else approved - item
-                                                    }, enabled = !busy)
+                                                ).clickable(enabled = !busy) { approved = if (item in approved) approved - item else approved + item }, verticalAlignment = Alignment.CenterVertically) {
+                                                    Checkbox(item in approved, onCheckedChange = null, enabled = !busy)
                                                     Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
                                                         item.ledgerId?.let { ledgerId ->
                                                             val reference by produceState<String?>(null, actor.memoryId, ledgerId) {
@@ -623,9 +604,6 @@ internal fun AtomQueueSettings(
                                                                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                                                         }
                                                     }
-                                                    IconButton({
-                                                        change { it.copy(pending = it.pending - item, skipped = it.skipped + 1) }
-                                                    }, enabled = !busy) { Icon(HugeIcons.Cancel01, "跳过这条") }
                                                 }
                                                 var editing by remember(item) { mutableStateOf(false) }
                                                 if (editing) {

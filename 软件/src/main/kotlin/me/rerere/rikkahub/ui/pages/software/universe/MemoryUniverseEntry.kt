@@ -22,6 +22,8 @@ fun MemoryUniverseEntry(
     onOpenChatSource: (conversationId: String, messageId: String?) -> Unit = { _, _ -> },
     onUpdateAtom: (MemoryAtom) -> Unit = {},
     onDeleteAtom: (MemoryAtom) -> Unit = {},
+    initialAtomId: String? = null,
+    onCloseInitialAtom: (() -> Unit)? = null,
     overviewChrome: @Composable BoxScope.() -> Unit = {},
 ) {
     if (useV2) {
@@ -38,6 +40,8 @@ fun MemoryUniverseEntry(
             onOpenChatSource = onOpenChatSource,
             onUpdateAtom = onUpdateAtom,
             onDeleteAtom = onDeleteAtom,
+            initialAtomId = initialAtomId,
+            onCloseInitialAtom = onCloseInitialAtom,
             overviewChrome = overviewChrome,
         )
     } else {

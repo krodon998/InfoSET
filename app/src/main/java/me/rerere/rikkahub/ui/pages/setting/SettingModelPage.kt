@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.ai.provider.ModelType
 import me.rerere.ai.provider.supportedReasoningLevels
@@ -163,24 +164,18 @@ internal fun FastModelDefaults(settings: Settings, vm: SettingVM) {
     val containerColor = MaterialTheme.colorScheme.tertiaryContainer
     val contentColor = MaterialTheme.colorScheme.onTertiaryContainer
     CardGroup {
-        modelItem(
-            icon = HugeIcons.Zap,
-            title = R.string.setting_model_page_fast_model,
-            description = R.string.setting_model_page_fast_model_desc,
-            state = fastModel,
-            iconContainerColor = containerColor,
-            iconContentColor = contentColor,
-        )
         item(
-            headlineContent = { Text(stringResource(R.string.assistant_page_thinking_budget)) },
+            onClick = { fastModel.open() },
+            leadingContent = { CardGroupIcon(HugeIcons.Zap, containerColor = containerColor, contentColor = contentColor) },
+            headlineContent = { Text(stringResource(R.string.setting_model_page_fast_model)) },
+            supportingContent = {
+                Text(fastModel.currentModel?.let { it.displayName.ifBlank { it.modelId } } ?: "未选择",
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+            },
             trailingContent = {
-                ReasoningButton(
-                    reasoningLevel = settings.fastModelReasoningLevel,
+                ReasoningButton(reasoningLevel = settings.fastModelReasoningLevel,
                     levels = fastModel.currentModel?.supportedReasoningLevels().orEmpty(),
-                    onUpdateReasoningLevel = {
-                        vm.updateSettings { latest -> latest.copy(fastModelReasoningLevel = it) }
-                    },
-                )
+                    onUpdateReasoningLevel = { level -> vm.updateSettings { latest -> latest.copy(fastModelReasoningLevel = level) } })
             },
         )
     }

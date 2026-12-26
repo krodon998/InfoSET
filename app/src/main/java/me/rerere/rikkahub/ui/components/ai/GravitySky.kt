@@ -215,12 +215,17 @@ internal fun DrawScope.accretion(
                 val corner = at - Offset(w, h)
                 val bounds = Size(w * 2f, h * 2f)
                 val sweep = 42f + i * 6f
-                if (i % 3 == 0) {
-                    drawOval(orbit, corner, bounds, alpha = .38f * opacity, style = Stroke(hair))
+                // Every illuminated lane is a continuous, faint ellipse. Bright moving
+                // trails blend out into that ellipse instead of ending as a clipped line.
+                drawArc(orbit, 180f, 180f, false, corner, bounds,
+                    alpha = (.18f - .07f * lane) * opacity, style = Stroke(hair * .72f))
+                for (segment in 0..7) {
+                    val start = theta * 57.29578f - sweep + sweep * segment / 8f
+                    val strength = (segment + 1f) / 8f
+                    drawArc(orbit, start, sweep / 8f + .25f, false, corner, bounds,
+                        alpha = (.84f - .24f * lane) * strength * strength * opacity,
+                        style = Stroke((if (i == 4) r * .021f else hair) * (.42f + .58f * strength), cap = StrokeCap.Round))
                 }
-                drawArc(orbit, theta * 57.29578f - sweep, sweep, false, corner, bounds,
-                    alpha = (.84f - .24f * lane) * opacity,
-                    style = Stroke(if (i == 4) r * .021f else hair, cap = StrokeCap.Round))
                 val pos = at + Offset(w * cos(theta), h * sin(theta))
                 drawCircle(ice, r * (.011f + .007f * lane), pos, .97f * opacity)
                 if (i == 4 || i == 8) {
@@ -284,7 +289,16 @@ internal fun DrawScope.accretion(
                 val w = span * (.72f + .052f * lane)
                 val h = view.bend * (1.25f + .18f * lane)
                 drawArc(orbit, 0f, 180f, false, at - Offset(w, h), Size(w * 2f, h * 2f),
-                    alpha = (.36f - .027f * lane) * opacity, style = Stroke(hair, cap = StrokeCap.Round))
+                    alpha = (.30f - .023f * lane) * opacity, style = Stroke(hair, cap = StrokeCap.Round))
+            }
+            // Complete the foreground halves of the fine outer lanes at the same
+            // endpoints as the rear halves, with the sphere occluding only the back.
+            for (i in 0..10) {
+                val lane = i / 10f
+                val w = span * (.58f + .407f * lane)
+                val h = view.bend * (1.19f + .85f * lane) + .023f * r * sin(i * 2.1f)
+                drawArc(orbit, 0f, 180f, false, at - Offset(w, h), Size(w * 2f, h * 2f),
+                    alpha = (.18f - .07f * lane) * opacity, style = Stroke(hair * .72f))
             }
             drawPath(front, disk, .08f * opacity, style = Stroke(.37f * r))
             drawPath(front, disk, .15f * opacity, style = Stroke(.21f * r))

@@ -16,6 +16,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CoroutineStart
 import androidx.compose.foundation.interaction.DragInteraction
@@ -26,6 +27,7 @@ internal class ReadingPosition {
     var message: String? = null
     var source: String? = null
     var offset = 0
+    var recorded = false
 }
 
 internal fun timelinePosition(historySize: Int, historyIndex: Int, tailIndex: Int, itemCount: Int): Int = when {
@@ -93,6 +95,12 @@ internal fun RestoreChatViewport(
         // still be STARTED while another axis is active; a transient layout must not
         // overwrite the saved viewport of the inactive chat.
         if (!routeActive) return@LaunchedEffect
+        // A retained route may carry an older saveable than the conversation's host.
+        if (memory.recorded) {
+            message = memory.message
+            origin = memory.source
+            offset = memory.offset
+        }
         if (explicitJump) {
             followJump = true
             return@LaunchedEffect
@@ -102,8 +110,9 @@ internal fun RestoreChatViewport(
             var intentionalDrag by mutableStateOf(state.isScrollInProgress)
             // A complete swipe can start and end between Room's refresh and its first layout.
             val watchDrag = launch(start = CoroutineStart.UNDISPATCHED) {
-                state.interactionSource.interactions.first { it is DragInteraction.Start }
-                intentionalDrag = true
+                state.interactionSource.interactions.collect {
+                    if (it is DragInteraction.Start) intentionalDrag = true
+                }
             }
             if (!followJump && message == null && !state.isScrollInProgress) {
                 state.requestScrollToItem(Int.MAX_VALUE / 2)
@@ -171,7 +180,6 @@ internal fun RestoreChatViewport(
                 }.first { it }
                 if (snapshot === archive?.itemSnapshotList) break
             }
-            watchDrag.cancel()
             initialized()
             var intentional = found || skipRestore || intentionalDrag
             var lastCount = state.layoutInfo.totalItemsCount
@@ -180,9 +188,11 @@ internal fun RestoreChatViewport(
             var parkedOffset = state.firstVisibleItemScrollOffset
             snapshotFlow<Triple<String?, String?, Int>?> {
                 if (state.isScrollInProgress) {
-                    intentional = true
+                    // Layout/refresh scrolling isn't a deliberate historical scroll.
+                    if (intentionalDrag) intentional = true
                     return@snapshotFlow null
                 }
+                if (intentionalDrag) intentional = true
                 if (archive?.loadState?.refresh is LoadState.Loading) return@snapshotFlow null
                 // requestScrollToItem publishes its new anchor before the next layout.
                 // Never overwrite a bottom anchor with that request and the old footer.
@@ -229,6 +239,7 @@ internal fun RestoreChatViewport(
                 lastPage = archive?.itemSnapshotList?.items?.let { it.firstOrNull()?.id to it.lastOrNull()?.id }
                 if (position.first == null) {
                     intentional = false
+                    if (position.third == 0) intentionalDrag = false
                     if (position.third == -1 && !state.isScrollInProgress) {
                         // Reflow can notify during measure. Queue the next pass instead of forcing a nested measure.
                         state.requestScrollToItem((lastCount - 1).coerceAtLeast(0))
@@ -241,6 +252,7 @@ internal fun RestoreChatViewport(
                 memory.message = message
                 memory.source = origin
                 memory.offset = offset
+                memory.recorded = true
             }
         }
     }

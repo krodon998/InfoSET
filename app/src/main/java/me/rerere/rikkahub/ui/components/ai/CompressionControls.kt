@@ -53,6 +53,7 @@ internal fun CompressionControls(
     onDismiss: () -> Unit,
     onConfirm: (String, Int) -> Unit,
     tokenLabel: String? = null,
+    defaultKeep: Int? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val ink = colors.onSurface
@@ -61,7 +62,11 @@ internal fun CompressionControls(
     val still = env.reducedMotion || env.lowGpu || env.thermalSevere || !env.active
     val soft = ink.copy(.74f)
     val maxCount = window.plan(window.requiredTail).summarized
-    var text by rememberSaveable(maxCount) { mutableStateOf(maxCount.toString()) }
+    val preferred = defaultKeep?.let { keep ->
+        val plan = window.plan(window.rawTail(keep.coerceIn(0, (window.count - 1).coerceAtLeast(0))))
+        plan.summarized.takeIf { plan.enabled && plan.summarized > 0 }
+    } ?: maxCount
+    var text by rememberSaveable(maxCount, defaultKeep) { mutableStateOf(preferred.toString()) }
     var note by rememberSaveable { mutableStateOf("") }
     var more by rememberSaveable { mutableStateOf(false) }
     var submitted by remember { mutableStateOf(false) }

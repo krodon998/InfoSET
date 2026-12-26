@@ -26,9 +26,13 @@ internal data class MemoryLimits(
     val enabled: Boolean = false,
     val paused: Boolean = false,
     val daily: Long = 2_000_000,
+    // Serialization compatibility: former task field is now a soft daily goal.
     val task: Long = 1_000_000,
     val prices: Map<String, MemoryPrice> = emptyMap(),
-)
+) {
+    val dailyGoal get() = task.coerceAtMost(daily)
+    fun validate() { require(task in 0..daily && daily in 0..1_000_000_000_000L) { "每日目标不得超过停发上限" } }
+}
 
 @Serializable
 internal data class MemoryCharge(
@@ -55,7 +59,6 @@ internal data class MemorySpending(
         val today = charges.filter { it.day == request.day || it.unresolved }
         if (limits.enabled) {
             val amount = request.reserved ?: throw MemoryBudgetStop("请先填写当前记忆模型的人民币单价")
-            val work = charges.filter { it.task == request.task }
             fun fits(rows: List<MemoryCharge>, ceiling: Long): Boolean {
                 var left = ceiling
                 for (row in rows) {
@@ -66,7 +69,6 @@ internal data class MemorySpending(
                 return amount <= left
             }
             if (!fits(today, limits.daily)) throw MemoryBudgetStop("本次预留将超过今日记忆预算")
-            if (!fits(work, limits.task)) throw MemoryBudgetStop("本次预留将超过单项记忆预算")
         }
         return copy(charges = charges + request)
     }

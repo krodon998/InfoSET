@@ -89,10 +89,11 @@ internal fun rememberGalaxyRecord(memoryId: String) = rememberSaveable(
 ) { GalaxyRecord() }
 
 // Reserve only a horizontal, single-finger page turn. Leave taps, vertical reading and pinch to the scene.
-internal fun Modifier.recordSwipe(record: GalaxyRecord) = pointerInput(record) {
+internal fun Modifier.recordSwipe(record: GalaxyRecord, topPx: Float, bottomPx: Float) = pointerInput(record, topPx, bottomPx) {
     try {
         awaitEachGesture {
             val down = awaitFirstDown(false, PointerEventPass.Initial)
+            if (!record.lyrics && down.position.y in topPx..bottomPx) return@awaitEachGesture
             val start = if (record.lyrics) 1f else 0f
             var turning = false
             while (true) {
@@ -308,11 +309,11 @@ private fun GalaxyQueue(
         LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(.92f).testTag("memory.record.queue"),
             contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp)) {
             items(rows, key = { it.id }) { row ->
-                Row(Modifier.fillMaxWidth().heightIn(min = 60.dp)
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .combinedClickable(onLongClickLabel = "管理星系", onLongClick = { manage(row.id) },
-                        onClick = { select(row.id) }).padding(vertical = 12.dp),
+                        onClick = { select(row.id) }).padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    IText(row.name, Infoset.type.title, Modifier.weight(1f),
+                    IText(row.name, Infoset.type.body, Modifier.weight(1f),
                         color = if (current == row.id) p.accent else p.ink)
                     if (current == row.id) RecordWave(false, playing)
                 }

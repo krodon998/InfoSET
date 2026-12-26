@@ -44,13 +44,39 @@ class DreamMaintenance internal constructor(
         return !dao.hasDreamChoice(DADDY_ACTOR_ID, DaddyCapability.MEMORY_WRITE.name, library)
     }
 
-    internal fun deleteEnabled(library: String): Boolean = context
-        ?.getSharedPreferences("memory-dream-choices", Context.MODE_PRIVATE)?.getBoolean("delete/$library", true) ?: true
+    private fun operationKey(operation: String): String = when (operation) {
+        "compact", "correct", "local" -> "rewrite"
+        "exact" -> "merge"
+        "delete" -> "retire"
+        else -> operation
+    }.also { require(it in setOf("rewrite", "merge", "move", "retag", "retire", "provenance", "assign")) }
 
-    internal fun setDeleteEnabled(library: String, enabled: Boolean) {
-        requireNotNull(context).getSharedPreferences("memory-dream-choices", Context.MODE_PRIVATE)
-            .edit().putBoolean("delete/$library", enabled).apply()
+    internal fun operationEnabled(library: String, operation: String): Boolean {
+        val key = operationKey(operation)
+        val prefs = context?.getSharedPreferences("memory-dream-choices", Context.MODE_PRIVATE) ?: return true
+        val enabled = prefs.getBoolean("op/$library/$key",
+            if (key == "retire") prefs.getBoolean("delete/$library", true) else true)
+        val until = prefs.getLong("until/$library/$key", Long.MAX_VALUE)
+        return enabled && System.currentTimeMillis() < until
     }
+
+    internal fun setOperation(library: String, operation: String, enabled: Boolean, untilEpochMs: Long? = null) {
+        val key = operationKey(operation)
+        require(untilEpochMs == null || untilEpochMs > System.currentTimeMillis())
+        val edit = requireNotNull(context).getSharedPreferences("memory-dream-choices", Context.MODE_PRIVATE).edit()
+            .putBoolean("op/$library/$key", enabled).putLong("until/$library/$key", untilEpochMs ?: Long.MAX_VALUE)
+        if (key == "retire") edit.putBoolean("delete/$library", enabled)
+        check(edit.commit())
+    }
+
+    internal fun operationExpiry(library: String, operation: String): Long? =
+        context?.getSharedPreferences("memory-dream-choices", Context.MODE_PRIVATE)
+            ?.getLong("until/$library/${operationKey(operation)}", Long.MAX_VALUE)
+            ?.takeUnless { it == Long.MAX_VALUE }
+
+    internal fun deleteEnabled(library: String): Boolean = operationEnabled(library, "retire")
+
+    internal fun setDeleteEnabled(library: String, enabled: Boolean) = setOperation(library, "retire", enabled)
 
     internal suspend fun setEnabled(library: String, value: Boolean) {
         if (value) home.grant(DaddyCapability.MEMORY_WRITE, "MEMORY_DREAM", library)
@@ -84,8 +110,7 @@ class DreamMaintenance internal constructor(
             // A move is allowed to preserve the old anchor in a new ACTIVE galaxy.
             // Keep the unrelated anchor as-is; do not permit silent retirement of
             // a classified atom, or moving a membership explicitly locked by the user.
-            (it.role != "ANCHOR" || movingFrom != null) &&
-                (it.galaxyId != movingFrom || it.origin != "MANUAL") &&
+            (it.galaxyId != movingFrom || it.origin != "MANUAL") &&
                 galaxy != null && galaxy.status == "ACTIVE" && galaxy.lockLevel != "FIXED"
         })
         return row
@@ -138,6 +163,7 @@ class DreamMaintenance internal constructor(
             check(dao.findActiveGrant(DADDY_ACTOR_ID, DaddyCapability.MEMORY_WRITE.name,
                 "GALAXY_REVIEW", reviewRun, System.currentTimeMillis()) != null)
         }
+        if (!operationEnabled(library, op)) return@withTransaction null
         val a = checked(library, expected, movingFrom = from.takeIf { op == "move" })
         val source = original(library, requireNotNull(a.sourceRef)) ?: return@withTransaction null
         val related = atoms.sourcesOf(library, a.id).mapNotNull { (_, ref) ->
@@ -201,7 +227,7 @@ class DreamMaintenance internal constructor(
                     return@withTransaction null
                 edit = action.edit
                 if (edit == DreamEdit.RETIRE) {
-                    if (reviewRun == null && !deleteEnabled(library)) return@withTransaction null
+                    if (!deleteEnabled(library) || galaxies.memberships(library, a.id).size > 1) return@withTransaction null
                     guardRemoval(library, a)
                 }
                 id = merge.editSelection(library, listOf(a.id)) {

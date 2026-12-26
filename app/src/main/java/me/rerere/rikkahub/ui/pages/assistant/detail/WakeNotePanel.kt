@@ -41,8 +41,11 @@ internal fun WakeNotePanel(owner: String) = key(owner) {
         IText("给醒来的我", t.title, Modifier.weight(1f))
         IText("${selected.size} / 6", t.label)
     }
+    if (!expanded) visible.filter { it.id in selected }.take(6).forEach { row ->
+        IText("· " + row.title, t.bodySmall, color = p.ink2)
+    }
     if (expanded) {
-        IText("挑选 Aire 公开待办的标题带进主叙说。完成、归档或标题改变后自动撤下。", t.bodySmall, color = p.ink2)
+        IText("将选中的公开待办在下一个压缩检查点带进主叙说。撤销、完成、归档或内容变动立即撤下。", t.bodySmall, color = p.ink2)
         if (visible.isEmpty()) IText("还没有可选的待办", t.bodySmall)
         visible.sortedByDescending { it.id in selected }.take(limit).forEach { row ->
             key(row.id) {

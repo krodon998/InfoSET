@@ -16,7 +16,7 @@ import me.rerere.rikkahub.data.repository.ReadingRepository
 
 internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,actorId:String)=Tool(
     name="infoset_reading",
-    description="共读书架同源工具。同步已迁入来源、浏览章节、读取指定章节、按书名/章名/正文搜索、收藏、按 item_id 或 item_ids 批量归类、从自己的书架移除和还原、维护当前 actor 的分组与独立进度、稳定批注、多轮回复与永久连载系列。创建小说用 new_book，传 series_title、title（第一章）、body、request_id（稳定英文数字短键，重试沿用）。续写用 write_chapter，传 series_id、title、body、request_id。编辑 edit_chapter 传 series_id、item_id、document_version 及新 title 或完整 body。单次写章上限 $MAX_CHAPTER_UNITS 个 UTF-16 代码单元。用 read_original 传 item_id 无损读回 Markdown/TXT，续读沿用 document_version 和 next_offset 作为 offset，按顺序直接拼接 text，勿加分隔符。reorder_chapters 给 series_id 和全书有序 item_ids。remove_book / restore_book 操作整本，remove_chapter / restore_chapter 另传 item_id，均须 series_id，单章仅操作自己的创作，混合书不能整本移除，移除后进共享已移除。用 list_shared_removed 直接查共享已移除，按 next_offset 继续，authored_by_me 为真的条目可用上述恢复动作。list_removed 只查个人移除，用 restore_to_shelf 恢复。给导入连载续写沿用原 series_id。add_to_series 传目标 series_id 和已有 item_id，可将自己的单章书无损改挂，默认追加，勿重写或先删书。create_series 新建需 series_title 和 item_id 或 item_ids；更名传原 series_id 和 series_title。",
+    description="共读书架同源工具。同步已迁入来源、浏览章节、读取指定章节、按书名/章名/正文搜索、收藏、按 item_id 或 item_ids 批量归类、从自己的书架移除和还原、维护当前 actor 的分组与独立进度、稳定批注、多轮回复与永久连载系列。创建小说用 new_book，传 series_title、title（第一章）、body、request_id（稳定英文数字短键，重试沿用）。续写用 write_chapter，传 series_id、title、body、request_id。编辑 edit_chapter 传 series_id、item_id、document_version 及新 title 或完整 body。单次写章上限 $MAX_CHAPTER_UNITS 个 UTF-16 代码单元。用 read_original 传 item_id 无损读回 Markdown/TXT，续读沿用 document_version 和 next_offset 作为 offset，按顺序直接拼接 text，勿加分隔符。reorder_chapters 给 series_id 和全书有序 item_ids。remove_book / restore_book 操作整本，remove_chapter / restore_chapter 另传 item_id，均须 series_id，单章仅操作自己的创作，混合书不能整本移除，移除后进共享已移除。用 list_shared_removed 直接查共享已移除，按 next_offset 继续，authored_by_me 为真的条目可用上述恢复动作。list_removed 只查个人移除，用 restore_to_shelf 恢复。给导入连载续写沿用原 series_id。add_to_series 传目标 series_id 和已有 item_id，可将自己的单章书无损改挂，默认追加，勿重写或先删书。create_series 新建需 series_title 和 item_id 或 item_ids；更名传原 series_id 和 series_title。shared_progress 只查两位共读者的当前版本进度和批注计数；shared_annotations 分页查看同一共享作品的实际批注，传 item_id、document_version、可选 section_id、offset、limit。",
     needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("delete_annotation","remove_from_shelf", "delete_group", "remove_chapter", "remove_book") },
     parameters={
         InputSchema.Obj(properties=buildJsonObject{
@@ -62,6 +62,16 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
         fun pageValue(key: String): Int? = if (key !in a) null else requireNotNull(int(key)) { "$key 应为整数" }
 
         require("actor_id" !in a && "owner_actor_id" !in a)
+        suspend fun sharedItem(): me.rerere.rikkahub.data.db.entity.ReadingItemEntity {
+            val id = req("item_id")
+            val item = requireNotNull(repository.getItem(id)) { "找不到共读作品" }
+            check(id !in repository.observeRemovedIds(actorId).first() &&
+                id !in repository.observeRemovedIds(me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID).first()) {
+                "共读作品已移除"
+            }
+            check(item.documentVersion == requireNotNull(int("document_version"))) { "章节版本已变化" }
+            return item
+        }
         fun receipt(row: me.rerere.rikkahub.data.db.entity.ReadingItemEntity) = buildJsonObject {
             put("series_id", row.seriesId)
             put("item_id", row.readingItemId)
@@ -173,6 +183,49 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
                     })
                 }
             }
+            "shared_progress", "shared_annotations" -> {
+                val item = sharedItem()
+                val id = item.readingItemId
+                val version = item.documentVersion
+                val user = me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
+                val marks = repository.observeAnnotations(id, version).first().filter { it.actorId == user || it.actorId == actorId }
+                val section = t("section_id")
+                val matching = marks.filter { section == null || it.sectionId == section }
+                val ownerProgress = repository.exactProgress(actorId, id, version)
+                val sharedProgress = repository.exactProgress(user, id, version)
+                val start = pageValue("offset") ?: 0
+                val limit = (pageValue("limit") ?: 4).coerceIn(1, 10)
+                require(start >= 0)
+                buildJsonObject {
+                    put("item_id", id); put("document_version", version); put("title", item.title)
+                    if (action == "shared_progress") {
+                        put("progress", buildJsonArray {
+                            for ((who, row) in listOf("delegator" to ownerProgress, "user" to sharedProgress)) {
+                                add(buildJsonObject {
+                                    put("actor", who)
+                                    if (row != null) {
+                                        put("section_id", row.sectionId); put("anchor_offset", row.anchorOffset)
+                                        put("fraction", row.progress); put("updated_at", row.updatedAt)
+                                        put("annotations_in_section", marks.count { it.sectionId == row.sectionId })
+                                    } else put("status", "no_current_version_progress")
+                                })
+                            }
+                        })
+                        put("annotation_count", marks.size)
+                    } else {
+                        val page = matching.sortedWith(compareBy({ it.sectionId }, { it.startOffset }, { it.annotationId })).drop(start).take(limit)
+                        put("annotations", buildJsonArray {
+                            page.forEach { mark -> add(buildJsonObject {
+                                put("annotation_id", mark.annotationId); put("section_id", mark.sectionId)
+                                put("actor", if (mark.actorId == user) "user" else "delegator")
+                                put("start_offset", mark.startOffset); put("end_offset", mark.endOffset)
+                                put("quote", mark.quote.take(240)); mark.note?.let { put("note", it.take(160)) }
+                            }) }
+                        })
+                        if (start + page.size < matching.size) put("next_offset", start + page.size)
+                    }
+                }
+            }
             "set_favorite"->{repository.setFavorite(req("item_id"),a["favorite"]?.jsonPrimitive?.booleanOrNull?:error("favorite is required"));buildJsonObject{put("ok",true)}}
             "rename_group" -> {
                 repository.renameGroup(actorId, req("group_id"), req("group_name"))
@@ -221,7 +274,7 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
             }
             else -> throw IllegalArgumentException("不支持的共读动作，请核对 action")
         }
-        if(action !in setOf("list_items","list_groups","list_removed","list_shared_removed","list_sections","read_section","read_original","search"))home.recordAudit(action="READING_"+action.uppercase(),capability=DaddyCapability.TOOL_EXECUTE,targetRef=(t("item_id") ?: result["item_id"]?.jsonPrimitive?.content)?.let{"infoset.reading/item/"+it} ?: t("series_id"),result="SUCCEEDED",executionSource="CHAT_TOOL")
+        if(action !in setOf("list_items","list_groups","list_removed","list_shared_removed","list_sections","read_section","read_original","search","shared_progress","shared_annotations"))home.recordAudit(action="READING_"+action.uppercase(),capability=DaddyCapability.TOOL_EXECUTE,targetRef=(t("item_id") ?: result["item_id"]?.jsonPrimitive?.content)?.let{"infoset.reading/item/"+it} ?: t("series_id"),result="SUCCEEDED",executionSource="CHAT_TOOL")
         result
     }}
 )

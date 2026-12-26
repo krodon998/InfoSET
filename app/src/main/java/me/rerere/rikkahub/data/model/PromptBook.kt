@@ -42,6 +42,8 @@ data class PromptBook(
 
     private fun replace(next: Map<String, String>) = if (values == next) this else copy(
         values = next, revision = revision + 1, history = (listOf(values) + history).take(6),
-        presets = activePreset?.takeIf { it in presets }?.let { presets + (it to next) } ?: presets
+        // A saved preset is an immutable named snapshot; editing its applied working copy
+        // does not silently rewrite the saved source. Explicit save creates a new snapshot.
+        activePreset = null
     )
 }

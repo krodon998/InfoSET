@@ -6,6 +6,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.supportedReasoningLevels
+import me.rerere.ai.core.ReasoningLevel
+import me.rerere.rikkahub.data.datastore.EffortRange
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.ui.UIMessage
@@ -46,7 +49,7 @@ internal enum class PrivateApi(val label: String) {
 internal class PrivateEndpoint(
     val api: PrivateApi, val url: HttpUrl, val model: String, private val key: String, val pin: String,
 ) {
-    fun payload(instruction: String, input: String) = buildJsonObject {
+    fun payload(instruction: String, input: String, level: ReasoningLevel? = null) = buildJsonObject {
         if (api != PrivateApi.GEMINI) put("model", model)
         when (api) {
             PrivateApi.CHAT, PrivateApi.CLAUDE -> {
@@ -78,16 +81,56 @@ internal class PrivateEndpoint(
                 }
             }
         }
+        // The explicit vault policy affects the existing pinned route only; no fallback.
+        if (level != null) when (api) {
+            PrivateApi.CHAT -> when (url.host) {
+                "openrouter.ai" -> putJsonObject("reasoning") { put("effort", level.effort) }
+                "api.deepseek.com" -> {
+                    putJsonObject("thinking") { put("type", if (level.isEnabled) "enabled" else "disabled") }
+                    if (level.isEnabled) put("reasoning_effort", when (level) {
+                        ReasoningLevel.MEDIUM, ReasoningLevel.HIGH -> "high"
+                        ReasoningLevel.XHIGH, ReasoningLevel.MAX -> "max"
+                        else -> level.effort
+                    })
+                }
+                "api.moonshot.cn", "ark.cn-beijing.volces.com", "chat.intern-ai.org.cn" ->
+                    putJsonObject("thinking") { put("type", if (level.isEnabled) "enabled" else "disabled") }
+                "api.mistral.ai" -> Unit
+                else -> put("reasoning_effort", level.effort)
+            }
+            PrivateApi.RESPONSES -> putJsonObject("reasoning") { put("effort", level.effort) }
+            PrivateApi.CLAUDE -> {
+                putJsonObject("thinking") {
+                    put("type", if (level.isEnabled) "adaptive" else "disabled")
+                    if (level.isEnabled) put("display", "summarized")
+                }
+                if (level.isEnabled) putJsonObject("output_config") { put("effort", level.effort) }
+            }
+            PrivateApi.GEMINI -> putJsonObject("generationConfig") {
+                putJsonObject("thinkingConfig") {
+                    val modern = model.contains("gemini-3", true) || model.contains("gemini-4", true)
+                    if (modern) put("thinkingLevel", when (level) {
+                        ReasoningLevel.OFF -> "minimal"
+                        ReasoningLevel.LOW -> "low"
+                        ReasoningLevel.MEDIUM -> "medium"
+                        else -> "high"
+                    }) else if (level.isEnabled || !model.contains("2.5-pro", true)) {
+                        put("thinkingBudget", level.budgetTokens.coerceAtLeast(0))
+                    }
+                }
+            }
+        }
+
     }
 
-    fun request(instruction: String, input: String): Request {
+    fun request(instruction: String, input: String, level: ReasoningLevel? = null): Request {
         val builder = Request.Builder().url(url)
         when (api) {
             PrivateApi.CLAUDE -> builder.header("x-api-key", key).header("anthropic-version", "2023-06-01")
             PrivateApi.GEMINI -> builder.header("x-goog-api-key", key)
             else -> builder.header("Authorization", "Bearer $key")
         }
-        return builder.post(payload(instruction, input).toString().toRequestBody("application/json".toMediaType())).build()
+        return builder.post(payload(instruction, input, level).toString().toRequestBody("application/json".toMediaType())).build()
     }
 
     // Only final text is eligible. Ignore reasoning and fail closed on a tool request or partial output.
@@ -128,9 +171,9 @@ internal class PrivateEndpoint(
         return answer.also { check(it.isNotBlank() && it.length <= 80_000) }
     }
 
-    suspend fun generate(instruction: String, input: String): String = withContext(Dispatchers.IO) {
+    suspend fun generate(instruction: String, input: String, level: ReasoningLevel? = null): String = withContext(Dispatchers.IO) {
         try {
-            privateHttp.newCall(request(instruction, input)).execute().use { response ->
+            privateHttp.newCall(request(instruction, input, level)).execute().use { response ->
                 if (!response.isSuccessful) throw PrivateFailure(when (response.code) {
                     401, 403 -> "密钥或模型访问权限无效"
                     in 300..399 -> "接口重定向已拒绝"
@@ -280,14 +323,22 @@ internal fun ProviderManager.vaultDispatch() = VaultDispatch { provider, message
     getProviderByType(provider).generateText(provider, messages, params).message
 }
 
-internal suspend fun VaultChoice.generate(dispatch: VaultDispatch, instruction: String, input: String): String {
+internal suspend fun VaultChoice.generate(
+    dispatch: VaultDispatch, instruction: String, input: String, effort: EffortRange? = null,
+): String {
     check(pin != null)
-    if (endpoint != null) return endpoint.generate(instruction, input)
+    val levels = model.supportedReasoningLevels()
+    val level = effort?.takeIf { levels.any { it.isEnabled } }?.resolve(ReasoningLevel.AUTO, levels)
+    if (endpoint != null) return endpoint.generate(instruction, input, level)
     return try {
-        val data = model.customBodies.filterNot { it.key.trim().lowercase() in protectedFields }
+        val data = model.customBodies.filterNot {
+            val key = it.key.trim().lowercase()
+            key in protectedFields || (effort != null && key in setOf("thinking", "reasoning", "reasoning_effort", "output_config", "generationconfig"))
+        }
         val isolated = model.copy(tools = emptySet(), providerOverwrite = null, customBodies = data)
         val params = TextGenerationParams(model = isolated, customHeaders = isolated.customHeaders,
-            customBody = data, sessionId = null, tools = emptyList(), providerId = target.id)
+            customBody = data, sessionId = null, tools = emptyList(), providerId = target.id,
+            reasoningLevel = level ?: ReasoningLevel.OFF)
         val answer = dispatch.generate(target, listOf(UIMessage.system(instruction), UIMessage.user(input)), params)
         currentCoroutineContext().ensureActive()
         check(answer.getTools().isEmpty())
@@ -325,9 +376,10 @@ internal fun privateBrain(
         override val binding = VaultBrainBinding(actor, chat, checkNotNull(destination.pin),
             destination.endpoint?.url?.toString() ?: "${destination.type} · ${destination.target.id}")
         override suspend fun run(instruction: String, input: String): String {
-            val current = checkNotNull(selected(latest()))
+            val live = latest()
+            val current = checkNotNull(selected(live))
             check(current.pin == destination.pin)
-            val result = current.generate(dispatch, instruction, input)
+            val result = current.generate(dispatch, instruction, input, live.vaultModelEffort)
             check(selected(latest())?.pin == destination.pin)
             return result
         }

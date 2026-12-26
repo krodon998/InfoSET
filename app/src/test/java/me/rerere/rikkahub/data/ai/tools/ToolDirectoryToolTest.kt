@@ -19,6 +19,83 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ToolDirectoryToolTest {
+    @Test fun secretaryOnlyRunsActualAllowedLocalReadsAndRefusesApprovalOrWrite() = runBlocking {
+        var calls = 0
+        val schema = { InputSchema.Obj(buildJsonObject {
+            put("action", buildJsonObject { put("type", "string") })
+        }, listOf("action")) }
+        val tasks = Tool("infoset_tasks", "tasks", parameters = schema, execute = {
+            calls++
+            listOf(UIMessagePart.Text("""{"id":"task/123","title":"read a book"}"""))
+        })
+        val inbox = Tool("infoset_event_inbox", "inbox", parameters = schema, needsApproval = { true },
+            execute = { calls++; emptyList() })
+        var summaries = 0
+        val directory = toolDirectoryTool(listOf(tasks, inbox), model, secretary = SecretaryDelegation(
+            profiles = listOf(SecretaryProfile("s", "秘书", setOf(tasks.name, inbox.name))),
+            canRead = { _, _ -> true },
+            summarize = { _, _, _ -> summaries++; "summary" },
+        ))
+        val result = directory.execute(buildJsonObject {
+            put("action", "delegate_read")
+            put("calls", kotlinx.serialization.json.buildJsonArray {
+                fun call(name: String, action: String) = buildJsonObject {
+                    put("tool_name", name)
+                    put("arguments", buildJsonObject { put("action", action) })
+                }
+                add(call(tasks.name, "list")); add(call(tasks.name, "delete")); add(call(inbox.name, "read"))
+            })
+        }).single() as UIMessagePart.Text
+        assertEquals(1, calls)
+        assertTrue("task/123" in result.text)
+        assertTrue("not_permitted" in result.text && "use_direct_approval" in result.text)
+        assertTrue("\"actor\":\"secretary\"" in result.text)
+        assertEquals(0, summaries)
+        val summarized = directory.execute(buildJsonObject {
+            put("action", "delegate_read")
+            put("secretary_id", "s")
+            put("question", "What is the title?")
+            put("calls", kotlinx.serialization.json.buildJsonArray {
+                add(buildJsonObject {
+                    put("tool_name", tasks.name)
+                    put("arguments", buildJsonObject { put("action", "list") })
+                })
+            })
+        }).single() as UIMessagePart.Text
+        assertEquals(2, calls)
+        assertEquals(1, summaries)
+        assertTrue("local_read_and_model" in summarized.text)
+        assertTrue("summary" in summarized.text)
+        val noSecretary = toolDirectoryTool(listOf(tasks), model)
+        assertFalse(noSecretary.description.contains("delegate_read"))
+    }
+
+    @Test fun secretaryRechecksLivePermissionBeforeReturningActualRead() = runBlocking {
+        var permitted = true
+        val tool = Tool("infoset_tasks", "tasks", parameters = {
+            InputSchema.Obj(buildJsonObject { put("action", buildJsonObject { put("type", "string") }) }, listOf("action"))
+        }, execute = {
+            permitted = false
+            listOf(UIMessagePart.Text("private-after-revoke"))
+        })
+        val directory = toolDirectoryTool(listOf(tool), model, secretary = SecretaryDelegation(
+            listOf(SecretaryProfile("s", "work", setOf(tool.name))),
+            canRead = { _, _ -> permitted }, summarize = { _, _, _ -> error("must not summarize") }
+        ))
+        val output = directory.execute(buildJsonObject {
+            put("action", "delegate_read")
+            put("question", "what?")
+            put("calls", kotlinx.serialization.json.buildJsonArray {
+                add(buildJsonObject {
+                    put("tool_name", tool.name)
+                    put("arguments", buildJsonObject { put("action", "list") })
+                })
+            })
+        }).single() as UIMessagePart.Text
+        assertTrue("permission_withdrawn" in output.text)
+        assertFalse("private-after-revoke" in output.text)
+    }
+
     @Test fun liveAgendaStaysInsideTheWakeDirectoryAndNeverChangesDispatchApproval() = runBlocking {
         var calls = 0
         val tool = Tool("memory_regenerate_segment", "rewrite", needsApproval = { true },

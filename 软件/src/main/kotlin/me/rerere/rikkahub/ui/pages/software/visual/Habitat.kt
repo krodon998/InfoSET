@@ -144,6 +144,7 @@ fun HabitatScreen(
     taskCount: Int = 0,
     onTasks: (() -> Unit)? = null,
     onCollect: (() -> Unit)? = null,
+    wakeNotesContent: @Composable () -> Unit = {},
 ) {
     val day = Infoset.palette
     val t = Infoset.type
@@ -220,6 +221,7 @@ fun HabitatScreen(
                         if(onTasks!=null) me.rerere.rikkahub.ui.pages.software.OrbitChip("待办 · $taskCount",taskCount>0,onTasks)
                         if(onCollect!=null) me.rerere.rikkahub.ui.pages.software.OrbitChip("＋ 物件",false,onCollect)
                     }
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 6.dp)) { wakeNotesContent() }
                     roomObjects.filter { it.visible && it.containerKey=="WORKBENCH" }.sortedBy { it.slot }.forEach { item ->
                         Annotation(category="工作台 · "+(item.slot+1),title=item.label,
                             sub=item.aireNote?.take(50),onClick={onOpenObject(item)})

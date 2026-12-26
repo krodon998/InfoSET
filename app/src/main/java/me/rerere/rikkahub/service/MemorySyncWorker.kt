@@ -43,8 +43,36 @@ internal suspend fun observeMemorySyncSchedule(context: Context, store: Settings
 private val syncRun = Mutex()
 private const val SYNC_LIBRARY = "dream_library"
 
-internal fun enqueueDreamSync(context: Context, library: String) =
-    WorkManager.getInstance(context).cancelUniqueWork("infoset-dream-sync/$library")
+internal fun enqueueDreamSync(context: Context, library: String) {
+    val manager = WorkManager.getInstance(context)
+    manager.cancelUniqueWork("infoset-dream-sync/$library")
+    val request = OneTimeWorkRequestBuilder<CanonicalLedgerWorker>()
+        .setInputData(workDataOf(SYNC_LIBRARY to library))
+        .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build()
+    manager.enqueueUniqueWork("canonical-ledger/$library", ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+}
+
+class CanonicalLedgerWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params), KoinComponent {
+    private val store by inject<SettingsStore>()
+    private val canonical by inject<CanonicalLedgerSync>()
+    override suspend fun doWork(): Result {
+        val library = inputData.getString(SYNC_LIBRARY) ?: return Result.failure()
+        if (store.awaitLoaded().memorySync[library]?.canonicalWriteEnabled != true) return Result.success()
+        val status = applicationContext.getSharedPreferences("github_memory_sync_checkpoints", Context.MODE_PRIVATE)
+        return try {
+            val result = canonical.synchronize(library)
+            status.edit().putString("status/$library", result).apply()
+            Result.success()
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (error: Exception) {
+            val detail = error.message?.takeIf { it.startsWith("账本") || it.startsWith("总账本") ||
+                it.startsWith("本机") || it.startsWith("远端") || it.startsWith("星系") || it.startsWith("决策") ||
+                it.startsWith("请") || it.startsWith("仍") } ?: "请核对 GitHub 权限与连接"
+            status.edit().putString("status/$library", "同步未完成 · $detail").apply()
+            if (error is java.io.IOException && runAttemptCount < 2) Result.retry() else Result.failure()
+        }
+    }
+}
 
 private fun scheduleDreamSync(context: Context, library: String, delay: Long, mode: ExistingWorkPolicy) {
     val request = OneTimeWorkRequestBuilder<MemorySyncWorker>()

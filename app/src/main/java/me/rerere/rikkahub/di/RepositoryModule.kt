@@ -208,6 +208,22 @@ val repositoryModule = module {
     }
 
     single {
+        me.rerere.rikkahub.data.memory.universe.GalaxyRemovalService(
+            get(), get(), get(), get(), get(), get(),
+        )
+    }
+
+    single {
+        me.rerere.rikkahub.data.repository.AireLedger(get(), get(), get())
+    }
+
+    single {
+        me.rerere.rikkahub.data.repository.CanonicalLedgerSync(
+            get(), get(), get(), get(), get(), get(), get(), get(), get(),
+        )
+    }
+
+    single {
         ArchiveActions(
             galaxies = get(),
             atomMerges = get(),

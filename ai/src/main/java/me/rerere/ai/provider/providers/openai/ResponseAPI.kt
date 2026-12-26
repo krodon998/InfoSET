@@ -733,7 +733,12 @@ class ResponseAPI(
                 role = MessageRole.ASSISTANT,
                 parts = parts,
             ),
-            finishReason = jsonObject["status"]?.jsonPrimitive?.contentOrNull,
+            // Match streaming semantics; an output-limited response must not pass as a checkpoint.
+            finishReason = jsonObject["status"]?.jsonPrimitive?.contentOrNull?.let { status ->
+                val reason = jsonObject["incomplete_details"]?.jsonObjectOrNull
+                    ?.get("reason")?.jsonPrimitive?.contentOrNull
+                if (status == "incomplete" && reason != null) "$status:$reason" else status
+            },
             usage = parseTokenUsage(jsonObject["usage"]?.jsonObject),
             modelEvidenceSource = jsonObject["model"]?.jsonPrimitive?.contentOrNull
                 ?.takeIf(String::isNotBlank)?.let { "response.model" },

@@ -43,6 +43,7 @@ internal fun CompressionTimeline(
     reduceMotion: Boolean = false,
     estimatedLoad: Float? = null,
     tokenLabel: String? = null,
+    defaultKeep: Int? = null,
     messages: @Composable (PaddingValues) -> Unit,
 ) {
     val env = Infoset.env
@@ -174,6 +175,7 @@ internal fun CompressionTimeline(
                     onDismiss,
                     onConfirm,
                     tokenLabel,
+                    defaultKeep,
                 )
             }
         }

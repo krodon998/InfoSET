@@ -45,7 +45,7 @@ class MemoryMeter(context: Context) {
 
     internal suspend fun load() = change { it }
     internal suspend fun configure(update: (MemoryLimits) -> MemoryLimits) =
-        change { it.copy(limits = update(it.limits)) }
+        change { it.copy(limits = update(it.limits.copy(task = it.limits.dailyGoal)).also(MemoryLimits::validate)) }
     internal suspend fun reconcile(id: String, micros: Long) = change {
         check(id !in active) { "请求仍在进行" }
         it.reconcile(id, micros)

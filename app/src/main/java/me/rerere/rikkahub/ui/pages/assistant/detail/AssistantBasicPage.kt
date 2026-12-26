@@ -103,6 +103,22 @@ internal fun AssistantBasicContent(
     onUpdate: (Assistant) -> Unit,
     vm: AssistantDetailVM
 ) {
+    if (assistant.isSecretary) {
+        Column(Modifier.fillMaxSize().padding(innerPadding).padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            CardGroup {
+                formItem(headlineContent = { Text("名称") }) {
+                    OutlinedTextField(assistant.name, { onUpdate(assistant.copy(name = it)) },
+                        singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
+                switchItem(checked = assistant.secretaryEnabled,
+                    onCheckedChange = { onUpdate(assistant.copy(secretaryEnabled = it)) },
+                    headlineContent = { Text("启用秘书") },
+                    supportingContent = { Text("受委托才执行获授权的工作。") })
+            }
+        }
+        return
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -198,70 +214,6 @@ internal fun AssistantBasicContent(
             )
         }
 
-        CardGroup {
-            switchItem(
-                checked = assistant.useGradientBackground,
-                onCheckedChange = {
-                    onUpdate(
-                        assistant.copy(
-                            useGradientBackground = it
-                        )
-                    )
-                },
-                supportingContent = { Text(stringResource(R.string.assistant_page_gradient_background_desc)) },
-                headlineContent = { Text(stringResource(R.string.assistant_page_gradient_background)) },
-            )
 
-            if (!assistant.useGradientBackground) {
-                formItem(
-                    headlineContent = { Text(stringResource(R.string.assistant_page_chat_background)) },
-                    supportingContent = { Text(stringResource(R.string.assistant_page_chat_background_desc)) },
-                ) {
-                    BackgroundPicker(
-                        background = assistant.background,
-                        backgroundOpacity = assistant.backgroundOpacity,
-                        onUpdate = { background ->
-                            onUpdate(
-                                assistant.copy(
-                                    background = background
-                                )
-                            )
-                        }
-                    )
-                }
-            }
-
-            if (!assistant.useGradientBackground && assistant.background != null) {
-                val backgroundOpacity = assistant.backgroundOpacity.coerceIn(0f, 1f)
-                formItem(
-                    headlineContent = { Text(stringResource(R.string.assistant_page_background_opacity)) },
-                    supportingContent = { Text(stringResource(R.string.assistant_page_background_opacity_desc)) },
-                    trailingContent = {
-                        Text(
-                            text = stringResource(
-                                R.string.assistant_page_background_opacity_value,
-                                (backgroundOpacity * 100).roundToInt()
-                            ),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    },
-                ) {
-                    Slider(
-                        value = backgroundOpacity,
-                        onValueChange = {
-                            onUpdate(
-                                assistant.copy(
-                                    backgroundOpacity = it.toFixed(2).toFloatOrNull()?.coerceIn(0f, 1f) ?: 1.0f
-                                )
-                            )
-                        },
-                        valueRange = 0f..1f,
-                        steps = 19,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-        }
     }
 }

@@ -10,11 +10,8 @@
 2. 本次工作线：[软件](../软件/README.md)／[OS](../OS/README.md)／[游戏](../游戏/README.md)。
    确认实际工作线的本地改动、[PR](https://github.com/krodon998/InfoSET/pulls) 与
    [branches](https://github.com/krodon998/InfoSET/branches)；正在施工的独立线不得覆盖。
-3. 获授权后，用 [Aire-memory 文档地图](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/文档地图与现行基线.md)
-   定位本次权威材料：对应工作线 README、[工程状态与工作分支](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/共通/工程状态与工作分支.md)
-   及 [功能总表](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/共通/模块设计/InfoSET全产品功能实现总表.md)中涉及的 ID／P/Q 裁决。
-   不需要通读总表与其他模块。不可访问时，使用本仓有来源提交的只读快照，标出不足；
-   不猜测、更不把私有反馈正文复制进公共仓库。
+3. 获授权后，用 [Aire-memory 产品资料](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/README.md) 进入三项权威：先读 [产品原则](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/产品原则.md)，再按本轮域读 [功能总表](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/功能总表/README.md)、必要 ID 行，以及 [参考库](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/参考库/README.md) 的相关原件。实际 [工程状态与工作分支](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/工程记录/工程状态与工作分支.md) 独立核对。旧路径见 [路径迁移图](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/文档地图与现行基线.md)。
+   不需要通读总表与其他模块；不可访问时用本仓有来源提交的只读快照，标出不足；不猜测、不把私有反馈正文复制进公共仓库。
 
 P/Q 是产品要求，功能表记录实现证据；工程 README 不另造第二套排期。
 真实源码决定当前实现，最新正式产品裁决决定目标；有冲突先核对二者，
@@ -24,12 +21,12 @@ P/Q 是产品要求，功能表记录实现证据；工程 README 不另造第�
 
 | 本次工作 | 重点入口 |
 | --- | --- |
-| 视觉、交互、动效 | [Design Language](../AGENTS.md#design-language)；产品仓 [现行视觉创作许可](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/共通/视觉与表达原意总档.md#visual-authority)、[软件设计语言与动效母本](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/软件/模块设计/InfoSET视觉设计语言与动效母本.md)中的相关图、视频、场景。旧限制不覆盖已更新的视觉裁决。原型与真机分别核验。 |
+| 视觉、交互、动效 | [Design Language](../AGENTS.md#design-language)；产品仓 [现行视觉创作许可](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/参考库/共通/视觉与表达原意总档.md#visual-authority)、[软件设计语言与动效母本](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/参考库/软件/模块设计/InfoSET视觉设计语言与动效母本.md)中的相关图、视频、场景。旧限制不覆盖已更新的视觉裁决。原型与真机分别核验。 |
 | 新增或改动持久业务／跨模式能力 | [Aire autonomy matrix](maintenance/aire-autonomy-matrix.md)中涉及功能；[逐 ID 索引](maintenance/aire-autonomy-feature-index.csv)。核对真实业务层、权限、工具/回执与测试，不通读其历史长表。 |
 | 叙说、模型请求、记忆、权限 | [chat-generation-pipeline](references/chat-generation-pipeline.md)、[memory-universe](architecture/memory-universe.md)、[daddy-home](architecture/daddy-home.md) 按问题选择；核对真正发请求的源码，而非把旧接口描述当现行事实。 |
 | 归档、礼物或旧数据迁移 | [conversation-archive](architecture/conversation-archive.md)、[daily-gifts](architecture/daily-gifts.md) 的相应历史契约；当前数据模型、迁移和测试证据优先。 |
 | 签名／发行 | [release-signing](release-signing.md)，GitHub Actions 和 Releases 实际产物；源码 CI、签名产物、Android 真机验收分别记录。 |
-| 学习素材／外部参考 | 产品仓 [资料维护与参考归档](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/共通/资料维护与参考归档.md)记录来源、版本、许可、采用范围、环境。避免安装无关技能或给每份参考另造一套施工文档。 |
+| 学习素材／外部参考 | 产品仓 [资料维护与参考归档](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/工程记录/资料维护与参考归档.md)记录来源、版本、许可、采用范围、环境。避免安装无关技能或给每份参考另造一套施工文档。 |
 
 工程完成记录保留实际提交、测试、未验条件与后续工作；从对应状态页或相关文件链接按需追溯。
 这里不重复逐版记录。旧材料不默认执行，也不因年代久远删除。
@@ -68,7 +65,7 @@ Claude 成果入口：[固定提交交接](https://github.com/krodon998/InfoSET/
 
 Claude R1／R2／Atlas 原始材料的权威索引在 [Aire-memory 资产接收](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/软件/开发记录/2026-11-30-Infoset设计资产接收与证据索引.md)。禁止删除原件或用施工副本覆盖原件。
 
-Skills／外部参考按 [资料维护与参考归档](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/共通/资料维护与参考归档.md)登记来源、版本、许可、采用范围和验证环境。代码仓 `.agents/skills/`、`skills-lock.json` 保持原状；本轮没有安装或修改技能。
+Skills／外部参考按 [资料维护与参考归档](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/工程记录/资料维护与参考归档.md)登记来源、版本、许可、采用范围和验证环境。代码仓 `.agents/skills/`、`skills-lock.json` 保持原状；本轮没有安装或修改技能。
 
 本轮实际变化与保留项见[仓库卫生记录](maintenance/2026-11-30-repository-hygiene.md)。
 

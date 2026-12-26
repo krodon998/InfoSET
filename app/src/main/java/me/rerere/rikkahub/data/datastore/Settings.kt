@@ -56,6 +56,8 @@ data class Settings(
     val chatModelId: Uuid = Uuid.random(),
     // Pin the explicit provider, model and endpoint. Never inherit the current chat selection.
     val vaultModelPin: String = "",
+    /** Private-model reasoning is independent of ordinary Agent/task routing. */
+    val vaultModelEffort: EffortRange? = null,
     val fastModelId: Uuid = Uuid.random(),
     val fastModelReasoningLevel: ReasoningLevel = ReasoningLevel.AUTO,
     // 记忆整理用的模型，没设置时用快速模型
@@ -78,6 +80,13 @@ data class Settings(
     val autoCompressThreshold: Float = 0.8f,
     // 经济阈值：即使模型窗口很大，原始热历史达到此值也生成检查点
     val autoCompressTokenThreshold: Int = 70_000,
+    // Speculative checkpointing has its own job and never claims the conversational slot.
+    val enableProactiveCompress: Boolean = true,
+    val autoCompressHeadroomTokens: Int = 8_000,
+    val compressKeepRecentMessages: Int = 6,
+    /** Output is a hard dispatch ceiling; the summary target is a soft content budget. */
+    val compressionOutputTokens: Int = 8_192,
+    val compressionSummaryTargetTokens: Int = 1_600,
     val ocrModelId: Uuid = Uuid.random(),
     val ocrPrompt: String = DEFAULT_OCR_PROMPT,
     val assistantId: Uuid = DEFAULT_ASSISTANT_ID,

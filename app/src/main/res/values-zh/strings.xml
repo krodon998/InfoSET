@@ -45,7 +45,7 @@
   <string name="infoset_lock_swipe_up">上滑解锁</string>
   <string name="asr_button_content_description">语音识别</string>
   <string name="asr_button_stop">停止</string>
-  <string name="assistant_detail_basic_desc">配置名称、头像、模型和参数</string>
+  <string name="assistant_detail_basic_desc">配置名称与头像</string>
   <string name="assistant_detail_extensions_desc">管理提示词注入、世界书和技能等扩展</string>
   <string name="assistant_detail_local_tools_desc">启用本地工具（如 JavaScript 引擎）</string>
   <string name="assistant_detail_mcp_desc">为助手配置 MCP 服务器工具</string>
@@ -190,7 +190,7 @@
   <string name="assistant_page_remove">移除</string>
   <string name="assistant_page_remove_background">移除背景</string>
   <string name="assistant_page_save">保存</string>
-  <string name="assistant_page_search_placeholder">搜索助手</string>
+  <string name="assistant_page_search_placeholder">搜索 Agent</string>
   <string name="assistant_page_select_background">选择背景图片</string>
   <string name="assistant_page_select_from_gallery">从相册选择</string>
   <string name="assistant_page_stream_output">流式输出</string>
@@ -226,7 +226,7 @@
   <string name="assistant_page_thinking_budget">思考预算</string>
   <string name="assistant_page_time_reminder">时间提醒</string>
   <string name="assistant_page_time_reminder_desc">每次组装回复时提供当前设备时间，并按需要提示对话间隔。</string>
-  <string name="assistant_page_title">助手设置</string>
+  <string name="assistant_page_title">Agent</string>
   <string name="assistant_page_top_p">Top P</string>
   <string name="assistant_page_top_p_value">Top P: %s</string>
   <string name="assistant_page_top_p_warning">请不要修改此值, 除非你知道自己在做什么</string>
@@ -892,8 +892,8 @@
   <string name="setting_model_page_translate_prompt_vars">变量: 原始文本: {source_text}, 目标语言: {target_lang}</string>
   <string name="setting_page_about">关于</string>
   <string name="setting_page_about_desc">关于本APP</string>
-  <string name="setting_page_assistant">助手</string>
-  <string name="setting_page_assistant_desc">设置个性化助手 (智能体)</string>
+  <string name="setting_page_assistant">Agent</string>
+  <string name="setting_page_assistant_desc">管理 Agent 的独立配置</string>
   <string name="setting_page_built_in_tools">内置工具</string>
   <string name="setting_page_built_in_tools_desc">选择模型支持的内置工具, 这些工具直接由API内置，无需APP提供，当前这个功能仅支持Gemini官方API。</string>
   <string name="setting_page_built_in_tools_image_generation">图像生成</string>
@@ -2076,7 +2076,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="setting_page_preferences_notification_battery_optimization_on">已允许。后台生成被系统中断的可能性更低</string>
   <string name="setting_page_preferences_notification_battery_optimization_off">未允许。系统可能会为节省电量而停止后台生成</string>
   <string name="setting_group_appearance_and_use">显示与使用</string>
-  <string name="setting_group_intelligence_and_models">智能与模型</string>
+  <string name="setting_group_intelligence_and_models">Agent 与智能</string>
   <string name="setting_group_connections_and_services">连接与服务</string>
   <string name="setting_group_data_and_storage">数据与存储</string>
   <string name="setting_group_about_and_support">关于与支持</string>

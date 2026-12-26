@@ -8,7 +8,7 @@ internal val readingActions = listOf(
     "new_book", "write_chapter", "edit_chapter", "reorder_chapters",
     "remove_chapter", "remove_book", "restore_chapter", "restore_book",
     "list_items", "list_removed", "list_shared_removed", "list_groups", "sync_imported_sources",
-    "import_known_aire_memory", "list_sections", "read_section", "read_original", "search", "set_favorite",
+    "import_known_aire_memory", "list_sections", "read_section", "read_original", "search", "shared_progress", "shared_annotations", "set_favorite",
     "create_group", "rename_group", "delete_group", "add_to_group", "remove_from_group", "remove_from_shelf", "restore_to_shelf",
     "set_progress", "delete_annotation", "add_annotation", "reply", "create_series", "add_to_series",
 )

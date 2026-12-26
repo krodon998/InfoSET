@@ -119,6 +119,33 @@ class CompressionRecoveryTest {
         assertEquals(listOf(8192, 8192), unknown)
     }
 
+    @Test fun explicitOutputAllowanceUsesActualProviderCeilingWithoutUnboundedGrowth() = runBlocking {
+        val caps = mutableListOf<Int>()
+        val result = recoverCompression("source", 65_536, 16_000, 500, String::length,
+            requestedOutputLimit = 12_000, summaryTargetTokens = 512) { _, cap, _ ->
+            caps.add(cap)
+            if (caps.size == 1) throw CompressionOutputInterrupted()
+            draft()
+        }
+        assertEquals(listOf(12_000, 12_000), caps)
+        assertEquals(draft(), result)
+        val providerBound = recoverCompression("source", 65_536, 4_096, 500, String::length,
+            requestedOutputLimit = 12_000) { _, cap, _ ->
+            assertEquals(4_096, cap)
+            draft()
+        }
+        assertEquals(draft(), providerBound)
+    }
+
+    @Test fun incompleteAndMissingReceiptsDoNotMasqueradeAsFinished() {
+        assertTrue(compressionOutputInterrupted("incomplete:max_output_tokens"))
+        assertTrue(compressionOutputInterrupted(null, 8192, 8192))
+        assertFalse(compressionOutputInterrupted("stop", 8192, 8192))
+        assertTrue(compressionUnsuccessfulFinish("incomplete:content_filter"))
+        assertEquals("finish=unknown usage=unknown", compressionReceiptDiagnostic("private body", null))
+        assertEquals("finish=missing usage=unknown", compressionReceiptDiagnostic(null, null))
+    }
+
     @Test fun providerDiagnosticsDoNotPersistEchoedSecrets() {
         val secret = "DO_NOT_STORE_sample_bearer"
         val detail = compressionProviderFailureDetail(IllegalStateException(

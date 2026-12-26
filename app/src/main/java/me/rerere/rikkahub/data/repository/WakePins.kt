@@ -28,3 +28,11 @@ internal data class WakePins(val refs: List<WakeRef> = emptyList()) {
         return WakePins(listOf(target) + current)
     }
 }
+
+/** Projection pins are frozen per stable context segment, except revoked references. */
+@Serializable
+internal data class WakeProjection(val segment: String = "", val refs: List<WakeRef> = emptyList()) {
+    fun advance(segmentId: String, selected: List<WakeRef>): WakeProjection =
+        if (segment != segmentId) WakeProjection(segmentId, selected.take(6))
+        else copy(refs = refs.filter { it in selected }.take(6))
+}

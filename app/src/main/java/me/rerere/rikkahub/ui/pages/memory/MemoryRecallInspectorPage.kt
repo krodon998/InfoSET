@@ -241,3 +241,15 @@ private fun memoryAccessModeLabel(mode: String): String = when (mode) {
     MemoryAccessMode.SIMULATION.name -> stringResource(R.string.memory_access_simulation)
     else -> stringResource(R.string.memory_access_legacy_recall)
 }
+
+/** Latest real recall traces; the old simulation playground stays out of the workbench. */
+@Composable
+internal fun RecallHistoryPanel(memoryId: String) {
+    val vm: MemoryRecallInspectorVM = koinViewModel { parametersOf(memoryId) }
+    val recent by vm.recentTraces.collectAsStateWithLifecycle(emptyList())
+    val inspection by vm.inspection.collectAsStateWithLifecycle()
+    val real = recent.filter { it.mode != MemoryAccessMode.SIMULATION.name && it.destination != "RECALL_INSPECTOR" }
+    inspection?.let { selected -> RecallInspectionResult(selected, vm::feedback, vm::markOffTopic) }
+    if (real.isEmpty()) Text("还没有实际召回记录")
+    else RecallRecentTraces(real, vm::inspect)
+}

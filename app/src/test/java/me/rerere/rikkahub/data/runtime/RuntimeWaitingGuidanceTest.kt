@@ -26,7 +26,7 @@ class RuntimeWaitingGuidanceTest {
         assertFalse(refresh(task.copy(checkpointRef = "different")))
         assertFalse(refresh(task.copy(waitingReason = "process_interrupted_model")))
         assertFalse(task.refreshCompressionRoute(ModelOperation.CHAT, "boundary"))
-        assertTrue(RuntimeExecutionWaitingException(task).message.orEmpty().contains("对话 → 上下文压缩"))
+        assertTrue(RuntimeExecutionWaitingException(task).message.orEmpty().contains("聊天设置 → 设置 → 压缩设置"))
         val hint = waitingGuidance("上下文压缩", "no_available_candidate", false,
             listOf("provider_disabled", "private-provider"), emptyList()).orEmpty()
         assertTrue(hint.contains("停用"))

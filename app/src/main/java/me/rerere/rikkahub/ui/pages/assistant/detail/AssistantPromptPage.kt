@@ -14,6 +14,18 @@ import me.rerere.rikkahub.data.datastore.withAssistantPool
 import me.rerere.rikkahub.data.datastore.withAssistantEffort
 import me.rerere.rikkahub.ui.pages.setting.ModelSelectionPage
 import me.rerere.rikkahub.ui.pages.setting.EffortDialog
+import me.rerere.rikkahub.ui.pages.setting.label
+import me.rerere.rikkahub.ui.pages.setting.labelText
+import me.rerere.rikkahub.ui.pages.setting.VaultModelPicker
+import me.rerere.rikkahub.ui.pages.setting.FastModelDefaults
+import me.rerere.rikkahub.ui.pages.setting.SettingVM
+import me.rerere.hugeicons.stroke.Zap
+import me.rerere.hugeicons.stroke.BubbleChat
+import me.rerere.hugeicons.stroke.ScanText
+import me.rerere.hugeicons.stroke.Translate
+import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -141,7 +153,13 @@ private enum class AssistantConfigurationTab(
 }
 
 @Composable
-fun AssistantPromptPage(id: String) {
+fun AssistantPromptPage(id: String) = AgentModelPromptPage(id, compressionOnly = false)
+
+@Composable
+fun AssistantCompressionModelPage(id: String) = AgentModelPromptPage(id, compressionOnly = true)
+
+@Composable
+private fun AgentModelPromptPage(id: String, compressionOnly: Boolean) {
     val vm: AssistantDetailVM = koinViewModel(
         parameters = {
             parametersOf(id)
@@ -153,6 +171,7 @@ fun AssistantPromptPage(id: String) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val pager = rememberPagerState { AssistantConfigurationTab.entries.size }
     val navigator = LocalNavController.current
+    val sharedSettings: SettingVM = koinViewModel()
     var poolOperation by rememberSaveable(id) { mutableStateOf<ModelOperation?>(null) }
     var effortOperation by rememberSaveable(id) { mutableStateOf<ModelOperation?>(null) }
     if (!settings.init && assistant.id.toString() == id) {
@@ -161,7 +180,10 @@ fun AssistantPromptPage(id: String) {
             ModelSelectionPage(operation, settings.routingForAssistant(assistant.id, operation),
                 onDismiss = { poolOperation = null },
                 onReset = { vm.updateSettings { it.withAssistantPool(assistant.id, operation, null) }; poolOperation = null },
-                onSave = { refs -> vm.updateSettings { it.withAssistantPool(assistant.id, operation, refs) }; poolOperation = null })
+                onSave = { refs -> vm.updateSettings { it.withAssistantPool(assistant.id, operation, refs) }; poolOperation = null },
+                onAdvanced = if (operation == ModelOperation.CHAT) {
+                    { navigator.navigate(Screen.AssistantRequest(id)) }
+                } else null)
             return
         }
         effortOperation?.let { operation ->
@@ -200,42 +222,67 @@ fun AssistantPromptPage(id: String) {
                         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        AssistantModelControls(assistant, settings.routingForAssistant(assistant.id, ModelOperation.CHAT), providers) { vm.update(it) }
-                        Text("本助手任务模型", style = MaterialTheme.typography.titleMedium)
-                        assistantTaskOperations.forEach { operation ->
+                        val operations = when {
+                            compressionOnly -> listOf(ModelOperation.COMPRESSION)
+                            assistant.isSecretary -> listOf(ModelOperation.CHAT)
+                            else -> assistantTaskOperations.filterNot { it == ModelOperation.COMPRESSION }
+                        }
+                        if (!compressionOnly && !assistant.isSecretary) {
+                            Text("对话", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
+                        }
+                        operations.forEach { operation ->
+                            if (!assistant.isSecretary && !compressionOnly && operation == ModelOperation.BACKGROUND) {
+                                Text("后台任务", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
+                                FastModelDefaults(settings, sharedSettings)
+                            }
                             val route = settings.routingForAssistant(assistant.id, operation)
                             val models = route.resolveModelCandidates(operation)
-                            val name = when (operation) {
-                                ModelOperation.CHAT -> "叙说候选池"
-                                ModelOperation.TOOL_REASONING -> "工具推理"
-                                ModelOperation.COMPRESSION -> "上下文压缩"
-                                ModelOperation.BACKGROUND -> "后台活动"
-                                ModelOperation.TITLE -> "标题"
-                                ModelOperation.SUGGESTION -> "建议回复"
-                                ModelOperation.OCR -> "图文识别"
-                                ModelOperation.TRANSLATION -> "翻译"
-                                else -> error("Not assistant scoped")
+                            val priority = route.modelRoutingPolicy.pools.firstOrNull { it.operation == operation }?.priority.orEmpty()
+                            val first = priority.firstNotNullOfOrNull { ref -> models.find { candidate -> candidate.ref == ref } }
+                                ?: models.firstOrNull()
+                            val name = first?.model?.let { it.displayName.ifBlank { it.modelId } } ?: "未选择"
+                            val range = route.modelRoutingPolicy.effort[operation]
+                            val icon = when (operation) {
+                                ModelOperation.CHAT, ModelOperation.SUGGESTION -> HugeIcons.BubbleChat
+                                ModelOperation.OCR -> HugeIcons.ScanText
+                                ModelOperation.TRANSLATION -> HugeIcons.Translate
+                                else -> HugeIcons.Zap
                             }
                             CardGroup {
-                                item(headlineContent = { Text(name) }, onClick = { poolOperation = operation },
-                                    supportingContent = { Text(models.firstOrNull()?.model?.let { it.displayName.ifBlank { it.modelId } } ?: "无可用候选", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                    trailingContent = { Icon(HugeIcons.ArrowRight01, null) })
-                                item(headlineContent = { Text("思考程度") }, onClick = { effortOperation = operation },
-                                    supportingContent = { Text(route.modelRoutingPolicy.effort[operation]?.let { "${it.min} – ${it.max}" } ?: "跟随任务默认") },
-                                    trailingContent = { Icon(HugeIcons.ArrowRight01, null) })
+                                item(
+                                    headlineContent = { Text(if (assistant.isSecretary && operation == ModelOperation.CHAT) "秘书工作模型" else operation.label()) },
+                                    leadingContent = { CardGroupIcon(icon) },
+                                    onClick = { poolOperation = operation },
+                                    supportingContent = {
+                                        Text(name + if (models.size > 1) " · 备用 ${models.size - 1}" else "",
+                                            maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                                            autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = 14.sp))
+                                    },
+                                    trailingContent = {
+                                        TextButton({ effortOperation = operation }) {
+                                            Text(range?.labelText() ?: "思考 · 跟随", maxLines = 1,
+                                                style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    },
+                                )
+                                if (operation == ModelOperation.TITLE) switchItem(
+                                    checked = settings.enableAutoTitle,
+                                    onCheckedChange = { value -> vm.updateSettings { it.copy(enableAutoTitle = value) } },
+                                    headlineContent = { Text(stringResource(R.string.setting_model_page_enable_auto_title)) },
+                                )
+                                if (operation == ModelOperation.SUGGESTION) switchItem(
+                                    checked = settings.enableSuggestion,
+                                    onCheckedChange = { value -> vm.updateSettings { it.copy(enableSuggestion = value) } },
+                                    headlineContent = { Text(stringResource(R.string.setting_model_page_enable_suggestion)) },
+                                )
                             }
                         }
-                        CardGroup {
-                            item(
-                                onClick = { navigator.navigate(Screen.SettingModelRouting) },
-                                headlineContent = { Text("共用模型调度默认值") },
-                                supportingContent = { Text("共用候选池与后台任务模型") },
-                                trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
-                            )
-                        }
+                        if (!compressionOnly && !assistant.isSecretary) VaultModelPicker(settings, sharedSettings)
                     }
                     AssistantConfigurationTab.PROMPT -> key(assistant.id) {
-                        AssistantPromptStudio(assistant, settings, vm) {
+                        if (compressionOnly) {
+                            CompressionTaskPromptEditor(assistant, settings, vm)
+                        } else AssistantPromptStudio(assistant, settings, vm) {
                             AssistantPromptContent(
                             innerPadding = PaddingValues(0.dp),
                             assistant = assistant,
@@ -265,7 +312,18 @@ private fun AssistantPromptContent(
 ) {
     val context = LocalContext.current
     val templateTransformer = koinInject<TemplateTransformer>()
-    val navigator = LocalNavController.current
+    if (assistant.isSecretary) {
+        Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            val value = rememberTextFieldState(initialText = assistant.systemPrompt)
+            LaunchedEffect(assistant.id) {
+                snapshotFlow { value.text }.drop(1).collect { onSystemPrompt(it.toString()) }
+            }
+            Text("工作指令", style = MaterialTheme.typography.titleMedium)
+            TextArea(state = value, label = "仅用于秘书实际受委托的工作",
+                minLines = 5, maxLines = 12)
+        }
+        return
+    }
 
     Column(
         modifier = Modifier

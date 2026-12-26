@@ -13,6 +13,7 @@ data class MemorySyncPolicy(
     val endHour: Int = 7,
     val directory: String? = null,
     val bindingId: String? = null,
+    val canonicalWriteEnabled: Boolean = false,
 ) {
     // Compatibility metadata for earlier multi-file mirrors; no deployed setting may
     // authorize that obsolete network writer. The canonical ledger has its own scoped entry.

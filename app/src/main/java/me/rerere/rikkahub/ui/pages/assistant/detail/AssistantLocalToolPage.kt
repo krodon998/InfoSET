@@ -108,6 +108,27 @@ private fun AssistantLocalToolContent(
     assistant: Assistant,
     onUpdate: (Assistant) -> Unit
 ) {
+    if (assistant.isSecretary) {
+        val tools = listOf(
+            "infoset_tasks" to "待办", "infoset_reading" to "阅读",
+            "infoset_event_inbox" to "事件", "infoset_app_local_search" to "应用内搜索",
+            "activity_journal" to "工作记录")
+        Column(Modifier.fillMaxSize().padding(innerPadding).padding(horizontal = 16.dp)
+            .verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            CardGroup {
+                tools.forEach { (name, label) ->
+                    switchItem(checked = name in assistant.secretaryLocalReads,
+                        onCheckedChange = { checked ->
+                            onUpdate(assistant.copy(secretaryLocalReads = if (checked) assistant.secretaryLocalReads + name
+                                else assistant.secretaryLocalReads - name))
+                        }, headlineContent = { Text(label) })
+                }
+            }
+            Text("仅在委托者原有权限和当前委托范围内读取，不会扩大权限。",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        return
+    }
     val context = LocalContext.current
     val toaster = LocalToaster.current
     val navController = LocalNavController.current

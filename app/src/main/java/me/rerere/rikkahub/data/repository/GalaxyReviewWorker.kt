@@ -137,7 +137,9 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
     // Called under the review lock after a confirmed edit or undo. A paused review stays paused.
     suspend fun saveAfterEdit(value: ReviewProgress, home: DaddyHomeRepository) {
         if (!value.done) {
-            save(value)
+            val old = requireNotNull(read())
+            check(old.run == value.run)
+            save(value.copy(editGeneration = old.editGeneration + 1))
             return
         }
         val updated = value.copy(pendingDecision = true, paused = false, failure = "",
@@ -220,11 +222,13 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
     override suspend fun doWork(): Result = withContext(Dispatchers.IO +
         me.rerere.rikkahub.data.runtime.MemoryWork("review/" + inputData.getString("run"))) {
         var key: String? = null
+        var decisionStart: ReviewProgress? = null
         try {
             val p = current() ?: return@withContext Result.success()
             key = session.tag(p)
             checkAccess()
             if (p.readyForDecision) {
+                decisionStart = p
                 activity(p, "等待同库任务")
                 val finished = dreams.publishReviewStep(library, owner, source) {
                     check(current()?.readyForDecision == true)
@@ -234,7 +238,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                 GalaxyReviews.lock.withLock {
                     val live = current() ?: return@withLock
                     checkAccess()
-                    checkpoint(live.advanceDecision(p.decisionSteps, finished))
+                    checkpoint(live.advanceDecision(p.decisionSteps, finished && live.editGeneration == p.editGeneration))
                 }
                 return@withContext Result.success()
             }
@@ -271,6 +275,18 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
             pauseAfterError(e.guidance ?: reviewFailureReasons(e.failedAttempts.mapNotNull { it.failureReason },
                 e.execution.waitingReason))
         } catch (e: Exception) {
+            val previous = decisionStart
+            if (previous != null && e is IllegalStateException) {
+                val restarted = GalaxyReviews.lock.withLock {
+                    val live = current()
+                    if (live != null && live.readyForDecision && live.editGeneration != previous.editGeneration) {
+                        checkAccess()
+                        checkpoint(live.advanceDecision(previous.decisionSteps, false))
+                        true
+                    } else false
+                }
+                if (restarted) return@withContext Result.success()
+            }
             pauseAfterError(reviewFailureReasons(emptyList(), when (e) {
                 is java.net.UnknownHostException -> "network_dns"
                 is java.net.SocketTimeoutException -> "network_timeout"
@@ -298,7 +314,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
         }
         home.revoke(DaddyCapability.MEMORY_WRITE, "GALAXY_REVIEW", next.run)
         val sync = store.awaitLoaded().memorySync[library]
-        if (next.changes.isNotEmpty() && sync?.enabled == true && sync.categories.isNotEmpty()) {
+        if (next.changes.isNotEmpty() && sync?.canonicalWriteEnabled == true) {
             me.rerere.rikkahub.service.enqueueDreamSync(applicationContext, library)
         }
     }
@@ -454,6 +470,16 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
             b
         }
         if (a.pinned || a.state != MemoryAtomState.ACTIVE || p.requiresDeleteApproval(note)) return ask()
+        val operation = when {
+            note.retireReason != null -> "retire"
+            note.rewrite != null -> "rewrite"
+            note.merge != null -> "merge"
+            note.destination != null -> "move"
+            note.tags != null -> "retag"
+            else -> null
+        }
+        if (operation != null && !maintenance.operationEnabled(library, operation)) return ask()
+        if (note.retireReason != null && members.getValue(a.id).size > 1) return ask()
         if (note.retireReason != null || note.rewrite != null) {
             val receipt = maintenance.review(library, owner, a, p.run, note) ?: return ask()
             val retire = note.retireReason != null

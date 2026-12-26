@@ -117,7 +117,7 @@ internal data class AireNudgeScheduleSpec(
 )
 
 internal fun desiredAireNudgeSchedulePolicies(settings: Settings): List<AireNudgeSchedulePolicy> =
-    settings.assistants.map { assistant ->
+    settings.assistants.filterNot { it.isSecretary }.map { assistant ->
         AireNudgeSchedulePolicy(assistant.id.toString(), settings.activityPolicyFor(assistant.id))
     }
 
@@ -360,7 +360,7 @@ class AireNudgeRuntime(
 
     private suspend fun handleLocked(assistantId: String, manual: Boolean) {
         val settings = settingsStore.awaitLoaded()
-        val assistant = settings.assistants.firstOrNull { it.id.toString() == assistantId } ?: run {
+        val assistant = settings.assistants.firstOrNull { it.id.toString() == assistantId && !it.isSecretary } ?: run {
             mark(assistantId, AireNudgeRuntimeState.DISABLED, "助手已不存在")
             return
         }

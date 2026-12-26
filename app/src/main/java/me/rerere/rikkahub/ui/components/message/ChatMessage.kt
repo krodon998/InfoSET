@@ -703,12 +703,14 @@ private fun MessagePartsBlock(
             }
     }
 
-    // Render parts in original order (group thinking/tool as chain-of-thought)
+    // Parts retain provider order. Foldable runs attach to their next text part;
+    // unfinished runs and interactive approvals stay at their actual position.
     val hideThinking = settings.displaySetting.hideThinkingProcess
     val groupedParts = remember(parts, hideThinking) { parts.groupMessageParts(hideThinking) }
-    groupedParts.fastForEach { block ->
-        when (block) {
-            is MessagePartBlock.ThinkingBlock -> {
+    val badgeTargets = remember(groupedParts, shownTranslation) {
+        chronologicalBadgeTargets(groupedParts).filterValues { shownTranslation == null || it == firstTextIndex }
+    }
+    val renderThinking: @Composable (MessagePartBlock.ThinkingBlock) -> Unit = { block ->
                 if (block.steps.isNotEmpty()) {
                     val isReasoningOnlyBlock = block.steps.fastAll { it is ThinkingStep.ReasoningStep }
                     // Interactive cards and approvals remain mounted outside any group fold.
@@ -722,13 +724,28 @@ private fun MessagePartsBlock(
                         !foldable || calls.isNotEmpty() -> block.steps.size
                         else -> COLLAPSED_VISIBLE_STEPS
                     }
-                    ChainOfThought(
+                    val badges = remember(block.steps, loading) { groupChatActionBadges(block.steps, loading) }
+                    val focused = requestPart?.let { partIndex ->
+                        block.steps.any { it is ThinkingStep.ToolStep && parts[partIndex] == it.tool }
+                    } == true
+                    var detailsOpen by remember(block.steps.firstOrNull()?.let { step ->
+                        when (step) {
+                            is ThinkingStep.ReasoningStep -> step.reasoning.createdAt
+                            is ThinkingStep.ToolStep -> step.tool.toolCallId
+                            is ThinkingStep.ServerToolStep -> step.tool.toolCallId
+                            else -> step
+                        }
+                    }) { mutableStateOf(false) }
+                    if (foldable) CompactChatActionBadges(
+                        badges = badges, expanded = detailsOpen || focused, onToggle = { detailsOpen = !detailsOpen },
+                    )
+                    if (!foldable || detailsOpen || focused) ChainOfThought(
                         modifier = Modifier
                             .padding(end = if (LocalSoftwareSurface.current) OppositePortraitInset else 0.dp)
                             .testTag("chat.toolBlock"),
                         steps = block.steps,
-                        collapsedVisibleCount = collapsedVisibleCount,
-                        foldedSummary = if (grouped) {
+                        collapsedVisibleCount = if (foldable) block.steps.size else collapsedVisibleCount,
+                        foldedSummary = if (grouped && !foldable) {
                             { ToolGroupHeader(calls, loading) }
                         } else null,
                         collapsedAdaptiveWidth = isReasoningOnlyBlock,
@@ -790,7 +807,10 @@ private fun MessagePartsBlock(
                         }
                     }
                 }
-            }
+    }
+    groupedParts.fastForEachIndexed { blockIndex, block ->
+        when (block) {
+            is MessagePartBlock.ThinkingBlock -> if (blockIndex !in badgeTargets) renderThinking(block)
 
             is MessagePartBlock.ChartBlock -> key(block.index) {
                 val spec = remember(block.tool.input) { ChartSpec.fromJson(block.tool.inputAsJson()) }
@@ -798,6 +818,11 @@ private fun MessagePartsBlock(
             }
 
             is MessagePartBlock.ContentBlock -> key(block.index) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp),
+                    horizontalAlignment = if (role == MessageRole.USER) Alignment.End else Alignment.Start) {
+                    badgeTargets.entries.filter { it.value == block.index }.forEach { (actionIndex, _) ->
+                        key(actionIndex) { renderThinking(groupedParts[actionIndex] as MessagePartBlock.ThinkingBlock) }
+                    }
                 if (requestFocus != null && requestPart == block.index) RequestMarker(requestFocus)
                 when (val part = block.part) {
                     is UIMessagePart.Text -> {
@@ -1052,6 +1077,7 @@ private fun MessagePartsBlock(
                     else -> {
                         // Skip unknown part types (e.g., deprecated ToolCall, ToolResult, Search)
                     }
+                }
                 }
             }
         }

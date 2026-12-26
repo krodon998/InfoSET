@@ -1,7 +1,7 @@
 # OS · InfoOS
 
-首次从 [文档入口](../docs/README.md)进入本线；本次只打开 [Aire-memory OS 入口](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/OS/README.md)中相关功能 ID、需求、当前状态和参考素材。共享业务仍由 app 正本管理。
-视觉工作遵循同一 [现行视觉创作许可](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/共通/视觉与表达原意总档.md#visual-authority)及[工程边界](../AGENTS.md#design-language)，不以旧 Material 3 或历史实验限制设计表达。
+首次从 [文档入口](../docs/README.md)进入本线；本次只打开 [Aire-memory OS 入口](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/功能总表/OS/README.md)中相关功能 ID、需求、当前状态和参考素材。共享业务仍由 app 正本管理。
+视觉工作遵循同一 [现行视觉创作许可](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/参考库/共通/视觉与表达原意总档.md#visual-authority)及[工程边界](../AGENTS.md#design-language)，不以旧 Material 3 或历史实验限制设计表达。
 
 <details>
 <summary>2026-11-30 Dock 实验历史证据（非实时状态）</summary>

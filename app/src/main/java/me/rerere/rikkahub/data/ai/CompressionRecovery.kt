@@ -3,6 +3,7 @@ package me.rerere.rikkahub.data.ai
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import me.rerere.ai.core.TokenUsage
 
 internal const val SUMMARY_MARKER = "[Summary of previous conversation]"
 internal val summarySections = listOf(
@@ -14,9 +15,32 @@ internal enum class CompressionPass { SUMMARY, FORMAT_RETRY, OUTPUT_RETRY, COMPA
 
 internal class CompressionOutputInterrupted(detail: String = "") : IllegalStateException("compression_output_truncated $detail".trim())
 
-internal fun compressionOutputInterrupted(reason: String?): Boolean = reason?.lowercase() in setOf(
-    "length", "max_tokens", "max_output_tokens",
-)
+internal fun compressionOutputInterrupted(reason: String?, completionTokens: Int? = null, outputLimit: Int? = null): Boolean {
+    val outcome = reason?.lowercase()?.trim()
+    return outcome?.removePrefix("incomplete:") in setOf("length", "max_tokens", "max_output_tokens") ||
+        (outcome.isNullOrBlank() && outputLimit != null && (completionTokens ?: 0) >= outputLimit)
+}
+
+internal fun compressionUnsuccessfulFinish(reason: String?): Boolean {
+    val value = reason?.lowercase()?.trim() ?: return false
+    return value.startsWith("incomplete") || value in setOf(
+        "failed", "content_filter", "safety", "blocked", "recitation", "cancelled", "error"
+    )
+}
+
+/** Allow-list receipt terms only; a vendor may echo private text in an arbitrary field. */
+internal fun compressionReceiptDiagnostic(reason: String?, usage: TokenUsage?): String {
+    val finish = reason?.lowercase()?.takeIf {
+        it in setOf("incomplete:max_tokens", "incomplete:max_output_tokens", "incomplete:content_filter") ||
+        it in setOf("stop", "length", "max_tokens", "max_output_tokens", "end_turn",
+            "stop_sequence", "completed", "success", "incomplete", "failed", "content_filter",
+            "tool_calls", "tool_use", "safety", "blocked", "recitation")
+    } ?: if (reason.isNullOrBlank()) "missing" else "unknown"
+    return "finish=$finish " + (usage?.let {
+        "usage(input=${it.promptTokens},output=${it.completionTokens},reasoning=${it.reasoningTokens}," +
+            "cache=${it.cachedTokens},total=${it.totalTokens})"
+    } ?: "usage=unknown")
+}
 
 private val translatedSections = listOf(
     listOf("用户目标", "目标"), listOf("关键背景", "关键上下文"),
@@ -131,15 +155,19 @@ internal suspend fun recoverCompression(
     maxOutputTokens: Int?,
     instructionTokens: Int,
     estimate: (String) -> Int,
+    requestedOutputLimit: Int? = null,
+    summaryTargetTokens: Int = 1_600,
     generate: suspend (text: String, output: Int, pass: CompressionPass) -> String,
 ): String {
     check(transcript.isNotBlank()) { "compression_empty_source" }
     val window = contextLength.takeIf { it > 0 } ?: 65536
     val configuredMaximum = maxOutputTokens?.takeIf { it > 0 } ?: 8192
-    // Do not exceed an explicit model cap. Only a known larger cap permits one bounded
-    // expansion after the provider positively reports output truncation.
-    val ceiling = minOf(configuredMaximum, 16384, window / 3, window - instructionTokens - 1024)
-    var output = minOf(ceiling, 8192)
+    // User request allowance is distinct from the desired visible summary length.
+    val ceiling = minOf(configuredMaximum, requestedOutputLimit?.coerceAtLeast(0) ?: Int.MAX_VALUE,
+        131_072, window / 3, window - instructionTokens - 1024)
+    val target = summaryTargetTokens.coerceIn(256, 3_072)
+    val compactThreshold = minOf(3_072, target + maxOf(256, target / 4))
+    var output = if (requestedOutputLimit != null) ceiling else minOf(ceiling, 8192)
     fun availableInput() = window - output - instructionTokens - 512
     check(output >= 256 && availableInput() >= 512) { "compression_window_small" }
     var offset = 0
@@ -174,7 +202,7 @@ internal suspend fun recoverCompression(
                 if (valid == null) error(if (retry.isBlank()) "compression_empty_response" else "compression_invalid_format")
             }
             if (valid == null) error(if (raw.isBlank()) "compression_empty_response" else "compression_invalid_format")
-            if (estimate(valid) > 3072) {
+            if (estimate(valid) > compactThreshold) {
                 // Only compact a validated draft, never re-send original evidence to trim it.
                 compacting = true
                 val compact = "[previous summary]\n$valid"

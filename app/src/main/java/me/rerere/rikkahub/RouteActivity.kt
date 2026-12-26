@@ -1168,6 +1168,18 @@ class RouteActivity : ComponentActivity() {
                             entry<Screen.ChatSettings> { key ->
                                 ChatSettingsPage(assistantId = key.assistantId, currentId = key.currentId)
                             }
+                            entry<Screen.ChatSettingsFolder> { key ->
+                                me.rerere.rikkahub.ui.pages.chat.ChatSettingsFolderPage(key.assistantId)
+                            }
+                            entry<Screen.ChatCompressionSettings> { key ->
+                                me.rerere.rikkahub.ui.pages.chat.ChatCompressionSettingsPage(key.assistantId)
+                            }
+                            entry<Screen.ChatCompressionModels> { key ->
+                                me.rerere.rikkahub.ui.pages.assistant.detail.AssistantCompressionModelPage(key.assistantId)
+                            }
+                            entry<Screen.ChatBackground> { key ->
+                                me.rerere.rikkahub.ui.pages.chat.ChatBackgroundPage(key.assistantId)
+                            }
 
                             entry<Screen.ShareHandler> { key ->
                                 ShareHandlerPage(
@@ -1755,6 +1767,10 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data class ChatSettings(val assistantId: String, val currentId: String? = null) : Screen
+    @Serializable data class ChatSettingsFolder(val assistantId: String) : Screen
+    @Serializable data class ChatCompressionSettings(val assistantId: String) : Screen
+    @Serializable data class ChatCompressionModels(val assistantId: String) : Screen
+    @Serializable data class ChatBackground(val assistantId: String) : Screen
 
     @Serializable
     data class WindowPreview(

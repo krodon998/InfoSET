@@ -124,7 +124,7 @@ internal fun RoutingSettings(
 ) {
     var effort by remember { mutableStateOf<ModelOperation?>(null) }
     val groups = listOf(
-        "对话" to listOf(ModelOperation.CHAT, ModelOperation.TOOL_REASONING, ModelOperation.COMPRESSION),
+        "对话" to listOf(ModelOperation.CHAT, ModelOperation.TOOL_REASONING),
         "后台任务" to listOf(ModelOperation.BACKGROUND, ModelOperation.TITLE, ModelOperation.SUGGESTION,
             ModelOperation.OCR, ModelOperation.TRANSLATION),
     )
@@ -178,17 +178,6 @@ internal fun RoutingSettings(
                             }
                         },
                     )
-                    if (op == ModelOperation.TRANSLATION) item(
-                        headlineContent = { Text(stringResource(R.string.assistant_page_thinking_budget)) },
-                        trailingContent = {
-                            ReasoningButton(
-                                reasoningLevel = ReasoningLevel.fromBudgetTokens(settings.translateThinkingBudget),
-                                onUpdateReasoningLevel = { value ->
-                                    vm.updateSettings { it.copy(translateThinkingBudget = value.budgetTokens) }
-                                },
-                            )
-                        },
-                    )
                     if (op == ModelOperation.TITLE) switchItem(
                         checked = settings.enableAutoTitle,
                         onCheckedChange = { value -> vm.updateSettings { it.copy(enableAutoTitle = value) } },
@@ -236,6 +225,7 @@ internal fun ModelSelectionPage(
     onDismiss: () -> Unit,
     onReset: () -> Unit,
     onSave: (List<ModelCandidateRef>) -> Unit,
+    onAdvanced: (() -> Unit)? = null,
 ) {
     val availability = koinInject<ProviderAvailabilityRepository>()
     val explicit = settings.effectiveModelPool(operation)
@@ -282,6 +272,7 @@ internal fun ModelSelectionPage(
                     SoftwareVisualHost { RoundBack(onDismiss, stringResource(R.string.back)) }
                 },
                 actions = {
+                    if (onAdvanced != null) TextButton(onAdvanced) { Text("预算") }
                     IconButton(onClick = onReset) {
                         Icon(HugeIcons.Refresh01, stringResource(R.string.setting_model_routing_reset))
                     }
@@ -386,7 +377,7 @@ internal fun ModelOperation.label(): String = when (this) {
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun VaultModelPicker(settings: Settings, vm: SettingVM) {
+internal fun VaultModelPicker(settings: Settings, vm: SettingVM) {
     val nav = LocalNavController.current
     val scope = rememberCoroutineScope()
     val providers = koinInject<me.rerere.ai.provider.ProviderManager>()
@@ -398,6 +389,7 @@ private fun VaultModelPicker(settings: Settings, vm: SettingVM) {
     }
     val selected = choices.singleOrNull { it.pin == settings.vaultModelPin }
     var expanded by remember { mutableStateOf(false) }
+    var effortOpen by remember { mutableStateOf(false) }
     val toaster = me.rerere.rikkahub.ui.context.LocalToaster.current
     var testFailure by remember(choices, settings.vaultModelPin) { mutableStateOf("") }
     var testing by remember { mutableStateOf(false) }
@@ -422,9 +414,21 @@ private fun VaultModelPicker(settings: Settings, vm: SettingVM) {
                 }, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodySmall)
             },
-            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+            trailingContent = {
+                TextButton(onClick = { effortOpen = true }, enabled = !testing) {
+                    Text(settings.vaultModelEffort?.labelText() ?: "思考 · 默认", maxLines = 1,
+                        style = MaterialTheme.typography.labelMedium)
+                }
+            },
         )
-        formItem {
+    }
+    if (effortOpen) EffortDialog(ModelOperation.CHAT, settings.vaultModelEffort,
+        { effortOpen = false }, title = "私库专用模型") { range ->
+        vm.updateSettings { it.copy(vaultModelEffort = range) }
+        effortOpen = false
+    }
+    if (expanded) {
+        val controls: @Composable () -> Unit = {
         selected?.let { Text(it.label, style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant) }
         Text("测试只发送固定短句；不可用时停止，不跟随聊天模型。", style = MaterialTheme.typography.bodySmall,
@@ -438,7 +442,7 @@ private fun VaultModelPicker(settings: Settings, vm: SettingVM) {
                     testing = true
                     scope.launch {
                         try {
-                            choice.generate(providers.vaultDispatch(), "Reply with OK.", "Connection test")
+                            choice.generate(providers.vaultDispatch(), "Reply with OK.", "Connection test", settings.vaultModelEffort)
                             toaster.show("${choice.type} · 已收到文本响应", me.rerere.ui.toast.ToastType.Success)
                         } catch (failure: PrivateFailure) {
                             testFailure = "${choice.type} · ${failure.reason}"
@@ -458,8 +462,7 @@ private fun VaultModelPicker(settings: Settings, vm: SettingVM) {
         if (testFailure.isNotEmpty()) Text(testFailure, style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error)
         }
-    }
-    if (expanded) {
+
             var query by remember { mutableStateOf("") }
             var available by remember { mutableStateOf(false) }
             val filtered = remember(choices, available, query) {
@@ -477,6 +480,7 @@ private fun VaultModelPicker(settings: Settings, vm: SettingVM) {
                 Column(Modifier.fillMaxWidth().fillMaxHeight(.87f).padding(horizontal = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("私库专用模型", style = MaterialTheme.typography.titleLarge)
+                    controls()
                     Text("所选服务会收到本次私库任务的内容。不可用时停止，不会自动换模型。", style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(
                         value = query, onValueChange = { query = it }, singleLine = true,
@@ -491,8 +495,8 @@ private fun VaultModelPicker(settings: Settings, vm: SettingVM) {
                     )
                     androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(
                         12.dp, androidx.compose.ui.Alignment.CenterHorizontally)) {
-                        FilterChip(!available, { available = false }, label = { Text("全部 · ${choices.size}") })
-                        FilterChip(available, { available = true }, label = { Text("可用 · $compatible") })
+                        FilterChip(!available, { available = false }, label = { Text("全部") })
+                        FilterChip(available, { available = true }, label = { Text("可用") })
                     }
                     if (filtered.isEmpty()) {
                         Text(if (query.isNotBlank()) "没有匹配的模型" else if (available) "暂无可用模型" else "请先配置模型",
@@ -555,7 +559,7 @@ internal fun effortRangeFromPositions(low: Float, high: Float): EffortRange {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun EffortDialog(op: ModelOperation, saved: EffortRange?, close: () -> Unit, save: (EffortRange?) -> Unit) {
+internal fun EffortDialog(op: ModelOperation, saved: EffortRange?, close: () -> Unit, title: String? = null, save: (EffortRange?) -> Unit) {
     val initialLow = effortStops.indexOf(saved?.min ?: ReasoningLevel.OFF).coerceAtLeast(0)
     val initialHigh = effortStops.indexOf(saved?.max ?: ReasoningLevel.LOW).coerceAtLeast(initialLow)
     var positions by remember(op, saved) {
@@ -564,7 +568,7 @@ internal fun EffortDialog(op: ModelOperation, saved: EffortRange?, close: () -> 
     val range = effortRangeFromPositions(positions.start, positions.endInclusive)
     SoftwareAlertDialog(
         onDismissRequest = close,
-        title = { Text(op.label() + " · 思考程度") },
+        title = { Text((title ?: op.label()) + " · 思考程度") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {

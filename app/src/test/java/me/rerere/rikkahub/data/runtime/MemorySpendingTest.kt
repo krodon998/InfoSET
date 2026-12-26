@@ -37,6 +37,15 @@ class MemorySpendingTest {
         assertThrows(MemoryBudgetStop::class.java) { unknown.retainSince("2026-12-01").reserve(row("b", 1)) }
     }
 
+    @Test fun softGoalDoesNotBlockUntilHardStop() {
+        val limits = MemoryLimits(enabled = true, daily = 4_000_000, task = 3_500_000)
+        limits.validate()
+        assertEquals(3_500_000L, limits.dailyGoal)
+        val spent = MemorySpending(limits).reserve(row("goal", 3_600_000))
+        assertThrows(MemoryBudgetStop::class.java) { spent.reserve(row("stop", 500_000)) }
+        assertThrows(IllegalArgumentException::class.java) { limits.copy(task = 4_100_000).validate() }
+    }
+
     @Test fun contradictoryUsageNeverReceivesACacheDiscount() {
         val invalid = ledger.reserve(row("a", 1234)).finish("a", 100, 2, 101, 0, false)
         assertEquals("用量待核", invalid.charges.single().status)
@@ -47,9 +56,7 @@ class MemorySpendingTest {
         assertEquals(1L, price.quote(1, 0, 1))
         val paid = ledger.reserve(row("a", 500_000)).finish("a", 100000, 2000, 90000, 200, false)
         assertEquals(19800L, paid.charges.single().counted)
-        assertThrows(MemoryBudgetStop::class.java) {
-            paid.reserve(row("b", 1990000).copy(task = "a", day = "2026-12-27"))
-        }
+        assertEquals(2, paid.reserve(row("b", 1990000).copy(task = "a", day = "2026-12-27")).charges.size)
         assertFalse(MemoryPrice("-1", "0").valid())
         assertFalse(MemoryPrice("1", "3", "9").valid())
     }

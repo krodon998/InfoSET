@@ -68,6 +68,7 @@ import me.rerere.rikkahub.data.datastore.ModelCandidateRef
 import me.rerere.rikkahub.data.datastore.EffortRange
 import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.routingForAssistant
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.model.Assistant
@@ -178,6 +179,7 @@ class ChatRequestFactory(
     ): ChatTurnContext {
         // 模型、思考级别、搜索、工具等以会话上固定的配置为准
         val assistant = settings.getAssistantOf(conversation)
+        require(!assistant.isSecretary) { "Secretary is a work-only Agent, not a private chat" }
         val model = settings.getChatModelOf(conversation)
             ?: throw IllegalStateException("No chat model selected")
         val provider = model.findProvider(settings.providers) ?: error("Provider not found")
@@ -605,6 +607,7 @@ class ChatRequestFactory(
     ): String {
         // Resolve routing only. Never load Chat memory, relationship, modes or tools for a summary.
         val settings = settingsStore.awaitLoaded()
+        val routes = settings.routingForAssistant(conversation.assistantId, ModelOperation.COMPRESSION)
         val preferred = settings.getChatModelOf(conversation)?.let { model ->
             model.findProvider(settings.providers)?.let { ModelCandidateRef(it.id, model.id) }
         }
@@ -614,7 +617,9 @@ class ChatRequestFactory(
                 conversationId = conversation.id,
                 preferred = preferred,
                 reasoningLevel = settings.fastModelReasoningLevel,
-                retryEffortRange = settings.modelRoutingPolicy.effort[ModelOperation.COMPRESSION],
+                retryEffortRange = routes.modelRoutingPolicy.effort[ModelOperation.COMPRESSION],
+                configuredOutputLimit = settings.compressionOutputTokens,
+                summaryTargetTokens = settings.compressionSummaryTargetTokens,
                 messages = messages,
                 compressPrompt = compressPrompt,
                 runtimeCheckpointRef = runtimeCheckpointRef,
@@ -629,13 +634,17 @@ class ChatRequestFactory(
         preferred: ModelCandidateRef?,
         reasoningLevel: ReasoningLevel,
         retryEffortRange: EffortRange?,
+        configuredOutputLimit: Int,
+        summaryTargetTokens: Int,
         messages: List<UIMessage>,
         compressPrompt: String,
         runtimeCheckpointRef: String,
         commit: suspend (String) -> Unit,
     ): String {
         val start = System.nanoTime()
-        val compressionMessages = summaryRequest(messages, compressPrompt)
+        // Summary target is not the Provider's maximum response allocation.
+        val target = summaryTargetTokens.coerceIn(256, 3_072)
+        val compressionMessages = summaryRequest(messages, "$compressPrompt\nConfigured summary length target: about $target estimated visible tokens; preserve all headings and the most important evidence.")
         val assembled = System.nanoTime()
         var waitingSince = assembled
         return runtimeModelExecutor.executeSingleStep(
@@ -653,7 +662,8 @@ class ChatRequestFactory(
                 val fingerprint = java.security.MessageDigest.getInstance("SHA-256")
                     .digest(instructions.toByteArray()).take(8)
                     .joinToString("") { "%02x".format(it.toInt() and 255) }
-                var diagnostic = "preset=$fingerprint context=${prepared.model.contextLength}"
+                var diagnostic = "preset=$fingerprint context=${prepared.model.contextLength} target=$target configuredOutputLimit=$configuredOutputLimit"
+                val callDiagnostics = mutableListOf<String>()
                 val summary = try {
                     recoverCompression(
                         transcript = compressionMessages.last().toText(),
@@ -661,18 +671,22 @@ class ChatRequestFactory(
                         maxOutputTokens = prepared.model.maxOutputTokens,
                         instructionTokens = ContextComposer.estimateTextTokens(instructions),
                         estimate = ContextComposer::estimateTextTokens,
+                        requestedOutputLimit = configuredOutputLimit,
+                        summaryTargetTokens = target,
                     ) { text, output, pass ->
                         // Resolve the actual supported lowest effort within the configured range,
                         // not an unsupported endpoint that would coerce to AUTO (and then the max).
-                        val effort = if (pass in setOf(CompressionPass.OUTPUT_RETRY, CompressionPass.COMPACT_OUTPUT_RETRY)) {
-                            retryEffortRange?.let { range ->
-                                val supported = prepared.model.supportedReasoningLevels().filterNot {
-                                    prepared.model.modelId.contains("deepseek", true) &&
-                                        it in setOf(ReasoningLevel.MEDIUM, ReasoningLevel.XHIGH)
-                                }
-                                range.resolve(range.min, supported)
-                            } ?: reasoningLevel
-                        } else reasoningLevel
+                        val effort = retryEffortRange?.let { range ->
+                            val supported = prepared.model.supportedReasoningLevels().filterNot {
+                                prepared.model.modelId.contains("deepseek", true) &&
+                                    it in setOf(ReasoningLevel.MEDIUM, ReasoningLevel.XHIGH)
+                            }
+                            range.resolve(
+                                if (pass in setOf(CompressionPass.OUTPUT_RETRY, CompressionPass.COMPACT_OUTPUT_RETRY))
+                                    range.min else reasoningLevel,
+                                supported,
+                            )
+                        } ?: reasoningLevel
                         val params = compressionTextGenerationParams(
                             prepared.model, conversationId, effort, output,
                         ).copy(
@@ -689,21 +703,22 @@ class ChatRequestFactory(
                             CompressionPass.OUTPUT_RETRY -> UIMessage.system(
                                 instructions + "\nThe previous response reached its total output allowance. " +
                                     "Write all seven sections, prioritizing durable facts, exact evidence and unfinished work. " +
-                                    "Aim for no more than ${minOf(1000, (output / 3).coerceAtLeast(180))} visible summary tokens; " +
+                                    "Aim for no more than ${minOf(target, 1000, (output / 3).coerceAtLeast(180))} visible summary tokens; " +
                                     "keep any reasoning brief. Return the complete checkpoint only."
                             ).copy(isSynthetic = true)
                             CompressionPass.COMPACT_OUTPUT_RETRY -> UIMessage.system(
                                 instructions + "\nOnly condense the attached validated summary; do not reconstruct missing material. " +
-                                    "Keep all seven headings, exact durable evidence and unfinished work, with concise body text."
+                                    "Keep all seven headings, exact durable evidence and unfinished work, with concise body text aiming for $target estimated visible tokens."
                             ).copy(isSynthetic = true)
                             CompressionPass.COMPACT -> UIMessage.system(
-                                instructions + "\n仅精简所附摘要。保留七节、重要原话、纠正与未完事项，总计不超过 1500 字。"
+                                instructions + "\n仅精简所附摘要。保留七节、重要原话、纠正与未完事项，目标为 $target 个估算可见输出 token。"
                             ).copy(isSynthetic = true)
                         }
                         diagnostic = "preset=$fingerprint call=${++call} pass=$pass " +
                             "inputEstimate=${ContextComposer.estimateTextTokens(prefix.toText()) + ContextComposer.estimateTextTokens(text)} " +
-                            "outputLimit=$output requestedEffort=${params.reasoningLevel.name} context=${prepared.model.contextLength}"
-                        runtimeModelExecutor.annotateAttempt(prepared.attempt.id, params, fallbackFrom = prepared.fallbackFromModel)
+                            "outputLimit=$output requestedEffort=${params.reasoningLevel.name} context=${prepared.model.contextLength} target=$target"
+                        runtimeModelExecutor.annotateAttempt(prepared.attempt.id, params, fallbackFrom = prepared.fallbackFromModel,
+                            assistantId = assistantId)
                         val dispatched = System.nanoTime()
                         val result = try {
                             prepared.provider.generateText(
@@ -716,7 +731,9 @@ class ChatRequestFactory(
                         } catch (failure: Exception) {
                             // Providers can return an error body echoing private text or credentials.
                             // Store a controlled category and HTTP code, not raw request/response bodies.
-                            error(compressionProviderFailureDetail(failure))
+                            val safeFailure = compressionProviderFailureDetail(failure)
+                            callDiagnostics += "call=$call $pass failure=$safeFailure outputLimit=$output"
+                            error(safeFailure)
                         } finally {
                             val finished = System.nanoTime()
                             Log.d(TAG, "compression assemblyMs=${(assembled - start) / 1_000_000} " +
@@ -724,6 +741,10 @@ class ChatRequestFactory(
                                 "providerMs=${(finished - dispatched) / 1_000_000} $diagnostic")
                             waitingSince = finished
                         }
+                        val receipt = compressionReceiptDiagnostic(result.finishReason, result.usage)
+                        diagnostic += " $receipt"
+                        callDiagnostics += "call=$call $pass outputLimit=$output $receipt"
+                        Log.d(TAG, "compression receipt $diagnostic")
                         val actual = result.model.takeIf {
                             it.isNotBlank() && !result.modelEvidenceSource.isNullOrBlank()
                         }
@@ -744,8 +765,9 @@ class ChatRequestFactory(
                                 timestampEpochMillis = System.currentTimeMillis(),
                             ),
                         )
-                        if (compressionOutputInterrupted(result.finishReason)) throw CompressionOutputInterrupted(diagnostic)
-                        check(result.finishReason?.lowercase() !in setOf("incomplete", "failed", "content_filter", "safety", "blocked")) {
+                        if (compressionOutputInterrupted(result.finishReason, result.usage?.completionTokens, output))
+                            throw CompressionOutputInterrupted(diagnostic)
+                        check(!compressionUnsuccessfulFinish(result.finishReason)) {
                             "compression_incomplete_response"
                         }
                         result.message.compressionSummaryOrNull() ?: error("compression_tool_response")
@@ -757,7 +779,7 @@ class ChatRequestFactory(
                     val detail = if (failure is IllegalStateException && failure.message.orEmpty().startsWith("compression_")) {
                         failure.message.orEmpty()
                     } else compressionProviderFailureDetail(failure)
-                    error("$detail ($diagnostic)")
+                    error("$detail ($diagnostic; calls=${callDiagnostics.joinToString("|").takeLast(1100)})")
                 }
                 check(isStructuredSummary(summary) && isBoundedCompressionSummary(summary)) { "compression_invalid_format" }
                 summary
@@ -1137,7 +1159,7 @@ class ChatRequestFactory(
         val wake = if (assistant.enableMemory && !focus.declinesMemory && !configuration.minimalMode &&
             assistant.recallPolicy.current.includeSegments && assistant.contextRecallTokenBudget > 0 &&
             turn.projectContext == null && activeSlot("memory_summary")?.contentLimitTokens() != 0 &&
-            activeSlot("memory_summary") != null) chatToolFactory.wakeNotes(assistant.id, turn.conversationId) else ""
+            activeSlot("memory_summary") != null) chatToolFactory.wakeNotes(assistant.id, turn.conversationId, messages.lastOrNull { it.isContextCheckpoint }?.id?.toString() ?: turn.contextSegmentId) else ""
         val withNotes = if (wake.isBlank()) integrated else MemoryOverview(
             continuity = listOfNotNull(integrated?.continuity, wake).joinToString("\n"),
             index = integrated?.index.orEmpty(),
@@ -2021,7 +2043,8 @@ internal fun compressionTextGenerationParams(
             "max_tokens", "max_completion_tokens", "max_output_tokens", "maxoutputtokens",
             "maxoutputlength", "generationconfig", "generation_config", "response_format",
             "response_mime_type", "responsemimetype", "response_schema", "responseschema",
-            "stream", "n", "modalities",
+            "stream", "n", "modalities", "thinking", "reasoning", "reasoning_effort",
+            "enable_thinking", "thinking_budget", "thinking_mode", "thinkingconfig", "thinking_config",
         )
     },
 )

@@ -55,7 +55,8 @@ internal fun MemoryCostPanel(settings: Settings) {
         IText(when {
             policy.paused -> "已暂停"
             unpriced > 0 -> "$unpriced 笔未定价"
-            policy.enabled -> "¥$subtotal / ${policy.daily.yuan()}"
+            policy.enabled -> "¥$subtotal / ${policy.daily.yuan()}" +
+                if (rows.sumOf { it.counted ?: 0L } >= policy.dailyGoal) " · 达今日目标" else ""
             else -> "估算与预留 ¥$subtotal"
         }, t.label)
     }
@@ -72,12 +73,12 @@ internal fun MemoryCostPanel(settings: Settings) {
             meter.configure { it.copy(enabled = value) }
         } } })
     }
-    IText("仅本机，按人民币估算。开启后未定价会停发。未结请求跨天保留预留额，已发出的请求继续执行。非服务商实际账单，不跨设备合并。", t.bodySmall, color = p.ink2)
+    IText("目标仅提醒，停发上限是每日共享硬上限。仅本机，按人民币估算。开启后未定价会停发。未结请求跨天保留预留额，已发出的请求继续执行。非服务商实际账单，不跨设备合并。", t.bodySmall, color = p.ink2)
     var day by remember(policy.daily) { mutableStateOf(policy.daily.yuan()) }
-    var task by remember(policy.task) { mutableStateOf(policy.task.yuan()) }
+    var task by remember(policy.dailyGoal) { mutableStateOf(policy.dailyGoal.yuan()) }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(day, { day = it.take(14) }, Modifier.weight(1f), singleLine = true, label = { Text("每日 ¥") })
-        OutlinedTextField(task, { task = it.take(14) }, Modifier.weight(1f), singleLine = true, label = { Text("每项 ¥") })
+        OutlinedTextField(day, { day = it.take(14) }, Modifier.weight(1f), singleLine = true, label = { Text("停发上限 ¥") })
+        OutlinedTextField(task, { task = it.take(14) }, Modifier.weight(1f), singleLine = true, label = { Text("每日目标 ¥") })
     }
     val models = memoryStages.flatMap { settings.resolveModelCandidates(it) }
         .associate { c ->
@@ -109,17 +110,17 @@ internal fun MemoryCostPanel(settings: Settings) {
     }
     val draft = MemoryPrice(input, output, cached)
     val blank = input.isBlank() && output.isBlank() && cached.isBlank()
-    TextButton(enabled = day.micros() != null && task.micros() != null && (draft.valid() || blank), onClick = {
+    TextButton(enabled = day.micros() != null && task.micros() != null && (task.micros() ?: Long.MAX_VALUE) <= (day.micros() ?: -1L) && (draft.valid() || blank), onClick = {
         val daily = day.micros() ?: return@TextButton
-        val perTask = task.micros() ?: return@TextButton
+        val goal = task.micros() ?: return@TextButton
         scope.launch { applyEdit {
-            meter.configure { old -> old.copy(daily = daily, task = perTask, prices = when {
+            meter.configure { old -> old.copy(daily = daily, task = goal, prices = when {
                 selected == null -> old.prices
                 blank -> old.prices - selected
                 else -> old.prices + (selected to draft)
             }) }
         } }
-    }) { Text("保存限额和当前单价") }
+    }) { Text("保存每日预算和当前单价") }
     if (rows.isNotEmpty()) {
         IText("今日与未结预留 ¥$subtotal · 待核 ${rows.count { it.unresolved }} 笔", t.title)
         if (carried > 0) IText("含此前日期未结 $carried 笔", t.bodySmall, color = p.ink2)

@@ -1,10 +1,10 @@
 # 软件 · Infoset
 
-首次从 [文档入口](../docs/README.md)进入本线；本次只打开 [Aire-memory 软件入口](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/软件/README.md)中相关功能 ID、需求、当前状态和参考素材。共享业务仍由 app 正本管理。
+首次从 [文档入口](../docs/README.md)进入本线；本次只打开 [Aire-memory 软件入口](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/功能总表/软件/README.md)中相关功能 ID、需求、当前状态和参考素材。共享业务仍由 app 正本管理。
 
 ## 视觉执行规则
 
-现行产品视觉权威见 [视觉创作许可](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/共通/视觉与表达原意总档.md#visual-authority)；工程边界见 [AGENTS · Design Language](../AGENTS.md#design-language)。
+现行产品视觉权威见 [视觉创作许可](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/参考库/共通/视觉与表达原意总档.md#visual-authority)；工程边界见 [AGENTS · Design Language](../AGENTS.md#design-language)。
 2026-12-15 已明确的视觉表达授权及旧 Atlas 限制撤销在该处统述；旧原件留档，不继续约束新视觉。
 手机与电脑遵循同样的设计完成度。原图决定排版和阅读顺序；光、材质、相机和动作从真实对象与生活空间出发。
 
@@ -24,7 +24,7 @@
 - 此刻详情铺到屏底，评论栏浮在正文上，回复时只标记原评论，输入栏仍为一行。再次点该评论的回复或按返回可退出定向回复，保留草稿。分享回主叙说输入框。
 - 叙说待发框跟随当前深浅色。铅笔原位编辑，垃圾桶撤销这条，箭头单发。重启恢复的其他项继续暂停。
 
-当前[视觉与动效母本](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/软件/模块设计/InfoSET视觉设计语言与动效母本.md#motion71f)与[原图入口](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/共通/视觉与表达原意总档.md#infoos63)可从工作窗直接定位。资料库原图需用所属账号打开。早期只读快照保留版本原貌。
+当前[视觉与动效母本](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/参考库/软件/模块设计/InfoSET视觉设计语言与动效母本.md#motion71f)与[原图入口](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/参考库/共通/视觉与表达原意总档.md#infoos63)可从工作窗直接定位。资料库原图需用所属账号打开。早期只读快照保留版本原貌。
 
 ## 历史分支证据（按需）
 
@@ -39,7 +39,7 @@ Claude 后续美化完整保留在 `visual/claude-software-finish @ 97b9a27`，�
 
 [软件首页与状态](src/main/kotlin/me/rerere/rikkahub/ui/pages/software)使用原生 Compose。锁屏点「打开 Infoset 软件」，完成已配置的解锁后进入「此间」。主聊天沿用原会话，此刻文字动态读写同一 DynamicPostRepository。
 
-路由、仓库和 Room schema 在 app，共用同一 APK。R1／R2 原型与母本在 Aire-memory 的「待办项/Infoset前端/软件」。
+路由、仓库和 Room schema 在 app，共用同一 APK。R1／R2 原型与母本由 Aire-memory 的 [参考库](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/参考库/README.md) 定向定位。
 
 冷启动先呈现转换器。点顶点打开 InfoOS 锁屏。沿棱滑动后由同一锁屏处理软件解锁，进入「此间」，底部地平线打开主聊天。拉开或双击面可观察本次开屏的设定场景，系统返回回到器物。两个已解锁入口返回时仍先到锁屏。从通知、分享进入时沿用原锁屏路线。
 

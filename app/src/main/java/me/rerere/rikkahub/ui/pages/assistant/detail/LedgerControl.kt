@@ -9,6 +9,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.updateMemorySync
+import me.rerere.rikkahub.ui.components.ui.SetGlassSwitch
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
@@ -25,6 +28,11 @@ internal fun LedgerControl(library: String) = key(library) {
     val files = koinInject<MemoryRepository>()
     val service = koinInject<MemoryGalaxyService>()
     val github = koinInject<GitHubHomeGateway>()
+    val store = koinInject<SettingsStore>()
+    val canonical = koinInject<CanonicalLedgerSync>()
+    val settings by store.settingsFlow.collectAsState()
+    val syncEnabled = settings.memorySync[library]?.canonicalWriteEnabled == true
+    var confirmSync by remember { mutableStateOf(false) }
     val nav = LocalNavController.current
     val scope = rememberCoroutineScope()
     val ledger = remember(db, files, service) { AireLedger(db, files, service) }
@@ -79,6 +87,37 @@ internal fun LedgerControl(library: String) = key(library) {
                 enabled = !busy,
             ) { Text("查看原文") }
         }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                IText("整理完成后同步总账本", t.title)
+                IText("仅同步长期记忆账本，保留原文和冲突版本；需要已有 GitHub 写入授权。", t.bodySmall, color = p.ink2)
+            }
+            SetGlassSwitch(syncEnabled, { enabled ->
+                if (enabled) confirmSync = true
+                else scope.launch { store.update { it.updateMemorySync(library) { policy -> policy.copy(canonicalWriteEnabled = false) } } }
+            }, enabled = !busy)
+        }
+        if (syncEnabled && revision != null) TextButton(enabled = !busy, onClick = {
+            busy = true
+            scope.launch {
+                try { result = canonical.synchronize(library) }
+                catch (cancel: CancellationException) { throw cancel }
+                catch (e: Exception) {
+                    result = e.message?.takeIf { it.startsWith("账本") || it.startsWith("总账本") ||
+                        it.startsWith("星系") || it.startsWith("决策") || it.startsWith("请先") }
+                        ?: "同步未完成，原有账本保留，请核对权限与连接。"
+                } finally { busy = false }
+            }
+        }) { Text("同步已整理账本") }
         MemoryNotice(result.orEmpty()) { result = null }
+        if (confirmSync) AlertDialog(onDismissRequest = { confirmSync = false },
+            title = { Text("启用总账本写回？") },
+            text = { Text("允许记忆整理完成后，将符合权限的长期记忆同步到绑定仓库的唯一账本。不上传聊天原文、原子文件、星系归属或私密数据。") },
+            confirmButton = { TextButton(onClick = {
+                confirmSync = false
+                scope.launch { store.update { it.updateMemorySync(library) { policy -> policy.copy(canonicalWriteEnabled = true) } } }
+            }) { Text("启用") } },
+            dismissButton = { TextButton(onClick = { confirmSync = false }) { Text("取消") } },
+        )
     }
 }

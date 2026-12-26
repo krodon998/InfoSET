@@ -5,6 +5,9 @@ import kotlinx.coroutines.runBlocking
 import me.rerere.ai.provider.OAuthCredential
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ModelAbility
+import me.rerere.ai.core.ReasoningLevel
+import me.rerere.rikkahub.data.datastore.EffortRange
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.data.datastore.Settings
 import org.junit.Assert.*
@@ -92,5 +95,29 @@ class VaultEndpointTest {
         }
         val local = chat.copy(baseUrl = "https://localhost:9443/v1")
         assertNotNull(vaultChoice(local, model).endpoint)
+    }
+    @Test fun dedicatedVaultEffortReachesPinnedProviderOnly() = runBlocking {
+        val reasoning = model.copy(abilities = listOf(ModelAbility.REASONING))
+        val account = ProviderSetting.ChatGPT(models = listOf(reasoning),
+            credential = OAuthCredential("", accountId = "one"))
+        val pin = requireNotNull(vaultChoice(account, reasoning).pin)
+        val effort = EffortRange(ReasoningLevel.HIGH, ReasoningLevel.HIGH)
+        val settings = Settings(providers = listOf(chat, account), vaultModelPin = pin, vaultModelEffort = effort)
+        val dispatch = VaultDispatch { target, messages, params ->
+            assertEquals(account.id, target.id)
+            assertEquals(listOf("contract", "source"), messages.map { it.toText() })
+            assertEquals(ReasoningLevel.HIGH, params.reasoningLevel)
+            assertTrue(params.tools.isEmpty())
+            UIMessage.assistant("ok")
+        }
+        val brain = requireNotNull(privateBrain(settings, Uuid.random(), Uuid.random(), dispatch) { settings })
+        assertEquals("ok", brain.run("contract", "source"))
+        val directProvider = chat.copy(baseUrl = "https://api.deepseek.com/v1", models = listOf(reasoning))
+        val endpoint = requireNotNull(vaultChoice(directProvider, reasoning).endpoint)
+        val direct = endpoint.payload("contract", "source", ReasoningLevel.HIGH)
+        assertEquals(JsonPrimitive("high"), direct["reasoning_effort"])
+        assertEquals(JsonPrimitive("enabled"), direct["thinking"]?.jsonObject?.get("type"))
+        assertNull(endpoint.payload("contract", "source")["reasoning_effort"])
+        Unit
     }
 }

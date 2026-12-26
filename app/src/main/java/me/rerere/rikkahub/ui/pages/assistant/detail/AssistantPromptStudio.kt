@@ -22,15 +22,18 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.PromptBook
 import me.rerere.rikkahub.ui.pages.setting.ContextWorkbenchPage
+import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.ui.context.LocalNavController
 
 @Composable
 internal fun AssistantPromptStudio(
     actor: Assistant, settings: Settings, vm: AssistantDetailVM,
     narration: @Composable () -> Unit,
 ) {
-    val tabs = listOf("叙说与模板", "上下文编排", "任务提示词")
+    val tabs = if (actor.isSecretary) listOf("工作指令", "上下文编排") else listOf("叙说与模板", "上下文编排", "任务提示词")
     val pager = rememberPagerState { tabs.size }
     val scope = rememberCoroutineScope()
+    val nav = LocalNavController.current
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -38,21 +41,30 @@ internal fun AssistantPromptStudio(
                 FilterChip(pager.currentPage == i, { scope.launch { pager.animateScrollToPage(i) } },
                     label = { Text(label, maxLines = 1) })
             }
+            if (!actor.isSecretary) TextButton({ nav.navigate(Screen.AssistantInjections(actor.id.toString())) }) { Text("扩展") }
         }
-        HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), beyondViewportPageCount = 2,
+        HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), beyondViewportPageCount = (tabs.size - 1).coerceAtLeast(0),
             userScrollEnabled = false) { tab ->
             when (tab) {
                 0 -> narration()
                 1 -> ContextWorkbenchPage(forAssistant = actor.id)
-                else -> TaskPrompts(actor, settings, vm)
+                else -> TaskPrompts(actor, settings, vm, TaskPrompt.entries.filterNot { it.group == "记忆" || it == TaskPrompt.COMPRESSION }.toSet())
             }
         }
     }
 }
 
 @Composable
+internal fun MemoryTaskPromptEditor(actor: Assistant, settings: Settings, vm: AssistantDetailVM) =
+    TaskPrompts(actor, settings, vm, TaskPrompt.entries.filter { it.group == "记忆" }.toSet(), standalone = false)
+
+@Composable
+internal fun CompressionTaskPromptEditor(actor: Assistant, settings: Settings, vm: AssistantDetailVM) =
+    TaskPrompts(actor, settings, vm, setOf(TaskPrompt.COMPRESSION))
+
+@Composable
 @OptIn(ExperimentalFoundationApi::class)
-private fun TaskPrompts(actor: Assistant, settings: Settings, vm: AssistantDetailVM) {
+private fun TaskPrompts(actor: Assistant, settings: Settings, vm: AssistantDetailVM, tasks: Set<TaskPrompt>, standalone: Boolean = true) {
     var editing by remember { mutableStateOf<TaskPrompt?>(null) }
     var saving by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
@@ -65,11 +77,16 @@ private fun TaskPrompts(actor: Assistant, settings: Settings, vm: AssistantDetai
         vm.updateSettings { current ->
             val target = current.assistants.single { it.id == actor.id }
             check(target.promptBook.revision == revision) { "提示词已更新，请重新打开这项任务" }
-            val next = target.copy(promptBook = change(target.promptBook))
+            val before = target.promptBook
+            val changed = change(before)
+            val allowed = tasks.mapTo(hashSetOf()) { it.name }
+            val scoped = before.values.filterKeys { it !in allowed } + changed.values.filterKeys { it in allowed }
+            val next = target.copy(promptBook = changed.copy(values = scoped,
+                activePreset = changed.activePreset?.takeIf { changed.presets[it] == scoped }))
             current.copy(assistants = current.assistants.map { if (it.id == target.id) next else it })
         }
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+    Column((if (standalone) Modifier.fillMaxSize().verticalScroll(rememberScrollState()) else Modifier.fillMaxWidth()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(actor.name.ifBlank { "当前助手" } + " · 任务预设", style = MaterialTheme.typography.titleLarge)
         Text("仅用于这个助手。编辑当前预设即更新其正文，保存后下一次任务生效。长按可重命名或删除；沿用默认值的项目继续跟随来源。",
@@ -82,14 +99,14 @@ private fun TaskPrompts(actor: Assistant, settings: Settings, vm: AssistantDetai
         book.presets.forEach { (label, preset) ->
             Row(Modifier.fillMaxWidth().combinedClickable(onClick = { write(book.revision) { it.applyPreset(label) } }, onLongClick = { manage = label }), verticalAlignment = Alignment.CenterVertically) {
                 Text(label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                TextButton({ write(book.revision) { it.applyPreset(label) } }, enabled = book.activePreset != label) {
-                    Text(if (book.activePreset == label) "使用中" else "应用")
+                TextButton({ write(book.revision) { it.applyPreset(label) } }, enabled = tasks.any { preset[it.name] != book.values[it.name] }) {
+                    Text(if (tasks.all { preset[it.name] == book.values[it.name] }) "使用中" else "应用")
                 }
             }
         }
         OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
             label = { Text("查找任务") })
-        TaskPrompt.entries.filter { (it.group + it.title).contains(query.trim(), true) }
+        TaskPrompt.entries.filter { it in tasks && (it.group + it.title).contains(query.trim(), true) }
             .groupBy { it.group }.forEach { (group, tasks) ->
                 Text(group, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
                 Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {

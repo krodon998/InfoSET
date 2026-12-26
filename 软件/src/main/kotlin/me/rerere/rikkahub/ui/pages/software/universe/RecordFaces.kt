@@ -203,10 +203,15 @@ internal fun BoxScope.RecordFaces(
             .then(if (lyricsInteractive) Modifier.atlasAction("查看星系整理进度") { review(galaxy.id) } else Modifier.sizeIn(minHeight = 48.dp))
             .padding(start = 12.dp, end = 58.dp)) {
             Text(status ?: if (content == null) "等待成曲…" else "星系整理",
-                style = t.label, color = p.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                style = t.label, color = p.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                textAlign = androidx.compose.ui.text.style.TextAlign.End)
         }
     }
     RecordArm(Modifier.fillMaxSize().padding(bottom = bottom), turn, p.ink, bottom, opticalShiftY, opticalTopPx)
+    if (lyricsInteractive) Box(Modifier.align(Alignment.BottomEnd)
+        .padding(end = 14.dp, bottom = bottom + 5.dp).size(56.dp)
+        .testTag("memory.record.mini.disc")
+        .atlasAction("打开星系处理") { review(galaxy.id) })
 }
 
 /** Fade only the trailing glyphs, never the star field or the floating dock. */

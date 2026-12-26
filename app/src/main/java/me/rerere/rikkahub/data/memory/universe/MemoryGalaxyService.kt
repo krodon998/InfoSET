@@ -787,6 +787,27 @@ class MemoryGalaxyService(
             commit(library, "ARCHIVE", actor, reason, plan, row.id, value.resolution.resolvedFrom)
         }
 
+    /** Explicit user removal detaches every membership; other ACTIVE memberships survive
+     * with their anchor normalized. The ordinary receipt retains exact edges for restoration. */
+    internal suspend fun archiveAndDetach(
+        library: String, galaxyId: String, expectedRevision: Int, reason: String,
+    ): ChangeReceipt = transact {
+        val actor = UniverseActor.User
+        val value = checked(library, actor, GalaxyOperation.ARCHIVE, galaxyId, expectedRevision, visibleStatuses)
+        direct(value)
+        val row = value.row
+        val now = clock()
+        val plan = Mutation()
+        plan.rows[row.id] = row.copy(status = "ARCHIVED", archivedAt = now, manualHoldUntil = now + HOLD_MS)
+        val rows = allRows(library)
+        for (member in galaxyDao.getMembershipsForGalaxy(row.id)) {
+            val before = atomMembers(library, member.atomId, rows)
+            val remaining = before.filterNot { it.galaxyId == row.id }
+            plan.members(before, normalizeAnchor(remaining, rows + plan.rows, now))
+        }
+        commit(library, "ARCHIVE", actor, reason, plan, row.id, value.resolution.resolvedFrom)
+    }
+
     suspend fun restore(
         library: String,
         actor: UniverseActor,

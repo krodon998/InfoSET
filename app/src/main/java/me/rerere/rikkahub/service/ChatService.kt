@@ -63,6 +63,7 @@ import me.rerere.ai.ui.withoutPermanentlyDeleted
 import me.rerere.common.android.Logging
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.ai.adultPermissionEnabled
 import me.rerere.rikkahub.data.ai.ChatRequestFactory
 import me.rerere.rikkahub.data.ai.ChatTurnContext
 import me.rerere.rikkahub.data.ai.ContextComposer
@@ -88,6 +89,7 @@ import me.rerere.rikkahub.data.model.ArchiveVisibilityScope
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.ConversationContextMode
+import me.rerere.rikkahub.data.model.effectiveContextTokenBudget
 import me.rerere.rikkahub.data.model.bindConfig
 import me.rerere.rikkahub.data.model.cancelInterruptedTools
 import me.rerere.rikkahub.data.model.deleteMessage
@@ -1955,7 +1957,7 @@ class ChatService(
     suspend fun compressConversation(
         conversationId: Uuid,
         additionalPrompt: String,
-        keepRecentMessages: Int = 0,
+        keepRecentMessages: Int = settingsStore.settingsFlow.value.compressKeepRecentMessages,
     ): Result<Unit> = runCatching {
         withLoadedSession(conversationId) { session ->
             synchronized(session) {
@@ -1971,7 +1973,8 @@ class ChatService(
                 ) { result ->
                     // 停止生成取消的不算失败，addError 会忽略
                     result.onFailure { e ->
-                        addError(e, session.id, title = context.getString(R.string.error_title_compress_conversation))
+                        addError(e, session.id, title = context.getString(R.string.error_title_compress_conversation),
+                            runtimeTaskId = (e as? RuntimeExecutionWaitingException)?.execution?.taskId)
                     }
                 }
             }
@@ -1993,7 +1996,7 @@ class ChatService(
             val conversation = session.state.value
             if (session.getJob() != null || session.hasBackgroundCompression() || !canAutoCompress(
                     paused = inbox.paused,
-                    hasQueuedMessages = false, // background work does not own the interactive slot
+                    hasQueuedMessages = !settings.enableProactiveCompress && inbox.messages.isNotEmpty(),
                     awaitingApproval = conversation.isAwaitingToolApproval,
                 )) return null
             val reply = conversation.currentMessages.lastOrNull { it.role == MessageRole.ASSISTANT } ?: return null
@@ -2003,19 +2006,21 @@ class ChatService(
                     reply = reply,
                     cache = session.historyPressure,
                     rawMessages = conversation.currentMessages,
-                    proactive = true,
+                    proactive = settings.enableProactiveCompress,
                 )) {
                 return null
             }
 
-            val keepRecent = proactiveCompressionKeepRecent(conversation.currentMessages) ?: return null
+            val keepRecent = proactiveCompressionKeepRecent(
+                conversation.currentMessages, settings.compressKeepRecentMessages,
+            ) ?: return null
             session.autoCompressedReplyId = reply.id
             return launchCompressionJob(
                 session = session,
                 additionalPrompt = "",
                 keepRecentMessages = keepRecent,
                 automatic = true,
-                background = true,
+                background = settings.enableProactiveCompress,
             ) { result ->
                 result.onFailure { e ->
                     if (e is RuntimeExecutionWaitingException &&
@@ -2025,6 +2030,8 @@ class ChatService(
                             TAG,
                             "Auto compression skipped (${e.execution.status}/${e.execution.waitingReason})",
                         )
+                        addError(e, session.id, title = context.getString(R.string.error_title_auto_compress),
+                            runtimeTaskId = e.execution.taskId)
                         appScope.launch {
                             runtimeModelExecutor.abandonTask(
                                 e.execution.taskId,
@@ -2036,7 +2043,7 @@ class ChatService(
                         // 这一轮的回复已经完成，压缩失败不暂停队列；取消时 addError 会忽略
                         // Leave the original history untouched; only foreground/urgent failures interrupt chat.
                         // A later explicit compression can surface the full diagnostic.
-                        if (!session.hasBackgroundCompression()) {
+                        if (e !is CancellationException) {
                             addError(e, session.id, title = context.getString(R.string.error_title_auto_compress))
                         }
                     }
@@ -2106,12 +2113,19 @@ class ChatService(
         val manualLimit = manualContextBudget(
             conversation.config?.windowTokenBudget, assistant.contextTokenBudgetOverride,
         )?.let { availableContextTokens(it, model.contextLength, assistant.maxTokens ?: model.maxOutputTokens) }
+        val proactiveLimit = if (proactive) {
+            val liveBudget = manualLimit ?: availableContextTokens(
+                assistant.effectiveContextTokenBudget(), model.contextLength,
+                assistant.maxTokens ?: model.maxOutputTokens,
+            )
+            proactiveCompressionThreshold(liveBudget, settings.autoCompressHeadroomTokens)
+        } else null
         return shouldCompressHistory(
             hot = cache.estimate(fresh),
             actual = reply.contextTokens(),
             window = model.contextLength.takeIf { it > 0 }?.let { (it * settings.autoCompressThreshold).toInt() },
             budget = settings.autoCompressTokenThreshold.takeIf { it > 0 },
-            manualLimit = manualLimit?.let { if (proactive) proactiveCompressionThreshold(it) else it },
+            manualLimit = proactiveLimit ?: manualLimit,
         )
     }
 
@@ -2146,6 +2160,8 @@ class ChatService(
                     TAG,
                     "Mid-turn compression skipped (${e.execution.status}/${e.execution.waitingReason})",
                 )
+                addError(e, session.id, title = context.getString(R.string.error_title_auto_compress),
+                    runtimeTaskId = e.execution.taskId)
                 runtimeModelExecutor.abandonTask(
                     e.execution.taskId,
                     "mid_turn_compression_skipped:${e.execution.waitingReason}",
@@ -2177,7 +2193,10 @@ class ChatService(
         incarnation: Int = session.incarnation,
     ) {
         val conversation = source
-        val promptOwner = settingsStore.awaitLoaded().assistants.singleOrNull { it.id == conversation.assistantId }
+        val sourceSettings = settingsStore.awaitLoaded()
+        val promptOwner = sourceSettings.assistants.singleOrNull { it.id == conversation.assistantId }
+            ?: error(context.getString(R.string.chat_page_compress_conversation_changed))
+        val sourcePermission = sourceSettings.contextConfiguration.adultPermissionEnabled()
         val nodes = conversation.messageNodes
         val checkpointIndex = nodes.indexOfLast { it.currentMessage.isContextCheckpoint }
         // 压缩范围是 (checkpointIndex, endIndex)，之后的节点原样保留
@@ -2227,24 +2246,42 @@ class ChatService(
                         // Runtime 才会提交这一步。
                         // Do not change the active turn's history while it is saving a reply.
                         // The summarizer never occupies that turn's slot. New tail nodes are retained.
-                        if (background) session.generationJob.first { it == null }
-                        currentCoroutineContext().ensureActive()
-                        val committed = session.tryUpdate { latest ->
-                            if (session.incarnation != incarnation ||
-                                (automatic && latest.config?.contextMode == ConversationContextMode.UNLIMITED) ||
-                                !compressionPrefixMatches(conversation, latest, endIndex) ||
-                                (background && (session.getJob() != null || latest.isAwaitingToolApproval))) {
-                                if (background) throw CancellationException("Stale compression checkpoint")
-                                error(context.getString(R.string.chat_page_compress_conversation_changed))
+                        var committed: Conversation?
+                        do {
+                            if (background) session.generationJob.first { it == null }
+                            currentCoroutineContext().ensureActive()
+                            val live = settingsStore.settingsFlow.value
+                            val liveOwner = live.assistants.singleOrNull { it.id == conversation.assistantId }
+                            val sourceStillAllowed = liveOwner != null &&
+                                liveOwner.promptBook == promptOwner.promptBook &&
+                                liveOwner.taskRouting == promptOwner.taskRouting &&
+                                live.modelRoutingPolicy == sourceSettings.modelRoutingPolicy &&
+                                live.contextConfiguration.adultPermissionEnabled() == sourcePermission &&
+                                live.compressionOutputTokens == sourceSettings.compressionOutputTokens &&
+                                live.compressionSummaryTargetTokens == sourceSettings.compressionSummaryTargetTokens &&
+                                (!automatic || live.enableAutoCompress) &&
+                                (!background || live.enableProactiveCompress)
+                            // tryUpdate and setJob share the session monitor. If another send wins the
+                            // race to the interactive slot, retain the valid summary and try at the next
+                            // idle boundary instead of losing a completed expensive background pass.
+                            committed = session.tryUpdate { latest ->
+                                if (!sourceStillAllowed || session.incarnation != incarnation ||
+                                    (automatic && latest.config?.contextMode == ConversationContextMode.UNLIMITED) ||
+                                    !compressionPrefixMatches(conversation, latest, endIndex) ||
+                                    (background && latest.isAwaitingToolApproval)) {
+                                    if (background) throw CancellationException("Stale compression checkpoint")
+                                    error(context.getString(R.string.chat_page_compress_conversation_changed))
+                                }
+                                if (background && session.getJob() != null) return@tryUpdate null
+                                val updated = latest.insertContextCheckpoint(
+                                    afterNodeId = boundaryNodeId,
+                                    summary = summary,
+                                ) ?: throw IllegalStateException(
+                                    context.getString(R.string.chat_page_compress_conversation_changed)
+                                )
+                                if (!automatic) updated.copy(chatSuggestions = emptyList()) else updated
                             }
-                            val updated = latest.insertContextCheckpoint(
-                                afterNodeId = boundaryNodeId,
-                                summary = summary,
-                            ) ?: throw IllegalStateException(
-                                context.getString(R.string.chat_page_compress_conversation_changed)
-                            )
-                            if (!automatic) updated.copy(chatSuggestions = emptyList()) else updated
-                        }
+                        } while (background && committed == null)
                         val checkpoint = committed?.messageNodes?.getOrNull(endIndex)
                         val persisted = try {
                             session.flush()

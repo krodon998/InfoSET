@@ -91,6 +91,9 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         plain(androidx.datastore.preferences.core.stringPreferencesKey("vault_model_pin"), Settings::vaultModelPin) {
             copy(vaultModelPin = it)
         },
+        json(androidx.datastore.preferences.core.stringPreferencesKey("vault_model_effort"), Settings::vaultModelEffort) {
+            copy(vaultModelEffort = it)
+        },
         uuid(SELECT_MODEL, Settings::chatModelId) { copy(chatModelId = it) },
         uuid(FAST_MODEL, Settings::fastModelId) { copy(fastModelId = it) },
         reasoningLevel(FAST_MODEL_REASONING_LEVEL, Settings::fastModelReasoningLevel) {
@@ -126,6 +129,11 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         plain(AUTO_COMPRESS_TOKEN_THRESHOLD, Settings::autoCompressTokenThreshold) {
             copy(autoCompressTokenThreshold = it)
         },
+        plain(ENABLE_PROACTIVE_COMPRESS, Settings::enableProactiveCompress) { copy(enableProactiveCompress = it) },
+        plain(AUTO_COMPRESS_HEADROOM_TOKENS, Settings::autoCompressHeadroomTokens) { copy(autoCompressHeadroomTokens = it) },
+        plain(COMPRESS_KEEP_RECENT_MESSAGES, Settings::compressKeepRecentMessages) { copy(compressKeepRecentMessages = it) },
+        plain(COMPRESSION_OUTPUT_TOKENS, Settings::compressionOutputTokens) { copy(compressionOutputTokens = it) },
+        plain(COMPRESSION_SUMMARY_TARGET_TOKENS, Settings::compressionSummaryTargetTokens) { copy(compressionSummaryTargetTokens = it) },
 
         // 提供商
         json(PROVIDERS, Settings::providers) { copy(providers = it) },

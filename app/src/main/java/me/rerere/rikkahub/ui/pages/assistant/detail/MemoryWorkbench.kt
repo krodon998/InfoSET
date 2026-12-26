@@ -115,14 +115,7 @@ internal fun MemoryWorkbench(library: String, settings: Settings, owner: String,
                     Text(settings.modelRoutingPolicy.decisionEffort?.labelText() ?: "跟随整理")
                 } })
         }
-        HorizontalDivider(color = p.lineFaint)
-        WakeNotePanel(owner)
-        HorizontalDivider(color = p.lineFaint)
-        MemoryCostPanel(settings)
-        HorizontalDivider(color = p.lineFaint)
-        LedgerControl(library)
-        HorizontalDivider(color = p.lineFaint)
-        IText("GitHub 同步仅接入长期记忆总账本。旧分项镜像已停止，历史远端文件保留；总账本目前支持读取与刷新，不自动写回。", t.bodySmall)
+
     }
     if (effortDecision) {
         EffortDialog(ModelOperation.MEMORY_ORGANIZE, settings.modelRoutingPolicy.decisionEffort, { effortDecision = false }) { range ->

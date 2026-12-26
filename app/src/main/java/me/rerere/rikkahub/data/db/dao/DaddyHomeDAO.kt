@@ -11,6 +11,16 @@ import me.rerere.rikkahub.data.db.entity.GitHubRepositoryBindingEntity
 
 @Dao
 interface DaddyHomeDAO {
+    @Query("""SELECT * FROM actor_audit_event WHERE source_ref = :library
+        AND actor_id = 'user:self' AND execution_source = 'GALAXY_REMOVAL'
+        AND action = 'galaxy_remove' AND result = 'SUCCEEDED' ORDER BY occurred_at DESC, id DESC""")
+    fun removedGalaxyReceipts(library: String): Flow<List<ActorAuditEventEntity>>
+
+    @Query("""SELECT * FROM actor_audit_event WHERE source_ref = :library AND id = :id
+        AND actor_id = 'user:self' AND execution_source = 'GALAXY_REMOVAL'
+        AND action = 'galaxy_remove' AND result = 'SUCCEEDED'""")
+    suspend fun removedGalaxyReceipt(library: String, id: String): ActorAuditEventEntity?
+
     @Query("""SELECT * FROM actor_audit_event WHERE actor_id = :actor AND source_ref = :library
         AND execution_source = 'DREAM' ORDER BY occurred_at DESC, id DESC LIMIT 100""")
     fun dreamReceipts(library: String, actor: String): Flow<List<ActorAuditEventEntity>>

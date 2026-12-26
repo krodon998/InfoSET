@@ -31,12 +31,14 @@ internal fun shouldCompressHistory(
 }
 
 /** Start a manual-window checkpoint with room for the next live turns. */
-internal fun proactiveCompressionThreshold(limit: Int): Int = (limit.toLong() * 3L / 4L).toInt()
+internal fun proactiveCompressionThreshold(limit: Int, headroomTokens: Int? = null): Int =
+    if (headroomTokens == null) (limit.toLong() * 3L / 4L).toInt()
+    else (limit - headroomTokens.coerceAtLeast(0)).coerceAtLeast(minOf(limit, 1_024))
 
 /** Keep at least six messages, extending back to a complete user turn. */
-internal fun proactiveCompressionKeepRecent(messages: List<UIMessage>): Int? {
+internal fun proactiveCompressionKeepRecent(messages: List<UIMessage>, requested: Int = 6): Int? {
     val checkpoint = messages.indexOfLast { it.isContextCheckpoint }
-    val boundary = (messages.size - 6 downTo checkpoint + 2)
+    val boundary = (messages.size - requested.coerceAtLeast(2) downTo checkpoint + 2)
         .firstOrNull { messages.getOrNull(it)?.role == MessageRole.USER } ?: return null
     return messages.size - boundary
 }
@@ -49,5 +51,13 @@ internal fun compressionPrefixMatches(source: Conversation, current: Conversatio
         source.config?.chatModelId == current.config?.chatModelId &&
         source.config?.windowTokenBudget == current.config?.windowTokenBudget &&
         source.config?.contextMode == current.config?.contextMode &&
+        source.config?.timelineId == current.config?.timelineId &&
+        source.config?.forkOrigin == current.config?.forkOrigin &&
+        source.config?.branchJoin == current.config?.branchJoin &&
+        source.config?.projectContext == current.config?.projectContext &&
+        source.config?.workspaceId == current.config?.workspaceId &&
+        source.config?.mcpServers == current.config?.mcpServers &&
+        source.modeInjectionIds == current.modeInjectionIds &&
+        source.lorebookIds == current.lorebookIds &&
         current.messageNodes.size >= end &&
         current.messageNodes.take(end) == source.messageNodes.take(end)

@@ -232,6 +232,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
     private val records by inject<MemoryRepository>()
     private val dreams by inject<MemoryConsolidationScheduler>()
     private val galaxies by inject<MemoryGalaxyRepository>()
+    private val canonicalLedger by inject<CanonicalLedgerSync>()
 
     private suspend fun selectEvidence(
         chat: Conversation, lines: Map<Int, EvidenceLine>, previous: String, library: String,
@@ -519,6 +520,17 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
             latest.atomizationTrigger != "idle_main" || latest.atomizationWindow != id) return Result.success()
         if (!canStartNightStep(id)) return deferNight(id)
         val evening = NightDreamSchedule.openEvening(applicationContext, id) ?: return deferNight(id)
+        if (store.awaitLoaded().memorySync[owner.memoryId]?.canonicalWriteEnabled == true) {
+            val prefs = applicationContext.getSharedPreferences("github_memory_sync_checkpoints", Context.MODE_PRIVATE)
+            val checkKey = "evening-check/" + owner.memoryId
+            if (prefs.getString(checkKey, null) != evening.toString()) {
+                val result = try { canonicalLedger.checkRevision(owner.memoryId) }
+                catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                catch (_: Exception) { "本轮远端账本核对未完成，继续保留本机证据" }
+                prefs.edit().putString(checkKey, evening.toString())
+                    .putString("status/" + owner.memoryId, result ?: "尚未接入账本").apply()
+            }
+        }
         try {
             val committed = AtomQueue.lock.withLock {
                 val state = AtomQueue.read(applicationContext, owner, id)

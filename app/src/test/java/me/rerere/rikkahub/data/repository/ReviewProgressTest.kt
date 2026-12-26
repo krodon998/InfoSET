@@ -96,8 +96,7 @@ class ReviewProgressTest {
         val p = ReviewProgress("r", "g", 1, listOf("a", "b"), 0, 2,
             ledgerIds = listOf("earlier", "a", "b"), ledgerCursor = 1, notes = listOf(
                 ReviewNote("a", 1, retireReason = "无效"), ReviewNote("b", 1, tags = listOf("偏好"))))
-        assertTrue(runCatching { p.dismiss(setOf("a")) }.isFailure)
-        val active = p.copy(paused = true).dismiss(setOf("a"))
+        val active = p.dismiss(setOf("a"))
         assertEquals(listOf("b"), active.notes.map { it.id })
         assertEquals(listOf("earlier", "b"), active.ledgerIds)
         assertEquals(1, active.ledgerCursor)

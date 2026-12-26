@@ -271,6 +271,9 @@ fun HabitatPage(
             taskCount = tasks.count { it.completedAt==null },
             onTasks = { nav.navigate(me.rerere.rikkahub.Screen.AireTasks) },
             onCollect = { collecting=true },
+            wakeNotesContent = {
+                me.rerere.rikkahub.ui.pages.assistant.detail.WakeNotePanel(settings.assistantId.toString())
+            },
             onOpenTrace = { id -> nav.navigate(me.rerere.rikkahub.Screen.ActivityDetail(id)) },
             onOpenJournal = { nav.navigate(me.rerere.rikkahub.Screen.ActivityJournal) },
             onOpenDaddyHome = {

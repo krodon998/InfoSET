@@ -10,7 +10,7 @@
   <string name="app_name">InfoSET</string>
   <string name="asr_button_content_description">語音辨識</string>
   <string name="asr_button_stop">停止</string>
-  <string name="assistant_detail_basic_desc">設定名稱、頭像、模型與參數</string>
+  <string name="assistant_detail_basic_desc">設定名稱與頭像</string>
   <string name="assistant_detail_extensions_desc">管理提示注入、背景知識庫與技能</string>
   <string name="assistant_detail_local_tools_desc">啟用本機工具如 JavaScript 引擎</string>
   <string name="assistant_detail_mcp_desc">為助理設定 MCP 伺服器工具</string>
@@ -112,7 +112,7 @@
   <string name="assistant_page_remove">移除</string>
   <string name="assistant_page_remove_background">移除背景</string>
   <string name="assistant_page_save">保存</string>
-  <string name="assistant_page_search_placeholder">搜尋助理</string>
+  <string name="assistant_page_search_placeholder">搜尋 Agent</string>
   <string name="assistant_page_select_background">選擇背景圖片</string>
   <string name="assistant_page_select_from_gallery">從相簿選擇</string>
   <string name="assistant_page_stream_output">串流輸出</string>
@@ -138,7 +138,7 @@
   <string name="assistant_page_thinking_budget">思考預算</string>
   <string name="assistant_page_time_reminder">時間提醒</string>
   <string name="assistant_page_time_reminder_desc">自動在時間間隔較大的訊息前插入時間提醒，幫助 AI 理解對話間隔</string>
-  <string name="assistant_page_title">助手設定</string>
+  <string name="assistant_page_title">Agent</string>
   <string name="assistant_page_top_p">Top P</string>
   <string name="assistant_page_top_p_value">Top P: %s</string>
   <string name="assistant_page_top_p_warning">請不要修改此值, 除非你知道自己在做什麼</string>
@@ -756,8 +756,8 @@
   <string name="setting_model_page_translate_prompt_vars">變數: 原始文字: {source_text}, 目標語言: {target_lang}</string>
   <string name="setting_page_about">關於</string>
   <string name="setting_page_about_desc">關於本APP</string>
-  <string name="setting_page_assistant">助手</string>
-  <string name="setting_page_assistant_desc">設定個性化助手 (智能體)</string>
+  <string name="setting_page_assistant">Agent</string>
+  <string name="setting_page_assistant_desc">管理 Agent 的獨立設定</string>
   <string name="setting_page_built_in_tools">內置工具</string>
   <string name="setting_page_built_in_tools_desc">選擇模型支援的內置工具，這些工具直接由API內置，無需APP提供，目前此功能僅支援Gemini官方API。</string>
   <string name="setting_page_built_in_tools_image_generation">圖像生成</string>

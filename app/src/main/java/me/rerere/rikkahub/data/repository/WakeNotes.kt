@@ -26,7 +26,7 @@ internal fun wakeRows(owner: String, tasks: List<TaskEntity>): List<TaskEntity> 
     }
 }
 
-internal class WakeNotes(context: Context, private val owner: String, private val tasks: TaskRepository) {
+internal class WakeNotes(private val context: Context, private val owner: String, private val tasks: TaskRepository) {
     private val file = EncryptedSnapshotStore(File(context.noBackupFilesDir, "wake-notes"), WakePins.serializer())
     private val key = UUID.nameUUIDFromBytes("notes/$owner".toByteArray())
     companion object {
@@ -63,8 +63,23 @@ internal class WakeNotes(context: Context, private val owner: String, private va
         }
     }
 
-    suspend fun projection(): String {
-        val visible = selected()
+    suspend fun projection(conversation: String, segment: String): String {
+        selected()
+        val visible = withContext(Dispatchers.IO) {
+            lock.withLock {
+                val projectionStore = EncryptedSnapshotStore(
+                    File(context.noBackupFilesDir, "wake-note-projections"), WakeProjection.serializer(),
+                )
+                val projectionKey = UUID.nameUUIDFromBytes("notes/$owner/$conversation".toByteArray())
+                val old = try { projectionStore.read(projectionKey) }
+                catch (_: java.io.FileNotFoundException) { WakeProjection() }
+                val rows = wakeRows(owner, tasks.snapshotAll(owner)).associateBy { it.wakeRef() }
+                val current = read().live(rows.keys)
+                val latest = old.advance(segment, current)
+                if (latest != old) projectionStore.write(projectionKey, latest)
+                latest.refs.mapNotNull { rows[it] }
+            }
+        }
         if (visible.isEmpty()) return ""
         return visible.joinToString("\n", prefix = "给醒来的我 · 未完成的事，仅作背景，不自动执行或重复提醒。\n") {
             "· " + JsonPrimitive(it.title).toString().replace("<", "＜").replace(">", "＞")

@@ -41,7 +41,7 @@ internal fun waitingGuidance(
                 "第${i + 1}次 $message"
             }
             val summary = reasons.joinToString("；").ifEmpty { "本轮候选已用尽" }
-            return "上下文压缩未写入，原消息已保留。$summary。可在「对话 → 上下文压缩」检查候选后重试。"
+            return "上下文压缩未写入，原消息已保留。$summary。可在「聊天设置 → 设置 → 压缩设置」检查候选后重试。"
         }
         if (timeouts == 0) return null
         val scope = if (timeouts == failed.size) "所有请求均连接超时" else "有 $timeouts 次连接超时，另有其他错误"
@@ -49,7 +49,7 @@ internal fun waitingGuidance(
     }
     if (reason != "no_available_candidate") return null
     if (operation == "上下文压缩" && emptyPool) {
-        return "没有可用的压缩模型。请在模型设置的「对话 → 上下文压缩」中重新选择。"
+        return "没有可用的压缩模型。请在「聊天设置 → 设置 → 压缩设置」中重新选择。"
     }
     if (emptyPool) return "请在模型设置里为「$operation」添加候选模型。"
     val reasons = skipped.mapNotNull {
@@ -66,7 +66,7 @@ internal fun waitingGuidance(
     }.distinct()
     if (operation == "上下文压缩") {
         val detail = reasons.joinToString("。").ifEmpty { "暂无可用模型" }
-        return "上下文压缩：$detail。请检查「对话 → 上下文压缩」的候选模型。"
+        return "上下文压缩：$detail。请检查「聊天设置 → 设置 → 压缩设置」的候选模型。"
     }
     if (reasons.isEmpty()) return null
     return "「$operation」当前无法启动。" + reasons.joinToString("。") + "。"

@@ -235,6 +235,7 @@ fun ChatPage(
         viewModelStoreOwner = LocalContext.current as ComponentActivity,
     )
     val view = LocalView.current
+    val readingPosition = remember(id, pagedTimeline, branchDrafts) { branchDrafts.positionFor(id, pagedTimeline) }
     val inputState = remember(vm) {
         branchDrafts.enter(id, vm.inputState).also { vm.inputState = it }
     }
@@ -465,7 +466,7 @@ fun ChatPage(
             androidx.compose.runtime.snapshotFlow {
                 // At the live end, archive[0] would move Paging's refresh anchor to the
                 // oldest row. Normal item access still fills an undersized viewport.
-                (archive == null || chatListState.canScrollForward) &&
+                vm.chatListInitialized && (archive == null || chatListState.canScrollForward) &&
                     chatListState.firstVisibleItemIndex < 6 && (chatListState.isScrollInProgress ||
                         conversation.messageNodes.size < 6 || !chatListState.canScrollBackward && vm.chatListInitialized)
             }.collect { nearTop ->
@@ -531,7 +532,7 @@ fun ChatPage(
         owner = conversation.assistantId,
         state = chatListState,
         archive = archive,
-        memory = vm.readingPosition,
+        memory = readingPosition,
         routeActive = viewportRouteActive,
         followReflow = setting.displaySetting.enableAutoScroll,
         live = if (hideCurrentFromTimeline) emptyList() else conversation.messageNodes,
@@ -728,9 +729,10 @@ fun ChatPage(
                     }
                     chatListState.scrollToItem(position, -(branchOffset ?: 0))
                     if (branchOffset != null) {
-                        vm.readingPosition.message = node.currentMessage.id.toString()
-                        vm.readingPosition.source = id.toString()
-                        vm.readingPosition.offset = -branchOffset
+                        readingPosition.message = node.currentMessage.id.toString()
+                        readingPosition.source = id.toString()
+                        readingPosition.offset = -branchOffset
+                        readingPosition.recorded = true
                     }
                 }
             }
@@ -1344,6 +1346,7 @@ private fun ChatPageContent(
                     reduceMotion = systemReducedMotion(),
                     composerWidth = composerWidth.value,
                     usage = used,
+                    defaultKeep = setting.compressKeepRecentMessages,
                     tokenLabel = buildString {
                         if (lastTokens != null) append(tokenAmount(lastTokens)).append(" / ") else append("上限 ")
                         append(tokenAmount(tokenLimit))
@@ -1377,7 +1380,7 @@ private fun ChatPageContent(
                             conversation
                         },
                         state = chatListState,
-                        restoreHistory = vm.readingPosition.message != null || focusMessageId != null ||
+                        restoreHistory = readingPosition.message != null || focusMessageId != null ||
                             LocalChatBranchUi.current.slidingFrom != null,
                         selectionState = selectionState,
                         loading = showingGeneration,

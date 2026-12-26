@@ -75,6 +75,11 @@ data class Assistant(
     val promptBook: PromptBook = PromptBook(),
     /** Optional task route overrides. Memory processing and private vault keep their dedicated policies. */
     val taskRouting: ModelRoutingPolicy = ModelRoutingPolicy(),
+    /** A work-only Agent. Existing installations have no implicitly enabled secretary. */
+    val isSecretary: Boolean = false,
+    val secretaryEnabled: Boolean = true,
+    /** Explicit read-only home capabilities; the delegator's live authorization still applies. */
+    val secretaryLocalReads: Set<String> = emptySet(),
 )
 
 const val AUTO_CONTEXT_TOKEN_BUDGET = 48_000

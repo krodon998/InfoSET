@@ -169,6 +169,18 @@ internal fun Settings.routingForAssistant(ownerId: Uuid?, operation: ModelOperat
     if (operation !in assistantTaskOperations || ownerId == null) return this
     val actor = assistants.singleOrNull { it.id == ownerId } ?: return this
     val local = actor.taskRouting
+    // A secretary never inherits Aire/global candidate permissions.
+    if (actor.isSecretary) {
+        val own = local.pools.firstOrNull { it.operation == operation }
+        val selected = actor.chatModelId?.let { id ->
+            providers.firstOrNull { it.models.any { model -> model.id == id } }
+                ?.let { provider -> ModelCandidateRef(provider.id, id) }
+        }
+        val pool = if (actor.secretaryEnabled && operation == ModelOperation.CHAT) {
+            own ?: OperationModelPool(operation, listOfNotNull(selected), priority = listOfNotNull(selected))
+        } else OperationModelPool(operation)
+        return copy(modelRoutingPolicy = local.copy(pools = listOf(pool)))
+    }
     val pools = local.pools.filter { it.operation in assistantTaskOperations }
     val overridden = pools.mapTo(hashSetOf()) { it.operation }
     val effective = modelRoutingPolicy.copy(

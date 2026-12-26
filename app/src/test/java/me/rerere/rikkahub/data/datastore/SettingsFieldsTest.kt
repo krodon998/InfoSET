@@ -38,6 +38,21 @@ import org.junit.Test
 import kotlin.uuid.Uuid
 
 class SettingsFieldsTest {
+    @Test fun compressionSettingsPersistIndependentOfFastModelAndLegacyAutomaticMode() {
+        val baseline = emptyPreferences().toSettings()
+        val changed = baseline.copy(enableAutoCompress = false, enableProactiveCompress = false,
+            autoCompressHeadroomTokens = 12_000, compressKeepRecentMessages = 17,
+            compressionOutputTokens = 24_000, compressionSummaryTargetTokens = 1_024)
+        val restored = mutablePreferencesOf().apply { putSettings(changed) }.toSettings()
+        assertEquals(false, restored.enableAutoCompress)
+        assertEquals(false, restored.enableProactiveCompress)
+        assertEquals(12_000, restored.autoCompressHeadroomTokens)
+        assertEquals(17, restored.compressKeepRecentMessages)
+        assertEquals(24_000, restored.compressionOutputTokens)
+        assertEquals(1_024, restored.compressionSummaryTargetTokens)
+        assertEquals(baseline.fastModelReasoningLevel, restored.fastModelReasoningLevel)
+    }
+
     @Test
     fun bubbleMaterialSurvivesReloadIndependentlyOfReplyModeAndInputBackground() {
         val old = mutablePreferencesOf(SettingsStore.DISPLAY_SETTING to """{"bubbleOpacity":0.5}""").toSettings()

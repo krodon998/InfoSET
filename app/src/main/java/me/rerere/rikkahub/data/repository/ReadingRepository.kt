@@ -225,6 +225,7 @@ class ReadingRepository(
     suspend fun progress(actorId: String, itemId: String, version: Int): ReadingProgressEntity? =
         dao.getProgress(actorId, itemId, version)
             ?: dao.progressHistory(actorId, itemId).firstOrNull()?.copy(documentVersion = version)
+    suspend fun exactProgress(actorId: String, itemId: String, version: Int): ReadingProgressEntity? = dao.getProgress(actorId, itemId, version)
     suspend fun groupMembers(groupId: String): List<ReadingGroupMembershipEntity> = dao.groupMembers(ordinaryReadingGroup(groupId))
     suspend fun seriesMembers(seriesId: String): List<ReadingSeriesMemberEntity> = dao.seriesMembers(seriesId)
 

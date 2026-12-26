@@ -65,6 +65,8 @@ internal data class ReviewProgress(
     val stamps: Map<String, String> = emptyMap(),
     val verified: Set<String> = emptySet(),
     val reused: Int = 0,
+    // Accepted notes may invalidate the evidence while a decision is returning.
+    val editGeneration: Int = 0,
 ) {
     fun accepts(runId: String?, batch: Int, cursor: Int, step: Int, epoch: Int) =
         !done && !paused && runId == run && batch == completed && cursor == ledgerCursor &&
@@ -75,7 +77,6 @@ internal data class ReviewProgress(
     fun requiresDeleteApproval(note: ReviewNote) = note.retireReason != null && !allowDelete
 
     fun dismiss(ids: Set<String>): ReviewProgress {
-        check(done || paused)
         val remaining = notes.filterNot { it.id in ids }
         return copy(notes = remaining, skipped = skipped + notes.size - remaining.size,
             mergeSkipped = mergeSkipped + notes.count { it.id in ids && it.merge != null },

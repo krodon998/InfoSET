@@ -113,6 +113,10 @@ private fun Settings.withValuesInRange(): Settings = copy(
     defaultTTSPlaybackSpeed = defaultTTSPlaybackSpeed.coerceIn(0.5f, 2.0f),
     autoCompressThreshold = autoCompressThreshold.coerceIn(AUTO_COMPRESS_THRESHOLD_RANGE),
     autoCompressTokenThreshold = autoCompressTokenThreshold.coerceIn(8_000, 1_000_000),
+    autoCompressHeadroomTokens = autoCompressHeadroomTokens.coerceIn(1_000, 128_000),
+    compressKeepRecentMessages = compressKeepRecentMessages.coerceIn(2, 1_000),
+    compressionOutputTokens = compressionOutputTokens.coerceIn(512, 131_072),
+    compressionSummaryTargetTokens = compressionSummaryTargetTokens.coerceIn(256, 3_072),
     autonomousActivityPolicy = autonomousActivityPolicy.inRange(),
 )
 

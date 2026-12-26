@@ -51,10 +51,10 @@ internal fun memoryStageTool(store: SettingsStore, home: DaddyHomeRepository, li
         }
         val settings = store.awaitLoaded()
         listOf(UIMessagePart.Text(buildJsonObject {
-            put("sync_enabled", false)
-            put("sync_mode", "canonical_ledger_pull_only")
+            put("sync_enabled", settings.memorySync[library]?.canonicalWriteEnabled == true)
+            put("sync_mode", "canonical_ledger_single_file")
             put("sync_path", AIRE_LEDGER_REMOTE)
-            put("sync_writeback", false)
+            put("sync_writeback", settings.memorySync[library]?.canonicalWriteEnabled == true)
             memoryStages.forEach { stage -> put(stage.name, buildJsonArray {
                 val pool = settings.effectiveModelPool(stage)
                 settings.resolveModelCandidates(stage).forEach { c -> add(buildJsonObject {
@@ -257,8 +257,8 @@ internal fun memoryReviewTool(
             put("status", if (count != null) "completed" else if (active) "running" else "idle")
             count?.let { put(if (action == "ledger") "ledgers" else "selected", it) }
             put("model_enabled", actor.atomizationModelEnabled)
-            put("ledger_sync_enabled", false)
-            put("ledger_sync_mode", "canonical_ledger_pull_only")
+            put("ledger_sync_enabled", settings.memorySync[library]?.canonicalWriteEnabled == true)
+            put("ledger_sync_mode", "canonical_ledger_single_file")
         }.toString()))
     },
 )

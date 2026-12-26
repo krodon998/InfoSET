@@ -317,10 +317,11 @@ class RuntimeModelExecutor(
         params: me.rerere.ai.provider.TextGenerationParams,
         configuredModel: String = params.model.modelId,
         fallbackFrom: String? = null,
+        assistantId: kotlin.uuid.Uuid? = null,
     ) {
         val taskId = state.value.attempts.firstOrNull { it.id == attemptId }?.taskId
         val op = state.value.tasks.firstOrNull { it.taskId == taskId }?.operation
-        runtimeFacts.annotateAttempt(attemptId, op?.let { routingEngine.limitEffort(it, params) } ?: params,
+        runtimeFacts.annotateAttempt(attemptId, op?.let { routingEngine.limitEffort(it, params, assistantId) } ?: params,
             configuredModel, fallbackFrom)
     }
 

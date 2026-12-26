@@ -391,6 +391,15 @@ internal class AtomMergeService(
         }
     }
 
+    /** Used only by the user-facing recycle operation after its receipt is verified. */
+    internal suspend fun finalizeRecycleBatch(memoryId: String, reference: String) {
+        val receipt = requireNotNull(audit.atomOperationReceipt(memoryId, DADDY_ACTOR_ID, reference))
+        check(receipt.action == "memory_atom_batch" && receipt.result == "SUCCEEDED")
+        audit.upsertAuditEvent(receipt.copy(result = "FINALIZED"))
+    }
+
+    internal fun discardRecycleSnapshot(reference: String) = snapshots.discard(UUID.fromString(reference))
+
     suspend fun undo(
         memoryId: String,
         reference: String,

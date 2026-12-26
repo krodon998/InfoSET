@@ -834,6 +834,7 @@ private fun sourceLabel(source: SourceUsage): String {
             UsageSource.MEMORY -> R.string.stats_page_source_memory
             UsageSource.OCR -> R.string.stats_page_source_ocr
             UsageSource.BACKGROUND -> R.string.infoos_settings_autonomous_activity
+            UsageSource.SECRETARY -> return if (java.util.Locale.getDefault().language == "zh") "秘书" else "Secretary"
         }
     )
 }
