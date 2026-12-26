@@ -134,6 +134,7 @@ val appModule = module {
             database = get(),
             lazyChatService = lazy { get() },
             runtimeModels = get(),
+            memoryMeter = get(),
             github = get(),
             daddyHome = get(),
             context = get(),

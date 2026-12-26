@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import me.rerere.ai.core.ExecutionApproval
 import me.rerere.ai.core.Tool
+import me.rerere.ai.core.ToolApprovalRequiredException
 import me.rerere.rikkahub.data.repository.ConnectedToolCall
 import me.rerere.rikkahub.data.ai.tools.local.ASK_USER_TOOL_NAME
 
@@ -35,13 +36,25 @@ internal object HomeToolAccess {
 
     fun bind(original: Tool, scoped: Tool, authorized: () -> Boolean): Tool {
         if (original.name == ASK_USER_TOOL_NAME) return scoped
+        fun isNewReview(input: kotlinx.serialization.json.JsonElement) =
+            original.name == "infoset_tasks" &&
+                (input as? JsonObject)?.get("action") == JsonPrimitive("schedule_fixed_task_review")
         return scoped.copy(
-            needsApproval = { input -> !authorized() && scoped.needsApproval(input) },
+            // An approved operation now is not permission to read another record later.
+            // Even a connected partner must obtain a real one-shot decision for this schedule.
+            needsApproval = { input -> isNewReview(input) || !authorized() && scoped.needsApproval(input) },
             // Removing a prompt must not make a write eligible for automatic replay.
             executionPolicy = { input -> original.executionPolicyFor(input) },
             execute = { input ->
                 currentCoroutineContext().ensureActive()
-                if (authorized()) {
+                if (isNewReview(input)) {
+                    if (currentCoroutineContext()[ExecutionApproval]?.approved != true)
+                        throw ToolApprovalRequiredException()
+                    check(authorized()) { "工具直连已关闭" }
+                    // Keep only explicit persisted capabilities: no ephemeral ConnectedToolCall
+                    // and no manufactured approval for a background plan.
+                    scoped.execute(input)
+                } else if (authorized()) {
                     // Retain only this operation's permission, never private arguments or a global grant.
                     val handoffWork = original.name == "infoset_vault_intent" &&
                         (input as? JsonObject)?.get("action") == JsonPrimitive("handoff_work")

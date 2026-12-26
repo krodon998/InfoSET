@@ -23,7 +23,9 @@ run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#wholeBookClas
 run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#readingToolSourcesUseSameMaterializedPathsAsShelfAndNeverConfusePersonalGroups' both
 run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#copyingPartnerClassificationKeepsSourceMembershipAndBothReadingPositions' both
 run_case 'me.rerere.rikkahub.data.repository.HomeLifeRoomTest#agendaToolBrowsesOwnedMonthsAndExactDetails' both
+run_case 'me.rerere.rikkahub.data.repository.HomeLifeRoomTest#fixedTaskReviewNeedsExplicitApprovalAndExactScheduleAndTarget' both
 run_case 'me.rerere.rikkahub.data.db.fts.MessageFtsManagerTest#favoriteToolKeepsAssistantOwnershipAndRollsBackBulkChanges' both
+run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#chatBookReferenceRevalidatesEditionAndBothRemovedScopes' both
 run_case me.rerere.rikkahub.data.memory.MemoryAtomEditServiceTest both
 run_case me.rerere.rikkahub.data.db.dao.MemoryAtomDAOTest both
 run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#composerMeasuresNarrowGlyphsAndKeepsFocusedDraftAcrossLayoutChanges' both

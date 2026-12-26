@@ -141,6 +141,7 @@ class ChatToolFactory internal constructor(
     private val vaultProviders: me.rerere.ai.provider.ProviderManager,
     private val vaultAvailability: me.rerere.rikkahub.data.runtime.ProviderAvailabilityRepository,
     private val runtimeModels: me.rerere.rikkahub.data.runtime.RuntimeModelExecutor,
+    private val memoryMeter: me.rerere.rikkahub.data.runtime.MemoryMeter,
     private val lazyChatService: Lazy<me.rerere.rikkahub.service.ChatService>,
     private val github: me.rerere.rikkahub.data.repository.GitHubHomeGateway,
 ) {
@@ -158,7 +159,12 @@ class ChatToolFactory internal constructor(
         database,
         File(context.noBackupFilesDir, "historical-imports")
     )
-    private val vectorRecall = MemoryVectorRecall(context, atomicMemoryRepository, runtimeModels, conversationRepository)
+    private val vectorRecall = MemoryVectorRecall(context, atomicMemoryRepository, runtimeModels, conversationRepository, memoryRepository, settingsStore, memoryMeter)
+
+    internal suspend fun prepareAtomVectorRebind(library: String, atomId: String, version: Long): VectorRebindPlan =
+        vectorRecall.prepareRebind(settingsStore.awaitLoaded().assistantId, library, atomId, version)
+
+    internal suspend fun rebindAtomVector(plan: VectorRebindPlan) = vectorRecall.rebind(plan)
 
     internal suspend fun passiveSemanticRecall(assistant: Assistant, query: String, keys: Set<String>, allowPaid: Boolean) =
         vectorRecall.passive(assistant, query, keys, allowPaid)
@@ -474,6 +480,21 @@ class ChatToolFactory internal constructor(
                     latest = { settingsStore.settingsFlow.value },
                 )
             })
+            suspend fun validateFixedSchedule(task: me.rerere.rikkahub.data.db.entity.TaskEntity) {
+                val latest = settingsStore.awaitLoaded()
+                check(latest.assistantId == assistant.id &&
+                    latest.getAssistantById(assistant.id)?.isSecretary == false &&
+                    task.ownerId == assistant.id.toString() &&
+                    HomeToolAccess.enabled(context, assistant.id.toString()))
+                for (capability in listOf(DaddyCapability.TOOL_EXECUTE, DaddyCapability.BACKGROUND_WAKE,
+                    DaddyCapability.ARCHIVE_APPEND)) daddyHome.requireCapability(capability)
+                val trusted = context.readStringPreference("infoset.primaryConversationIdV2.${assistant.id}")
+                    ?.let { runCatching { Uuid.parse(it) }.getOrNull() }
+                check(conversationId == narrationMain(assistant.id, trusted,
+                    conversationRepository.observeBranchMetadata(assistant.id).first())) {
+                    "只允许在真实主叙说中授权固定定时动作"
+                }
+            }
             add(taskManageTool(
                 assistant.id.toString(),
                 formalTasks,
@@ -482,19 +503,15 @@ class ChatToolFactory internal constructor(
                 notes = WakeNotes(context, assistant.id.toString(), formalTasks),
                 scheduler = recoverySchedulerRepository,
                 scheduleFixed = if (wake == null) { task, body ->
-                    val latest = settingsStore.awaitLoaded()
-                    check(latest.assistantId == assistant.id &&
-                        latest.getAssistantById(assistant.id)?.isSecretary == false &&
-                        task.ownerId == assistant.id.toString())
-                    for (capability in listOf(DaddyCapability.TOOL_EXECUTE, DaddyCapability.BACKGROUND_WAKE,
-                        DaddyCapability.ARCHIVE_APPEND)) daddyHome.requireCapability(capability)
-                    val trusted = context.readStringPreference("infoset.primaryConversationIdV2.${assistant.id}")
-                        ?.let { runCatching { Uuid.parse(it) }.getOrNull() }
-                    check(conversationId == narrationMain(assistant.id, trusted,
-                        conversationRepository.observeBranchMetadata(assistant.id).first())) {
-                        "只允许在真实主叙说中授权定时消息"
-                    }
+                    validateFixedSchedule(task)
                     me.rerere.rikkahub.data.repository.ScheduledLocalActions.register(context, task, conversationId, body)
+                } else null,
+                scheduleFixedReview = if (wake == null && !assistant.isSecretary) { task, target ->
+                    validateFixedSchedule(task)
+                    check(formalTasks.readOwned(assistant.id.toString(), task.id) == task &&
+                        target.accepts(assistant.id.toString(), formalTasks.readOwned(assistant.id.toString(), target.taskId)))
+                    me.rerere.rikkahub.data.repository.ScheduledLocalActions.registerReview(
+                        context, task, conversationId, target)
                 } else null,
                 cancelFixed = if (wake == null) { id ->
                     me.rerere.rikkahub.data.repository.ScheduledLocalActions.cancel(context, assistant.id.toString(), id)

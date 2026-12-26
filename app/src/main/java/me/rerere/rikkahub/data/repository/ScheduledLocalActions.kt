@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import me.rerere.rikkahub.data.ai.memoryStamp
 import me.rerere.rikkahub.data.ai.tools.HomeToolAccess
 import me.rerere.rikkahub.data.datastore.SettingsStore
@@ -34,7 +35,8 @@ import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import kotlin.uuid.Uuid
 
-/** Fixed, previously approved local narration only. No model, external send or arbitrary MCP.
+/** Previously approved fixed narration or one explicitly selected owned-task status review.
+ * No model, external send, arbitrary tool or MCP replay.
  * TaskEntity remains the scheduling/owner business object. The encrypted record below
  * holds only exact approved payload and occurrence execution cursor/receipt. */
 @Serializable
@@ -44,11 +46,49 @@ internal data class ScheduledLocalAction(
     val status: String = "READY", val cancelRequested: Boolean = false,
     val lastOccurrence: Long? = null, val lastResult: String? = null, val lastMessage: String? = null,
     val anchorAt: Long = nextAt,
+    val reviewTarget: FixedReviewTarget? = null,
+    val lastReview: FixedReviewReceipt? = null,
 ) {
     val key get() = "$owner/$taskId"
     val terminal get() = status !in setOf("READY", "RUNNING")
     fun messageId(at: Long = nextAt): Uuid = Uuid.parse(UUID.nameUUIDFromBytes(
-        ("infoset/fixed-narration/$owner/$taskId/$revision/$at").toByteArray()).toString())
+        ("infoset/" + (if (reviewTarget == null) "fixed-narration" else "fixed-task-review") +
+            "/$owner/$taskId/$revision/$at").toByteArray()).toString())
+}
+
+@Serializable
+internal data class FixedReviewTarget(val taskId: String, val createdAt: Long)
+
+@Serializable
+internal enum class FixedReviewStatus(val label: String) {
+    ACTIVE("未完成"), COMPLETED("已完成"), ARCHIVED("已归档")
+}
+
+@Serializable
+internal data class FixedReviewReceipt(
+    val id: String, val targetTaskId: String, val occurrence: Long,
+    val checkedAt: Long, val status: FixedReviewStatus,
+)
+
+/** Exact approved scheduling row; review target binds identity, not its changing status. */
+internal fun TaskEntity.fixedReviewScheduleStamp(): String =
+    memoryStamp(Json.encodeToString(TaskEntity.serializer(), this))
+
+internal fun FixedReviewTarget.accepts(owner: String, row: TaskEntity?): Boolean =
+    row != null && row.ownerId == owner && row.id == taskId && row.createdAt == createdAt && row.deletedAt == null
+
+/** Same owned public task service as the task UI/tool. No details, private vault or model. */
+internal suspend fun readScheduledTaskReview(plan: ScheduledLocalAction, tasks: TaskRepository,
+    now: () -> Long = System::currentTimeMillis): FixedReviewReceipt? {
+    val target = requireNotNull(plan.reviewTarget)
+    val row = tasks.readOwned(plan.owner, target.taskId) ?: return null
+    if (!target.accepts(plan.owner, row)) return null
+    val status = when {
+        row.archivedAt != null -> FixedReviewStatus.ARCHIVED
+        row.completedAt != null -> FixedReviewStatus.COMPLETED
+        else -> FixedReviewStatus.ACTIVE
+    }
+    return FixedReviewReceipt(plan.messageId().toString(), row.id, plan.nextAt, now(), status)
 }
 
 @Serializable
@@ -58,7 +98,8 @@ internal fun TaskEntity.fixedActionStamp(): String = memoryStamp(
     listOf(ownerId, id, createdAt, title, details, dueAt, creationZone, repeatDays, parentTaskId).joinToString("\u0000")
 )
 internal fun TaskEntity.matchesFixedAction(plan: ScheduledLocalAction): Boolean =
-    ownerId == plan.owner && id == plan.taskId && fixedActionStamp() == plan.taskStamp &&
+    ownerId == plan.owner && id == plan.taskId &&
+        (if (plan.reviewTarget == null) fixedActionStamp() else fixedReviewScheduleStamp()) == plan.taskStamp &&
         completedAt == null && deletedAt == null && archivedAt == null && parentTaskId == null
 
 internal fun nextFixedOccurrence(at: Long, days: Int, zone: String, now: Long): Long? {
@@ -78,17 +119,36 @@ internal fun nextFixedOccurrence(at: Long, days: Int, zone: String, now: Long): 
 
 internal enum class FixedMessageAppend { COMMITTED, BUSY, DENIED }
 
+internal fun fixedTaskReviewStatus(plan: ScheduledLocalAction): String {
+    val previous = plan.lastReview?.let {
+        " · " + it.status.label + "（" + java.time.Instant.ofEpochMilli(it.checkedAt)
+            .atZone(ZoneId.of(plan.zone)).format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm")) + " 核对）"
+    }.orEmpty()
+    return "定时检查待办" + when (plan.status) {
+        "READY" -> previous + if (plan.lastResult == "MISSED") " · 上次错过 · 下次待执行" else " · 待执行"
+        "RUNNING" -> " · 执行待核"
+        "DELIVERED" -> " · 检查完成" + previous
+        "MISSED" -> " · 已错过"
+        "CANCELLED" -> " · 已取消"
+        "DELIVERED_CANCELLED" -> " · 检查完成" + previous + " · 后续取消"
+        "PERMISSION_WITHDRAWN" -> " · 授权或目标失效"
+        else -> " · 失败待核"
+    }
+}
+
 internal object ScheduledLocalActions {
     private val lock = Mutex()
     private val bookId = UUID.nameUUIDFromBytes("fixed-local-actions-v1".toByteArray())
     /** UI receives status only, never the prewritten private body. */
     val statuses = MutableStateFlow<Map<String, String>>(emptyMap())
+    val reviewReceipts = MutableStateFlow<Map<String, FixedReviewReceipt>>(emptyMap())
     private fun store(context: Context) = EncryptedSnapshotStore(
         File(context.noBackupFilesDir, "fixed-local-actions"), ScheduledLocalActionBook.serializer())
     private fun read(context: Context) = try { store(context).read(bookId) }
         catch (_: java.io.FileNotFoundException) { ScheduledLocalActionBook() }
     private fun updateStatus(book: ScheduledLocalActionBook) {
         statuses.value = book.plans.mapValues { (_, p) ->
+            if (p.reviewTarget != null) return@mapValues fixedTaskReviewStatus(p)
             when (p.status) {
                 "READY" -> when (p.lastResult) {
                     "DELIVERED" -> "已发送 · 下次待执行"
@@ -104,6 +164,9 @@ internal object ScheduledLocalActions {
                 else -> "定时消息 · 失败待核（不会重发）"
             }
         }
+        reviewReceipts.value = book.plans.mapNotNull { (key, p) ->
+            p.lastReview?.let { key to it }
+        }.toMap()
     }
     private fun write(context: Context, book: ScheduledLocalActionBook) {
         store(context).write(bookId, book)
@@ -137,10 +200,21 @@ internal object ScheduledLocalActions {
         }
     }
     suspend fun register(context: Context, task: TaskEntity, window: Uuid, body: String, now: Long = System.currentTimeMillis()): ScheduledLocalAction =
+        registerPlan(context, task, window, body, null, now)
+
+    suspend fun registerReview(context: Context, task: TaskEntity, window: Uuid,
+        target: FixedReviewTarget, now: Long = System.currentTimeMillis()): ScheduledLocalAction =
+        registerPlan(context, task, window, "", target, now)
+
+    private suspend fun registerPlan(context: Context, task: TaskEntity, window: Uuid,
+        body: String, review: FixedReviewTarget?, now: Long): ScheduledLocalAction =
         withContext(Dispatchers.IO) {
             val due = requireNotNull(task.dueAt) { "先设置待办的执行时间" }
             require(due > now && task.parentTaskId == null && task.completedAt == null &&
-                task.archivedAt == null && task.deletedAt == null && body.isNotBlank() && body.length <= 3000)
+                task.archivedAt == null && task.deletedAt == null)
+            if (review == null) require(body.isNotBlank() && body.length <= 3000)
+            else require(body.isEmpty() && review.taskId.isNotBlank() && review.taskId != task.id)
+            val stamp = if (review == null) task.fixedActionStamp() else task.fixedReviewScheduleStamp()
             require((task.repeatDays ?: 0) in 0..365)
             val zone = requireNotNull(task.creationZone)
             ZoneId.of(zone)
@@ -148,15 +222,16 @@ internal object ScheduledLocalActions {
                 val book = read(context)
                 val key = task.ownerId + "/" + task.id
                 val old = book.plans[key]
-                if (old != null && !old.terminal && old.taskStamp == task.fixedActionStamp() &&
+                if (old != null && !old.terminal && old.taskStamp == stamp && old.reviewTarget == review &&
                     old.body == body && old.window == window.toString() && !old.cancelRequested) {
                     enqueue(context, old)
                     return@withLock old
                 }
                 require(old?.status != "RUNNING") { "当前定时操作待核，不可覆盖" }
                 require(book.plans.size < 128 || key in book.plans) { "定时动作数量达到上限" }
-                val plan = ScheduledLocalAction(task.ownerId, task.id, task.fixedActionStamp(), window.toString(),
-                    body, UUID.randomUUID().toString(), due, task.repeatDays ?: 0, zone)
+                val plan = ScheduledLocalAction(task.ownerId, task.id, stamp, window.toString(),
+                    body, UUID.randomUUID().toString(), due, task.repeatDays ?: 0, zone,
+                    reviewTarget = review)
                 write(context, book.copy(plans = book.plans + (key to plan)))
                 old?.let { WorkManager.getInstance(context).cancelUniqueWork(workName(it)) }
                 enqueue(context, plan)
@@ -194,21 +269,27 @@ internal object ScheduledLocalActions {
         }
     }
 
-    suspend fun finish(context: Context, plan: ScheduledLocalAction, result: String, now: Long, receipt: String? = null) =
+    suspend fun finish(context: Context, plan: ScheduledLocalAction, result: String, now: Long,
+        receipt: String? = null, review: FixedReviewReceipt? = null): ScheduledLocalAction? =
         withContext(Dispatchers.IO) {
             lock.withLock {
                 val book = read(context)
-                val live = book.plans[plan.key] ?: return@withLock
-                if (live.revision != plan.revision || live.nextAt != plan.nextAt || live.terminal) return@withLock
+                val live = book.plans[plan.key] ?: return@withLock null
+                if (live.revision != plan.revision || live.nextAt != plan.nextAt || live.terminal) return@withLock null
+                if (live.reviewTarget != null && result == "DELIVERED" && review == null) return@withLock null
+                if (review != null && (live.status != "RUNNING" || live.reviewTarget?.taskId != review.targetTaskId ||
+                    review.occurrence != live.nextAt || review.id != live.messageId().toString())) return@withLock null
                 val nextAt = if (!live.cancelRequested && result in setOf("DELIVERED", "MISSED"))
                     nextFixedOccurrence(live.anchorAt, live.repeatDays, live.zone, now) else null
-                val actual = if (live.cancelRequested && result == "DELIVERED") "DELIVERED_CANCELLED"
+                val actual = if (live.cancelRequested && result == "DELIVERED" && live.reviewTarget == null) "DELIVERED_CANCELLED"
                     else if (live.cancelRequested) "CANCELLED" else result
                 val next = live.copy(nextAt = nextAt ?: live.nextAt,
                     status = if (nextAt != null) "READY" else actual,
-                    lastOccurrence = live.nextAt, lastResult = actual, lastMessage = receipt)
+                    lastOccurrence = live.nextAt, lastResult = actual, lastMessage = receipt,
+                    lastReview = review?.takeIf { actual == "DELIVERED" } ?: live.lastReview)
                 write(context, book.copy(plans = book.plans + (plan.key to next)))
                 if (nextAt != null) enqueue(context, next)
+                next
             }
         }
     suspend fun deferBusy(context: Context, plan: ScheduledLocalAction) = withContext(Dispatchers.IO) {
@@ -235,7 +316,6 @@ class ScheduledLocalActionWorker(context: Context, parameters: WorkerParameters)
         val revision = inputData.getString("revision") ?: return@withContext Result.failure()
         val occurrence = inputData.getLong("occurrence", -1)
         val plan = ScheduledLocalActions.current(applicationContext, key, revision, occurrence) ?: return@withContext Result.success()
-        if (plan.terminal) return@withContext Result.success()
         val owner = runCatching { Uuid.parse(plan.owner) }.getOrNull() ?: return@withContext Result.failure()
         val window = runCatching { Uuid.parse(plan.window) }.getOrNull() ?: return@withContext Result.failure()
         val tasks = TaskRepository(database.taskDao())
@@ -255,7 +335,7 @@ class ScheduledLocalActionWorker(context: Context, parameters: WorkerParameters)
             return narrationMain(owner, trusted, archive.observeBranchMetadata(owner).first()) == window
         }
         suspend fun finish(result: String, receipt: String? = null) {
-            if (result == "DELIVERED" && plan.repeatDays == 0) {
+            if (plan.reviewTarget == null && result == "DELIVERED" && plan.repeatDays == 0) {
                 val task = tasks.readOwned(plan.owner, plan.taskId)
                 if (task != null && task.matchesFixedAction(plan))
                     try { tasks.setCompletedIfUnchanged(task, true) }
@@ -263,6 +343,31 @@ class ScheduledLocalActionWorker(context: Context, parameters: WorkerParameters)
                     catch (_: Exception) { /* Action receipt remains authoritative; no replay. */ }
             }
             ScheduledLocalActions.finish(applicationContext, plan, result, System.currentTimeMillis(), receipt)
+        }
+        if (plan.terminal) return@withContext Result.success()
+        if (plan.reviewTarget != null) {
+            val now = System.currentTimeMillis()
+            if (now < occurrence) return@withContext Result.retry()
+            if (!authorized()) { finish("PERMISSION_WITHDRAWN"); return@withContext Result.success() }
+            if (now - occurrence > 30 * 60_000L) { finish("MISSED"); return@withContext Result.success() }
+            val claimed = if (plan.status == "RUNNING") plan else
+                ScheduledLocalActions.claim(applicationContext, plan) ?: return@withContext Result.success()
+            val receipt = try {
+                if (!authorized()) null else readScheduledTaskReview(claimed, tasks)
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { return@withContext Result.retry() }
+            // A read can safely be repeated on process recovery until its single
+            // receipt is persisted. Cancel/revoke wins before receipt publication.
+            if (receipt == null || !authorized() ||
+                !plan.reviewTarget.accepts(plan.owner, tasks.readOwned(plan.owner, plan.reviewTarget.taskId))) {
+                finish("PERMISSION_WITHDRAWN")
+                return@withContext Result.success()
+            }
+            // Completion refers only to this fixed review occurrence. Neither the
+            // reviewed task nor the original scheduling task's lifecycle is edited.
+            ScheduledLocalActions.finish(applicationContext, claimed, "DELIVERED",
+                System.currentTimeMillis(), review = receipt)
+            return@withContext Result.success()
         }
         if (plan.status == "RUNNING") {
             // After process death, only a matching durable message is proof. Never resend

@@ -47,6 +47,50 @@ class HomeLifeRoomTest {
         } finally { db.close() }
     }
 
+    @Test fun fixedTaskReviewNeedsExplicitApprovalAndExactScheduleAndTarget() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java).build()
+        try {
+            val owner = "task-review-fixture"
+            val home = DaddyHomeRepository(db.daddyHomeDao())
+            home.grant(DaddyCapability.TOOL_EXECUTE)
+            val tasks = TaskRepository(db.taskDao())
+            tasks.create(owner, "schedule", "Tomorrow check reading", due = LocalDateTime.of(2030, 1, 1, 8, 0), zone = ZoneOffset.UTC)
+            tasks.create(owner, "reading", "Finish book", createdAt = 17)
+            tasks.create("foreign", "outside", "Not authorized", createdAt = 18)
+            var registered = 0
+            val tool = me.rerere.rikkahub.data.ai.tools.taskManageTool(owner, tasks, home,
+                scheduleFixedReview = { task, target ->
+                    registered++
+                    ScheduledLocalAction(owner, task.id, task.fixedReviewScheduleStamp(), "window", "",
+                        "rev", requireNotNull(task.dueAt), task.repeatDays ?: 0, "UTC", reviewTarget = target)
+                })
+            suspend fun call(input: JsonObject, approve: Boolean = false): JsonObject =
+                kotlinx.coroutines.withContext(me.rerere.ai.core.ExecutionApproval(approve)) {
+                    val part = tool.execute(input).single() as me.rerere.ai.ui.UIMessagePart.Text
+                    Json.parseToJsonElement(part.text).jsonObject
+                }
+            val schedule = call(buildJsonObject { put("action", "read"); put("taskId", "schedule") })
+            val input = buildJsonObject {
+                put("action", "schedule_fixed_task_review"); put("taskId", "schedule")
+                put("scheduleStamp", schedule.getValue("scheduleStamp"))
+                put("dueAt", schedule.getValue("dueAt")); put("repeatDays", schedule.getValue("repeatDays"))
+                put("reviewTaskId", "reading"); put("reviewCreatedAt", 17); put("reviewTitle", "Finish book")
+            }
+            assertTrue(tool.needsApproval(input))
+            assertTrue(runCatching { call(input) }.isFailure)
+            val wrongOwner = JsonObject(input + ("reviewTaskId" to JsonPrimitive("outside")))
+            assertTrue(runCatching { call(wrongOwner, true) }.isFailure)
+            val stale = JsonObject(input + ("scheduleStamp" to JsonPrimitive("old")))
+            assertTrue(runCatching { call(stale, true) }.isFailure)
+            assertEquals(0, registered)
+            val before = tasks.snapshotAll(owner)
+            assertEquals("FIXED_OWN_TASK_REVIEW", call(input, true)["action_type"]?.jsonPrimitive?.content)
+            assertEquals(1, registered)
+            assertEquals(before, tasks.snapshotAll(owner))
+        } finally { db.close() }
+        Unit
+    }
+
     @Test fun segmentOwnershipAndReminders() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java).build()
         try {

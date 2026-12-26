@@ -34,25 +34,28 @@ internal fun taskManageTool(
     notes: WakeNotes? = null,
     scheduleFixed: (suspend (TaskEntity, String) -> ScheduledLocalAction)? = null,
     cancelFixed: (suspend (String) -> Boolean)? = null,
+    scheduleFixedReview: (suspend (TaskEntity, FixedReviewTarget) -> ScheduledLocalAction)? = null,
 ) = Tool(
     name = "infoset_tasks",
     description = "待办、子任务、计划与到期时间。给醒来的我用 wake_pin / wake_unpin，传自己未完成的公开待办 taskId。只把标题带进主叙说，最多六条。wake_pin 可选 wakeUntil（带时区的 ISO 时间，或 never 表示取消便签期限）；省略则保留原期限。到期仅撤便签，不修改原待办。List, read, create, edit, complete, reopen, archive, restore or delete tasks using the shared task service. Bulk lifecycle actions accept up to 100 stable task ids, run in one Room transaction, save an encrypted owner-state receipt, and support conflict-safe rollback. Create needs only action=create and title. Omit taskId for automatic creation. To deduplicate retries supply a stable requestId or taskId, never both. A conflicting payload returns REQUEST_CONFLICT with the id to read. scheduledFor is YYYY-MM-DD, dueLocal is YYYY-MM-DDTHH:mm. Read/list return object_ref, executionState and completedSteps/totalSteps from active subtasks. Own tasks are the default. scope=user needs TASK_USER_MANAGE. createdAt preserves imported historical creation time. Deletion follows the current connected tool access setting. For scheduled tasks use details, remindMinutes (-1 disables) and repeatDays (0 disables). " +
-        (if (scheduleFixed != null) "For an existing future own task, action=schedule_fixed_message, taskId, exact message body in fixedText: a user-approved prewritten local narration message, no new model call and no external send. A changed task revokes the old action. cancel_fixed_message cancels by taskId. Actual receipt/status belongs to that task." else ""),
-    needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("delete", "bulk_delete", "schedule_fixed_message", "cancel_fixed_message") },
+        (if (scheduleFixed != null) "For an existing future own task, action=schedule_fixed_message, taskId, exact message body in fixedText: a user-approved prewritten local narration message, no new model call and no external send. A changed task revokes the old action. cancel_fixed_message cancels any fixed action by taskId. Actual receipt/status belongs to that task." else "") +
+        (if (scheduleFixedReview != null) " Schedule a deterministic status check of a different own public task without a model: action=schedule_fixed_task_review. First read both tasks. Supply the scheduling taskId and its scheduleStamp, dueAt, repeatDays; reviewTaskId, reviewCreatedAt and exact reviewTitle from the target read. Show the user both tasks, time and repetition before approval. Only status (active/completed/archived) will be checked, not its details. Neither task is edited or marked complete. The receipt and cancellation are on the scheduling task. No arbitrary tool replay." else ""),
+    needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("delete", "bulk_delete", "schedule_fixed_message", "schedule_fixed_task_review", "cancel_fixed_message") },
     parameters = { InputSchema.Obj(buildJsonObject {
         fun choices(vararg values: String) = buildJsonObject {
             put("type", "string"); put("enum", JsonArray(values.map(::JsonPrimitive)))
         }
         put("action", choices("list", "read", "wake_pin", "wake_unpin", "create", "edit", "complete", "reopen", "archive", "restore", "delete",
             "bulk_complete", "bulk_reopen", "bulk_archive", "bulk_restore", "bulk_delete", "rollback",
-            *(if (scheduleFixed != null) arrayOf("schedule_fixed_message", "cancel_fixed_message") else emptyArray())))
+            *(if (scheduleFixed != null) arrayOf("schedule_fixed_message", "cancel_fixed_message") else emptyArray()),
+            *(if (scheduleFixedReview != null) arrayOf("schedule_fixed_task_review") else emptyArray())))
         put("scope", choices("self", "user"))
         put("list", choices("TODAY", "PLANNED", "ALL", "COMPLETED", "ARCHIVED"))
-        for (key in listOf("taskId", "requestId", "parentId", "title", "details", "scheduledFor", "dueLocal", "zone", "query", "after", "receipt", "fixedText", "wakeUntil"))
+        for (key in listOf("taskId", "requestId", "parentId", "title", "details", "scheduledFor", "dueLocal", "zone", "query", "after", "receipt", "fixedText", "wakeUntil", "scheduleStamp", "reviewTaskId", "reviewTitle"))
             put(key, buildJsonObject { put("type", "string") })
         put("limit", buildJsonObject { put("type", "integer") })
         for (k in listOf("remindMinutes","repeatDays")) put(k,buildJsonObject {put("type","integer")})
-        put("createdAt", buildJsonObject { put("type", "integer") })
+        for (k in listOf("createdAt", "dueAt", "reviewCreatedAt")) put(k, buildJsonObject { put("type", "integer") })
         put("taskIds", buildJsonObject { put("type", "array"); put("items", buildJsonObject { put("type", "string") }) })
     }, listOf("action")) },
     execute = { raw ->
@@ -79,7 +82,22 @@ internal fun taskManageTool(
             put("object_ref", ObjectRef(InfoSetObjectTypes.TODO_APP, InfoSetObjectTypes.TASK, row.id).stableKey)
             put("ownerId", row.ownerId)
             put("createdAt", row.createdAt)
-            if (owner == actor) ScheduledLocalActions.statuses.value[row.ownerId + "/" + row.id]?.let { put("fixedActionStatus", it) }
+            if (owner == actor) {
+                val key = row.ownerId + "/" + row.id
+                ScheduledLocalActions.statuses.value[key]?.let { put("fixedActionStatus", it) }
+                ScheduledLocalActions.reviewReceipts.value[key]?.let { review ->
+                    put("lastFixedReview", buildJsonObject {
+                        put("receipt", review.id)
+                        put("targetTaskId", review.targetTaskId)
+                        put("occurrence", review.occurrence)
+                        put("checkedAt", review.checkedAt)
+                        put("status", review.status.name)
+                    })
+                }
+                if (scheduleFixedReview != null && row.parentTaskId == null && row.completedAt == null &&
+                    row.archivedAt == null && row.deletedAt == null && row.dueAt != null && row.dueAt > System.currentTimeMillis())
+                    put("scheduleStamp", row.fixedReviewScheduleStamp())
+            }
             if (row.deletedAt != null) put("status", "deleted")
             else if (row.archivedAt != null) put("status", "archived")
             else {
@@ -102,7 +120,7 @@ internal fun taskManageTool(
                 row.completedAt?.let { put("completedAt", it) }
             }
         }
-        val result = if (action in setOf("schedule_fixed_message", "cancel_fixed_message")) {
+        val result = if (action in setOf("schedule_fixed_message", "schedule_fixed_task_review", "cancel_fixed_message")) {
             require(owner == actor)
             if (kotlinx.coroutines.currentCoroutineContext()[me.rerere.ai.core.ExecutionApproval]?.approved != true)
                 throw me.rerere.ai.core.ToolApprovalRequiredException()
@@ -114,6 +132,26 @@ internal fun taskManageTool(
                     put("taskId", id); put("status", plan.status); put("nextAt", plan.nextAt)
                     put("action_type", "FIXED_LOCAL_NARRATION"); put("model_calls", 0)
                     put("notice", "已记录用户批准的指定原文；系统执行时间可能受设备调度影响。")
+                }
+            } else if (action == "schedule_fixed_task_review") {
+                val task = requireNotNull(repository.readOwned(actor, id))
+                // Include exact visible time/repetition and both identities in the approved args.
+                require(task.fixedReviewScheduleStamp() == arg("scheduleStamp") &&
+                    task.dueAt == args["dueAt"]?.jsonPrimitive?.longOrNull &&
+                    (task.repeatDays ?: 0) == args["repeatDays"]?.jsonPrimitive?.intOrNull) {
+                    "定时待办已变化，请重读并重新确认"
+                }
+                val targetId = requireNotNull(arg("reviewTaskId"))
+                require(targetId != id)
+                val target = FixedReviewTarget(targetId, requireNotNull(args["reviewCreatedAt"]?.jsonPrimitive?.longOrNull))
+                val reviewed = repository.readOwned(actor, targetId)
+                require(target.accepts(actor, reviewed) && reviewed?.archivedAt == null &&
+                    reviewed?.title == arg("reviewTitle")) { "复查目标已变化或不在本人可用待办内" }
+                val plan = requireNotNull(scheduleFixedReview)(task, target)
+                buildJsonObject {
+                    put("taskId", id); put("status", plan.status); put("nextAt", plan.nextAt)
+                    put("targetTaskId", target.taskId); put("action_type", "FIXED_OWN_TASK_REVIEW"); put("model_calls", 0)
+                    put("notice", "已记录用户确认的待办状态复查；实际核对结果将在定时待办中显示，不自动完成任何待办。")
                 }
             } else buildJsonObject {
                 put("taskId", id); put("cancelled", requireNotNull(cancelFixed)(id))

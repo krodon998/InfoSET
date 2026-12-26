@@ -265,6 +265,7 @@ internal fun AtomDetailScreen(
             ) { provenanceOpen = !provenanceOpen }
             if (provenanceOpen) {
                 Column(Modifier.padding(start = 9.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    me.rerere.rikkahub.ui.pages.assistant.detail.AtomVectorRebindControl(memoryId, atom)
                     atom.sourceSummary?.takeIf { resolvedSources == null && it.isNotBlank() }?.let {
                         IText("来源 · $it", t.bodySmall, color = p.ink2)
                     }

@@ -40,6 +40,36 @@ class ReadingRepositoryTest {
     @After
     fun tearDown() { db.close() }
 
+
+    @Test fun chatBookReferenceRevalidatesEditionAndBothRemovedScopes() = runBlocking {
+        val chapter = reading.writeChapter("writer", "share-ref", null, "测试书", "第一章", "原文", "Aire")
+        val series = requireNotNull(chapter.seriesId)
+        val id = chapter.readingItemId
+        assertTrue(reading.canShareReference(id, 1, "writer"))
+        assertFalse(reading.canShareReference(id, 77, "writer"))
+        assertFalse(reading.canShareReference("missing", 1, "writer"))
+        assertFalse(reading.canShareReference(id, 1, ""))
+
+        val edited = reading.reviseChapter("writer", series, id, 1, null, "第二版")
+        assertEquals(2, edited.documentVersion)
+        assertTrue(reading.canShareReference(id, 1, "writer"))
+        assertTrue(reading.canShareReference(id, 2, "writer"))
+
+        reading.setShelfRemoved("writer", listOf(id), true)
+        assertFalse(reading.canShareReference(id, 1, "writer"))
+        assertFalse(reading.canShareReference(id, 2, "writer"))
+        reading.setShelfRemoved("writer", listOf(id), false)
+        assertTrue(reading.canShareReference(id, 1, "writer"))
+
+        reading.shelveWriting("writer", series, id, true)
+        assertFalse(reading.canShareReference(id, 1, "writer"))
+        assertFalse(reading.canShareReference(id, 2, "other-reader"))
+        reading.shelveWriting("writer", series, id, false)
+        assertTrue(reading.canShareReference(id, 1, "writer"))
+        assertTrue(reading.canShareReference(id, 2, "writer"))
+        assertNull(requireNotNull(reading.getItem(id)).lastOpenedAt)
+    }
+
     @Test fun newBookAndEditsAreSearchableWithoutOpeningOrSyncing() = runBlocking {
         val title = "书架章节衔接验收"
         val a = reading.writeChapter("writer", "search1", null, title, "引子", "潮起", "Aire")

@@ -5,6 +5,7 @@ import me.rerere.rikkahub.ui.components.message.ReplySeed
 import me.rerere.rikkahub.ui.components.message.ChatMessageAssistantAvatar
 import me.rerere.rikkahub.ui.components.message.branchBubbleFill
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.scrollToIndex
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.animation.AnimatedVisibility
@@ -100,7 +101,7 @@ private const val LoadingIndicatorKey = "LoadingIndicator"
 private const val ScrollBottomKey = "ScrollBottomKey"
 
 @Composable
-fun ChatList(
+internal fun ChatList(
     archive: LazyPagingItems<MessageNode>? = null,
     innerPadding: PaddingValues,
     conversation: Conversation,
@@ -148,9 +149,11 @@ fun ChatList(
     onTapAssistant: (() -> Unit)? = null,
     onConversationSystemPromptChange: ((String?) -> Unit)? = null,
     restoreHistory: Boolean = false,
+    readingPosition: ReadingPosition,
 ) {
     ChatListNormal(
         restoreHistory = restoreHistory,
+        readingPosition = readingPosition,
         archive = archive,
         assistant = assistant,
         innerPadding = innerPadding,
@@ -241,6 +244,7 @@ internal fun ChatProcessingIndicator(status: String?) {
 @Composable
 private fun ChatListNormal(
     restoreHistory: Boolean,
+    readingPosition: ReadingPosition,
     archive: LazyPagingItems<MessageNode>?,
     assistant: Assistant,
     innerPadding: PaddingValues,
@@ -530,6 +534,21 @@ private fun ChatListNormal(
                     .fillMaxSize()
                     .nestedScroll(compass)
                     .testTag("chat.timeline")
+                    .semantics {
+                        // TalkBack and indexed reading navigation are explicit
+                        // reader actions, even if the entire jump fits in a single
+                        // frame without a DragInteraction.
+                        scrollToIndex { index ->
+                            if (index !in 0 until state.layoutInfo.totalItemsCount) false
+                            else {
+                                readingPosition.beginReaderScroll()
+                                readingHistory = index < state.layoutInfo.totalItemsCount - 1
+                                scope.launch { state.scrollToItem(index) }
+                                    .invokeOnCompletion { readingPosition.endReaderScroll() }
+                                true
+                            }
+                        }
+                    }
                     .topFadingEdge(innerPadding.calculateTopPadding() + 24.dp)
                     .hazeSource(state = hazeState),
             ) {

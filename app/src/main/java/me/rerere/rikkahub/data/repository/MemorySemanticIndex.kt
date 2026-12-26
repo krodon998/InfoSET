@@ -21,6 +21,11 @@ internal data class IndexedSemanticVector(val route: String, val atom: String, v
 @Serializable
 internal data class SemanticSnapshot(val rows: List<IndexedSemanticVector> = emptyList())
 
+internal fun replaceSemanticRows(old: List<IndexedSemanticVector>, entries: List<IndexedSemanticVector>): List<IndexedSemanticVector> {
+    val keys = entries.mapTo(hashSetOf()) { it.route to it.atom }
+    return (old.filterNot { it.route to it.atom in keys } + entries).takeLast(512)
+}
+
 /** Encrypted, per-library bounded index. No statements, queries, credentials or raw
  * sources are stored. Evidence and authorization still have to match at use time. */
 internal class MemorySemanticIndex(context: Context) {
@@ -42,8 +47,7 @@ internal class MemorySemanticIndex(context: Context) {
         if (entries.isEmpty()) return@withContext
         require(entries.all { it.values.size in 1..4096 && it.values.all(Float::isFinite) })
         lock.withLock {
-            val keys = entries.mapTo(hashSetOf()) { it.route to it.atom }
-            val next = SemanticSnapshot((read(library).rows.filterNot { it.route to it.atom in keys } + entries).takeLast(512))
+            val next = SemanticSnapshot(replaceSemanticRows(read(library).rows, entries))
             disk.write(id(library), next)
             loaded[library] = next
         }

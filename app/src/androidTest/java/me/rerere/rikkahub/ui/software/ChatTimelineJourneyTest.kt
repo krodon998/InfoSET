@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
@@ -572,6 +573,7 @@ class ChatTimelineJourneyTest {
                 awaitNode(settings)
                 awaitNode(narration)
                 compose.onNode(narration).performClick()
+                compose.onNode(narration).assertIsSelected()
             }
             awaitNode(node(199))
             visitMemorySettings()
@@ -581,9 +583,21 @@ class ChatTimelineJourneyTest {
             fun readAt(index: Int) {
                 list.performScrollToKey(chat.messageNodes[index].id)
                 val target = compose.onNode(node(index))
+                // ScrollToIndex launches its movement asynchronously. Wait for
+                // the one requested ID to become visible, without another scroll.
+                compose.waitUntil(10_000) {
+                    compose.onAllNodes(node(index)).fetchSemanticsNodes().isNotEmpty() && target.isDisplayed()
+                }
                 val aligned = target.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
-                list.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) { scroll ->
-                    scroll(0f, 11f * compose.density.density)
+                val slop = ViewConfiguration.get(InstrumentationRegistry.getInstrumentation().targetContext).scaledTouchSlop
+                val distance = slop + 11f * compose.density.density
+                list.performTouchInput {
+                    down(center)
+                    moveBy(Offset(0f, -distance / 2f), 150)
+                    moveBy(Offset(0f, -distance / 2f), 150)
+                    advanceEventTime(300)
+                    moveBy(Offset.Zero)
+                    up()
                 }
                 compose.waitForIdle()
                 assertTrue("The reading offset must be non-zero",

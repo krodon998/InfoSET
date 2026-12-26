@@ -66,20 +66,143 @@ internal fun memoryStageTool(store: SettingsStore, home: DaddyHomeRepository, li
     },
 )
 
+internal data class VectorRebindPlan(
+    val owner: Uuid, val library: String, val atomId: String, val version: Long, val evidence: String,
+    val sourceVersion: String, val candidate: ModelCandidateRef, val model: String, val route: String,
+    val reservedMicros: Long,
+)
+
 internal class MemoryVectorRecall(
     context: android.content.Context,
     private val atoms: AtomicMemoryRepository,
     private val runtime: RuntimeModelExecutor,
     private val archive: ConversationRepository,
+    private val records: MemoryRepository,
+    private val store: SettingsStore,
+    private val meter: me.rerere.rikkahub.data.runtime.MemoryMeter,
 ) {
     private val index = MemorySemanticIndex(context)
     private val queries = android.util.LruCache<String, List<Float>>(32)
     private fun route(step: me.rerere.rikkahub.data.runtime.RuntimePreparedModelStep): String {
-        val provider = step.providerSetting
+        return route(step.providerSetting, step.model)
+    }
+    private fun route(provider: me.rerere.ai.provider.ProviderSetting, model: me.rerere.ai.provider.Model): String {
         val location = (provider as? me.rerere.ai.provider.ProviderSetting.ApiKey)?.baseUrl.orEmpty()
         return me.rerere.rikkahub.data.ai.memoryStamp(
-            listOf(provider.id, provider::class.simpleName, location, step.model.id, step.model.modelId,
-                step.model.customBodies).joinToString("\u0000"))
+            listOf(provider.id, provider::class.simpleName, location, model.id, model.modelId,
+                model.customBodies).joinToString("\u0000"))
+    }
+
+    /** A selected atom must still belong to the current owner, with the exact
+     * source proof shown at confirmation. No scoped sibling/private evidence is sent. */
+    private suspend fun rebindAtom(owner: Uuid, library: String, atomId: String, version: Long):
+        Triple<me.rerere.rikkahub.data.model.MemoryAtom, String, String> {
+        val settings = store.awaitLoaded()
+        val actor = requireNotNull(settings.getAssistantById(owner)) { "Agent 已变化" }
+        check(settings.assistantId == owner && actor.memoryId == library && actor.enableMemory && !actor.isSecretary) {
+            "当前 Agent 或记忆库已切换"
+        }
+        val archived = settings.assistants.filter { it.memoryId == library }.flatMap { a ->
+            archive.observeBranchMetadata(a.id).first().mapNotNull { it.join?.archiveId?.toString() }
+        }.toSet()
+        val guard = me.rerere.rikkahub.data.ai.RecallIntent("", archived)
+        val atom = requireNotNull(atoms.getAtom(library, atomId)) { "原子已不存在" }
+        check(atom.updatedAt == version && atom.state != me.rerere.rikkahub.data.model.MemoryAtomState.TOMBSTONED &&
+            atom.negativeFeedbackCount == 0 && !guard.personal(atom) && atom.id !in atoms.excludedSources(library, guard)) {
+            "记忆版本、来源或权限已变化，请重新打开原子"
+        }
+        val scope = atoms.recallScopes(library)[atom.id]
+        check(scope == null || scope == "library" || scope == "assistant:$owner") { "此原子需在其授权范围内查看；保留字词召回" }
+        check(atom.statement.isNotBlank() && atom.statement.length <= 4096) { "请先精炼此原子；不会截断原文重新绑定" }
+        val sources = atoms.sourcesOf(library, atom.id).toSet()
+        val sourceStamps = mutableListOf<String>()
+        for ((kind, ref) in sources.sortedWith(compareBy({ it.first }, { it.second }))) {
+            val contentVersion = when (kind) {
+                AtomicMemoryRepository.CHAT_SOURCE -> {
+                    val id = runCatching { Uuid.parse(ref.substringBefore('#')) }.getOrNull()
+                        ?: error("原文来源无法核验")
+                    val chat = archive.getConversationById(id) ?: error("原文已不存在")
+                    val sourceOwner = settings.getAssistantById(chat.assistantId)
+                    check(sourceOwner?.enableMemory == true && sourceOwner.memoryId == library && id.toString() !in archived) {
+                        "原文已撤回或不再获准"
+                    }
+                    val text = requireNotNull(AtomQueue.sourceText(chat, ref)) { "原文已撤回或不再获准" }
+                    me.rerere.rikkahub.data.ai.memoryStamp(text)
+                }
+                AtomicMemoryRepository.MARKDOWN_SOURCE -> requireNotNull(records.getFile(library, ref)) {
+                    "来源账本已不存在"
+                }.version
+                else -> "" // manually entered source labels are not fabricated archive evidence
+            }
+            sourceStamps += me.rerere.rikkahub.data.ai.memoryStamp("$kind/$ref/$contentVersion")
+        }
+        // Match exactly the key the live hybrid retrieval uses. The extra live
+        // source-version stamp is required for confirmation, not stored as a fake vector key.
+        val evidence = semanticEvidence(atom, atoms.ledgerSourceEdges(library)[atom.id].orEmpty(), scope)
+        return Triple(atom, evidence, me.rerere.rikkahub.data.ai.memoryStamp(sourceStamps.joinToString("/")))
+    }
+
+    suspend fun prepareRebind(owner: Uuid, library: String, atomId: String, version: Long): VectorRebindPlan {
+        val (atom, evidence, sourceVersion) = rebindAtom(owner, library, atomId, version)
+        val effective = store.awaitLoaded().routingForTaskProfile(owner, ModelOperation.MEMORY_EMBED, "向量", "")
+        val priority = effective.effectiveModelPool(ModelOperation.MEMORY_EMBED)?.priority.orEmpty()
+        val candidate = effective.enabledModelCandidates(ModelOperation.MEMORY_EMBED).sortedBy {
+            priority.indexOf(it.ref).takeIf { i -> i >= 0 } ?: Int.MAX_VALUE
+        }.firstOrNull() ?: error("尚未配置可用的记忆向量模型；仍可使用字词召回")
+        val provider = requireNotNull(effective.providers.firstOrNull { it.id == candidate.ref.providerId })
+        val limits = meter.load().limits
+        check(limits.enabled && !limits.paused) { "请先启用记忆费用预算，并确认记忆模型未暂停" }
+        val meterKey = "${provider.id}/${candidate.model.id}/${candidate.model.modelId}"
+        val price = limits.prices[meterKey]?.takeIf { it.valid() } ?: error("请先填写当前向量模型的人民币单价")
+        val reserve = me.rerere.rikkahub.data.runtime.MemoryCostPolicy().reserve(price,
+            atom.statement.toByteArray().size + 16, 0) ?: error("无法安全估算本次向量费用")
+        return VectorRebindPlan(owner, library, atomId, version, evidence, sourceVersion, candidate.ref, candidate.model.modelId,
+            route(provider, candidate.model), reserve)
+    }
+
+    /** One explicitly approved request on the same route and evidence. The Runtime
+     * wrapping provider reserves budget atomically; do not retry/fallback on failure. */
+    suspend fun rebind(plan: VectorRebindPlan) {
+        check(prepareRebind(plan.owner, plan.library, plan.atomId, plan.version) == plan) {
+            "向量模型、费用或原子证据已变化，请重新确认"
+        }
+        val task = "memory-vector-rebind:" + Uuid.random()
+        var step: me.rerere.rikkahub.data.runtime.RuntimePreparedModelStep? = null
+        var completed = false
+        try {
+            val active = runtime.prepareStep(task, ModelOperation.MEMORY_EMBED, "model:0", task,
+                UsageTag(UsageSource.MEMORY, plan.owner, memoryTask = task, memoryStage = "向量"),
+                preferredCandidate = plan.candidate)
+            step = active
+            check(ModelCandidateRef(active.providerSetting.id, active.model.id) == plan.candidate && route(active) == plan.route) {
+                "原向量模型当前不可用；没有发送替代请求"
+            }
+            val (atom, evidence, sourceVersion) = rebindAtom(plan.owner, plan.library, plan.atomId, plan.version)
+            check(evidence == plan.evidence && sourceVersion == plan.sourceVersion && prepareRebind(plan.owner, plan.library, plan.atomId, plan.version) == plan) {
+                "权限、模型或预算已变化；未发送"
+            }
+            val values = active.provider.generateEmbedding(active.providerSetting,
+                EmbeddingGenerationParams(active.model, listOf(atom.statement))).embeddings.single()
+            require(values.size in 1..4096 && values.all(Float::isFinite)) { "向量返回无效" }
+            runtime.finishSingleStepSucceeded(task, active.attempt.id)
+            completed = true
+            val (_, liveProof, liveSourceVersion) = rebindAtom(plan.owner, plan.library, plan.atomId, plan.version)
+            check(liveProof == evidence && liveSourceVersion == sourceVersion && prepareRebind(plan.owner, plan.library, plan.atomId, plan.version).route == plan.route) {
+                "模型或证据已变化，未写入旧向量"
+            }
+            index.put(plan.library, listOf(IndexedSemanticVector(plan.route, plan.atomId, evidence, values)))
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                if (!completed) runCatching { runtime.abandonTask(task, "vector_rebind_interrupted") }
+            }
+            throw cancel
+        } catch (failure: Exception) {
+            if (!completed) {
+                step?.let { runCatching { runtime.finishFailed(it.attempt.id, failure) } }
+                runCatching { runtime.abandonTask(task, "vector_rebind_failed") }
+            }
+            throw failure
+        }
     }
 
     private suspend fun focus(assistant: Assistant, query: String): me.rerere.rikkahub.data.ai.RecallIntent {
@@ -144,6 +267,7 @@ internal class MemoryVectorRecall(
             }
             if (sent) runtime.finishSingleStepSucceeded(task, step.attempt.id)
             else runtime.abandonTask(task, "semantic_cache_only")
+            prepared = null
             if (cue == null) return emptyMap()
             // Re-check authorization and evidence after the actual provider call.
             val nowScopes = atoms.recallScopes(library)

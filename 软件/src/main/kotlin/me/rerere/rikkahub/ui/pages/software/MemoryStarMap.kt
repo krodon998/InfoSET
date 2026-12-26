@@ -1371,6 +1371,7 @@ internal fun AtomDetails(
             atom.sourceExcerpt?.takeIf { it.isNotBlank() && it != atom.statement }?.let { excerpt ->
                 IText(excerpt, t.bodySmall)
             }
+            me.rerere.rikkahub.ui.pages.assistant.detail.AtomVectorRebindControl(memoryId, atom)
         }
 
         HorizontalDivider(color = p.lineFaint)

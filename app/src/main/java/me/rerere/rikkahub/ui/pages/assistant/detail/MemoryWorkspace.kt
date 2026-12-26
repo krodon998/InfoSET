@@ -482,7 +482,7 @@ internal fun AtomWorkspace(library: String, atoms: List<MemoryAtom>, galaxies: L
                     OutlinedTextField(statement, { statement = it }, label = { Text("记忆正文") }, maxLines = 6,
                         modifier = Modifier.testTag("memory.atom.manual.statement"))
                     OutlinedTextField(date, { date = it }, label = { Text("发生日期（可空）") },
-                        supportingContent = { Text("YYYY-MM-DD；未知不填，不使用导入日期") }, singleLine = true,
+                        supportingText = { Text("YYYY-MM-DD；未知不填，不使用导入日期") }, singleLine = true,
                         isError = invalidDate, modifier = Modifier.testTag("memory.atom.manual.date"))
                     OutlinedTextField(sourceNote, { sourceNote = it }, label = { Text("来源说明（可空）") },
                         maxLines = 4, modifier = Modifier.testTag("memory.atom.manual.source"))
