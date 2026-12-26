@@ -10,6 +10,24 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GalaxyRecordTest {
+    @Test fun skyDepthTracksCrossingsWithoutAllocatingOrReindexingAtoms() {
+        val depth = SkyDepth(3)
+        val ids = depth.backToFront(floatArrayOf(.2f, -.5f, .1f))
+        assertEquals(listOf(1, 2, 0), ids.toList())
+        assertTrue(ids === depth.backToFront(floatArrayOf(-.8f, .1f, .1f)))
+        assertEquals(listOf(0, 1, 2), ids.toList())
+    }
+
+    @Test fun catchAReboundingRecordAndChangeDirection() {
+        assertEquals(.42f, RecordTurnPolicy.progressFrom(.42f, 0f, 400f), .0001f)
+        assertEquals(.17f, RecordTurnPolicy.progressFrom(.42f, 65f, 400f), .0001f)
+        assertTrue(RecordTurnPolicy.release(.34f, 2f))
+        assertFalse(RecordTurnPolicy.release(.66f, -2f))
+        assertFalse(RecordTurnPolicy.release(.08f, 20f))
+        assertTrue(RecordTurnPolicy.release(.88f, -20f))
+        assertFalse(RecordTurnPolicy.release(.49f, Float.NaN))
+    }
+
     private val a = MemoryAtom("a", "home", "先读一封信", createdAt = 1, updatedAt = 1)
     private val b = a.copy(id = "b", statement = "晚上继续看星图")
     private val c = a.copy(id = "c", statement = "保留原文")

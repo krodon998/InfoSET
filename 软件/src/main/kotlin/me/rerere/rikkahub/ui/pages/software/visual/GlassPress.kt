@@ -156,10 +156,11 @@ private class GlassPressNode(
             drawContent()
             if (amount > 0f && size.minDimension > 0f) {
                 val at = Offset(point.x.coerceIn(0f, size.width), point.y.coerceIn(0f, size.height))
-                val radius = minOf(size.maxDimension, 178.dp.toPx()).coerceAtLeast(32.dp.toPx())
+                val radius = minOf(size.maxDimension, 142.dp.toPx()).coerceAtLeast(32.dp.toPx()) *
+                    (.48f + .52f * amount)
                 drawRect(Brush.radialGradient(listOf(
-                    Color.White.copy(alpha = .24f), style.tint.copy(alpha = .14f),
-                    style.tint.copy(alpha = .065f),
+                    Color.White.copy(alpha = .16f), style.tint.copy(alpha = .095f),
+                    Color.Transparent,
                 ), at, radius), alpha = amount)
             }
             if (focus) drawRect(style.tint.copy(alpha = .10f))

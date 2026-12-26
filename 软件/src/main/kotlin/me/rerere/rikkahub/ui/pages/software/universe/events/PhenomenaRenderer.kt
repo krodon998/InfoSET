@@ -574,6 +574,7 @@ object PhenomenaRenderer {
         if (!simple) {
             val ice = Color(0xFF87D7FF)
             var head = current
+            var dustHead = current
             val intensity = ((1f - t) * 6f).coerceIn(0f, 1f)
             for (segment in 1..24) {
                 val at = (t - segment * .015f).coerceAtLeast(0f)
@@ -584,7 +585,14 @@ object PhenomenaRenderer {
                 drawLine(ice, tail, head, width * 5f, StrokeCap.Round, alpha = light * .12f)
                 drawLine(ice, tail, head, width * 2f, StrokeCap.Round, alpha = light * .44f)
                 drawLine(Color.White, tail, head, width, StrokeCap.Round, alpha = light * .92f)
-                val drift = sin(segment * 8.13f + t * 12f) * (1f - strength) * 12f * density
+                // A warm, slower dust fan separates from the collimated ion tail.
+                val age = 1f - strength
+                val dust = tail - normal * (length * .082f * age * age)
+                val amber = Color(0xFFFFDBAC)
+                drawLine(amber, dustHead, dust, density * (2f + 10f * age), StrokeCap.Round, alpha = .12f * light)
+                drawLine(amber, dustHead, dust, density * (.5f + age), StrokeCap.Round, alpha = .55f * light)
+                dustHead = dust
+                val drift = sin(segment * 8.13f + t * 12f) * age * 12f * density
                 drawCircle(ice, density * .75f, tail + normal * drift, light)
                 head = tail
                 if (at == 0f) break
@@ -671,16 +679,26 @@ object PhenomenaRenderer {
                 strokeWidth = 1.0f,
             )
         } else {
-            drawPath(
-                path = curvedPath(atomB, atomA, bend = 0.24f),
-                color = palette.steel.copy(alpha = 0.28f + alpha * 0.40f),
-                style = Stroke(1.25f),
-            )
-            drawPath(
-                path = curvedPath(atomB, atomA, bend = -.24f * alpha),
-                color = palette.accent.copy(alpha = .46f * alpha),
-                style = Stroke(1.25f),
-            )
+            val span = (atomA - atomB).getDistance()
+            val axis = normalizedOr(atomA - atomB, Offset(1f, 0f))
+            val across = Offset(-axis.y, axis.x)
+            val radius = minOf(span * .3f, size.minDimension * .10f)
+            // The pair stays fixed. The two images travel around opposite sides
+            // of the lens, converging back onto the source at both endpoints.
+            for (side in -1..1 step 2) {
+                val primary = side == 1
+                val ink = if (primary) palette.accent else palette.steel
+                val control = (atomA + atomB) * .5f + across * (side * radius * 1.8f * alpha)
+                val at = if (primary) easeInOut(t) else t
+                val path = Path().apply {
+                    moveTo(atomB.x, atomB.y)
+                    quadraticBezierTo(control.x, control.y, atomA.x, atomA.y)
+                }
+                drawPath(path, ink, alpha = .09f * alpha, style = Stroke(5f * density))
+                drawPath(path, ink, alpha = .62f * alpha, style = Stroke(.8f * density))
+                if (radius > 1f) radiance(quadraticPoint(atomB, control, atomA, at),
+                    radius * (if (primary) .54f else .37f), ink, alpha)
+            }
         }
         drawCircle(
             color = palette.accent.copy(alpha = 0.14f + alpha * 0.20f),

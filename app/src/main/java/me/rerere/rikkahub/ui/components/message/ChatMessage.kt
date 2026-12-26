@@ -1271,11 +1271,12 @@ internal fun Modifier.liquidBubble(
         this
     }
     val glint = recipe.light * if (night) .67f else 1f
-    val rim = remember(glint, opacity, accent) {
+    val rim = remember(glint, opacity, accent, outgoing) {
         Brush.linearGradient(
-            0f to Color.White.copy(alpha = glint * opacity),
+            0f to Color.White.copy(alpha = glint * opacity * if (outgoing) .68f else .93f),
             .30f to accent.copy(alpha = glint * .12f * opacity),
-            .62f to Color.White.copy(alpha = glint * .21f * opacity),
+            .55f to Color.White.copy(alpha = glint * .065f * opacity),
+            .86f to Color.White.copy(alpha = glint * .37f * opacity),
             1f to accent.copy(alpha = glint * .61f * opacity),
         )
     }
@@ -1306,7 +1307,7 @@ internal fun Modifier.liquidBubble(
                 drawRect(glow, alpha = opacity * recipe.light)
             }
         }
-        .border(1.dp, rim, shape)
+        .border(.72.dp, rim, shape)
 }
 
 private val BubbleCorner = 24.dp
@@ -1357,7 +1358,10 @@ internal fun ChatMessageBubble(
     var horizontalDrag by remember { mutableFloatStateOf(0f) }
     var thresholdHapticSent by remember { mutableStateOf(false) }
     val paper = LocalSoftwareSurface.current
-    val corner = lerp(restingBubbleCorner(), BubblePressedCorner, pressProgress)
+    val env = Infoset.env
+    val quiet = env.reducedMotion || env.lowGpu || env.thermalSevere || systemReducedMotion()
+    val pressure = if (quiet) 0f else pressProgress.coerceIn(0f, 1f)
+    val corner = lerp(restingBubbleCorner(), BubblePressedCorner, pressure)
     val bubbleShape = chatBubbleShape(role, corner)
     val shape = if (showBubble) bubbleShape else RectangleShape
     val glass = showBubble && LocalSettings.current.displaySetting.liquidGlassBubbles
@@ -1372,12 +1376,17 @@ internal fun ChatMessageBubble(
     val opposite = if (paper) OppositePortraitInset else 0.dp
     val outgoing = role == MessageRole.USER
     val outline = MaterialTheme.colorScheme.outlineVariant
+    val paint = remember(fill, outgoing, paper) {
+        // Preserve the user's opacity across the entire bubble, including the reading side.
+        val sheen = androidx.compose.ui.graphics.lerp(fill, Color.White, if (outgoing) .055f else .026f)
+        Brush.verticalGradient(listOf(sheen.copy(alpha = fill.alpha), fill))
+    }
     val edge = remember(outline, color.alpha, outgoing) {
         Brush.verticalGradient(
             listOf(
                 Color.White.copy(alpha = color.alpha * if (outgoing) .34f else .22f),
                 outline.copy(alpha = color.alpha * .30f),
-                outline.copy(alpha = color.alpha * .68f),
+                outline.copy(alpha = color.alpha * .38f),
             )
         )
     }
@@ -1390,7 +1399,7 @@ internal fun ChatMessageBubble(
     val wake = Infoset.palette
     val reply by rememberUpdatedState(onSwipeReply)
     val settleImmediately by rememberUpdatedState(
-        Infoset.env.reducedMotion || Infoset.env.lowGpu || systemReducedMotion()
+        quiet
     )
     val scope = rememberCoroutineScope()
     var returnJob by remember { mutableStateOf<Job?>(null) }
@@ -1466,8 +1475,11 @@ internal fun ChatMessageBubble(
             .then(
                 when {
                     departing != null -> Modifier
-                    glass -> Modifier.liquidBubble(bubbleShape, fill, outgoing)
-                    paper && showBubble -> Modifier.background(fill).border(.75.dp, edge, shape)
+                    glass -> {
+                        val optics = LocalSettings.current.displaySetting.glassLab.resolve(GlassSurface.Message)
+                        Modifier.liquidBubble(bubbleShape, fill, outgoing, optics.pressedLens(.58f * pressure))
+                    }
+                    paper && showBubble -> Modifier.background(paint).border(.55.dp, edge, shape)
                     else -> Modifier.background(fill)
                 },
             )

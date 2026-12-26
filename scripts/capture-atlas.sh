@@ -29,3 +29,8 @@ trap - EXIT
 grep -Eq '^OK \([1-9][0-9]* tests?\)' "$out/result.txt"
 test -s "$out/Atlas.mp4"
 bash scripts/capture-software72.sh
+prefix=me.rerere.rikkahub.ui.software
+cases="$prefix.SettingsControlsTest,$prefix.DockAndOrbitTest,$prefix.SoftwareCompactLayoutTest#actualDeskPapersFitBetweenBulbAndGlass"
+cases="$cases,$prefix.ChatTimelineJourneyTest#softwareChatPlacesPortraitsBesideBubblesWithModelIconsHidden"
+adb shell am instrument -w -e class "$cases" "$runner" | tee "$out/controls.txt"
+grep -Eq '^OK \([1-9][0-9]* tests?\)' "$out/controls.txt"
