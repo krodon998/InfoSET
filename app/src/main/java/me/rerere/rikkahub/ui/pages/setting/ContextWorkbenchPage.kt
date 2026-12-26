@@ -905,3 +905,162 @@ private fun ContextSlotEditor(
         }
     }
 }
+
+@Composable
+private fun NewContextSlotDialog(onDismiss: () -> Unit, onCreate: (String, String) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var content by remember { mutableStateOf("") }
+    SoftwareAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("新建自定义 Prompt Slot") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(name, { name = it.take(120) }, label = { Text("名称") })
+                OutlinedTextField(content, { content = it }, label = { Text("正文") }, minLines = 5)
+            }
+        },
+        confirmButton = { TextButton(onClick = { onCreate(name, content) }) { Text("创建") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
+}
+
+private fun ContextConfiguration.updateSlot(id: String, transform: (ContextSlot) -> ContextSlot) =
+    applySlotEdits(previewSlots().map { if (it.id == id) transform(it) else it })
+
+private fun ContextConfiguration.withMaterializedLegacySlots(settings: Settings): ContextConfiguration {
+    val base = withRequiredDefaults()
+    val existing = base.slots.associateBy(ContextSlot::id)
+    val additions = buildList {
+        settings.modeInjections.forEach { injection ->
+            val id = "prompt-injection:${injection.id}"
+            if (id !in existing) {
+                add(
+                    ContextSlot(
+                        id = id,
+                        name = injection.name.ifBlank { "模式注入" },
+                        enabled = injection.enabled,
+                        content = injection.content,
+                        sourceType = ContextSlotSourceType.MODE_INJECTION,
+                        role = injection.role.toContextSlotRole(),
+                        priority = (850 + injection.priority).coerceIn(0, 1_000),
+                        dropPriority = (850 + injection.priority).coerceIn(0, 1_000),
+                        order = 35 + injection.priority,
+                        insertionPoint = injection.position.toContextInsertionPoint(),
+                        depth = injection.injectDepth,
+                        managedBy = ContextSlotManager.MIGRATION,
+                    )
+                )
+            }
+        }
+        settings.lorebooks.flatMap { lorebook ->
+            lorebook.entries.map { lorebook to it }
+        }.forEach { (lorebook, entry) ->
+            val id = "prompt-injection:${entry.id}"
+            if (id !in existing) {
+                add(
+                    ContextSlot(
+                        id = id,
+                        name = "${lorebook.name} · ${entry.name}".trim(' ', '·'),
+                        enabled = lorebook.enabled && entry.enabled,
+                        content = entry.content,
+                        sourceType = ContextSlotSourceType.WORLDBOOK,
+                        role = entry.role.toContextSlotRole(),
+                        priority = (820 + entry.priority).coerceIn(0, 1_000),
+                        dropPriority = (820 + entry.priority).coerceIn(0, 1_000),
+                        order = 36 + entry.priority,
+                        insertionPoint = entry.position.toContextInsertionPoint(),
+                        depth = entry.injectDepth,
+                        managedBy = ContextSlotManager.MIGRATION,
+                    )
+                )
+            }
+        }
+    }
+    return base.copy(slots = base.slots + additions)
+}
+
+private fun ContextSlot.displayContent(settings: Settings, preview: ContextPreview): String = when {
+    sourceType == ContextSlotSourceType.PROJECT_CONTEXT -> preview.projectText
+    sourceType == ContextSlotSourceType.ADULT_PERMISSION -> me.rerere.rikkahub.data.ai.PERMISSION_TEXT
+    content.isNotBlank() -> content
+    id == "core_identity" -> settings.getCurrentAssistant().systemPrompt
+    id == "core_bond" -> settings.getCurrentAssistant().currentSharedState
+    else -> ""
+}
+
+private fun ContextInsertionPoint.label(): String = when (this) {
+    ContextInsertionPoint.SYSTEM_START -> "system 开头"
+    ContextInsertionPoint.SYSTEM_END -> "system 末尾"
+    ContextInsertionPoint.DEVELOPER_EQUIVALENT -> "developer / equivalent"
+    ContextInsertionPoint.BEFORE_RECENT -> "recent conversation 前"
+    ContextInsertionPoint.AFTER_RECENT -> "recent conversation 后"
+    ContextInsertionPoint.BEFORE_CURRENT_USER -> "current user 前"
+    ContextInsertionPoint.BEFORE_MESSAGE_DEPTH -> "倒数第 N 条前"
+    ContextInsertionPoint.BEFORE_TOOL_CONTRACT -> "Tool Contract 前"
+    ContextInsertionPoint.AFTER_TOOL_CONTRACT -> "Tool Contract 后"
+    ContextInsertionPoint.BEFORE_RUNTIME -> "Runtime 前"
+    ContextInsertionPoint.AFTER_RUNTIME -> "Runtime 后"
+}
+
+private enum class SlotScopeKind(val label: String, val needsTarget: Boolean) {
+    GLOBAL("全局", false),
+    ASSISTANT("当前助手", true),
+    CONVERSATION("当前会话", true),
+    PROJECT("当前 Project", true),
+    MODE("当前模式", true),
+    PROVIDER("当前 Provider", true),
+    MODEL("当前模型", true),
+    ONCE("临时一次请求", false),
+}
+
+private fun ContextSlotScope.kind(): SlotScopeKind = when {
+    once -> SlotScopeKind.ONCE
+    conversationId != null -> SlotScopeKind.CONVERSATION
+    projectId != null -> SlotScopeKind.PROJECT
+    assistantId != null -> SlotScopeKind.ASSISTANT
+    providerId != null -> SlotScopeKind.PROVIDER
+    modelId != null -> SlotScopeKind.MODEL
+    modeId != null -> SlotScopeKind.MODE
+    else -> SlotScopeKind.GLOBAL
+}
+
+private fun ContextSlotScope.target(): String? =
+    conversationId ?: projectId ?: assistantId ?: providerId ?: modelId ?: modeId
+
+private fun SlotScopeKind.defaultTarget(settings: Settings): String? {
+    val model = settings.getCurrentChatModel()
+    return when (this) {
+        SlotScopeKind.ASSISTANT -> settings.getCurrentAssistant().id.toString()
+        SlotScopeKind.PROVIDER -> model?.findProvider(settings.providers)?.id?.toString()
+        SlotScopeKind.MODEL -> model?.modelId
+        else -> null
+    }
+}
+
+private fun SlotScopeKind.toScope(target: String): ContextSlotScope = when (this) {
+    SlotScopeKind.GLOBAL -> ContextSlotScope()
+    SlotScopeKind.ASSISTANT -> ContextSlotScope(global = false, assistantId = target)
+    SlotScopeKind.CONVERSATION -> ContextSlotScope(global = false, conversationId = target)
+    SlotScopeKind.PROJECT -> ContextSlotScope(global = false, projectId = target)
+    SlotScopeKind.MODE -> ContextSlotScope(global = false, modeId = target)
+    SlotScopeKind.PROVIDER -> ContextSlotScope(global = false, providerId = target)
+    SlotScopeKind.MODEL -> ContextSlotScope(global = false, modelId = target)
+    SlotScopeKind.ONCE -> ContextSlotScope(global = false, once = true)
+}
+
+private val ContextSlot.chronological: Boolean get() = sourceType in setOf(
+    ContextSlotSourceType.CHECKPOINT, ContextSlotSourceType.RECENT_RAW, ContextSlotSourceType.CURRENT_USER_MESSAGE
+)
+
+private val ContextSlot.boundRole: String? get() = when (sourceType) {
+    ContextSlotSourceType.RECENT_RAW, ContextSlotSourceType.CURRENT_USER_MESSAGE -> "保留原角色"
+    ContextSlotSourceType.PROJECT_CONTEXT -> "项目指令 developer · 资料 user"
+    ContextSlotSourceType.ADULT_PERMISSION -> "developer · CHAT 条件注入 / 记忆处理开关"
+    ContextSlotSourceType.TOOL_CONTRACT -> "developer / tools"
+    ContextSlotSourceType.MEMORY_SUMMARY, ContextSlotSourceType.RETRIEVED_MEMORY,
+    ContextSlotSourceType.RUNTIME_STATE, ContextSlotSourceType.USER_PROFILE,
+    ContextSlotSourceType.CHECKPOINT -> "user"
+    else -> null
+}
+
+private fun estimateTokens(content: String): Int = me.rerere.rikkahub.data.ai.ContextComposer.estimateTextTokens(content)
