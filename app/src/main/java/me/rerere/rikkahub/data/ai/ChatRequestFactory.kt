@@ -190,10 +190,14 @@ class ChatRequestFactory(
         val branchMetadata = conversationRepository.observeBranchMetadata(assistant.id).first()
         // Joins are a navigation feature. Reading their summaries requires an explicit action.
         val excluded = branchMetadata.mapNotNullTo(mutableSetOf()) { it.join?.archiveId?.toString() }
+        // Background activity is its own timeline; never passively recall its raw tool transcript into narration.
+        val activity = me.rerere.rikkahub.data.model.activityConversationId(assistant.id)
+        if (conversation.id != activity) excluded += activity.toString()
         if (assistant.enableMemory && legacyMemories.any { isMemoryProjection(it.path) }) {
             // A shared library can contain evidence from another assistant's archived branches.
             for (other in settings.assistants) {
                 if (other.id != assistant.id && other.memoryId == memoryId) {
+                    excluded += me.rerere.rikkahub.data.model.activityConversationId(other.id).toString()
                     conversationRepository.observeBranchMetadata(other.id).first()
                         .mapNotNullTo(excluded) { it.join?.archiveId?.toString() }
                 }

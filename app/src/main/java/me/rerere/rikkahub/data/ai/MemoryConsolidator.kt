@@ -53,6 +53,7 @@ import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseAnalysisRunner
 import me.rerere.rikkahub.data.memory.universe.events.EventRunner
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.activityConversationId
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
@@ -124,7 +125,8 @@ class MemoryConsolidator(
         withContext(Dispatchers.IO) {
             val assistant = settingsStore.awaitLoaded().getAssistantById(conversation.assistantId)
                 ?.takeIf { it.dreamExtractsChat } ?: return@withContext null
-            if (conversation.config?.branchJoin?.archiveId == conversation.id) return@withContext null
+            if (conversation.config?.branchJoin?.archiveId == conversation.id ||
+                conversation.id == activityConversationId(conversation.assistantId)) return@withContext null
             val pending = loadPendingTurns(conversation)
             if (pending.turns.isEmpty()) {
                 null
@@ -242,7 +244,8 @@ class MemoryConsolidator(
         val extractionOwners = assistants.filter { it.dreamExtractsChat }.mapTo(hashSetOf()) { it.id }
         val batches = conversationIds
             .mapNotNull { conversationRepo.getConversationById(it) }
-            .filter { it.assistantId in extractionOwners && it.id.toString() !in archived }
+            .filter { it.assistantId in extractionOwners && it.id.toString() !in archived &&
+                it.id != activityConversationId(it.assistantId) }
             .sortedByDescending { it.updateAt }
             .mapNotNull { conversation ->
                 val pending = loadPendingTurns(conversation)
