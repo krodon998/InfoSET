@@ -19,6 +19,7 @@ run_case() {
 }
 run_case me.rerere.rikkahub.ui.pages.setting.ModelSelectionPageTest both
 run_case me.rerere.rikkahub.ui.software.DiscountReviewChoiceTest both
+run_case me.rerere.rikkahub.data.repository.AtomWorkHandoffRoomTest both
 run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#humanVisiblePartnerAdministrationRemovesLinksOnlyAndRejectsAgentOrForeignGroup' both
 run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#wholeBookClassificationEditMovesOnlyMyLinksEvenWhenAnotherChapterCarriesMembership' both
 run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#readingToolSourcesUseSameMaterializedPathsAsShelfAndNeverConfusePersonalGroups' both

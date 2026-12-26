@@ -57,6 +57,8 @@ private fun MemoryWorkObserverPage(
     val rows by MemoryWorkObserver.snapshots.collectAsStateWithLifecycle()
     val authorised = taskKeys.any { MemoryWorkObserver.authorised(settings, MemoryWorkKey(owner, library, it)) }
     val active = if (authorised) MemoryWorkObserver.current(rows, settings, owner, library, taskKeys) else null
+    val atomWindow = if (authorised) taskKeys.singleOrNull()?.takeIf { it.startsWith("atomize/") }
+        ?.substringAfter("atomize/")?.takeIf { runCatching { kotlin.uuid.Uuid.parse(it) }.isSuccess } else null
     var showInput by rememberSaveable { mutableStateOf(false) }
     var detail by remember(active?.attempt) { mutableStateOf<MemoryWorkText?>(null) }
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -66,13 +68,13 @@ private fun MemoryWorkObserverPage(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = dismiss) { Icon(HugeIcons.ArrowLeft01, "返回") }
                     Text("工作机旁观", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                    // These model requests are already bounded independently by the worker.
-                    // An unfinished provider request cannot legally be rewritten by the observer.
-                    TextButton(onClick = {}, enabled = false) { Text("压缩") }
+                    if (atomWindow != null) key(owner, library, atomWindow) {
+                        AtomWorkHandoffControl(owner, library, atomWindow, workflowActive)
+                    }
                 }
                 Text(workflowState, style = MaterialTheme.typography.bodySmall)
-                Text(if (active != null) "当前批次为独立模型请求；没有可现场压缩的工作对话。"
-                    else "没有可压缩的工作对话。", style = MaterialTheme.typography.labelSmall,
+                Text(if (atomWindow != null) "压缩只改变下一批的交接内容，不打断当前请求。"
+                    else "此步骤独立请求，没有跨批交接可压缩。", style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 when {
                     !authorised -> Text("当前记忆范围已关闭或切换，不能查看工作内容。")

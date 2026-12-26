@@ -71,6 +71,9 @@ internal data class AtomCursor(
     val idleReviewStamps: Map<String, String>? = null,
     val pauseRequested: Boolean = false,
     val inputEpoch: String = "initial",
+    val workHandoff: AtomWorkHandoff? = null,
+    val suppressPrior: Boolean = false,
+    val lastExtractionTrigger: String = "",
     val atomAutoClock: AutoMemoryClock = AutoMemoryClock(),
     val galaxyAutoClock: AutoMemoryClock = AutoMemoryClock(),
     val decisionAutoClock: AutoMemoryClock = AutoMemoryClock(),
@@ -82,7 +85,8 @@ internal data class AtomCursor(
 internal fun AtomCursor.sameExtractionInput(other: AtomCursor): Boolean =
     inputEpoch == other.inputEpoch && position == other.position && anchor == other.anchor &&
         offset == other.offset && partialStamp == other.partialStamp && batchEnd == other.batchEnd &&
-        windowLimit == other.windowLimit && digest == other.digest && idleBatch == other.idleBatch &&
+        windowLimit == other.windowLimit && digest == other.digest && workHandoff == other.workHandoff &&
+        suppressPrior == other.suppressPrior && idleBatch == other.idleBatch &&
         batchNumber == other.batchNumber && paused == other.paused
 
 private val extractionPrivacy = me.rerere.rikkahub.data.ai.RecallIntent("")
@@ -94,7 +98,7 @@ private fun UIMessage.eligibleText(): String? {
         .takeIf { it.isNotBlank() && extractableMemory(it) && !extractionPrivacy.maintenanceRestricted(it) }
 }
 
-private fun UIMessage.evidenceLine(window: String, actor: Assistant): EvidenceLine? {
+internal fun UIMessage.evidenceLine(window: String, actor: Assistant): EvidenceLine? {
     val text = eligibleText() ?: return null
     val ref = AtomicMemoryRepository.chatSourceRef(window, id.toString())
     val speaker = if (role == MessageRole.ASSISTANT) actor.name.ifBlank { "Aire" } else null
@@ -169,7 +173,7 @@ internal object AtomQueue {
                         acceptedCount = accepted,
                         reviewCount = current.reviewCount + if (previouslyReviewed) 0 else offered.size,
                         skipped = current.skipped + recovered.size - offered.size,
-                        digest = "",
+                        digest = "", workHandoff = null, suppressPrior = false,
                         offset = 0, batchEnd = 0, partialStamp = null,
                         writing = if (interrupted) emptyList() else current.writing,
                         batchKey = if (interrupted) null else current.batchKey,
@@ -181,6 +185,10 @@ internal object AtomQueue {
     }
 
     fun enqueue(context: Context, window: Uuid, force: Boolean = false, trigger: String = "", follow: Boolean = false, defer: Boolean = false) {
+        enqueueTracked(context, window, force, trigger, follow, defer)
+    }
+
+    fun enqueueTracked(context: Context, window: Uuid, force: Boolean, trigger: String, follow: Boolean, defer: Boolean = false): Operation {
         val idle = trigger == "idle_main"
         val delayed = trigger == "daily" && !follow
         val work = OneTimeWorkRequestBuilder<MemoryAtomizationWorker>()
@@ -196,7 +204,7 @@ internal object AtomQueue {
             .apply { if (delayed) setInitialDelay(24L, java.util.concurrent.TimeUnit.HOURS) }
             .build()
         val key = if (idle) "idle-atoms/$window" else if (delayed) "daily-atoms/$window" else "atomize/$window"
-        WorkManager.getInstance(context).enqueueUniqueWork(key,
+        return WorkManager.getInstance(context).enqueueUniqueWork(key,
             when {
                 idle && !follow -> ExistingWorkPolicy.KEEP
                 delayed -> ExistingWorkPolicy.KEEP
@@ -265,6 +273,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
 
     private suspend fun selectEvidence(
         chat: Conversation, lines: Map<Int, EvidenceLine>, previous: String, library: String,
+        validateHandoff: suspend () -> Boolean,
     ): WindowDigest {
         if (lines.keys.none { it >= 0 }) return WindowDigest(previous, emptyMap())
         val settings = store.awaitLoaded()
@@ -302,9 +311,10 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                         memoryCacheSession(chat.assistantId, library, "atomize", chat.id.toString(), model.id.toString()),
                         if (level == ReasoningLevel.OFF && model.modelId.contains("gpt-6.3-astra", true)) ReasoningLevel.LOW else level)
                     runtime.annotateAttempt(prepared.attempt.id, params)
+                    if (!validateHandoff()) throw AtomHandoffExpired()
                     prepared.provider.generateText(prepared.providerSetting, listOf(
                         UIMessage.system(TaskPrompt.WINDOW.resolve(assistant, atomExtractionPrompt) + "\n" + instructions),
-                        UIMessage.user(buildJsonObject { put("reference", context); put("previous", previous); put("messages", data) }.toString())
+                        UIMessage.user(atomExtractionInput(context, previous, data).toString())
                     ), params).message.toText()
                 }
             )
@@ -423,9 +433,32 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
         val lines = snapshot.lines
         val continuing = from == oldState.position &&
             (oldState.offset == 0 || snapshot.marks[from]?.stamp == oldState.partialStamp)
-        val prior = oldState.digest.takeIf {
-            continuing && (from > 0 || oldState.offset > 0) && !extractionPrivacy.maintenanceRestricted(it)
+        val original = oldState.digest.takeIf {
+            !oldState.suppressPrior && continuing && (from > 0 || oldState.offset > 0) && !extractionPrivacy.maintenanceRestricted(it)
         }.orEmpty()
+        // The optional compact form contains only freshly resolved, model-selected excerpts
+        // from the last completed page. Never fall back to possibly revoked prose on a miss.
+        val handoff = oldState.workHandoff?.takeIf { it.selected }
+        suspend fun checkedHandoff(): String? {
+            if (handoff == null || original.isEmpty()) return null
+            val live = store.awaitLoaded()
+            val actor = live.getAssistantById(owner.id) ?: return null
+            if (live.assistantId != actor.id || actor.isSecretary || !actor.allowed() ||
+                actor.memoryId != owner.memoryId) return null
+            return archive.resolveAtomHandoff(actor, id, oldState, handoff)
+        }
+        val verifiedHandoff = checkedHandoff()
+        if (handoff != null && verifiedHandoff == null) {
+            AtomQueue.lock.withLock {
+                val saved = AtomQueue.read(applicationContext, owner, id)
+                if (oldState.sameExtractionInput(saved)) AtomQueue.save(applicationContext, owner, id,
+                    saved.copy(paused = true, pauseRequested = false, status = "短交接已失效，撤回后可继续"))
+            }
+            return@withContext Result.success()
+        }
+        val prior = atomHandoffPrior(original, handoff, verifiedHandoff)
+        suspend fun leaseValid() = handoff == null ||
+            (checkedHandoff() == prior && oldState.sameExtractionInput(AtomQueue.read(applicationContext, owner, id)))
         setProgress(workDataOf("reading" to "第 " + (oldState.batchNumber + 1) + " 批 · " +
             (from + 1) + "–" + page.examined + " / " + snapshot.total +
             if (page.offset > 0) " · 长消息已读 " + page.offset + " 字" else ""))
@@ -443,7 +476,15 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
         }
         val digest = if (useModel && from < page.examined) {
             try {
-                selectEvidence(initial, lines, prior, owner.memoryId)
+                selectEvidence(initial, lines, prior, owner.memoryId, ::leaseValid)
+            } catch (expired: AtomHandoffExpired) {
+                // Not a model failure. Stop before sending rather than cycling fallback routes.
+                AtomQueue.lock.withLock {
+                    val saved = AtomQueue.read(applicationContext, owner, id)
+                    if (oldState.sameExtractionInput(saved)) AtomQueue.save(applicationContext, owner, id,
+                        saved.copy(paused = true, pauseRequested = false, status = "短交接已失效，撤回后可继续"))
+                }
+                return@withContext Result.success()
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (failure: Exception) {
@@ -476,6 +517,11 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
             try {
                 var state = AtomQueue.read(applicationContext, actor, id)
                 if (state.paused) return@withLock Result.success()
+                if (!leaseValid()) {
+                    if (oldState.sameExtractionInput(state)) AtomQueue.save(applicationContext, actor, id,
+                        state.copy(paused = true, pauseRequested = false, status = "交接来源有变化，已暂停"))
+                    return@withLock Result.success()
+                }
                 val checked = if (actor.id != owner.id || actor.memoryId != owner.memoryId ||
                     useModel != actor.atomizationModelEnabled || !oldState.sameExtractionInput(state)) null
                 else archive.withAtomMessages(chat.id) { header, keys, read ->
@@ -526,7 +572,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 val pending = (state.pending + review).distinctBy { it.source to it.statement }
                     .filter(verified)
                 val prepared = state.copy(
-                    position = end,
+                    position = end, lastExtractionTrigger = trigger,
                     offset = page.offset,
                     partialStamp = page.partialStamp,
                     batchEnd = if (page.finishedBatch) 0 else page.batchEnd,
@@ -548,8 +594,14 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                     writing = auto,
                     batchKey = if (auto.isEmpty()) null else UUID.randomUUID().toString()
                 )
-                AtomQueue.save(applicationContext, actor, id, prepared)
-                val committed = AtomQueue.finish(applicationContext, actor, id, prepared, archive, service)
+                val keepRaw = (handoff != null || oldState.suppressPrior) &&
+                    (digest.localOnly || digest.summary == prior || digest.summary.isBlank())
+                val stable = if (keepRaw) prepared.copy(digest = oldState.digest,
+                    workHandoff = null, suppressPrior = true)
+                else prepared.copy(workHandoff = buildAtomHandoff(actor, id, prepared, from, lines, digest),
+                    suppressPrior = false)
+                AtomQueue.save(applicationContext, actor, id, stable)
+                val committed = AtomQueue.finish(applicationContext, actor, id, stable, archive, service)
                 if (committed.pauseRequested) {
                     AtomQueue.save(applicationContext, actor, id, committed.copy(paused = true,
                         pauseRequested = false, status = "已暂停 · 保留断点"))
