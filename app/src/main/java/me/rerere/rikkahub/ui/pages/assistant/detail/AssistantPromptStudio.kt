@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
@@ -50,11 +51,14 @@ internal fun AssistantPromptStudio(
 }
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 private fun TaskPrompts(actor: Assistant, settings: Settings, vm: AssistantDetailVM) {
     var editing by remember { mutableStateOf<TaskPrompt?>(null) }
     var saving by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
     var remove by remember { mutableStateOf<String?>(null) }
+    var manage by remember { mutableStateOf<String?>(null) }
+    var rename by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     val book = actor.promptBook
     fun write(revision: Long, change: (PromptBook) -> PromptBook) {
@@ -68,7 +72,7 @@ private fun TaskPrompts(actor: Assistant, settings: Settings, vm: AssistantDetai
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(actor.name.ifBlank { "当前助手" } + " · 任务预设", style = MaterialTheme.typography.titleLarge)
-        Text("仅用于这个助手。保存后从下一次任务生效。预设记录任务正文，沿用默认值的项目继续跟随来源。",
+        Text("仅用于这个助手。编辑当前预设即更新其正文，保存后下一次任务生效。长按可重命名或删除；沿用默认值的项目继续跟随来源。",
             style = MaterialTheme.typography.bodySmall)
         Row(Modifier.horizontalScroll(rememberScrollState())) {
             TextButton({ name = ""; saving = true }) { Text("另存任务预设") }
@@ -76,12 +80,11 @@ private fun TaskPrompts(actor: Assistant, settings: Settings, vm: AssistantDetai
             Text("第 ${book.revision} 版", Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.labelMedium)
         }
         book.presets.forEach { (label, preset) ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().combinedClickable(onClick = { write(book.revision) { it.applyPreset(label) } }, onLongClick = { manage = label }), verticalAlignment = Alignment.CenterVertically) {
                 Text(label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                TextButton({ write(book.revision) { it.applyPreset(label) } }, enabled = preset != book.values) {
-                    Text(if (preset == book.values) "使用中" else "应用")
+                TextButton({ write(book.revision) { it.applyPreset(label) } }, enabled = book.activePreset != label) {
+                    Text(if (book.activePreset == label) "使用中" else "应用")
                 }
-                TextButton({ remove = label }) { Text("移除") }
             }
         }
         OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
@@ -113,6 +116,17 @@ private fun TaskPrompts(actor: Assistant, settings: Settings, vm: AssistantDetai
             saving = false
         }, enabled = name.isNotBlank() && name.trim() !in book.presets && book.presets.size < 16) { Text("保存") } },
         dismissButton = { TextButton({ saving = false }) { Text("取消") } })
+    manage?.let { label ->
+        AlertDialog(onDismissRequest = { manage = null }, title = { Text(label) },
+            text = { Column { TextButton({ name = label; rename = label; manage = null }) { Text("重命名") }; TextButton({ remove = label; manage = null }) { Text("删除", color = MaterialTheme.colorScheme.error) } } },
+            confirmButton = { TextButton({ manage = null }) { Text("关闭") } })
+    }
+    rename?.let { old ->
+        AlertDialog(onDismissRequest = { rename = null }, title = { Text("重命名预设") },
+            text = { OutlinedTextField(name, { name = it.take(48) }, singleLine = true) },
+            confirmButton = { TextButton({ write(book.revision) { it.rename(old, name.trim()) }; rename = null }, enabled = name.isNotBlank() && (name.trim() == old || name.trim() !in book.presets)) { Text("保存") } },
+            dismissButton = { TextButton({ rename = null }) { Text("取消") } })
+    }
     remove?.let { label ->
         AlertDialog(onDismissRequest = { remove = null }, title = { Text("移除预设「$label」？") },
             text = { Text("当前任务正文会保留。") },
