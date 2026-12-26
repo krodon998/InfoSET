@@ -88,16 +88,21 @@ private fun DrawScope.compactOrbits(
     detailed: Boolean,
 ) {
     val start = if (rear) 180f else 0f
-    val lanes = if (detailed) 3 else 2
+    val lanes = if (detailed) 4 else 2
     for (lane in 0 until lanes) {
-        val w = view.span * (.73f + lane * .13f)
-        val h = max(r * (.32f + .15f * lane), view.bend * (1.4f + .3f * lane))
+        val w = view.span * (.70f + lane * .10f)
+        val h = max(r * (.36f + .17f * lane), view.bend * (1.4f + .3f * lane))
         val corner = at - Offset(w, h)
         val bounds = Size(2f * w, 2f * h)
-        val alpha = if (detailed) .76f - .13f * lane else .46f - .11f * lane
+        val alpha = if (detailed) .84f - .13f * lane else .48f - .11f * lane
         val stroke = if (detailed) (.45f - .046f * lane).dp else .31.dp
         drawArc(brush, start, 180f, false, corner, bounds,
             alpha = alpha * opacity, style = Stroke(stroke.toPx()))
+        if (detailed && lane == 0) {
+            // A resolved gas band rather than a hairline; the horizon still occludes the rear half.
+            drawArc(brush, start, 180f, false, corner, bounds,
+                alpha = .19f * opacity, style = Stroke(r * .13f, cap = StrokeCap.Round))
+        }
         if (!detailed) continue
 
         // Keep a few resolved points and short trails even when the timeline is still.
@@ -291,6 +296,14 @@ internal fun DrawScope.accretion(
                 drawPath(path, disk, (.42f - abs(j) * .067f) * opacity, style = Stroke(.012f * r))
             }
             if (traveller.y >= at.y) halo(traveller, r * .21f, blue, .82f * opacity)
+        }
+        if (detailed) {
+            // A soft, offset lens-light band at the visible limb, not a needle through a flat circle.
+            val d = r * 1.045f
+            drawArc(corona, 196f, 134f, false, at - Offset(d, d), Size(d * 2f, d * 2f),
+                alpha = .24f * opacity, style = Stroke(r * .15f, cap = StrokeCap.Round))
+            drawArc(corona, 207f, 112f, false, at - Offset(d, d), Size(d * 2f, d * 2f),
+                alpha = .83f * opacity, style = Stroke(.56.dp.toPx(), cap = StrokeCap.Round))
         }
         drawPath(front, disk, opacity, style = Stroke(max(r * .033f, .78.dp.toPx())))
         if (compact) {

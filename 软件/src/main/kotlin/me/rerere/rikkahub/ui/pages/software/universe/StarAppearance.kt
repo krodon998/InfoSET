@@ -151,7 +151,7 @@ private const val DAY_MILLIS = 24L * 60L * 60L * 1000L
 internal fun starDepthOpacity(depth: Float): Float {
     if (!depth.isFinite() || depth >= 0f) return 1f
     val t = (1f + depth / .9f).coerceAtLeast(0f)
-    return .70f + .30f * t * t * t
+    return .61f + .39f * t * t * t
 }
 
 // Half the old step, retaining the same peak and a floor for dim memories.
@@ -164,9 +164,9 @@ internal fun starBucketOpacity(bucket: Int): Float = .15f + bucket * .07f
 // Approximate the softer squared halo fade with three batches for decorative dust.
 internal const val DUST_DEPTH_BANDS = 3
 internal fun dustDepthBand(depth: Float): Int = when {
-    depth < -.30f -> 0
-    depth < -.08f -> 1
+    depth < -.25f -> 0
+    depth < -.055f -> 1
     else -> 2
 }
 
-internal fun dustOpacity(band: Int): Float = .5f + .25f * band
+internal fun dustOpacity(band: Int): Float = .38f + .31f * band

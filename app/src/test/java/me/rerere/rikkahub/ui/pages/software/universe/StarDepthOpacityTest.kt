@@ -9,7 +9,9 @@ class StarDepthOpacityTest {
         assertEquals(1f, starDepthOpacity(0f), .001f)
         assertEquals(1f, starDepthOpacity(1f), .001f)
         assertTrue(starDepthOpacity(-.8f) < starDepthOpacity(-.3f))
-        assertEquals(.7f, starDepthOpacity(-2f), .001f)
+        assertEquals(.61f, starDepthOpacity(-2f), .001f)
+        assertTrue(starDepthOpacity(-.31f) < .74f)
+        assertEquals(1f, dustOpacity(2), .001f)
         assertEquals(1f, starDepthOpacity(Float.NaN), .001f)
     }
     @Test fun depthFadeSurvivesStarBatchQuantization() {

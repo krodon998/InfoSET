@@ -76,7 +76,7 @@ class MemoryUniverseP11ReviewComposeTest {
     }
 
     @Test
-    fun u15_reviewMergeRetiresSourceMovesMembersAndRecordsChange() {
+    fun legacyReviewDoesNotOfferManualMerge() {
         val atomId = runBlocking { insertReview("review-merge", "Merge review", "merge atom") }
         renderArchive(
             onMerge = { source, target ->
@@ -93,16 +93,9 @@ class MemoryUniverseP11ReviewComposeTest {
             },
         )
         compose.onNodeWithTag("memory.archive.review/review-merge").performClick()
-        compose.onNodeWithTag("memory.review.merge").performClick()
-        compose.onNodeWithTag("memory.review.merge.target/active-target").performClick()
-        compose.onNodeWithTag("memory.review.merge.confirm").performClick()
-        compose.waitUntil(5_000) { runBlocking { db.memoryGalaxyDao().getGalaxy("review-merge")?.status == "MERGED" } }
-        val current = runBlocking { snapshot() }
-        assertFalse(current.activeGalaxies.any { it.id == "review-merge" })
-        assertTrue(
-            runBlocking { db.memoryGalaxyDao().getMembershipsForGalaxy("active-target").any { it.atomId == atomId } }
-        )
-        assertTrue(runBlocking { db.memoryUniverseDao().changes(library, 50, 0).any { it.kind == "MERGE" } })
+        compose.onNodeWithTag("memory.review.merge").assertDoesNotExist()
+        assertTrue(runBlocking { db.memoryGalaxyDao().getMembershipsForGalaxy("review-merge").any { it.atomId == atomId } })
+        assertFalse(runBlocking { db.memoryGalaxyDao().getGalaxy("review-merge")?.status == "MERGED" })
     }
 
     @Test

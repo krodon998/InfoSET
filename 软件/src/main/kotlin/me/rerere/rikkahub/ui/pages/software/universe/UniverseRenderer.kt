@@ -281,16 +281,7 @@ fun Modifier.universeRenderer(
                     moving = cameraMoving,
                 )
             }
-            if (!cameraMoving) {
-                drawSecondaryMemberships(
-                    selectedStar = selected,
-                    scene = scene,
-                    projection = projection,
-                    palette = palette,
-                    strokeWidth = relationStroke,
-                    maxLines = budget.maxLines,
-                )
-            }
+            // Memberships stay in the data and archive labels; a star occupies its primary position.
             if (galaxyPassage != null && galaxyPassage.incoming === scene && !lowGpu) {
                 galaxyPassage.forEachTrail { x0, y0, x1, y1, intensity ->
                     val a = Offset(x0, y0)

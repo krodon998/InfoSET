@@ -131,9 +131,9 @@ internal fun AtomDetailScreen(
         ) {
             RoundBack(onBack = onBack, label = if (fromArchive) "返回档案" else "返回星图")
             Spacer(Modifier.width(8.dp))
-            SpecimenMark(flight, atom.pinned)
+            SpecimenMark(flight, (atom.importance ?: 0.0) >= .7)
             IText(
-                if (atom.pinned) "置顶标本" else "记忆标本",
+                if ((atom.importance ?: 0.0) >= .7) "重要记忆" else "记忆标本",
                 t.label,
                 Modifier.weight(1f).padding(start = 6.dp),
                 color = p.ink2,
