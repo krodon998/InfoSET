@@ -585,9 +585,11 @@ class AtomicMemoryRepository(
     ): MemoryRecallResult {
         val now = clock()
         val scopes = recallScopes(memoryId)
+        val currentRows = getAtoms(memoryId)
+        val derived = deriveLibraryDormancy(currentRows, now)
         val atoms = filterRecallAtoms(
             memoryId = memoryId,
-            atoms = getAtoms(memoryId).map { atom -> atom.copy(state = deriveDormancy(atom, now)) },
+            atoms = currentRows.map { atom -> atom.copy(state = derived.getValue(atom.id)) },
             scopes = scopes,
             effectiveKeys = scopeKeys,
             filters = filters,
@@ -800,8 +802,10 @@ class AtomicMemoryRepository(
      * do not need a second decay clock. Pinned atoms stay active; tombstones never wake.
      */
     private suspend fun refreshDormancy(memoryId: String, now: Long) {
-        getAtoms(memoryId).forEach { atom ->
-            val next = deriveDormancy(atom, now)
+        val rows = getAtoms(memoryId)
+        val derived = deriveLibraryDormancy(rows, now)
+        rows.forEach { atom ->
+            val next = derived.getValue(atom.id)
             if (next != atom.state) {
                 // Preserve updatedAt: dormancy is derived state, not a semantic edit.
                 dao.updateDormancy(
@@ -866,6 +870,45 @@ internal fun deriveDormancy(
         age >= 120L * DAY_MS -> MemoryAtomState.DORMANT
         age >= 45L * DAY_MS -> MemoryAtomState.COOLING
         else -> MemoryAtomState.ACTIVE
+    }
+}
+
+/**
+ * The configured policy is a relative tail, not "everyone who turns 120 days old".
+ * Rank live unpinned atoms using real recall/surface counters, with older source time
+ * breaking ties. Keep newly touched material out of the dormant tail for a short
+ * wake grace; the cap is an upper bound, not a quota filled with today's memories.
+ *
+ * Simulation and real recall use the same pure plan. Derived state never changes
+ * updatedAt, source evidence, or the actual meaning of an atom.
+ */
+internal fun deriveLibraryDormancy(
+    rows: List<MemoryAtom>,
+    now: Long,
+    percent: Int = 30,
+): Map<String, MemoryAtomState> {
+    require(percent in 0..100)
+    val eligible = rows.filter { !it.pinned && it.state != MemoryAtomState.TOMBSTONED }
+    fun sourceTime(atom: MemoryAtom): Long = atom.occurredAt ?: atom.createdAt
+    fun lastUse(atom: MemoryAtom): Long? = listOfNotNull(atom.lastRecalledAt, atom.lastSurfacedAt).maxOrNull()
+    fun meaningfulTouch(atom: MemoryAtom): Long = maxOf(sourceTime(atom), lastUse(atom) ?: Long.MIN_VALUE,
+        atom.updatedAt.takeUnless { atom.importedAt == it } ?: Long.MIN_VALUE)
+    fun recentlyTouched(atom: MemoryAtom) = (now - meaningfulTouch(atom)).coerceAtLeast(0L) < DAY_MS
+    val limit = (eligible.size.toLong() * percent / 100L).toInt()
+    val tail = eligible.asSequence().filterNot(::recentlyTouched)
+        .sortedWith(compareBy<MemoryAtom> { it.recallCount.toLong() + it.surfaceCount.toLong() }
+            .thenBy { lastUse(it) ?: Long.MIN_VALUE }
+            .thenBy(::sourceTime)
+            .thenBy { it.id })
+        .take(limit).mapTo(hashSetOf()) { it.id }
+    return rows.associate { atom ->
+        atom.id to when {
+            atom.pinned || atom.state == MemoryAtomState.TOMBSTONED -> atom.state
+            atom.id in tail -> MemoryAtomState.DORMANT
+            recentlyTouched(atom) -> MemoryAtomState.ACTIVE
+            deriveDormancy(atom, now) == MemoryAtomState.DORMANT -> MemoryAtomState.COOLING
+            else -> deriveDormancy(atom, now)
+        }
     }
 }
 
