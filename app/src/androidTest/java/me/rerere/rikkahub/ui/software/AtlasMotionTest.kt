@@ -12,15 +12,11 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
-import android.os.Build
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import me.rerere.rikkahub.ui.pages.software.homeNodes
 import me.rerere.rikkahub.ui.pages.software.visual.HabitatScreen
 import me.rerere.rikkahub.ui.pages.software.visual.HomeHero
 import me.rerere.rikkahub.ui.pages.software.visual.TraceUi
-import me.rerere.rikkahub.ui.pages.software.universe.GalaxyPlane
-import me.rerere.rikkahub.ui.pages.software.universe.discAtmosphere
 import androidx.compose.ui.unit.dp
 import kotlin.uuid.Uuid
 import me.rerere.rikkahub.ui.pages.software.universe.GalaxyRecord
@@ -38,9 +34,6 @@ class AtlasMotionTest {
     @Test fun skyAndRecord() {
         val shots = P14Capture(compose)
         val w = P14Window(width = 390, height = 844)
-        if (Build.VERSION.SDK_INT >= 33) {
-            checkNotNull(discAtmosphere(GalaxyPlane("g0"), Color.Blue, true))
-        }
         val overview = P14Fixture.snapshot(1000)
         val sky = P14Fixture.scene(overview, w)
         for (night in listOf(false, true)) {

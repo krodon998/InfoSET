@@ -9,12 +9,24 @@ env:
 jobs:
   capture:
     if: github.repository == 'krodon998/InfoSET'
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(contains(github.event.head_commit.message, '[compare]') && '["baseline","current"]' || '["current"]') }}
+    env:
+      ATLAS_VARIANT: ${{ matrix.variant }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 12
+      - name: Use only the original product sources for the comparison
+        if: matrix.variant == 'baseline'
+        run: |
+          git restore --source=4578d53ce64f2c2c20caf92258f9edbb3cbbad2b -- app/src/main app/src/test 软件/src/main
+          rm app/src/androidTest/java/me/rerere/rikkahub/ui/software/AtlasShaderTest.kt
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -36,6 +48,8 @@ jobs:
           bash scripts/verify-tool-recovery.sh :app:testGithubDebugUnitTest \
             --tests '*GalaxyRecordTest' --tests '*SkyMotionTest' --tests '*GlassMotionTest' \
             --tests '*StarDepthOpacityTest' --tests '*BubbleMotionTest' --tests '*BubbleVisibilityTest' \
+            --tests '*EmbeddingVisibilityTest' --tests '*UniverseAnalyzerTest' --tests '*ArmillaryMotionTest' \
+            --tests '*PromptBookActivePresetTest' --tests '*GlassLabTest' --tests '*MessageHitActionsTest' \
             --tests '*ModelEffortSliderTest' --tests '*CompressionRecoveryTest' --tests '*TaskPromptTest' \
             --tests '*ChatInputStateTest' --tests '*ToolPresentationTest' --tests '*QuietInteractionHapticsTest' \
             :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
@@ -54,7 +68,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: atlas-${{ github.run_number }}-${{ github.run_attempt }}
+          name: atlas-${{ matrix.variant }}-${{ github.run_number }}-${{ github.run_attempt }}
           path: |
             build/atlas
             build/software74-preview

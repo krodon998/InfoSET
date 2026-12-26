@@ -114,9 +114,9 @@ internal class HomeOrbitMesh(p: InfosetPalette, economical: Boolean) {
                 HomeOrbit.Habitat -> p.gold
             }
             fun ramp(base: Color, rail: Boolean): IntArray {
-                val dark = if (rail) lerp(p.base, base, .85f) else lerp(base, Color(0xFF101934), .60f)
-                val mid = if (rail) lerp(base, p.base, .42f) else base
-                val shine = if (rail) lerp(base, p.paper, .81f) else lerp(base, Color.White, .88f)
+                val dark = if (rail) lerp(p.base, base, .36f) else lerp(base, Color(0xFF071131), .78f)
+                val mid = if (rail) lerp(base, p.base, .21f) else base
+                val shine = lerp(base, Color.White, if (rail) .76f else .94f)
                 return IntArray(256) { i ->
                     if (i < 150) lerp(dark, mid, i / 150f).toArgb() else lerp(mid, shine,(i - 150) / 105f).toArgb()
                 }
@@ -220,7 +220,7 @@ internal class HomeOrbitMesh(p: InfosetPalette, economical: Boolean) {
             }
             else -> 1f
         }
-        val railAlpha = (railOpacity * 255).toInt() shl 24
+        val filament = part.piece == Piece.Rail || part.piece == Piece.HabitatTicks
         val tickLight = if (part.piece == Piece.Rail && part.orbit == HomeOrbit.Habitat) {
             1f + .7f * sin(phase(plane.seconds, 5f))
         } else 1f
@@ -238,7 +238,20 @@ internal class HomeOrbitMesh(p: InfosetPalette, economical: Boolean) {
             val ny = bx.y * n.x + by.y * n.y + bz.y * n.z
             val nz = bx.z * n.x + by.z * n.y + bz.z * n.z
             val sun = -.44f * nx - .62f * ny + .65f * nz
-            val light = if (part.piece == Piece.Rail) .47f - .26f * z + .25f * sun else .32f + .58f * sun
+            // Blinn highlight and grazing rim on the actual normals. Keep the
+            // terminator soft enough to read small planets on the dark theme.
+            val halfDot = (-.242f * nx - .341f * ny + .908f * nz).coerceIn(0f, 1f)
+            val h2 = halfDot * halfDot
+            val h4 = h2 * h2
+            val h8 = h4 * h4
+            val rim = 1f - kotlin.math.abs(nz).coerceAtMost(1f)
+            val light = if (filament) {
+                .46f + .18f * z + .23f * sun + .34f * h8
+            } else {
+                .13f + .64f * (.22f + .78f * sun).coerceAtLeast(0f) + .53f * h8 * h8 + .26f * rim * rim
+            }
+            val transmission = if (filament) (.78f + z * .38f).coerceIn(.36f, 1f) else 1f
+            val railAlpha = (railOpacity * transmission * 255).toInt() shl 24
             back.colors[vertex] = (part.ramp[((light + v.mark * tickLight).coerceIn(0f, 1f) * 255).toInt()] and 0x00ffffff) or railAlpha
             vertex++
         }

@@ -151,6 +151,7 @@ val repositoryModule = module {
 
     single<UniverseEmbeddingProvider> {
         RuntimeUniverseEmbeddingProvider(
+            atoms = get(), chats = get(),
             runtime = get(),
             settingsStore = get(),
         )

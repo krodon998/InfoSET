@@ -308,6 +308,14 @@ internal fun AtelierFloor(
                     val h = size.height
                     val wall = 18.dp.toPx()
                     val slab = 14.dp.toPx()
+                    // The room stays a 2D section. A wash along the floor catches
+                    // the window light without changing the geometry of the notes.
+                    if (rich) {
+                        drawRect(Brush.verticalGradient(
+                            listOf(p.ice.copy(.02f), p.ice.copy(.32f), p.ice.copy(.06f)),
+                            startY = 34.dp.toPx(), endY = h - slab),
+                            Offset(wall, 34.dp.toPx()), Size(w - 2f * wall, h - slab - 34.dp.toPx()))
+                    }
                     // roof line and walls (cut)
                     val roof = Path().apply {
                         moveTo(wall * .2f, 34.dp.toPx())
@@ -342,6 +350,21 @@ internal fun AtelierFloor(
                         1.2.dp.toPx()
                     )
                     val bulb = Offset(lampX + 31.dp.toPx(), deskY - 36.dp.toPx())
+                    if (rich) {
+                        val cone = Path().apply {
+                            moveTo(bulb.x - 5.dp.toPx(), bulb.y)
+                            lineTo(bulb.x + 6.dp.toPx(), bulb.y)
+                            lineTo(bulb.x + 49.dp.toPx(), deskY)
+                            lineTo(bulb.x - 16.dp.toPx(), deskY)
+                            close()
+                        }
+                        drawPath(cone, Brush.verticalGradient(
+                            listOf(p.gold.copy(.30f), p.gold.copy(.04f), p.gold.copy(.16f)), bulb.y, deskY))
+                        drawOval(p.gold.copy(.15f), Offset(bulb.x - 17.dp.toPx(), deskY - 2.dp.toPx()),
+                            Size(68.dp.toPx(), 4.dp.toPx()))
+                        drawArc(p.ink.copy(.78f), 180f, 180f, true,
+                            bulb - Offset(6.dp.toPx(), 5.dp.toPx()), Size(12.dp.toPx(), 10.dp.toPx()))
+                    }
                     halo(bulb, 46.dp.toPx(), p.gold.copy(alpha = .30f + .05f * kotlin.math.sin(clock * TAU / 6f)))
                     drawCircle(p.gold, 2.6.dp.toPx(), bulb)
                     // a glass of water and a fold of paper (lived-in)

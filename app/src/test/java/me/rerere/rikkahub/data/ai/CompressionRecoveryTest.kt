@@ -11,6 +11,7 @@ class CompressionRecoveryTest {
     @Test fun formatRepairNeverFabricatesSections() {
         val clean = draft()
         assertEquals(clean, normalizeCheckpoint("```markdown\n" + clean.replace("## Key Context", "**关键背景**：") + "\n```"))
+        assertEquals(clean, normalizeCheckpoint(clean.replace("## Key Context", "## 2. Key Context")))
         assertEquals(clean, normalizeCheckpoint(clean.removePrefix(SUMMARY_MARKER)))
         assertNull(normalizeCheckpoint(clean.substringBefore("## Current State")))
         assertNull(normalizeCheckpoint(clean.replaceFirst("保留", "")))

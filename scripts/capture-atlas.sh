@@ -19,7 +19,9 @@ finish() {
         done
     fi
     adb pull "$movie" "$out/" || true
-    adb exec-out run-as com.infoset.app.debug tar cf - -C cache p14-frames | tar xf - -C "$out"
+    mkdir -p "$out/p14-frames"
+    adb exec-out run-as com.infoset.app.debug tar cf - cache/p14-frames |
+        tar xf - --strip-components=2 -C "$out/p14-frames"
 }
 trap finish EXIT
 runner=com.infoset.app.debug.test/androidx.test.runner.AndroidJUnitRunner
@@ -32,5 +34,10 @@ bash scripts/capture-software72.sh
 prefix=me.rerere.rikkahub.ui.software
 cases="$prefix.SettingsControlsTest,$prefix.DockAndOrbitTest,$prefix.SoftwareCompactLayoutTest#actualDeskPapersFitBetweenBulbAndGlass"
 cases="$cases,$prefix.ChatTimelineJourneyTest#softwareChatPlacesPortraitsBesideBubblesWithModelIconsHidden"
-adb shell am instrument -w -e class "$cases" "$runner" | tee "$out/controls.txt"
+cases="$cases,$prefix.SoftwareVisualSettingsTest#armillaryTitleTogglesTheInstrumentInPlace"
+if [[ "${ATLAS_VARIANT:-current}" == current ]]; then cases="$cases,$prefix.AtlasShaderTest"; fi
+adb shell am instrument -w -e class "$cases" -e captureSoftwareHome true -e captureAtlas true "$runner" | tee "$out/controls.txt"
+for name in bubbles rings-0 rings-1; do
+    adb pull "/sdcard/Download/InfoSET-native-preview/atlas-$name.png" "$out/" || true
+done
 grep -Eq '^OK \([1-9][0-9]* tests?\)' "$out/controls.txt"

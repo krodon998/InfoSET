@@ -54,8 +54,11 @@ fun DrawScope.envelope(area: Rect, look: EnvelopeLook, palette: InfosetPalette, 
     val apexClosed = t + h * .56f
     val apexOpen = t - h * openFlapDepth
     val f = smooth(look.flap)
-    val apexY = mix(apexClosed, apexOpen, f)
-    val flapBack = f > .5f
+    // Project the flap at its hinge. Its edge changes sides exactly when
+    // it is edge-on, even for an envelope with a shallow open angle.
+    val incline = cos(PI.toFloat() * f)
+    val flapBack = incline < 0f
+    val apexY = t + (if (flapBack) t - apexOpen else apexClosed - t) * incline
     // shadow
     val shadowAt = Offset(area.center.x, b + 2.dp.toPx())
     withTransform({ scale(1f, .18f, shadowAt) }) {
@@ -105,7 +108,7 @@ fun DrawScope.envelope(area: Rect, look: EnvelopeLook, palette: InfosetPalette, 
         quadraticTo(l, b, l, b - radius)
         close()
     }
-    drawPath(pocket, body)
+    drawPath(pocket, Brush.linearGradient(listOf(body, pocketShade, body), area.topLeft, area.bottomRight))
     // fold shading: light from upper left
     drawPath(
         Path().apply {
@@ -142,13 +145,18 @@ fun DrawScope.envelope(area: Rect, look: EnvelopeLook, palette: InfosetPalette, 
             lineTo(r, t)
             close()
         }
-        val lit = 1f - f * 1.6f
+        val lit = incline
+        if (f > 0f) clipPath(pocket) {
+            withTransform({ translate(0f, h * .08f * (1f - incline)) }) {
+                drawPath(p, Color(0xFF08172B).copy(alpha = .23f * incline))
+            }
+        }
         drawPath(p, Brush.verticalGradient(listOf(body, if (night) Color(0xFF1B2440) else Color(0xFFEFEDE6)), t, apexY))
         drawPath(p, Color(0xFF0A1440).copy(alpha = (1f - lit).coerceIn(0f, 1f) * .12f))
         drawPath(p, edge, style = Stroke(.75.dp.toPx()))
     }
     // seal sits on the flap tip while closed
-    val sealCenter = Offset(area.center.x, mix(apexClosed, apexY, .0f) - 2.dp.toPx())
+    val sealCenter = Offset(area.center.x, apexY - 2.dp.toPx())
     if (look.crack < 1f && f < .35f) waxSeal(sealCenter, minOf(w, h) * .13f, look, palette, sealGlyph)
 }
 

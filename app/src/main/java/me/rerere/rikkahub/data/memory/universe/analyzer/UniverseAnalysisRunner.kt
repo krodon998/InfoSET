@@ -1,6 +1,10 @@
 package me.rerere.rikkahub.data.memory.universe.analyzer
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
+import me.rerere.rikkahub.data.ai.RecallIntent
+import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.data.repository.memoryId
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import me.rerere.ai.provider.EmbeddingGenerationParams
@@ -129,7 +133,7 @@ class UniverseAnalysisRunner(
         if (settings.enabledModelCandidates(ModelOperation.MEMORY_EMBED).isEmpty()) return this
         val texts =
             atoms.filter { it.state.name != "TOMBSTONED" }
-                .associate { it.id to it.statement.take(4096) }
+                .associate { it.id to it.statement }
         if (texts.isEmpty()) return this
         val values =
             try {
@@ -453,6 +457,8 @@ class RoomUniverseProposalPersistence(
 }
 
 class RuntimeUniverseEmbeddingProvider(
+    private val atoms: AtomicMemoryRepository,
+    private val chats: ConversationRepository,
     private val runtime: RuntimeModelExecutor,
     private val settingsStore: SettingsStore,
 ) : UniverseEmbeddingProvider {
@@ -462,6 +468,20 @@ class RuntimeUniverseEmbeddingProvider(
     ): Map<String, List<Double>> {
         val settings = settingsStore.awaitLoaded()
         if (settings.enabledModelCandidates(ModelOperation.MEMORY_EMBED).isEmpty()) return emptyMap()
+        suspend fun visible(ids: Set<String>): Set<String> {
+            if (ids.isEmpty()) return emptySet()
+            val current = settingsStore.awaitLoaded()
+            val owners = current.assistants.filter { it.memoryId == memoryId }
+            if (owners.none { it.enableMemory } ||
+                current.enabledModelCandidates(ModelOperation.MEMORY_EMBED).isEmpty()) return emptySet()
+            val guard = RecallIntent("", owners.flatMap { owner ->
+                chats.observeBranchMetadata(owner.id).first().mapNotNull { it.join?.archiveId?.toString() }
+            }.toSet())
+            val blocked = atoms.excludedSources(memoryId, guard) + atoms.recallScopes(memoryId).keys
+            return embeddingIds(memoryId, statements, atoms.visibleAtomsById(memoryId, ids), blocked, guard)
+        }
+        val eligible = visible(statements.keys)
+        if (eligible.isEmpty()) return emptyMap()
         val taskId = "memory-universe-embed:$memoryId:${Uuid.random()}"
         return runtime.executeSingleStep(
             taskId = taskId,
@@ -469,9 +489,12 @@ class RuntimeUniverseEmbeddingProvider(
             checkpointRef = taskId,
             usageTag = UsageTag(UsageSource.MEMORY),
             request = { step ->
-                val ordered = statements.toSortedMap()
+                val ordered = statements.filterKeys { it in eligible }.toSortedMap()
                 val result = linkedMapOf<String, List<Double>>()
-                ordered.entries.chunked(24).forEach { batch ->
+                for (candidates in ordered.entries.chunked(24)) {
+                    val permitted = visible(candidates.map { it.key }.toSet())
+                    val batch = candidates.filter { it.key in permitted }
+                    if (batch.isEmpty()) continue
                     val texts = batch.map { it.value.take(4096) }
                     val vectors =
                         step.provider.generateEmbedding(
@@ -484,7 +507,8 @@ class RuntimeUniverseEmbeddingProvider(
                         result[entry.key] = AnalyzerVector(DoubleArray(vector.size) { vector[it].toDouble() })
                     }
                 }
-                result
+                val retained = visible(result.keys)
+                result.filterKeys { it in retained }
             },
         )
     }

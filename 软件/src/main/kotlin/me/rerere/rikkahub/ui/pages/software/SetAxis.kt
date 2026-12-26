@@ -588,39 +588,29 @@ private fun ArmillaryInstrument(
                     2 -> palette.accent
                     else -> palette.gold
                 }
-                drawOval(
-                    palette.lineFaint.copy(alpha = .78f),
-                    topLeft,
-                    ovalSize,
-                    style = Stroke(.75.dp.toPx()),
-                )
-                drawArc(
-                    ringTint.copy(alpha = .18f),
-                    180f,
-                    180f,
-                    false,
-                    topLeft,
-                    ovalSize,
-                    style = Stroke(1.45.dp.toPx()),
-                )
-                drawArc(
-                    ringTint.copy(alpha = .62f),
-                    0f,
-                    180f,
-                    false,
-                    topLeft,
-                    ovalSize,
-                    style = Stroke(1.05.dp.toPx()),
-                )
-                drawArc(
-                    Color.White.copy(alpha = if (palette.night) .22f else .34f),
-                    24f + i * 17f + phase[i] * (if (i % 2 == 0) 96f else -96f),
-                    42f + 22f * phase[i] * (1f - phase[i]),
-                    false,
-                    topLeft,
-                    ovalSize,
-                    style = Stroke(.65.dp.toPx()),
-                )
+                // The far half recedes as each ring opens. Keep its major axis
+                // fixed to the label anchors so a direction change is continuous.
+                val tilt = phase[i].coerceIn(0f, 1f)
+                val depth = .18f + .82f * tilt
+                drawArc(ringTint, 180f, 180f, false, topLeft, ovalSize,
+                    alpha = .46f - .28f * depth, style = Stroke((.9f - .32f * depth).dp.toPx()))
+                if (rich) {
+                    drawArc(ringTint, 0f, 180f, false, topLeft + Offset(0f, density), ovalSize,
+                        alpha = .085f + depth * .048f, style = Stroke((2f + depth).dp.toPx()))
+                    val reflection = Brush.horizontalGradient(
+                        0f to ringTint.copy(.46f),
+                        .22f to ringTint,
+                        .35f to if (palette.night) palette.ink else palette.ice,
+                        .54f to ringTint,
+                        1f to ringTint.copy(.47f),
+                        startX = topLeft.x, endX = topLeft.x + ovalSize.width,
+                    )
+                    drawArc(reflection, 0f, 180f, false, topLeft, ovalSize,
+                        alpha = .72f + depth * .18f, style = Stroke((.94f + .51f * depth).dp.toPx()))
+                } else {
+                    drawArc(ringTint, 0f, 180f, false, topLeft, ovalSize, alpha = .68f,
+                        style = Stroke(1.dp.toPx()))
+                }
                 if (rich && rx > 0f && ry > 0f) {
                     // A staggered train of refracted lights shares the exact changing ellipse.
                     val sign = if (i % 2 == 0) 1f else -1f
@@ -656,9 +646,11 @@ private fun ArmillaryInstrument(
                     val major = k % 6 == 0
                     val tick = if (major) 3.dp.toPx() else 1.15.dp.toPx()
                     val at = Offset(center.x + rx * cos(a), y + ry * sin(a))
-                    val normal = Offset(cos(a), sin(a))
+                    val gradient = Offset(ry * cos(a), rx * sin(a))
+                    val normal = gradient / gradient.getDistance().coerceAtLeast(1f)
                     drawLine(
-                        (if (major) ringTint else ink).copy(alpha = if (major) .52f else ink.alpha * .38f),
+                        (if (major) ringTint else ink).copy(alpha =
+                            (if (major) .60f else ink.alpha * .41f) * (.79f + .21f * sin(a) * depth)),
                         at - normal * tick * .35f,
                         at + normal * tick,
                         if (major) .75.dp.toPx() else .55.dp.toPx(),
