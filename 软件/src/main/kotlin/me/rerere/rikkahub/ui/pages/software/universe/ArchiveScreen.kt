@@ -501,7 +501,8 @@ internal fun ArchiveScreen(
 internal fun archiveFilterLabel(filter: ArchiveFilter): String =
     when (filter) {
         ArchiveFilter.ALL -> "全部"
-        ArchiveFilter.BY_GALAXY -> "按星系"
+        ArchiveFilter.BY_GALAXY -> "已分类"
+        ArchiveFilter.IMPORTANT -> "重要"
         ArchiveFilter.DRIFTING -> "漂流星"
         ArchiveFilter.DORMANT -> "沉睡"
         ArchiveFilter.RECENT -> "最近"

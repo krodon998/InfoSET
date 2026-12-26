@@ -106,7 +106,7 @@ class MemoryUniverseP11GovernanceComposeTest {
                 )
             }
         }
-        compose.onNodeWithTag("memory.atom.why-here.inspector").performClick()
+        compose.onNodeWithTag("memory.atom.history").performClick()
         compose.runOnIdle { assertTrue(opened) }
     }
 

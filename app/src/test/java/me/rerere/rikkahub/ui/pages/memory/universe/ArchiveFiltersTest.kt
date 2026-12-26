@@ -159,13 +159,22 @@ class ArchiveFiltersTest {
         assertTrue(gone.selectedAtomIds.isEmpty())
     }
 
+    @Test
+    fun importantIsBasedOnStoredImportanceNotPinnedOrRecent() {
+        val snapshot = fixture()
+        val state = buildArchiveUiState(snapshot, ArchiveControls(currentFilter = ArchiveFilter.IMPORTANT), NOW)
+        assertEquals(setOf("multi"), state.visibleAtomIds.toSet())
+        val scoped = buildArchiveUiState(snapshot, ArchiveControls(currentFilter = ArchiveFilter.IMPORTANT, scopeGalaxyId = "g-b"), NOW)
+        assertEquals(listOf("multi"), scoped.visibleAtomIds)
+    }
+
     private fun fixture(): UniverseSnapshot =
         buildUniverseSnapshot(
             memoryId = LIBRARY,
             atoms =
             listOf(
                 atom("statement", "special statement memory", createdAt = OLD),
-                atom("multi", "multi memory", createdAt = NOW - DAY),
+                atom("multi", "multi memory", createdAt = NOW - DAY).copy(importance = .82),
                 atom("review-only", "review memory", createdAt = OLD),
                 atom(
                     "dormant",
