@@ -525,6 +525,28 @@ class ReadingRepository(
         val group=ReadingGroupEntity(UUID.randomUUID().toString(),actorId,clean,dao.nextGroupSortIndex(actorId),now,now)
         dao.upsertGroup(group); return group
     }
+    /**
+     * Copy the selected partner's visible classification into the user's own shelf.
+     * Never impersonate the partner: retain the source group and all shared documents,
+     * progress, annotations, and removed-state memberships. The copy owns only its new links.
+     */
+    internal suspend fun copyPartnerGroupToMyShelf(
+        actorId: String, partnerId: String, sourceGroupId: String, name: String,
+    ): ReadingGroupEntity = db.withTransaction {
+        require(actorId == INFOSET_USER_ACTOR_ID && partnerId.isNotBlank() && partnerId != actorId)
+        val source = requireNotNull(dao.getGroup(ordinaryReadingGroup(sourceGroupId))) { "原分类已移除，请刷新" }
+        requireReadingGroupOwner(partnerId, source.ownerActorId)
+        require(name.isNotBlank()) { "分类名称不能为空" }
+        val members = dao.groupMembers(source.groupId).map { it.readingItemId }
+        val result = createGroup(actorId, name)
+        changeMemberships(result.groupId, members, included = true)
+        check(dao.getGroup(result.groupId) == result &&
+            dao.groupMembers(result.groupId).map { it.readingItemId } == members) {
+            "副本未完整写入，本次复制已撤回"
+        }
+        result
+    }
+
     suspend fun renameGroup(actorId: String, groupId: String, name: String) = db.withTransaction {
         val group = requireNotNull(dao.getGroup(ordinaryReadingGroup(groupId)))
         requireReadingGroupOwner(actorId, group.ownerActorId)

@@ -129,8 +129,9 @@ internal fun taskManageTool(
             }
         } else if (action == "list") {
             val requested = arg("list") ?: "ALL"
-            val limit = args["limit"]?.jsonPrimitive?.int ?: 50
-            require(limit in 1..100)
+            val requestedLimit = args["limit"]?.jsonPrimitive?.int ?: 12
+            require(requestedLimit in 1..100)
+            val limit = requestedLimit.coerceAtMost(20)
             val now = Instant.now()
             val source = if (requested == "ARCHIVED") repository.observeManaged(owner).first() else repository.observeOwned(owner).first()
             val progress = taskProgressById(source)
@@ -140,7 +141,11 @@ internal fun taskManageTool(
                 statusMatch && it.id > arg("after").orEmpty() && it.title.contains(arg("query").orEmpty(), true)
             }.sortedBy { it.id }.take(limit + 1)
             buildJsonObject {
-                put("tasks", JsonArray(rows.take(limit).map { project(it, progress[it.id]) }))
+                put("tasks", JsonArray(rows.take(limit).map { row ->
+                    JsonObject(project(row, progress[row.id]).let { item ->
+                        if ("details" in item) (item - "details") + ("preview" to JsonPrimitive(row.details.orEmpty().nowPreview(160))) else item
+                    })
+                }))
                 if (rows.size > limit) put("next", rows[limit - 1].id)
             }
         } else if (action.startsWith("bulk_")) {

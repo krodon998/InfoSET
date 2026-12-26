@@ -57,9 +57,14 @@ class IdleMemorySliceTest {
         val saved = first.baseline + ("s1000" to "v1")
         val next = idleMemoryDelta(stars, assigned, setOf("s1"), emptySet(), keys, saved)
         assertTrue(next.selected.isEmpty())
+        assertEquals(0, next.dirtyCount)
+        val sameSourceAgain = idleMemoryDelta(stars, assigned, setOf("s1"), setOf("w#1000"), keys, saved)
+        assertEquals(0, sameSourceAgain.dirtyCount)
+        assertTrue(sameSourceAgain.selected.isEmpty())
         val edited = keys.map { if (it.id == "s50") it.copy(stamp = "v2") else it }
         val delta = idleMemoryDelta(stars, assigned, setOf("s1"), emptySet(), edited, saved)
         assertEquals(setOf("s50"), delta.selected)
+        assertEquals(1, delta.dirtyCount)
     }
 
     @Test fun everyFreshAtomGetsOneCheckpointBeforeLaterMessages() {

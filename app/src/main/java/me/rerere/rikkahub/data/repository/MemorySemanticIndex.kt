@@ -17,9 +17,9 @@ internal fun semanticEvidence(
 ): String = segmentEvidenceVersion(atom, sources, scope ?: "library")
 
 @Serializable
-internal data class SemanticVector(val route: String, val atom: String, val evidence: String, val values: List<Float>)
+internal data class IndexedSemanticVector(val route: String, val atom: String, val evidence: String, val values: List<Float>)
 @Serializable
-internal data class SemanticSnapshot(val rows: List<SemanticVector> = emptyList())
+internal data class SemanticSnapshot(val rows: List<IndexedSemanticVector> = emptyList())
 
 /** Encrypted, per-library bounded index. No statements, queries, credentials or raw
  * sources are stored. Evidence and authorization still have to match at use time. */
@@ -35,10 +35,10 @@ internal class MemorySemanticIndex(context: Context) {
     suspend fun hasAny(library: String): Boolean = withContext(Dispatchers.IO) {
         lock.withLock { read(library).rows.isNotEmpty() }
     }
-    suspend fun rows(library: String, route: String): Map<String, SemanticVector> = withContext(Dispatchers.IO) {
+    suspend fun rows(library: String, route: String): Map<String, IndexedSemanticVector> = withContext(Dispatchers.IO) {
         lock.withLock { read(library).rows.filter { it.route == route }.associateBy { it.atom } }
     }
-    suspend fun put(library: String, entries: List<SemanticVector>) = withContext(Dispatchers.IO) {
+    suspend fun put(library: String, entries: List<IndexedSemanticVector>) = withContext(Dispatchers.IO) {
         if (entries.isEmpty()) return@withContext
         require(entries.all { it.values.size in 1..4096 && it.values.all(Float::isFinite) })
         lock.withLock {

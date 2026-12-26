@@ -7,7 +7,7 @@ import me.rerere.rikkahub.data.model.MemoryAtomState
 /** Local-only checkpoint: an unchanged categorized atom is not sampled again just because
  * another source turn arrived. Legacy libraries retain their existing classification as
  * the initial baseline; explicit galaxy review remains the route for a first full audit. */
-internal data class IdleDelta(val baseline: Map<String, String>, val selected: Set<String>)
+internal data class IdleDelta(val baseline: Map<String, String>, val selected: Set<String>, val dirtyCount: Int)
 
 internal fun idleMemoryDelta(
     rows: List<MemoryAtom>, assigned: Set<String>, fixed: Set<String>, sources: Set<String>,
@@ -18,7 +18,10 @@ internal fun idleMemoryDelta(
     val identities = keys.filter { it.id in live }
     val fresh = live.values.filter { atom ->
         atom.sourceRef in sources || evidence[atom.id].orEmpty().any { (_, ref) -> ref in sources }
-    }.mapTo(linkedSetOf()) { it.id }
+    }.mapTo(hashSetOf()) { it.id }.let { sourceIds ->
+        identities.filter { it.id in sourceIds && previous?.get(it.id) != it.stamp }
+            .mapTo(linkedSetOf()) { it.id }
+    }
     val baseline = if (previous == null) identities.filter { it.id in assigned && it.id !in fresh }
         .associate { it.id to it.stamp } else previous.filterKeys { it in live }
     val changed = identities.filter { baseline[it.id] != it.stamp && it.id !in fresh }.sortedBy { it.id }
@@ -34,7 +37,7 @@ internal fun idleMemoryDelta(
         row.keys.asSequence().flatMap { byKey[it].orEmpty().asSequence() }.distinct()
             .filter { it !in neighbors }.take(minOf(2, 16 - neighbors.size)).toList().forEach { neighbors += it }
     }
-    return IdleDelta(baseline, selected.toCollection(linkedSetOf()).apply { addAll(neighbors) })
+    return IdleDelta(baseline, selected.toCollection(linkedSetOf()).apply { addAll(neighbors) }, fresh.size + changed.size)
 }
 
 internal fun retryIdleFailure(reason: String): Boolean {
@@ -50,6 +53,8 @@ internal data class IdleReviewBatch(
     val key: String,
     val sources: Set<String>,
     val selected: Set<String>? = null,
+    // A synthetic retry may inspect changed atoms/decision even if new extraction is deferred.
+    val deferExtraction: Boolean = false,
 ) {
     fun remaining(atoms: List<MemoryAtom>, assigned: Set<String>, fixed: Set<String>, orbit: Int): Set<String> {
         val live = atoms.filter { it.id !in fixed && it.state != MemoryAtomState.TOMBSTONED }
@@ -79,3 +84,32 @@ internal fun AtomCursor.finishIdle(
         status = if (!more) "已读完 · 已暂停" else if (pending.isEmpty()) "已处理" else "待审阅",
     )
 }
+
+
+/** Durable, local-only automatic trigger clock. Explicit manual actions do not use it. */
+@Serializable
+internal data class AutoMemoryClock(val pendingSince: Long? = null, val lastSuccess: Long? = null) {
+    fun success(now: Long) = AutoMemoryClock(lastSuccess = now)
+}
+internal data class MemoryTriggerResult(val ready: Boolean, val clock: AutoMemoryClock, val timePending: Boolean)
+
+internal fun memoryTrigger(
+    policy: me.rerere.rikkahub.data.model.MemoryAutoTrigger, prior: AutoMemoryClock,
+    changes: Int, now: Long,
+): MemoryTriggerResult {
+    if (changes <= 0) return MemoryTriggerResult(false, prior.copy(pendingSince = null), false)
+    val since = prior.pendingSince?.coerceAtMost(now) ?: now
+    val clock = prior.copy(pendingSince = since)
+    val minimum = policy.minimumChanges?.takeIf { it > 0 }
+    val cooldown = policy.cooldownMinutes?.takeIf { it > 0 }
+    val maxWait = policy.maxWaitMinutes?.takeIf { it > 0 }
+    val anchor = prior.lastSuccess?.coerceAtMost(now) ?: since
+    val ready = minimum == null && cooldown == null && maxWait == null ||
+        (minimum != null && changes >= minimum) ||
+        (cooldown != null && now - anchor >= cooldown.toLong() * 60_000L) ||
+        (maxWait != null && now - since >= maxWait.toLong() * 60_000L)
+    return MemoryTriggerResult(ready, clock, !ready && (cooldown != null || maxWait != null))
+}
+
+internal fun changedDecisionInputs(previous: Map<String, String>?, live: Map<String, String>): Int =
+    (previous.orEmpty().keys + live.keys).count { previous?.get(it) != live[it] }

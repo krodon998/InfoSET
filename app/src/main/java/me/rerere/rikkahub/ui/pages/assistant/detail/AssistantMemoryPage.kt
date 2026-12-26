@@ -604,6 +604,54 @@ private fun MemoryCapacityEditor(
 }
 
 @Composable
+private fun MemoryAutoTriggerEditor(
+    value: me.rerere.rikkahub.data.model.MemoryAutoTrigger,
+    unit: String,
+    save: (me.rerere.rikkahub.data.model.MemoryAutoTrigger) -> Unit,
+) {
+    var editing by remember { mutableStateOf(false) }
+    var minimum by remember(value) { mutableStateOf(value.minimumChanges?.toString().orEmpty()) }
+    var cooldown by remember(value) { mutableStateOf(value.cooldownMinutes?.toString().orEmpty()) }
+    var maxWait by remember(value) { mutableStateOf(value.maxWaitMinutes?.toString().orEmpty()) }
+    val labels = listOfNotNull(value.minimumChanges?.takeIf { it > 0 }?.let { "$it $unit" },
+        value.cooldownMinutes?.takeIf { it > 0 }?.let { "间隔 $it 分" },
+        value.maxWaitMinutes?.takeIf { it > 0 }?.let { "等待 $it 分" })
+    CardGroup {
+        item(onClick = { editing = true },
+            headlineContent = { Text("自动启动条件") },
+            supportingContent = { Text("有变化才进入检查；任一已填写条件满足即可启动。手动处理不受限。") },
+            trailingContent = { Text(labels.takeIf { it.isNotEmpty() }?.joinToString(" / ") ?: "有变化") })
+    }
+    if (editing) {
+        fun valid(raw: String): Boolean = raw.isBlank() || raw.toIntOrNull()?.let { it in 0..100000 } == true
+        fun parsed(raw: String): Int? = raw.toIntOrNull()?.takeIf { it > 0 }
+        SoftwareAlertDialog(
+            onDismissRequest = { editing = false },
+            title = { Text("自动启动 · 任一条件") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextField(minimum, { minimum = it }, singleLine = true,
+                        label = { Text("启动量 ($unit)") }, isError = !valid(minimum),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                    TextField(cooldown, { cooldown = it }, singleLine = true,
+                        label = { Text("距上次处理分钟") }, isError = !valid(cooldown),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                    TextField(maxWait, { maxWait = it }, singleLine = true,
+                        label = { Text("积压最长等待分钟") }, isError = !valid(maxWait),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                    Text("空或 0 = 不采用该条件；全空 = 有变化即处理。仅在已启用的自动做梦时段执行，原文及进度不丢失。")
+                }
+            },
+            confirmButton = { TextButton(enabled = valid(minimum) && valid(cooldown) && valid(maxWait), onClick = {
+                save(me.rerere.rikkahub.data.model.MemoryAutoTrigger(parsed(minimum), parsed(cooldown), parsed(maxWait)))
+                editing = false
+            }) { Text("保存") } },
+            dismissButton = { TextButton(onClick = { editing = false }) { Text("取消") } },
+        )
+    }
+}
+
+@Composable
 private fun MemorySettingsTab(
     assistant: Assistant,
     settings: Settings,
@@ -711,10 +759,15 @@ private fun MemorySettingsTab(
                     atomizationModelEnabled = enabled)) },
                 headlineContent = { Text("原子提取") })
         }
-        if (group == "atom-settings") MemoryCapacityEditor(
-            "自动原子提取启动量（条）", assistant.atomizationInterval, 12, 1..100,
-            "仅自动按消息条数触发时生效；手动提取、夜间续跑不受此下限限制。",
-        ) { onUpdateAssistant(assistant.copy(atomizationInterval = it)) }
+        if (group == "atom-settings") MemoryAutoTriggerEditor(assistant.atomAutoTrigger, "条消息") {
+            onUpdateAssistant(assistant.copy(atomAutoTrigger = it))
+        }
+        if (group == "galaxy-settings") MemoryAutoTriggerEditor(assistant.galaxyAutoTrigger, "颗记忆星") {
+            onUpdateAssistant(assistant.copy(galaxyAutoTrigger = it))
+        }
+        if (group == "decision-settings") MemoryAutoTriggerEditor(assistant.decisionAutoTrigger, "个变化") {
+            onUpdateAssistant(assistant.copy(decisionAutoTrigger = it))
+        }
         val capacities = assistant.memoryLedgerCapacity.normalized()
         if (group == "galaxy-settings") MemoryCapacityEditor(
             "星系账本容量（字）", capacities.galaxyChars, 3700, 200..12000,

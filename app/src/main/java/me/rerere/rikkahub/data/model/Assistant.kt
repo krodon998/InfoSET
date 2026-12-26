@@ -82,6 +82,17 @@ data class Assistant(
     val secretaryLocalReads: Set<String> = emptySet(),
     /** Per-owner document capacities, distinct from task model input/output limits. */
     val memoryLedgerCapacity: MemoryLedgerCapacity = MemoryLedgerCapacity(),
+    val atomAutoTrigger: MemoryAutoTrigger = MemoryAutoTrigger(),
+    val galaxyAutoTrigger: MemoryAutoTrigger = MemoryAutoTrigger(),
+    val decisionAutoTrigger: MemoryAutoTrigger = MemoryAutoTrigger(),
+)
+
+/** Blank disables that OR condition. All blank runs on a genuine change as before. */
+@Serializable
+data class MemoryAutoTrigger(
+    val minimumChanges: Int? = null,
+    val cooldownMinutes: Int? = null,
+    val maxWaitMinutes: Int? = null,
 )
 
 /** Optional settings deserialize safely from old installations; a blank editor restores its default. */

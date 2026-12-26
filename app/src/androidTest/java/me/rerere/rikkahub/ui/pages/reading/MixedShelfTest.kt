@@ -10,6 +10,9 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNotEquals
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.entity.SourceIdentityKinds
 import me.rerere.rikkahub.data.repository.*
@@ -93,4 +96,55 @@ class MixedShelfTest {
             assertEquals(List(10) { sid }, books.search(title).map { it.item.seriesId })
         }
     }
+
+    @Test fun longPressOwnAndPartnerFoldersUsesTheirRealPermissions() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        val books = ReadingRepository(context, db)
+        val owner = INFOSET_USER_ACTOR_ID
+        val partner = "writer"
+        val book = runBlocking { books.writeChapter(partner, "group-fixture", null, "一本书", "第一章", "正文", "Aire") }
+        val mine = runBlocking { books.createGroup(owner, "自己的分类") }
+        val other = runBlocking {
+            books.createGroup(partner, "伙伴分类").also {
+                books.addToGroup(partner, it.groupId, book.readingItemId)
+                books.saveProgress(partner, book.readingItemId, 1, "text:0", 1, .5f)
+            }
+        }
+        compose.setContent {
+            DisposableEffect(db) { onDispose { db.close() } }
+            SoftwareVisualHost {
+                ShelfScene(books, partner, remember { SnackbarHostState() },
+                    { _, _, _, _ -> }, {}, {}, {}, Modifier, Modifier, {})
+            }
+        }
+        fun waitFor(match: SemanticsMatcher) {
+            compose.waitUntil(15_000) { compose.onAllNodes(match).fetchSemanticsNodes().isNotEmpty() }
+        }
+        waitFor(hasContentDescription("展开分组"))
+        compose.onNodeWithContentDescription("展开分组").performClick()
+        waitFor(hasTestTag("reading.group." + mine.groupId))
+        compose.onNodeWithTag("reading.group." + mine.groupId).performTouchInput { longClick(center) }
+        compose.onNodeWithText("编辑分类").assertIsDisplayed()
+        compose.onNodeWithText("删除分类").assertIsDisplayed()
+        compose.onNodeWithText("取消").performClick()
+        waitFor(hasTestTag("reading.group." + other.groupId))
+        compose.onNodeWithTag("reading.group." + other.groupId).performTouchInput { longClick(center) }
+        compose.onNodeWithText("Aire 的分类").assertIsDisplayed()
+        compose.onNodeWithText("删除分类").assertDoesNotExist()
+        compose.onNodeWithText("复制为我的分类").performClick()
+        waitFor(hasText("已复制为我的分类，原分类未改动"))
+        waitFor(hasText("伙伴分类（我的副本）"))
+        runBlocking {
+            val groups = books.observeGroups().first()
+            val copied = groups.single { it.ownerActorId == owner && it.name == "伙伴分类（我的副本）" }
+            assertNotEquals(other.groupId, copied.groupId)
+            assertTrue(groups.contains(other))
+            assertEquals(listOf(book.readingItemId), books.groupMembers(other.groupId).map { it.readingItemId })
+            assertEquals(listOf(book.readingItemId), books.groupMembers(copied.groupId).map { it.readingItemId })
+            assertEquals(1, books.progress(partner, book.readingItemId, 1)?.anchorOffset)
+            assertEquals(1, books.allItems().size)
+        }
+    }
+
 }

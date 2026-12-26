@@ -212,6 +212,44 @@ internal fun ShelfScene(
         }
     }
     category?.let { selectedGroup ->
+        if (selectedGroup.ownerActorId != owner) {
+            val currentPartner = selectedGroup.ownerActorId == actor && actor != owner
+            var copyName by remember(selectedGroup) { mutableStateOf(selectedGroup.name + "（我的副本）") }
+            me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
+                onDismissRequest = { category = null },
+                title = { Text(if (currentPartner) "Aire 的分类" else "其他读者的分类") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(selectedGroup.name, color = p.ink)
+                        Text("由另一位读者管理。可查看原分类，不会改动对方的归属或阅读记录。",
+                            style = MaterialTheme.typography.bodySmall, color = p.ink2)
+                        if (currentPartner) {
+                            OutlinedTextField(copyName, { copyName = it }, singleLine = true,
+                                label = { Text("我的分类名称") })
+                            Text("复制书籍归属到自己的独立分类，不复制原书、批注或进度，也不会恢复已移除的书。",
+                                style = MaterialTheme.typography.bodySmall, color = p.ink2)
+                        }
+                    }
+                },
+                confirmButton = {
+                    if (currentPartner) TextButton(enabled = copyName.isNotBlank(), onClick = {
+                        category = null
+                        update {
+                            val copied = repository.copyPartnerGroupToMyShelf(owner, actor,
+                                selectedGroup.groupId, copyName)
+                            select(copied.groupId)
+                            notice.showSnackbar("已复制为我的分类，原分类未改动")
+                        }
+                    }) { Text("复制为我的分类") }
+                    else TextButton({ category = null; select(selectedGroup.groupId) }) { Text("查看分类") }
+                },
+                dismissButton = { Row {
+                    if (currentPartner) TextButton({ category = null; select(selectedGroup.groupId) }) { Text("查看分类") }
+                    TextButton({ category = null }) { Text("取消") }
+                } },
+            )
+            return@let
+        }
         var draft by remember(selectedGroup) { mutableStateOf(selectedGroup.name) }
         var deleting by remember(selectedGroup) { mutableStateOf(false) }
         var withBooks by remember(selectedGroup) { mutableStateOf(false) }
@@ -421,16 +459,18 @@ internal fun ShelfScene(
                     @Composable
                     fun choice(key: String, label: String, cell: Modifier = Modifier) {
                         val active = tab == key
-                        val owned = mine.firstOrNull { it.groupId == key }
+                        val classification = groups.firstOrNull { it.groupId == key }
                         val touch = remember(key) { MutableInteractionSource() }
                         val down by touch.collectIsPressedAsState()
                         val halo by animateFloatAsState(if (down) .18f else if (active) .09f else 0f, label = "分组")
                         Box(cell.height(44.dp).clip(CircleShape)
                             .background(p.accent.copy(alpha = halo))
+                            .then(if (classification != null) Modifier.testTag("reading.group.$key") else Modifier)
                             .semantics { selected = active }
                             .combinedClickable(enabled = !edit, interactionSource = touch, indication = null,
                                 onClick = { select(key) },
-                                onLongClick = if (owned == null) null else ({ category = owned })),
+                                onLongClickLabel = classification?.let { "管理分类" },
+                                onLongClick = classification?.let { target -> { category = target } }),
                             contentAlignment = Alignment.Center) {
                             Text(label, Modifier.padding(horizontal = 7.dp),
                                 color = if (active) accent else p.ink2, fontSize = 14.sp,

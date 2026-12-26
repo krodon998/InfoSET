@@ -124,7 +124,7 @@ internal class MemoryVectorRecall(
                         EmbeddingGenerationParams(step.model, batch.map { it.statement.take(4096) })).embeddings
                     require(vectors.size == batch.size)
                     index.put(library, batch.zip(vectors).map { (atom, vec) ->
-                        SemanticVector(lane, atom.id, stamps.getValue(atom.id), vec)
+                        IndexedSemanticVector(lane, atom.id, stamps.getValue(atom.id), vec)
                     })
                 }
                 cached = index.rows(library, lane)

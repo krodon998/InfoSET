@@ -86,6 +86,7 @@ jobs:
             --tests '*DelegatedActionBadgeTest' --tests '*MemoryWorkObserverTest' --tests '*NightWakeClaimTest' --tests '*ScheduledLocalActionTest' \
             --tests '*CacheKeepAliveEvidenceTest' --tests '*HybridRecallTest' \
             --tests '*BoundedToolPageTest' \
+            --tests '*MemoryAutoTriggerTest' \
             :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
       - name: Enable emulator acceleration
         if: github.ref != 'refs/heads/fix/dot-full-functional-1227'

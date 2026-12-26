@@ -575,6 +575,36 @@ class ReadingRepositoryTest {
     }
 
     @Test
+    fun copyingPartnerClassificationKeepsSourceMembershipAndBothReadingPositions() = runBlocking {
+        val owner = INFOSET_USER_ACTOR_ID
+        val partner = "assistant:aire"
+        val ids = listOf("copy-b", "copy-a").map {
+            import(it, "$it.txt", "测试正文")
+            reading.materializeSourceObject(it).readingItemId
+        }
+        val original = reading.createGroup(partner, "Aire 的")
+        reading.setGroupMembers(partner, original.groupId, ids, true)
+        reading.saveProgress(owner, ids.first(), 1, "text:0", 1, .25f)
+        reading.saveProgress(partner, ids.first(), 1, "text:0", 2, .50f)
+        reading.setShelfRemoved(owner, listOf(ids.last()), true)
+        assertTrue(runCatching { reading.renameGroup(owner, original.groupId, "越权") }.isFailure)
+        assertTrue(runCatching { reading.deleteGroup(owner, original.groupId) }.isFailure)
+        assertTrue(runCatching { reading.copyPartnerGroupToMyShelf(owner, "other", original.groupId, "越权复制") }.isFailure)
+        val result = reading.copyPartnerGroupToMyShelf(owner, partner, original.groupId, "我的副本")
+        assertEquals(owner, result.ownerActorId)
+        assertNotEquals(original.groupId, result.groupId)
+        assertEquals(original, reading.observeGroups().first().find { it.groupId == original.groupId })
+        assertEquals(ids, reading.groupMembers(result.groupId).map { it.readingItemId })
+        assertEquals(ids, reading.groupMembers(original.groupId).map { it.readingItemId })
+        assertEquals(setOf(ids.last()), reading.observeRemovedIds(owner).first())
+        assertEquals(1, reading.progress(owner, ids.first(), 1)?.anchorOffset)
+        assertEquals(2, reading.progress(partner, ids.first(), 1)?.anchorOffset)
+        assertEquals(2, reading.allItems().size)
+        reading.deleteGroup(owner, result.groupId)
+        assertEquals(ids, reading.groupMembers(original.groupId).map { it.readingItemId })
+    }
+
+    @Test
     fun batchesKeepOrderAndRejectForeignGroupsOrUnknownBooksAtomically() = runBlocking {
         val owner = INFOSET_USER_ACTOR_ID
         val ids = listOf("a", "b", "c").map {

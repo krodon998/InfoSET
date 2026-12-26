@@ -136,26 +136,46 @@ internal fun AtomQueueSettings(
             })
         }
         if (linked) {
-            var hour by remember(id) { mutableIntStateOf(NightDreamSchedule.startHour(context, id)) }
+            var range by remember(id) { mutableStateOf(NightDreamSchedule.window(context, id)) }
             var choosing by remember(id) { mutableStateOf(false) }
-            Box {
-                TextButton(onClick = { choosing = true }) { Text("夜间开始 %02d:00 · 06:00 前".format(hour)) }
-                DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
-                    (20..23).forEach { value ->
-                        DropdownMenuItem(text = { Text("%02d:00".format(value)) }, onClick = {
+            var start by remember(id) { mutableStateOf(range.start.toString()) }
+            var end by remember(id) { mutableStateOf(range.end.toString()) }
+            TextButton(onClick = {
+                start = range.start.toString(); end = range.end.toString(); choosing = true
+            }) { Text("做梦时段 ${range.start} – ${range.end}") }
+            if (choosing) {
+                val first = runCatching { java.time.LocalTime.parse(start) }.getOrNull()
+                    ?.takeIf { it.second == 0 && it.nano == 0 }
+                val last = runCatching { java.time.LocalTime.parse(end) }.getOrNull()
+                    ?.takeIf { it.second == 0 && it.nano == 0 }
+                val selectedRange = if (first != null && last != null && first != last)
+                    NightDreamSchedule.Window(first, last) else null
+                SoftwareAlertDialog(
+                    onDismissRequest = { choosing = false },
+                    title = { Text("做梦时段（本地时间）") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextField(start, { start = it }, label = { Text("开始 HH:mm") }, singleLine = true)
+                            TextField(end, { end = it }, label = { Text("结束 HH:mm") }, singleLine = true)
+                            Text("结束早于开始表示跨午夜。同一时段保留原有检查点。")
+                        }
+                    },
+                    confirmButton = { TextButton(enabled = selectedRange != null, onClick = {
+                        if (selectedRange != null) {
                             try {
-                                NightDreamSchedule.setStartHour(context, id, value)
-                                hour = value
+                                NightDreamSchedule.setWindow(context, id, selectedRange)
+                                range = selectedRange
                                 AtomQueue.enqueue(context, kotlin.uuid.Uuid.parse(id), true, "idle_main")
                             } catch (_: Exception) {
-                                note = "夜间时段保存失败，未替换原设置。"
+                                note = "时段保存失败，未替换原设置。"
                             }
-                            choosing = false
-                        })
-                    }
-                }
+                        }
+                        choosing = false
+                    }) { Text("保存") } },
+                    dismissButton = { TextButton(onClick = { choosing = false }) { Text("取消") } },
+                )
             }
-            Text("实际执行由 Android 调度，不保证准点；未完成的原文与断点保留。",
+            Text("Android 已排队的检查不会被强制取消，下一次检查按新时段执行；未完成原文与断点保留。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
