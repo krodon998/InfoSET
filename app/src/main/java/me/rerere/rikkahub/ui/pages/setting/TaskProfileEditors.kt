@@ -102,7 +102,7 @@ internal fun TaskProfileBudgetEditor(settings: Settings, owner: Uuid?, task: Tas
                                 OfficialOpenAITier.FLEX -> "Flex · 省费"
                             }) })
                     }
-                    Text("此任务的实际候选都须支持所选档位。Flex 不自动转更贵标准价；后台 2h/8h 暂不开放。",
+                    Text("此任务的实际候选都须支持所选档位。Flex 不自动转更贵标准价；后台 2h/8h 仅用于手动待办分析，不改变本任务。",
                         style = MaterialTheme.typography.bodySmall)
                 }
                 chatAdvanced?.let { action -> TextButton({ close(); action() }) { Text("叙说其他请求参数") } }

@@ -737,10 +737,7 @@ fun ChatPage(
                     }
                     chatListState.scrollToItem(position, -(branchOffset ?: 0))
                     if (branchOffset != null) {
-                        readingPosition.message = node.currentMessage.id.toString()
-                        readingPosition.source = id.toString()
-                        readingPosition.offset = -branchOffset
-                        readingPosition.recorded = true
+                        readingPosition.record(node.currentMessage.id.toString(), id.toString(), -branchOffset)
                     }
                 }
             }

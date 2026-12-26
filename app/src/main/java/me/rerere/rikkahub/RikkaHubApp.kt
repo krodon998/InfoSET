@@ -175,6 +175,11 @@ class RikkaHubApp : Application() {
 
     private fun resumeRecoveryScheduler(restored: Boolean) {
         get<AppScope>().launch(Dispatchers.IO) {
+            try { me.rerere.rikkahub.data.repository.DiscountReviewQueue.recover(applicationContext, restored) }
+            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { Log.w(TAG, "Official review recovery unavailable; not resubmitting") }
+        }
+        get<AppScope>().launch(Dispatchers.IO) {
             try {
                 me.rerere.rikkahub.data.repository.ScheduledLocalActions.loadAndRecover(applicationContext, restored)
             } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }

@@ -605,9 +605,24 @@ class ChatTimelineJourneyTest {
             }
             fun assertRestored(index: Int, expectedY: Float) {
                 // A composed item alone need not be inside the new viewport yet.
-                compose.waitUntil(10_000) {
-                    val restored = compose.onAllNodes(node(index)).fetchSemanticsNodes().singleOrNull()
-                    restored != null && kotlin.math.abs(restored.positionInRoot.y - expectedY) <= 2f
+                try {
+                    compose.waitUntil(10_000) {
+                        val restored = compose.onAllNodes(node(index)).fetchSemanticsNodes().singleOrNull()
+                        restored != null && kotlin.math.abs(restored.positionInRoot.y - expectedY) <= 2f
+                    }
+                } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
+                    val actual = compose.onAllNodes(node(index)).fetchSemanticsNodes().singleOrNull()?.positionInRoot?.y
+                    val timeline = compose.onAllNodes(hasTestTag("chat.timeline")).fetchSemanticsNodes().singleOrNull()
+                    val loaded = timeline?.config?.getOrNull(SemanticsProperties.IndexForKey)?.invoke(chat.messageNodes[index].id)
+                    val selected = compose.onAllNodes(hasTestTag("software.axis.chat")).fetchSemanticsNodes()
+                        .singleOrNull()?.config?.getOrNull(SemanticsProperties.Selected)
+                    val tags = chat.messageNodes.mapIndexed { i, row -> "chat.node.${row.id}" to i }.toMap()
+                    val visible = compose.onAllNodes(SemanticsMatcher("fixture rows") {
+                        it.config.getOrNull(SemanticsProperties.TestTag)?.let { tag -> tags.containsKey(tag) } == true
+                    }).fetchSemanticsNodes().map {
+                        "${it.config.getOrNull(SemanticsProperties.TestTag)?.let { tag -> tags[tag] }}@${it.positionInRoot.y}"
+                    }
+                    throw AssertionError("Anchor $index expectedY=$expectedY actualY=$actual loadedIndex=$loaded narrationSelected=$selected timelineBounds=${timeline?.boundsInRoot} fixtureRows=$visible", failure)
                 }
                 assertEquals(expectedY, compose.onNode(node(index)).assertIsDisplayed()
                     .fetchSemanticsNode().positionInRoot.y, 2f)

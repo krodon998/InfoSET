@@ -32,6 +32,8 @@ data class Model(
     val pricing: ModelPricing = ModelPricing(),
     /** Explicit official processing choice, never forwarded as a generic provider override. */
     val officialProcessingTier: OfficialOpenAITier? = null,
+    /** Opt-in for the dedicated read-only task analysis only. Never applied to ordinary model calls. */
+    val backgroundReviewWindow: String? = null,
 )
 
 @Serializable

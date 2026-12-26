@@ -48,6 +48,7 @@ import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.fadingScroll
 import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
+import me.rerere.rikkahub.data.repository.reviewRoutes
 import org.koin.compose.koinInject
 
 @Composable
@@ -61,6 +62,10 @@ internal fun TaskPage(
     val p = Infoset.palette
     val actionContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val fixedActionStatuses by me.rerere.rikkahub.data.repository.ScheduledLocalActions.statuses.collectAsStateWithLifecycle()
+    val windowSettings by koinInject<me.rerere.rikkahub.data.datastore.SettingsStore>().settingsFlow.collectAsStateWithLifecycle()
+    val windowReviews by me.rerere.rikkahub.data.repository.DiscountReviewQueue.rows.collectAsStateWithLifecycle()
+    val hasWindowRoute = remember(windowSettings) { windowSettings.reviewRoutes().isNotEmpty() }
+    var reviewingTask by rememberSaveable { mutableStateOf<String?>(null) }
     val still = Infoset.env.reducedMotion || Infoset.env.lowGpu || Infoset.env.thermalSevere
     var details by rememberSaveable { mutableStateOf("") }
     var repeat by rememberSaveable { mutableStateOf("") }
@@ -74,6 +79,9 @@ internal fun TaskPage(
             own.combine(repository.observeOwned(companionId)) { one, two -> (one + two).sortedByDescending { it.createdAt } }
         }
     }.collectAsStateWithLifecycle(initialValue = null)
+    tasks?.firstOrNull { it.id == reviewingTask && it.ownerId == INFOSET_USER_ACTOR_ID }?.let { selectedTask ->
+        me.rerere.rikkahub.ui.pages.setting.DiscountTaskReviewDialog(selectedTask, { reviewingTask = null })
+    }
     fun owner(id: String) = requireNotNull(tasks?.firstOrNull { it.id == id }).ownerId
     var title by rememberSaveable { mutableStateOf("") }
     var draftId by rememberSaveable { mutableStateOf(UUID.randomUUID().toString()) }
@@ -364,6 +372,12 @@ internal fun TaskPage(
                                 onClick = { expanded = true }
                             ) { Text("•••", Modifier.semantics { contentDescription = "任务操作" }, style = Infoset.type.label) }
                             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                                if (task.ownerId == INFOSET_USER_ACTOR_ID && (hasWindowRoute ||
+                                        windowReviews.any { it.owner == task.ownerId && it.task == task.id })) {
+                                    DropdownMenuItem(text = { Text("后台分析") }, onClick = {
+                                        expanded = false; reviewingTask = task.id
+                                    })
+                                }
                                 DropdownMenuItem(text = { Text("添加子项") }, onClick = {
                                     expanded = false
                                     childTitle = ""
