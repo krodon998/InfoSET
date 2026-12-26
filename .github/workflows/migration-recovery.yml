@@ -79,6 +79,7 @@ jobs:
             --tests '*ChatInputHoldTargetTest' --tests '*ArmillaryMotionTest' --tests '*CompressionWindowTest' \
             --tests '*GravityBeatTest' --tests '*CompressionSignalTest' --tests '*MomentShareTest' \
             --tests '*TimelineCompassTest' --tests '*MessageQueuePanelTest' \
+            --tests '*AssistantTaskRoutingTest' --tests '*PromptBookActivePresetTest' --tests '*AtomicMemoryDormancyTest' --tests '*NightDreamScheduleTest' --tests '*DiagnosticExportTest' --tests '*QuietInteractionHapticsTest' --tests '*ArchiveFiltersTest' --tests '*MomentSchedulePickerTest' \
             :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
       - name: Enable emulator acceleration
         run: |
@@ -104,19 +105,19 @@ jobs:
           retention-days: 7
 
 
-  # Single approved 1242 rc.1 preview. Normal pushes still run the migration suite.
+  # Single approved 1243 rc.1 preview. Normal pushes still run the migration suite.
   sign:
-    name: 1242 rc.1 APK · Build and sign ARM64 release
+    name: 1243 rc.1 APK · Build and sign ARM64 release
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
       github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
-      github.event.before == '799aa859b1ff686ff072a071d2fe7dba3f354b03'
+      github.event.before == '9387dffdc2f33dd050b68c9b0aa85515aceb5e65'
     runs-on: ubuntu-latest
     timeout-minutes: 80
     permissions:
       contents: read
     env:
-      INFOSET_VERSION_NAME: 0.1.0-preview.1242-rc.1
+      INFOSET_VERSION_NAME: 0.1.0-preview.1243-rc.1
     steps:
       - uses: actions/checkout@v4
         with:
@@ -125,7 +126,7 @@ jobs:
       - name: Check preview scope
         run: |
           case "$(git rev-parse HEAD^)" in
-            799aa859b1ff686ff072a071d2fe7dba3f354b03) ;;
+            9387dffdc2f33dd050b68c9b0aa85515aceb5e65) ;;
             *) exit 1 ;;
           esac
           git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/migration-recovery.yml'
@@ -201,8 +202,8 @@ jobs:
           }
           signing=$(cert "$apk")
           [[ "$signing" =~ ^[[:xdigit:]]{64}$ ]]
-          old=v0.1.0-preview.1241-rc.1
-          baseline_sha=a0f4f0e892bbef20ca34ba1a94fc87e88dde57457af5155a23d4600b0c1429b5
+          old=v0.1.0-preview.1242-rc.1
+          baseline_sha=5e76246bd34dd0d2d6ac4c1407e6c5cdd0d0a15ae9c89b0e49908682e7fb8fbe
           gh release download "$old" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir baseline
           for prior in baseline/*.apk; do
             [[ "$(sha256sum "$prior" | cut -d' ' -f1)" == "$baseline_sha" ]]
@@ -243,7 +244,7 @@ jobs:
           overwrite: true
 
   preview:
-    name: 1242 rc.1 APK · Publish GitHub Release
+    name: 1243 rc.1 APK · Publish GitHub Release
     needs: sign
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
