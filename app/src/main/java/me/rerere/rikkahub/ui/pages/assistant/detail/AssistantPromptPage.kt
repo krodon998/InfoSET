@@ -23,6 +23,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import me.rerere.rikkahub.ui.components.ui.PagerTab
+import me.rerere.rikkahub.ui.components.ui.PagerTabs
+import me.rerere.hugeicons.stroke.AiBrain01
+import me.rerere.hugeicons.stroke.AiEditing
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilterChip
@@ -116,6 +122,16 @@ import org.koin.core.parameter.parametersOf
 import sh.calvin.reorderable.ReorderableColumn
 import kotlin.uuid.Uuid
 
+private enum class AssistantConfigurationTab(
+    override val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    private val title: String
+) : PagerTab {
+    MODEL(HugeIcons.AiBrain01, "模型配置"),
+    PROMPT(HugeIcons.AiEditing, "提示词");
+    override val label: String
+        @Composable get() = title
+}
+
 @Composable
 fun AssistantPromptPage(id: String) {
     val vm: AssistantDetailVM = koinViewModel(
@@ -127,6 +143,8 @@ fun AssistantPromptPage(id: String) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val providers by vm.providers.collectAsStateWithLifecycle()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val pager = rememberPagerState { AssistantConfigurationTab.entries.size }
+    val navigator = LocalNavController.current
 
     Scaffold(
         topBar = {
@@ -147,15 +165,39 @@ fun AssistantPromptPage(id: String) {
         if (settings.init || assistant.id.toString() != id) {
             return@Scaffold
         }
-        AssistantPromptContent(
-            innerPadding = innerPadding,
-            assistant = assistant,
-            settings = settings,
-            providers = providers,
-            onSystemPrompt = { value -> vm.editPromptText(systemPrompt = value) },
-            onSharedState = { value -> vm.editPromptText(sharedState = value) },
-            onUpdate = { vm.update(it) }
-        )
+        Column(Modifier.fillMaxSize().padding(innerPadding)) {
+            PagerTabs(pager, AssistantConfigurationTab.entries,
+                contentPadding = PaddingValues(horizontal = 16.dp))
+            HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth()) { page ->
+                when (AssistantConfigurationTab.entries[page]) {
+                    AssistantConfigurationTab.MODEL -> Column(
+                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        AssistantModelControls(assistant, settings, providers) { vm.update(it) }
+                        CardGroup {
+                            item(
+                                onClick = { navigator.navigate(Screen.SettingModelRouting) },
+                                headlineContent = { Text("全局模型调度") },
+                                supportingContent = { Text("共用候选池与后台任务模型") },
+                                trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                            )
+                        }
+                    }
+                    AssistantConfigurationTab.PROMPT -> key(assistant.id) {
+                        AssistantPromptContent(
+                            innerPadding = PaddingValues(0.dp),
+                            assistant = assistant,
+                            settings = settings,
+                            providers = providers,
+                            onSystemPrompt = { value -> vm.editPromptText(systemPrompt = value) },
+                            onSharedState = { value -> vm.editPromptText(sharedState = value) },
+                            onUpdate = { vm.update(it) },
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -183,17 +225,11 @@ private fun AssistantPromptContent(
             .imePadding(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        AssistantModelControls(assistant, settings, providers, onUpdate)
         CardGroup {
             item(
                 onClick = { navigator.navigate(Screen.ContextWorkbench) },
                 headlineContent = { Text(stringResource(R.string.context_workbench_title)) },
                 supportingContent = { Text("全局共享 · 预设与插槽") },
-                trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
-            )
-            item(
-                onClick = { navigator.navigate(Screen.SettingModelRouting) },
-                headlineContent = { Text("全局模型调度") },
                 trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
             )
         }

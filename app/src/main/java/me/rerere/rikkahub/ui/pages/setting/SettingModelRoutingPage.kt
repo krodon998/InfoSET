@@ -2,10 +2,15 @@ package me.rerere.rikkahub.ui.pages.setting
 
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RangeSlider
+import androidx.compose.ui.text.style.TextAlign
+import kotlin.math.roundToInt
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.vault.vaultChoices
@@ -122,8 +127,6 @@ internal fun RoutingSettings(
         "对话" to listOf(ModelOperation.CHAT, ModelOperation.TOOL_REASONING, ModelOperation.COMPRESSION),
         "后台任务" to listOf(ModelOperation.BACKGROUND, ModelOperation.TITLE, ModelOperation.SUGGESTION,
             ModelOperation.OCR, ModelOperation.TRANSLATION),
-        "记忆" to listOf(ModelOperation.MEMORY, ModelOperation.MEMORY_EXTRACT, ModelOperation.MEMORY_ORGANIZE,
-            ModelOperation.MEMORY_EMBED),
     )
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -147,23 +150,15 @@ internal fun RoutingSettings(
                 val colors = MaterialTheme.colorScheme
                 val (tint, ink) = when (title) {
                     "对话" -> colors.primaryContainer to colors.onPrimaryContainer
-                    "记忆" -> colors.secondaryContainer to colors.onSecondaryContainer
                     else -> colors.tertiaryContainer to colors.onTertiaryContainer
                 }
                 val glyph = when (op) {
                     ModelOperation.CHAT, ModelOperation.SUGGESTION -> HugeIcons.BubbleChat
                     ModelOperation.OCR -> HugeIcons.ScanText
                     ModelOperation.TRANSLATION -> HugeIcons.Translate
-                    ModelOperation.MEMORY, ModelOperation.MEMORY_EXTRACT, ModelOperation.MEMORY_ORGANIZE,
-                    ModelOperation.MEMORY_EMBED -> HugeIcons.Brain02
                     else -> HugeIcons.Zap
                 }
                 val range = settings.modelRoutingPolicy.effort[op]
-                val inherited = when (op) {
-                    ModelOperation.MEMORY_EXTRACT, ModelOperation.MEMORY_ORGANIZE ->
-                        settings.modelRoutingPolicy.effort[ModelOperation.MEMORY]
-                    else -> null
-                }
                 CardGroup {
                     item(
                         onClick = { edit(op) },
@@ -172,13 +167,26 @@ internal fun RoutingSettings(
                         supportingContent = {
                             Text((if (pool == null) "继承 · " else "") + name +
                                 if (resolved.size > 1) " · 备用 ${resolved.size - 1}" else "",
-                                maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                style = MaterialTheme.typography.bodySmall,
+                                autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = 14.sp),
+                                maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         },
                         trailingContent = {
-                            if (op == ModelOperation.MEMORY_EMBED) Icon(HugeIcons.ArrowRight01, null)
-                            else TextButton({ effort = op }) {
-                                Text(range?.labelText() ?: inherited?.let { "继承 " + it.labelText() } ?: "思考 · 跟随")
+                            TextButton({ effort = op }) {
+                                Text(range?.labelText() ?: "思考 · 跟随",
+                                    style = MaterialTheme.typography.labelMedium, maxLines = 1)
                             }
+                        },
+                    )
+                    if (op == ModelOperation.TRANSLATION) item(
+                        headlineContent = { Text(stringResource(R.string.assistant_page_thinking_budget)) },
+                        trailingContent = {
+                            ReasoningButton(
+                                reasoningLevel = ReasoningLevel.fromBudgetTokens(settings.translateThinkingBudget),
+                                onUpdateReasoningLevel = { value ->
+                                    vm.updateSettings { it.copy(translateThinkingBudget = value.budgetTokens) }
+                                },
+                            )
                         },
                     )
                     if (op == ModelOperation.TITLE) switchItem(
@@ -191,20 +199,7 @@ internal fun RoutingSettings(
                         onCheckedChange = { value -> vm.updateSettings { it.copy(enableSuggestion = value) } },
                         headlineContent = { Text(stringResource(R.string.setting_model_page_enable_suggestion)) },
                     )
-                    if (op == ModelOperation.MEMORY && first != null && range == null) item(
-                        headlineContent = { Text("默认思考程度") },
-                        trailingContent = {
-                            ReasoningButton(
-                                reasoningLevel = settings.memoryModelReasoningLevel,
-                                levels = first.model.supportedReasoningLevels(),
-                                onUpdateReasoningLevel = { value -> vm.updateSettings { it.copy(memoryModelReasoningLevel = value) } },
-                            )
-                        },
-                    )
-                    if (op == ModelOperation.MEMORY && settings.memoryModelId != null) item(
-                        onClick = { vm.updateSettings { it.withoutOperationModelPool(op).copy(memoryModelId = null) } },
-                        headlineContent = { Text("清除记忆默认值并跟随快速模型") },
-                    )
+
                 }
             }
         }
@@ -404,20 +399,29 @@ private fun VaultModelPicker(settings: Settings, vm: SettingVM) {
         if (id == null) nav.navigate(Screen.SettingProvider)
         else nav.navigate(Screen.SettingProviderDetail(id))
     }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("私库专用模型", style = MaterialTheme.typography.titleMedium)
-        Text(
-            when {
-                selected != null -> selected.label
-                settings.vaultModelPin.isNotBlank() -> "原接口已变化或不可用，请重新选择"
-                else -> "未选择。私库只使用手选模型，不跟随聊天切换。"
+    CardGroup {
+        item(
+            onClick = { if (!testing) expanded = true },
+            leadingContent = { CardGroupIcon(HugeIcons.Brain02,
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer) },
+            headlineContent = { Text("私库专用模型") },
+            supportingContent = {
+                Text(when {
+                    selected != null -> selected.model.displayName.ifBlank { selected.model.modelId }
+                    settings.vaultModelPin.isNotBlank() -> "原接口不可用，请重新选择"
+                    else -> "未选择 · 仅手选模型"
+                }, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall)
             },
-            style = MaterialTheme.typography.bodyMedium,
+            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
         )
-        Text("测试只发送固定短句。", style = MaterialTheme.typography.bodySmall,
+        formItem {
+        selected?.let { Text(it.label, style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        Text("测试只发送固定短句；不可用时停止，不跟随聊天模型。", style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-            TextButton({ expanded = true }, enabled = !testing) { Text("选择模型 · $compatible") }
             TextButton(
                 enabled = selected != null && !testing,
                 onClick = {
@@ -445,7 +449,9 @@ private fun VaultModelPicker(settings: Settings, vm: SettingVM) {
         }
         if (testFailure.isNotEmpty()) Text(testFailure, style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error)
-        if (expanded) {
+        }
+    }
+    if (expanded) {
             var query by remember { mutableStateOf("") }
             var available by remember { mutableStateOf(false) }
             val filtered = remember(choices, available, query) {
@@ -516,7 +522,6 @@ private fun VaultModelPicker(settings: Settings, vm: SettingVM) {
                 }
             }
         }
-    }
 }
 
 private fun ReasoningLevel.caption() = when (this) {
@@ -529,51 +534,55 @@ private fun ReasoningLevel.caption() = when (this) {
     ReasoningLevel.MAX -> "最大"
 }
 
-private fun EffortRange.labelText() =
+internal fun EffortRange.labelText() =
     if (min == max) "思考 · ${min.caption()}" else "${min.caption()} 至 ${max.caption()}"
 
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+private val effortStops = ReasoningLevel.entries.filterNot { it == ReasoningLevel.AUTO }
+
+internal fun effortRangeFromPositions(low: Float, high: Float): EffortRange {
+    val a = low.roundToInt().coerceIn(effortStops.indices)
+    val b = high.roundToInt().coerceIn(effortStops.indices)
+    return EffortRange(effortStops[minOf(a, b)], effortStops[maxOf(a, b)])
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun EffortDialog(op: ModelOperation, saved: EffortRange?, close: () -> Unit, save: (EffortRange?) -> Unit) {
-    var low by remember(op) { mutableStateOf(saved?.min ?: ReasoningLevel.OFF) }
-    var high by remember(op) { mutableStateOf(saved?.max ?: ReasoningLevel.LOW) }
-    var fixed by remember(op) { mutableStateOf(saved != null && saved.min == saved.max) }
+internal fun EffortDialog(op: ModelOperation, saved: EffortRange?, close: () -> Unit, save: (EffortRange?) -> Unit) {
+    val initialLow = effortStops.indexOf(saved?.min ?: ReasoningLevel.OFF).coerceAtLeast(0)
+    val initialHigh = effortStops.indexOf(saved?.max ?: ReasoningLevel.LOW).coerceAtLeast(initialLow)
+    var positions by remember(op, saved) {
+        mutableStateOf(initialLow.toFloat()..initialHigh.toFloat())
+    }
+    val range = effortRangeFromPositions(positions.start, positions.endInclusive)
     SoftwareAlertDialog(
         onDismissRequest = close,
         title = { Text(op.label() + " · 思考程度") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("自动请求采用上限。服务商没有范围内的档位时请求关闭思考，实际用量由服务商决定。")
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp,
-                    androidx.compose.ui.Alignment.CenterHorizontally)) {
-                    FilterChip(selected = fixed, onClick = { fixed = true }, label = { Text("固定档位") })
-                    FilterChip(selected = !fixed, onClick = { fixed = false }, label = { Text("限定范围") })
-                }
-                for (lower in if (fixed) listOf(false) else listOf(false, true)) {
-                    if (!fixed) Text(if (lower) "下限" else "上限", style = MaterialTheme.typography.titleSmall,
-                        modifier = Modifier.padding(top = 12.dp))
-                    androidx.compose.foundation.layout.FlowRow(
-                        Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp,
-                            androidx.compose.ui.Alignment.CenterHorizontally),
-                    ) {
-                        for (level in ReasoningLevel.entries.filterNot { it == ReasoningLevel.AUTO }) {
-                            FilterChip(
-                                selected = level == (if (lower) low else high),
-                                onClick = {
-                                    if (lower) { low = level; if (high < low) high = low }
-                                    else { high = level; if (low > high) low = high }
-                                },
-                                label = { Text(level.caption()) },
-                            )
-                        }
+            Column(Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("拖动两个圆点：重合为固定档位，分开为限定范围。自动请求采用上限，无适用档位时关闭思考。")
+                Text(range.labelText(), style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary, modifier = Modifier.align(Alignment.CenterHorizontally))
+                RangeSlider(
+                    value = positions,
+                    onValueChange = { positions = it },
+                    valueRange = 0f..effortStops.lastIndex.toFloat(),
+                    steps = effortStops.size - 2,
+                    modifier = Modifier.fillMaxWidth().testTag("model.effort.range"),
+                )
+                Row(Modifier.fillMaxWidth()) {
+                    effortStops.forEach { level ->
+                        Text(level.caption(), modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.labelSmall,
+                            textAlign = TextAlign.Center, maxLines = 1)
                     }
                 }
-                TextButton({ save(null) }, modifier = Modifier.align(androidx.compose.ui.Alignment.CenterHorizontally)) {
+                TextButton({ save(null) }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
                     Text("恢复跟随")
                 }
             }
         },
-        confirmButton = { Button({ save(EffortRange(if (fixed) high else low, high)) }) { Text("保存") } },
+        confirmButton = { Button({ save(range) }) { Text("保存") } },
         dismissButton = { TextButton(close) { Text("取消") } },
     )
 }
