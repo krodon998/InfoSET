@@ -535,6 +535,7 @@ private fun ChatListNormal(
                     .nestedScroll(compass)
                     .testTag("chat.timeline")
                     .semantics {
+                        this[ReadingViewportEvidenceKey] = { readingPosition.evidence(state) }
                         // TalkBack and indexed reading navigation are explicit
                         // reader actions, even if the entire jump fits in a single
                         // frame without a DragInteraction.

@@ -70,10 +70,11 @@ internal class ChatBranchDrafts(
         readingPositions.getOrPut(id to unified) {
             val key = "reading.$id.$unified"
             val saved = savedState.get<Array<String?>>(key)
-            ReadingPosition { message, source, offset ->
-                savedState[key] = arrayOf(message, source, offset.toString())
+            ReadingPosition { message, source, offset, viewportY ->
+                savedState[key] = arrayOf(message, source, offset.toString(), viewportY?.toString())
             }.apply {
-                if (saved?.size == 3) record(saved[0], saved[1], saved[2]?.toIntOrNull() ?: 0)
+                if (saved != null && saved.size >= 3) record(saved[0], saved[1],
+                    saved[2]?.toIntOrNull() ?: 0, saved.getOrNull(3)?.toIntOrNull())
             }
         }
 
