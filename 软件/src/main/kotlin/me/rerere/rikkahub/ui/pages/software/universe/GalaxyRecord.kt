@@ -151,6 +151,9 @@ internal fun BoxScope.GalaxyRecordSurface(
     onManage: (String) -> Unit,
     onReview: (String) -> Unit,
     footer: (Int) -> Unit,
+    detailFooter: (Int) -> Unit,
+    opticalShiftY: Float,
+    opticalTopPx: Int,
     overviewExtras: @Composable () -> Unit,
     interact: Boolean = true,
 ) {
@@ -232,7 +235,8 @@ internal fun BoxScope.GalaxyRecordSurface(
             } else record.reveal(false)
         }
         RecordFaces(record, current, tracks, index, bottom, turn, signal?.title, reviewing,
-            onOverview, onInfo, onRename, onStar, onReview, { step(it) }, { choosing = true }, footer)
+            onOverview, onInfo, onRename, onStar, onReview, { step(it) }, { choosing = true }, footer,
+            detailFooter, opticalShiftY, opticalTopPx)
     }
 
     Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().heightIn(min = 56.dp)) {

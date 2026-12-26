@@ -54,6 +54,7 @@ internal class SpecimenFlight private constructor(
     val scene: Scene,
     val index: Int,
     pose: CameraPose,
+    val verticalShiftY: Float,
 ) {
     val atomId = scene.starAtomIds[index]
     val camera = UniverseCamera().also { it.applyPose(pose) }
@@ -88,7 +89,7 @@ internal class SpecimenFlight private constructor(
             scene.viewport.widthPx, scene.viewport.heightPx,
             camera.yaw, camera.pitch, camera.zoom, point, scene.starDepthBias[index],
         )
-        return Offset(point.x, point.y)
+        return Offset(point.x, point.y + verticalShiftY)
     }
 
     fun landing(): Offset? {
@@ -98,11 +99,11 @@ internal class SpecimenFlight private constructor(
     }
 
     companion object {
-        fun from(scene: Scene, atomId: String, pose: CameraPose): SpecimenFlight? {
+        fun from(scene: Scene, atomId: String, pose: CameraPose, verticalShiftY: Float = 0f): SpecimenFlight? {
             if (scene.viewport.widthPx <= 0f || scene.viewport.heightPx <= 0f) return null
             val index = scene.starAtomIds.indexOf(atomId)
             if (index < 0) return null
-            val flight = SpecimenFlight(scene, index, pose)
+            val flight = SpecimenFlight(scene, index, pose, verticalShiftY)
             val origin = flight.origin
             return flight.takeIf {
                 origin.x in 0f..scene.viewport.widthPx && origin.y in 0f..scene.viewport.heightPx

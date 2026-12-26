@@ -56,6 +56,9 @@ internal fun BoxScope.RecordFaces(
     step: (Int) -> Unit,
     queue: () -> Unit,
     footer: (Int) -> Unit,
+    detailFooter: (Int) -> Unit,
+    opticalShiftY: Float,
+    opticalTopPx: Int,
 ) {
     val p = Infoset.palette
     val t = Infoset.type
@@ -69,7 +72,9 @@ internal fun BoxScope.RecordFaces(
     val lyricsInteractive = record.lyrics && record.drag == null && turn >= .99f
     val gold = Color(0xFFFFD285)
     if (turn < 1f) {
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = bottom)
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+            // The outside measurement includes the dock/navigation reservation as well as the actual text/controls.
+            .onSizeChanged { detailFooter(it.height) }.padding(bottom = bottom)
             .onSizeChanged { footer(it.height) }
             .graphicsLayer { alpha = 1f - turn }
             .background(Brush.verticalGradient(listOf(Color.Transparent, p.base.copy(.88f), p.base)))
@@ -179,7 +184,7 @@ internal fun BoxScope.RecordFaces(
                 style = t.label, color = p.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
-    RecordArm(Modifier.fillMaxSize().padding(bottom = bottom), turn, p.ink)
+    RecordArm(Modifier.fillMaxSize().padding(bottom = bottom), turn, p.ink, bottom, opticalShiftY, opticalTopPx)
 }
 
 /** Fade only the trailing glyphs, never the star field or the floating dock. */
@@ -201,12 +206,20 @@ private fun Modifier.lyricBottomFade(state: androidx.compose.foundation.lazy.Laz
     }
 
 @Composable
-private fun RecordArm(modifier: Modifier, turn: Float, color: Color) {
+private fun RecordArm(
+    modifier: Modifier, turn: Float, color: Color, bottom: Dp,
+    opticalShiftY: Float, opticalTopPx: Int,
+) {
     Canvas(modifier) {
         val small = 22.dp.toPx()
-        val pivot = Offset(size.width * .87f, size.height * .16f)
-        val joint = Offset(size.width * .78f, size.height * .43f)
-        val tip = Offset(size.width * .60f, size.height * .50f)
+        // Align the opening arm with the actual disc aperture, not the full-screen midpoint.
+        // The smaller spindle retains its existing bottom-right destination throughout the page turn.
+        val opticalCenter = ((size.height + bottom.toPx()) * .5f + opticalShiftY).coerceIn(0f, size.height)
+        val opticalTop = opticalTopPx.toFloat().coerceIn(0f, opticalCenter)
+        val apertureHeight = (opticalCenter - opticalTop) * 2f
+        val pivot = Offset(size.width * .87f, opticalTop + apertureHeight * .16f)
+        val joint = Offset(size.width * .78f, opticalTop + apertureHeight * .43f)
+        val tip = Offset(size.width * .60f, opticalCenter)
         val spindle = Offset(size.width - 42.dp.toPx(), size.height - 31.dp.toPx())
         val stroke = 2.dp.toPx()
         fun travel(from: Offset, x: Float, y: Float) =

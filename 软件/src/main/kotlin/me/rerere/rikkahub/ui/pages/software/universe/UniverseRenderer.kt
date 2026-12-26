@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
@@ -85,6 +86,8 @@ fun Modifier.universeRenderer(
     galaxyPassage: GalaxyPassage? = null,
     lightClock: State<Float>? = null,
     skyCamera: UniverseCamera = camera,
+    backgroundCompensationY: Float = 0f,
+    recordAperture: Boolean = false,
 ): Modifier =
     drawWithCache {
         val frameProjector = UniverseFrameProjector(scene, hitIndex, galaxyPassage)
@@ -146,6 +149,7 @@ fun Modifier.universeRenderer(
             12.dp.toPx(),
             frameTopPx + 6.dp.toPx(),
             size.height - frameBottomPx - 6.dp.toPx(),
+            horizon = if (recordAperture) (size.height + frameTopPx - frameBottomPx) * .5f else size.height * .5f,
         )
         val hairline = Stroke(thinStroke)
         val rim = Stroke(1.25.dp.toPx())
@@ -184,17 +188,21 @@ fun Modifier.universeRenderer(
                 )
 
             val selected = selectedAtomId()?.let { scene.starAtomIds.indexOf(it) } ?: -1
-            drawUniverseBackground(
-                palette = palette,
-                backgroundBrush = backgroundBrush,
-                field = field,
-                hairline = hairline,
-                showCentre = scene.mode == UniverseSceneMode.OVERVIEW && selected < 0,
-            )
             val seconds = if (lowGpu) 0f else lightClock?.value ?: 0f
-            starlight.drawSky(this, skyCamera.sky, zoom, seconds)
-            if (!lowGpu && scene.mode == UniverseSceneMode.OVERVIEW) {
-                drawCelestialMeridian(palette, yaw, pitch, seconds)
+            // The projected disc moves as one hit-tested layer; compensate only the full sky
+            // background so the outer star field stays put and reaches behind the lyrics/footer.
+            translate(top = backgroundCompensationY) {
+                drawUniverseBackground(
+                    palette = palette,
+                    backgroundBrush = backgroundBrush,
+                    field = field,
+                    hairline = hairline,
+                    showCentre = scene.mode == UniverseSceneMode.OVERVIEW && selected < 0,
+                )
+                starlight.drawSky(this, skyCamera.sky, zoom, seconds)
+                if (!lowGpu && scene.mode == UniverseSceneMode.OVERVIEW) {
+                    drawCelestialMeridian(palette, yaw, pitch, seconds)
+                }
             }
             if (scene.localDisc) {
                 drawNeighbours(neighbours, camera, neighbourScratch, sprites, palette)
@@ -340,7 +348,7 @@ fun Modifier.universeRenderer(
     }
 
 /** A measured aperture. The centre notch follows the optical centre, not the toolbar. */
-private fun observationFrame(size: Size, inset: Float, top: Float, bottom: Float): Path {
+private fun observationFrame(size: Size, inset: Float, top: Float, bottom: Float, horizon: Float): Path {
     val path = Path()
     if (bottom - top < inset * 3f || size.width < inset * 4f) return path
     for (side in -1..1 step 2) {
@@ -351,7 +359,6 @@ private fun observationFrame(size: Size, inset: Float, top: Float, bottom: Float
             path.lineTo(x, y)
             path.lineTo(x, y - edge * inset)
         }
-        val horizon = size.height / 2f
         if (horizon > top + inset * 2 && horizon < bottom - inset * 2) {
             for (tick in -2..2) {
                 val y = horizon + tick * inset * .5f
