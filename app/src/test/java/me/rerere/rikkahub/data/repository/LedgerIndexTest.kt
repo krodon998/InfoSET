@@ -6,6 +6,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LedgerIndexTest {
+    @Test fun repeatRefreshCanUseOnlyVerifiedCanonicalRevisionAndBlob() {
+        val revision = "1".repeat(40)
+        val body = "## 关于隐\n- 合成测试"
+        val blob = me.rerere.rikkahub.service.gitBlobId(body)
+        val file = me.rerere.rikkahub.data.model.MemoryFile(AIRE_LEDGER_LOCAL,
+            "---\nkind: aire_ledger\nrevision: $revision\nblob: $blob\n---\n$body", 0)
+        assertTrue(file.isCurrentLedgerAt(revision))
+        assertFalse(file.isCurrentLedgerAt("2".repeat(40)))
+        assertFalse(file.copy(content = file.content + "changed").isCurrentLedgerAt(revision))
+        assertFalse(file.copy(path = "/other.md").isCurrentLedgerAt(revision))
+    }
+
     private fun entry(text: String, section: String = "关于隐") = MemoryAtom(
         id = "ledger", memoryId = "a", statement = text, topic = section,
         sourceKind = "MARKDOWN", sourceRef = AIRE_LEDGER_LOCAL, createdAt = 1, updatedAt = 1,

@@ -13,6 +13,17 @@ private val ledgerHeader = Regex("""\A---\nkind: aire_ledger\nrevision: ([a-f0-9
 internal fun MemoryFile.ledgerRevision(): String? =
     if (path == AIRE_LEDGER_LOCAL) ledgerHeader.find(content)?.groupValues?.get(1) else null
 
+// A Git commit identifies its entire tree. On a verified current binding, the same
+// revision and blob-checked local original need no repeat file download or re-projection.
+internal fun MemoryFile.isCurrentLedgerAt(revision: String): Boolean {
+    if (ledgerRevision() != revision || "\n---\n" !in content) return false
+    val expected = ledgerHeader.find(content)?.groupValues?.get(2) ?: return false
+    val raw = content.substringAfter("\n---\n").toByteArray()
+    val sha = java.security.MessageDigest.getInstance("SHA-1")
+    sha.update("blob ${raw.size}\u0000".toByteArray())
+    return sha.digest(raw).joinToString("") { "%02x".format(it) } == expected
+}
+
 // A user can remove the local copy, then explicitly connect the same upstream file again.
 // A fresh installation key keeps references to erased atoms permanently erased.
 private val installationKey = Regex("""(?m)^installation: ([a-f0-9-]{36})$""")
@@ -51,6 +62,16 @@ internal class AireLedger(
                 AIRE_LEDGER_REMOTE.removePrefix("$prefix/")
             }
             val revision = github.resolveRevision(binding.id, "main")
+            if (old?.isCurrentLedgerAt(revision) == true) {
+                check(github.memoryBinding() == binding &&
+                    files.getFile(library, AIRE_LEDGER_LOCAL)?.version == old.version) {
+                    "本机账本或仓库绑定已变化，请重试"
+                }
+                val total = db.memoryAtomDao().getAtomsBySource(library, AtomicMemoryRepository.MARKDOWN_SOURCE, AIRE_LEDGER_LOCAL)
+                    .count { it.state != MemoryAtomState.TOMBSTONED.name }
+                check(files.getFile(library, AIRE_LEDGER_LOCAL)?.version == old.version) { "本机账本已变化，请重试" }
+                return@withContext LedgerReceipt(revision, total, 0, 0, 0, unchanged = true)
+            }
             val remote = github.readTextFile(binding.id, relative, revision)
             check(remote.path == AIRE_LEDGER_REMOTE && github.memoryBinding() == binding) { "账本绑定已变化，请重新读取" }
             install(library, actor, old, revision, remote)
