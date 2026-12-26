@@ -147,14 +147,25 @@ internal class MemoryDecisions(
             // newer in-flight cursor belonging to that galaxy's own review.
             if (sibling && cached != null) return cached
             val budget = if (final) 1320 else 3700
+            val historyKey = "completed/$key"
+            val policy = memoryStamp("delta-v1/$identity/$title/$budget")
+            val inputKeys = entries.map { memoryStamp(it.ref + it.context) }
             val selected = cached ?: run {
                 val remembered = prior?.refs.orEmpty().toSet()
-                val ordered = entries.sortedByDescending { it.ref in remembered }
+                val history = resume?.load(historyKey)?.takeIf {
+                    prior != null && it.basis == "$policy/${prior.basis}" && it.through == it.refs.size
+                }
+                val keep = entries.indices.filter { entries[it].ref in remembered }.mapTo(hashSetOf()) { inputKeys[it] }
+                val delta = if (history != null && keep.size == remembered.size)
+                    me.rerere.rikkahub.data.repository.addedLedgerInputs(history.refs.toSet(), inputKeys, keep)
+                else null
+                val ordered = (delta?.map { entries[it] } ?: entries).sortedByDescending { it.ref in remembered }
                 // Profile, preferences and earlier decisions are re-injected on every
                 // page. A concurrent update to these must not reset the source offset.
-                val checkpointBasis = memoryStamp("$basis\n${old?.version}")
+                val checkpointBasis = memoryStamp("$basis\n${old?.version}" +
+                    if (delta == null) "" else "/delta/${history?.basis}")
                 val saved = resume?.load(key)?.let { cursor ->
-                    if (cursor.basis != checkpointBasis && cursor.basis == memoryStamp(basis + old?.version + prefix))
+                    if (delta == null && cursor.basis != checkpointBasis && cursor.basis == memoryStamp(basis + old?.version + prefix))
                         cursor.copy(basis = checkpointBasis) else cursor
                 }
                 rollLedger(ordered, budget, resume = saved, basis = checkpointBasis, turn = turn,
@@ -196,6 +207,8 @@ internal class MemoryDecisions(
                     is MemoryWriteResult.Success) { "账本有并行变动，请重新整理" }
                 changed = true
             }
+            val index = LedgerCursor("$policy/$basis", inputKeys.size, inputKeys)
+            if (resume != null && resume.load(historyKey) != index) resume.save(historyKey, index)
             resume?.clear(key)
             return selected
         }
@@ -256,7 +269,8 @@ internal class MemoryDecisions(
         val output = try {
             runtime.executeSingleStep(
                 taskId = task, checkpointRef = task, operation = ModelOperation.MEMORY_ORGANIZE,
-                usageTag = UsageTag(UsageSource.MEMORY, actor.id, null),
+                usageTag = UsageTag(UsageSource.MEMORY, actor.id, null,
+                    memoryTask = "ledger/${actor.id}/$path", memoryStage = if (final) "总决策" else "星系账本"),
                 request = { prepared ->
                     val model = prepared.model.copy(tools = emptySet())
                     val level = settings.memoryModelReasoningLevel

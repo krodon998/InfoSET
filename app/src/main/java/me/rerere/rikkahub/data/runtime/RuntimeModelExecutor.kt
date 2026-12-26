@@ -2,6 +2,11 @@ package me.rerere.rikkahub.data.runtime
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flow
+import me.rerere.ai.core.TokenUsage
+import me.rerere.ai.core.merge
+import me.rerere.ai.ui.StreamChunk
+import me.rerere.rikkahub.data.ai.UsageSource
 import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
@@ -76,6 +81,7 @@ class RuntimeModelExecutor(
     private val routingEngine: ModelRoutingEngine,
     private val runtimeFacts: RuntimeFactStore,
     private val settingsStore: SettingsStore,
+    private val meter: MemoryMeter? = null,
 ) {
     val state: StateFlow<RuntimePersistedState> get() = routingEngine.state
 
@@ -147,21 +153,74 @@ class RuntimeModelExecutor(
             policy.validate(effectiveMessages)
             return effectiveMessages to policy.textParams(routingEngine.limitEffort(operation, params), taskId)
         }
+        val spending = meter?.takeIf { usageTag.source == UsageSource.MEMORY }
+        val meterKey = "${providerSetting.id}/${model.id}/${model.modelId}"
+        val stage = usageTag.memoryStage ?: when {
+            taskId.startsWith("galaxy-review/") -> "星系复核"
+            taskId.startsWith("atomize/") -> "原子提取"
+            operation == ModelOperation.MEMORY_EMBED -> "向量"
+            operation == ModelOperation.MEMORY_EXTRACT -> "提取"
+            else -> "整理"
+        }
+        val work = usageTag.memoryTask ?: taskId
         val provider = object : Provider<ProviderSetting> by recorded {
             override suspend fun generateEmbedding(
                 providerSetting: ProviderSetting, params: me.rerere.ai.provider.EmbeddingGenerationParams,
-            ) = recorded.generateEmbedding(providerSetting, policy.embeddingParams(params))
+            ): me.rerere.ai.provider.EmbeddingGenerationResult {
+                val input = policy.embeddingParams(params)
+                if (spending == null) return recorded.generateEmbedding(providerSetting, input)
+                val key = spending.before(work, stage, meterKey,
+                    input.input.sumOf { it.toByteArray().size + 16 }, 0)
+                var done = false
+                try {
+                    return recorded.generateEmbedding(providerSetting, input).also { done = true }
+                } finally {
+                    // No usage in EmbeddingGenerationResult. Keep the reservation pending verification.
+                    spending.finish(key, null, !done)
+                }
+            }
 
             override suspend fun generateText(
                 providerSetting: ProviderSetting, messages: List<UIMessage>, params: TextGenerationParams,
-            ) = dispatch(messages, params).let { (effectiveMessages, effectiveParams) ->
-                recorded.generateText(providerSetting, effectiveMessages, effectiveParams)
+            ): me.rerere.ai.provider.TextGenerationResult {
+                val (input, effective) = dispatch(messages, params)
+                if (spending == null) return recorded.generateText(providerSetting, input, effective)
+                val bounded = spending.bounded(effective)
+                val key = spending.before(work, stage, meterKey, spending.textInput(input, bounded),
+                    bounded.maxTokens ?: model.maxOutputTokens ?: 8192)
+                var usage: TokenUsage? = null
+                var done = false
+                try {
+                    return recorded.generateText(providerSetting, input, bounded).also {
+                        usage = it.usage
+                        done = true
+                    }
+                } finally {
+                    spending.finish(key, usage, !done)
+                }
             }
 
             override suspend fun streamText(
                 providerSetting: ProviderSetting, messages: List<UIMessage>, params: TextGenerationParams,
-            ) = dispatch(messages, params).let { (effectiveMessages, effectiveParams) ->
-                recorded.streamText(providerSetting, effectiveMessages, effectiveParams)
+            ): kotlinx.coroutines.flow.Flow<StreamChunk> {
+                val (input, effective) = dispatch(messages, params)
+                if (spending == null) return recorded.streamText(providerSetting, input, effective)
+                return flow {
+                    val bounded = spending.bounded(effective)
+                    val key = spending.before(work, stage, meterKey, spending.textInput(input, bounded),
+                        bounded.maxTokens ?: model.maxOutputTokens ?: 8192)
+                    var usage: TokenUsage? = null
+                    var done = false
+                    try {
+                        recorded.streamText(providerSetting, input, bounded).collect { chunk ->
+                            if (chunk is StreamChunk.Usage) usage = usage.merge(chunk.usage)
+                            emit(chunk)
+                        }
+                        done = true
+                    } finally {
+                        spending.finish(key, usage, !done)
+                    }
+                }
             }
         }
         val fallbackFromModel = state.value.attempts
@@ -214,6 +273,10 @@ class RuntimeModelExecutor(
                 throw e
             } catch (e: Throwable) {
                 finishFailed(prepared.attempt.id, e)
+                if (e is MemoryBudgetStop) {
+                    routingEngine.failTask(taskId, "memory_budget")
+                    throw e
+                }
                 continue
             }
 

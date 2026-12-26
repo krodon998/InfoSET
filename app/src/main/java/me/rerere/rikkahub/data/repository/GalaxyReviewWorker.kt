@@ -38,6 +38,21 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
     private val dir = File(app.noBackupFilesDir, "galaxy-reviews")
     private val cache get() = EncryptedSnapshotStore(dir, ReviewProgress.serializer(), compress = true)
     val name = "galaxy-review/$id"
+    private val index get() = EncryptedSnapshotStore(File(dir, "completed"), ReviewIndex.serializer(), compress = true)
+    private fun previous() = try { index.read(id) } catch (_: java.io.FileNotFoundException) { ReviewIndex() }
+
+    private fun identity(atom: MemoryAtom): ReviewIdentity {
+        val stamp = me.rerere.rikkahub.data.ai.memoryStamp(listOf(
+            atom.id, atom.updatedAt, atom.statement, atom.sourceKind, atom.sourceRef, atom.sourceExcerpt,
+            atom.occurredAt, atom.topic, atom.tags, atom.state, atom.pinned, atom.relations, atom.negativeFeedbackCount
+        ).joinToString("\u0000"))
+        return ReviewIdentity(atom.id, stamp, buildList {
+            add(reviewMatchKey(atom.statement))
+            atom.topic?.trim()?.takeIf { it.length > 1 }?.let { add("topic/$it") }
+            atom.event?.trim()?.takeIf { it.length > 1 }?.let { add("event/$it") }
+        })
+    }
+
 
     companion object {
         private val revisions = MutableStateFlow<Map<String, Long>>(emptyMap())
@@ -87,13 +102,24 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
     }
 
     suspend fun start(row: MemoryGalaxy, page: List<MemoryAtom>, offset: Int, portion: Int,
-        remaining: List<String>, scopes: Set<String>, home: DaddyHomeRepository, allowDelete: Boolean = false) = lock.withLock {
+        remaining: List<String>, scopes: Set<String>, home: DaddyHomeRepository, allowDelete: Boolean = false,
+        full: Boolean = false, catalog: List<MemoryGalaxy> = listOf(row)) = lock.withLock {
         check(read() == null && row.id == source && row.memoryId == library)
-        val ready = reviewOrder(page.filter { it.id !in scopes && it.id in row.atomIds && it.memoryId == library })
-        require(ready.isNotEmpty())
+        val eligible = page.filter { it.id !in scopes && it.id in row.atomIds && it.memoryId == library }
+        require(eligible.isNotEmpty())
+        val policy = me.rerere.rikkahub.data.ai.memoryStamp("v1/$allowDelete/" +
+            catalog.filter { it.memoryId == library }.sortedBy { it.id }.joinToString("\n") {
+                listOf(it.id, it.name, it.description, it.status, it.lockLevel).joinToString("\u0000")
+            })
+        val keys = eligible.map(::identity)
+        val selected = incrementalReview(keys, if (full) ReviewIndex() else previous(), policy)
+        val ready = reviewOrder(eligible.filter { it.id in selected })
         val initial = ReviewProgress(UUID.randomUUID().toString(), source, row.revision,
             ready.map { it.id }, offset, portion, versions = ready.associate { it.id to it.updatedAt },
-            nextIds = remaining, skipped = page.size - ready.size, pendingDecision = true, allowDelete = allowDelete)
+            nextIds = remaining, skipped = page.size - eligible.size, pendingDecision = true, allowDelete = allowDelete,
+            reviewPolicy = policy, reused = eligible.size - ready.size,
+            stamps = keys.filter { it.id in selected }.associate { it.id to it.stamp })
+        // An empty batch may still have removals to propagate. Ledger publication checks its own basis.
         // Starting the disclosed review authorizes only this immutable selection, never the global tools.
         home.grant(DaddyCapability.MEMORY_WRITE, "GALAXY_REVIEW", initial.run,
             expiresAt = System.currentTimeMillis() + 86_400_000L)
@@ -129,9 +155,17 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
         enqueue(updated)
     }
 
-    fun clear(run: String) = synchronized(revisions) {
+    fun clear(run: String, liveMembers: Set<String>? = null) = synchronized(revisions) {
         val old = requireNotNull(read())
         check(old.run == run && (old.done || old.paused))
+        if (old.done && old.reviewPolicy.isNotEmpty()) {
+            val excluded = old.notes.flatMapTo(hashSetOf()) { listOfNotNull(it.id, it.merge) }
+            excluded += old.changes.map { it.atomId }
+            val cache = previous()
+            val members = liveMembers ?: (cache.stamps.keys + old.ids)
+            index.write(id, cache.committed(old.reviewPolicy, members, old.ids,
+                old.stamps.filterKeys { it in old.verified }, excluded))
+        }
         cache.discard(id)
         changed()
     }
@@ -189,7 +223,8 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
         check(actor.enableMemory && actor.atomizationModelEnabled && actor.memoryId == library)
     }
 
-    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO +
+        me.rerere.rikkahub.data.runtime.MemoryWork("review/" + inputData.getString("run"))) {
         var key: String? = null
         try {
             val p = current() ?: return@withContext Result.success()
@@ -228,6 +263,8 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
             Result.success()
         } catch (_: MemoryConsolidationScheduler.ReviewQueueBusy) {
             if (current() != null) Result.retry() else Result.success()
+        } catch (stop: me.rerere.rikkahub.data.runtime.MemoryBudgetStop) {
+            pauseAfterError(stop.message.orEmpty())
         } catch (_: ReviewExpired) {
             pauseAfterError("本轮整理授权已过期，点继续仅授权本轮。")
         } catch (_: TimeoutCancellationException) {
@@ -350,7 +387,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
         }
         GalaxyReviews.lock.withLock {
             val live = current() ?: return@withLock
-            session.save(live.copy(prepared = notes, skipped = live.skipped + p.batch.size - batch.size,
+            session.save(live.copy(prepared = notes, verified = live.verified + remaining.map { it.id }, skipped = live.skipped + p.batch.size - batch.size,
                 carryIds = (ledger.toList().ifEmpty { remaining.map { it.id } }).takeLast(6),
                 ledgerIds = (live.ledgerIds + ledger).distinct()))
         }

@@ -43,6 +43,8 @@ data class UsageTag(
     val assistantId: Uuid? = null,
     val conversationId: Uuid? = null,
     val runtimeAttemptId: String? = null,
+    val memoryStage: String? = null,
+    val memoryTask: String? = null,
 )
 
 /**

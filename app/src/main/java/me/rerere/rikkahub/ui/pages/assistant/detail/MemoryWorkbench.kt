@@ -84,6 +84,8 @@ internal fun MemoryWorkbench(library: String, settings: Settings, update: ((Sett
             }
         }
         HorizontalDivider(color = p.lineFaint)
+        MemoryCostPanel(settings)
+        HorizontalDivider(color = p.lineFaint)
         LedgerControl(library)
         HorizontalDivider(color = p.lineFaint)
         var syncExpanded by androidx.compose.runtime.saveable.rememberSaveable(library) { mutableStateOf(false) }

@@ -59,6 +59,10 @@ internal data class ReviewProgress(
     val decisionSteps: Int = 0,
     val generation: Int = 0,
     val mergeSkipped: Int = 0,
+    val reviewPolicy: String = "",
+    val stamps: Map<String, String> = emptyMap(),
+    val verified: Set<String> = emptySet(),
+    val reused: Int = 0,
 ) {
     fun accepts(runId: String?, batch: Int, cursor: Int, step: Int, epoch: Int) =
         !done && !paused && runId == run && batch == completed && cursor == ledgerCursor &&
@@ -83,6 +87,7 @@ internal data class ReviewProgress(
     val ledgerBatch: List<String> get() = ledgerIds.drop(ledgerCursor).take(16)
     val batch: List<String> get() = ids.drop(completed * 16).take(16)
     val summary: String get() = "合并 $merged · 归类 $placed · 补标签 $tagged" +
+        (if (reused > 0) " · 复用 $reused" else "") +
         (if (rewritten + retired == 0) "" else " · 改写 $rewritten · 移除 $retired") +
         " · 待确认 ${notes.size}" +
         (if (ledgerIds.isNotEmpty()) " · 账本更新 $ledgerWrites" else "") +

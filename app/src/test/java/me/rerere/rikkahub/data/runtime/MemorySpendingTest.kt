@@ -1,0 +1,38 @@
+package me.rerere.rikkahub.data.runtime
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class MemorySpendingTest {
+    private val price = MemoryPrice("1", "4", "0.02")
+    private fun row(id: String, amount: Long?) = MemoryCharge(id, "2026-12-26", id, "复核", "m", amount, price, 0L)
+    private val ledger = MemorySpending(MemoryLimits(enabled = true, task = 2_000_000))
+
+    @Test fun secondConcurrentHoldIsRejectedAndFailuresStayReserved() {
+        val start = ledger.reserve(row("prior", 1_900_000))
+        val a = start.reserve(row("a", 80_000))
+        assertThrows(MemoryBudgetStop::class.java) { a.reserve(row("b", 80_000)) }
+        val failed = a.finish("a", null, null, null, null, true)
+        assertThrows(MemoryBudgetStop::class.java) { failed.reserve(row("b", 80_000)) }
+        assertEquals(3, failed.reconcile("a", 0).reserve(row("b", 80_000)).charges.size)
+    }
+
+    @Test fun unknownAndPauseNeverPassAsFree() {
+        assertThrows(MemoryBudgetStop::class.java) { ledger.reserve(row("?", null)) }
+        assertThrows(MemoryBudgetStop::class.java) {
+            MemorySpending(MemoryLimits(paused = true)).reserve(row("a", 0))
+        }
+        assertNull(ledger.reserve(row("a", 1234)).finish("a", 0, 0, 0, 0, false).charges.single().estimate)
+    }
+
+    @Test fun cacheSettlementTaskScopeAndRounding() {
+        assertEquals(1L, price.quote(1, 0, 1))
+        val paid = ledger.reserve(row("a", 500_000)).finish("a", 100000, 2000, 90000, 200, false)
+        assertEquals(19800L, paid.charges.single().counted)
+        assertThrows(MemoryBudgetStop::class.java) {
+            paid.reserve(row("b", 1990000).copy(task = "a", day = "2026-12-27"))
+        }
+        assertFalse(MemoryPrice("-1", "0").valid())
+        assertFalse(MemoryPrice("1", "3", "9").valid())
+    }
+}

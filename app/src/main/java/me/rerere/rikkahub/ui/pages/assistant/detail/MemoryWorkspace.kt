@@ -648,6 +648,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
     val p = state
     val signal = p?.let { reviewSignal(session, session.report(it)) }
     var allowDelete by androidx.compose.runtime.saveable.rememberSaveable(session.name) { mutableStateOf(true) }
+    var fullReview by remember(session) { mutableStateOf(false) }
     var pendingOnly by remember(session) { mutableStateOf(tab == "pending") }
     LaunchedEffect(loaded, state) { if (loaded && state == null) pendingOnly = false }
     var ledger by remember(session) { mutableStateOf(tab == "ledger") }
@@ -842,7 +843,11 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                         Text("本轮允许自动删除无效记忆", Modifier.weight(1f))
                         me.rerere.rikkahub.ui.components.ui.SetGlassSwitch(allowDelete, { allowDelete = it }, enabled = !busy)
                     }
-                    Text("选中 ${page.size} 颗 · 约 ${(page.size + 15) / 16} 批 · 可整理 ${ordered.size} 颗")
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("重新复核已整理的星", Modifier.weight(1f))
+                        me.rerere.rikkahub.ui.components.ui.SetGlassSwitch(fullReview, { fullReview = it }, enabled = !busy)
+                    }
+                    Text("选中 ${page.size} 颗 · " + if (fullReview) "全部复核" else "只复核变更和关联星")
                 }
                 if (p != null && !pendingOnly) {
                     // When the review hands off to the ledger, the label and bar must use its cursor.
@@ -883,7 +888,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                                 GalaxyReviews.lock.withLock {
                                     if (!p.done) home.revoke(me.rerere.rikkahub.data.repository.DaddyCapability.MEMORY_WRITE,
                                         "GALAXY_REVIEW", p.run)
-                                    session.clear(p.run)
+                                    session.clear(p.run, source.atomIds)
                                 }
                             }
                             if (p.done && p.nextIds.isNotEmpty()) {
@@ -976,7 +981,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                 if (p == null) launchChange {
                     withContext(Dispatchers.IO) {
                         session.start(source, page, offset, portion, ordered.drop(offset + page.size).map { it.id },
-                            repository.recallScopes(library).keys, home, allowDelete)
+                            repository.recallScopes(library).keys, home, allowDelete, full = fullReview, catalog = rows)
                     }
                 } else if (!applying) launchChange {
                     pendingOnly = false

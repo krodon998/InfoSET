@@ -306,6 +306,14 @@ class MemoryConsolidator(
         }
         val usageTag = UsageTag(
             source = UsageSource.MEMORY,
+            memoryTask = runtimeRunKey,
+            memoryStage = when (cacheScope) {
+                "galaxy-ledger" -> "星系写回"
+                "drift" -> "漂流归类"
+                "idle" -> "做梦"
+                "review" -> "复核"
+                else -> "记忆整理"
+            },
             assistantId = actor.id,
             conversationId = batches.firstOrNull { it.conversation.assistantId == actor.id }?.conversation?.id,
         )
@@ -379,6 +387,10 @@ class MemoryConsolidator(
                     val prepared = routedPrepared ?: return false
                     runtimeModelExecutor.finishFailed(prepared.attempt.id, error)
                     routedPrepared = null
+                    if (error is me.rerere.rikkahub.data.runtime.MemoryBudgetStop) {
+                        runtimeModelExecutor.abandonTask(prepared.execution.taskId, "memory_budget")
+                        return false
+                    }
                     return true
                 }
 

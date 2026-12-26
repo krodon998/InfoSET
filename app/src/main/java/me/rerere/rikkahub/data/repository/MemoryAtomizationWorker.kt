@@ -256,7 +256,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
         val answer = try {
             runtime.executeSingleStep(
                 taskId = task, operation = ModelOperation.MEMORY_EXTRACT, checkpointRef = task,
-                usageTag = UsageTag(UsageSource.MEMORY, chat.assistantId, chat.id),
+                usageTag = UsageTag(UsageSource.MEMORY, chat.assistantId, chat.id, memoryTask = "atomize/${chat.id}"),
                 request = { prepared ->
                     val model = prepared.model.copy(tools = emptySet())
                     val params = memoryTextGenerationParams(model,
@@ -467,6 +467,10 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 Result.success()
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (stop: me.rerere.rikkahub.data.runtime.MemoryBudgetStop) {
+                val old = AtomQueue.read(applicationContext, actor, id)
+                AtomQueue.save(applicationContext, actor, id, old.copy(paused = true, status = stop.message.orEmpty()))
+                Result.success()
             } catch (error: Exception) {
                 val old = AtomQueue.read(applicationContext, actor, id)
                 AtomQueue.save(applicationContext, actor, id, old.copy(

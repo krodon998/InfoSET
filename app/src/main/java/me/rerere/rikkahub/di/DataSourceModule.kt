@@ -400,8 +400,10 @@ val dataSourceModule = module {
             engine = get(),
         )
     }
+    single { me.rerere.rikkahub.data.runtime.MemoryMeter(get()) }
     single {
         RuntimeModelExecutor(
+            meter = get(),
             providerManager = get(),
             usageRecorder = get(),
             routingEngine = get(),
