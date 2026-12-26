@@ -463,21 +463,15 @@ class RouteActivity : ComponentActivity() {
         val toastState = rememberToasterState()
         val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
         val tts = rememberCustomTtsState()
+        val generatedSpeech = me.rerere.rikkahub.ui.components.message.rememberGeneratedSpeechPlayer(tts::stop)
+        LaunchedEffect(tts, generatedSpeech) {
+            tts.isSpeaking.collect { speaking -> if (speaking) generatedSpeech.close() }
+        }
         val asr = rememberCustomAsrState()
         val eventBus = koinInject<AppEventBus>()
         val diagnosticCenter = koinInject<AppDiagnosticCenter>()
         val diagnostics by diagnosticCenter.errors.collectAsStateWithLifecycle()
         val navigationOriginRepository = koinInject<NavigationOriginRepository>()
-        LaunchedEffect(tts) {
-            eventBus.events.collect { event ->
-                when (event) {
-                    is AppEvent.Speak -> tts.speak(event.text)
-                    is AppEvent.OpenUsageAccessSettings -> this@RouteActivity.openUsageAccessSettings()
-                    is AppEvent.ChatGenerationUpdate -> Unit // 由 ChatNotificationManager 消费
-                    is AppEvent.ChatGenerationEnded -> Unit // 由 ChatNotificationManager 消费
-                }
-            }
-        }
         val migrationState by DatabaseMigrationTracker.state.collectAsStateWithLifecycle()
 
         val initialChatScreen = remember {
@@ -650,6 +644,25 @@ class RouteActivity : ComponentActivity() {
         // An outgoing NavEntry can retain the provider that captured its old axis stack.
         // That stack still ends in Chat while the user is in Memory settings.
         val foregroundScreen by rememberUpdatedState(activeScreen)
+        // Generated speech is attached to its chat bubble. Do not leave an inaccessible
+        // player running after a route change, nor autoplay when no chat can show controls.
+        LaunchedEffect(activeScreen) {
+            generatedSpeech.close()
+        }
+        LaunchedEffect(tts, generatedSpeech, eventBus) {
+            eventBus.events.collect { event ->
+                when (event) {
+                    is AppEvent.Speak -> {
+                        if (event.audioId != null) {
+                            if (foregroundScreen is Screen.Chat) generatedSpeech.play(event.audioId)
+                        } else tts.speak(event.text)
+                    }
+                    is AppEvent.OpenUsageAccessSettings -> this@RouteActivity.openUsageAccessSettings()
+                    is AppEvent.ChatGenerationUpdate -> Unit // 由 ChatNotificationManager 消费
+                    is AppEvent.ChatGenerationEnded -> Unit // 由 ChatNotificationManager 消费
+                }
+            }
+        }
         val habitatNight = remember { mutableStateOf(false) }
         val lowerFloor = inSet && activeScreen == Screen.Habitat && habitatNight.value
         val observation = when (activeScreen) {
@@ -707,6 +720,7 @@ class RouteActivity : ComponentActivity() {
                     LocalSettings provides settings,
                     LocalToaster provides toastState,
                     LocalTTSState provides tts,
+                    me.rerere.rikkahub.ui.components.message.LocalGeneratedSpeechPlayer provides generatedSpeech,
                     LocalASRState provides asr,
                 ) {
                     TTSController()

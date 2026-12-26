@@ -736,9 +736,18 @@ private fun MessagePartsBlock(
                             else -> step
                         }
                     }) { mutableStateOf(false) }
-                    if (foldable) CompactChatActionBadges(
-                        badges = badges, expanded = detailsOpen || focused, onToggle = { detailsOpen = !detailsOpen },
-                    )
+                    val speechIds = remember(block.steps) {
+                        block.steps.filterIsInstance<ThinkingStep.ToolStep>().mapNotNull { generatedSpeechId(it.tool) }
+                    }
+                    if (foldable || speechIds.isNotEmpty()) FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        if (foldable) CompactChatActionBadges(
+                            badges = badges, expanded = detailsOpen || focused, onToggle = { detailsOpen = !detailsOpen },
+                        )
+                        speechIds.forEach { id -> key(id) { GeneratedSpeechEntry(id) } }
+                    }
                     if (!foldable || detailsOpen || focused) ChainOfThought(
                         modifier = Modifier
                             .padding(end = if (LocalSoftwareSurface.current) OppositePortraitInset else 0.dp)

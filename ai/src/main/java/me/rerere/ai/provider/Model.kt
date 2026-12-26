@@ -3,6 +3,7 @@ package me.rerere.ai.provider
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import me.rerere.ai.core.ReasoningLevel
+import me.rerere.ai.provider.providers.openai.OfficialOpenAITier
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
 
@@ -29,6 +30,8 @@ data class Model(
     val maxOutputTokens: Int? = null,
     // 每百万 token 的美元价格；留空表示不估算费用
     val pricing: ModelPricing = ModelPricing(),
+    /** Explicit official processing choice, never forwarded as a generic provider override. */
+    val officialProcessingTier: OfficialOpenAITier? = null,
 )
 
 @Serializable

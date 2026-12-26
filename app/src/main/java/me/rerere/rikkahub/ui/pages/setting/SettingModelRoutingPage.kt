@@ -55,6 +55,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.ai.provider.ModelAbility
+import me.rerere.ai.provider.providers.openai.isOfficialOpenAI
+import me.rerere.ai.provider.providers.openai.officialTier
+import me.rerere.ai.provider.providers.openai.OfficialOpenAITier
 import me.rerere.ai.provider.supportedReasoningLevels
 import me.rerere.rikkahub.ui.components.ai.ReasoningButton
 import me.rerere.ai.provider.Modality
@@ -340,6 +343,14 @@ internal fun ModelSelectionPage(
                                     append(provider?.name ?: ref.modelId.toString())
                                     if (status?.ready == false) append(" · ${status.reason}")
                                     if (model != null) {
+                                        if ((model.providerOverwrite ?: provider).isOfficialOpenAI()) {
+                                            when (model.officialTier()) {
+                                                OfficialOpenAITier.FLEX -> append(" · Flex")
+                                                OfficialOpenAITier.STANDARD -> append(" · 标准")
+                                                OfficialOpenAITier.AUTO -> append(" · 自动")
+                                                null -> Unit
+                                            }
+                                        }
                                         append(" · ctx ${model.contextLength}")
                                         if (Modality.IMAGE in model.inputModalities) append(" · image")
                                         if (ModelAbility.TOOL in model.abilities) append(" · tool")

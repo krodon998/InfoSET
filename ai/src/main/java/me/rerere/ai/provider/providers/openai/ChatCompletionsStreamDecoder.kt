@@ -33,6 +33,7 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
     private val reasoningDetailsByIndex = linkedMapOf<Int, JsonObject>()
     private var responseId: String? = null
     private var responseModel: String? = null
+    private var serviceTier: String? = null
     private var finishReason: String? = null
     private var finished = false
 
@@ -47,6 +48,7 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
                 payload["error"]?.let { throw it.parseErrorDetail() }
                 responseId = payload["id"]?.jsonPrimitive?.contentOrNull ?: responseId
                 responseModel = payload["model"]?.jsonPrimitive?.contentOrNull ?: responseModel
+                serviceTier = payload["service_tier"]?.jsonPrimitive?.contentOrNull ?: serviceTier
 
                 payload["choices"]?.jsonArrayOrNull?.firstOrNull()?.jsonObjectOrNull?.let { choice ->
                     (choice["delta"]?.jsonObjectOrNull ?: choice["message"]?.jsonObjectOrNull)?.let { message ->
@@ -78,7 +80,7 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
                     }
                     choice["finish_reason"]?.jsonPrimitive?.contentOrNull?.let { finishReason = it }
                 }
-                parseUsage(payload["usage"] as? JsonObject)?.let { add(StreamChunk.Usage(it)) }
+                parseUsage(payload["usage"] as? JsonObject)?.let { add(StreamChunk.Usage(it.copy(serviceTier = serviceTier))) }
             }
         }
         return DecodeResult(chunks)

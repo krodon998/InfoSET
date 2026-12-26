@@ -48,7 +48,7 @@ enum class ContextInsertionPoint {
 }
 
 @Serializable
-enum class ContextCachePolicy { FOLLOW_PROVIDER, CACHEABLE, NO_CACHE }
+enum class ContextCachePolicy { FOLLOW_PROVIDER, CACHEABLE, NO_CACHE, TTL_30M, TTL_12H }
 
 @Serializable
 enum class ContextSlotManager { SYSTEM, USER, AIRE, MIGRATION }
@@ -123,6 +123,7 @@ data class ContextPresetSlotState(
     val tokenBudget: Int? = null,
     val maxTokens: Int? = null,
     val scopeOverride: ContextSlotScope? = null,
+    val cachePolicyOverride: ContextCachePolicy? = null,
 )
 
 @Serializable
@@ -300,6 +301,7 @@ internal fun ContextConfiguration.previewSlots(): List<ContextSlot> {
             tokenBudget = override.tokenBudget,
             maxTokens = override.maxTokens,
             scope = override.scopeOverride ?: slot.scope,
+            cachePolicy = override.cachePolicyOverride ?: slot.cachePolicy,
         )
     }
 }
@@ -321,9 +323,10 @@ internal fun ContextConfiguration.applySlotEdits(edited: List<ContextSlot>): Con
         prior[slot.id] = ContextPresetSlotState(
             slot.id, slot.enabled, slot.order, slot.tokenBudget, slot.maxTokens,
             slot.scope.takeIf { it != old.scope || prior[slot.id]?.scopeOverride != null },
+            slot.cachePolicy.takeIf { it != old.cachePolicy || prior[slot.id]?.cachePolicyOverride != null },
         )
         slot.copy(enabled = old.enabled, order = old.order, tokenBudget = old.tokenBudget,
-            maxTokens = old.maxTokens, scope = old.scope)
+            maxTokens = old.maxTokens, scope = old.scope, cachePolicy = old.cachePolicy)
     }
     return copy(slots = base, presets = presets.map {
         if (it.id == active.id) it.copy(slots = prior.values.toList(), updatedAt = System.currentTimeMillis()) else it

@@ -73,34 +73,35 @@ private fun TaskPrompts(actor: Assistant, settings: Settings, vm: AssistantDetai
     var rename by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     val book = actor.promptBook
+    val taskKeys = tasks.mapTo(hashSetOf()) { it.name }
     fun write(revision: Long, change: (PromptBook) -> PromptBook) {
         vm.updateSettings { current ->
             val target = current.assistants.single { it.id == actor.id }
             check(target.promptBook.revision == revision) { "提示词已更新，请重新打开这项任务" }
             val before = target.promptBook
             val changed = change(before)
-            val allowed = tasks.mapTo(hashSetOf()) { it.name }
-            val scoped = before.values.filterKeys { it !in allowed } + changed.values.filterKeys { it in allowed }
-            val next = target.copy(promptBook = changed.copy(values = scoped,
-                activePreset = changed.activePreset?.takeIf { changed.presets[it] == scoped }))
+            check(changed.values.filterKeys { it !in taskKeys } == before.values.filterKeys { it !in taskKeys }) {
+                "任务预设不可修改此页面之外的提示词"
+            }
+            val next = target.copy(promptBook = changed)
             current.copy(assistants = current.assistants.map { if (it.id == target.id) next else it })
         }
     }
     Column((if (standalone) Modifier.fillMaxSize().verticalScroll(rememberScrollState()) else Modifier.fillMaxWidth()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(actor.name.ifBlank { "当前助手" } + " · 任务预设", style = MaterialTheme.typography.titleLarge)
-        Text("仅用于这个助手。编辑当前预设即更新其正文，保存后下一次任务生效。长按可重命名或删除；沿用默认值的项目继续跟随来源。",
+        Text("仅用于这个助手和本页任务。另存创建快照；点按应用后编辑会更新该预设的本项正文，其他任务与预设不变。长按可重命名或删除。",
             style = MaterialTheme.typography.bodySmall)
         Row(Modifier.horizontalScroll(rememberScrollState())) {
             TextButton({ name = ""; saving = true }) { Text("另存任务预设") }
-            TextButton({ write(book.revision) { it.restore() } }, enabled = book.history.isNotEmpty()) { Text("撤销上一版") }
+            TextButton({ write(book.revision) { it.restore(taskKeys) } }, enabled = book.history.isNotEmpty()) { Text("撤销上一版") }
             Text("第 ${book.revision} 版", Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.labelMedium)
         }
         book.presets.forEach { (label, preset) ->
-            Row(Modifier.fillMaxWidth().combinedClickable(onClick = { write(book.revision) { it.applyPreset(label) } }, onLongClick = { manage = label }), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().combinedClickable(onClick = { write(book.revision) { it.applyPreset(label, taskKeys) } }, onLongClick = { manage = label }), verticalAlignment = Alignment.CenterVertically) {
                 Text(label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                TextButton({ write(book.revision) { it.applyPreset(label) } }, enabled = tasks.any { preset[it.name] != book.values[it.name] }) {
-                    Text(if (tasks.all { preset[it.name] == book.values[it.name] }) "使用中" else "应用")
+                TextButton({ write(book.revision) { it.applyPreset(label, taskKeys) } }, enabled = !book.isApplied(label, taskKeys)) {
+                    Text(if (book.isApplied(label, taskKeys)) "使用中" else "应用")
                 }
             }
         }
@@ -129,7 +130,7 @@ private fun TaskPrompts(actor: Assistant, settings: Settings, vm: AssistantDetai
             isError = name.trim() in book.presets) },
         confirmButton = { TextButton({
             val title = name.trim()
-            write(book.revision) { it.save(title) }
+            write(book.revision) { it.save(title, taskKeys) }
             saving = false
         }, enabled = name.isNotBlank() && name.trim() !in book.presets && book.presets.size < 16) { Text("保存") } },
         dismissButton = { TextButton({ saving = false }) { Text("取消") } })

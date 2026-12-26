@@ -109,6 +109,25 @@ class GalaxyReviewStatusTest {
         assertEquals(members, reviewMemberIds(members, true, null, false))
     }
 
+    @Test fun runningReviewWithThousandsOfPendingPairsDoesNotReadBodies() {
+        val members = List(10_000) { "member-$it" }.toSet()
+        val p = ReviewProgress("run", "g", 1, members.toList(), 0, 16, completed = 625,
+            ledgerIds = members.toList(), ledgerCursor = 32,
+            notes = List(5_000) { ReviewNote("note-$it", 1, merge = "moved-$it") },
+            changes = listOf(ReviewChange("former", "已合并", "receipt")))
+        assertTrue(reviewMemberIds(members, true, p, false).isEmpty())
+        assertTrue(reviewMemberIds(members, true, p.copy(ledgerCursor = members.size,
+            pendingDecision = true), false).isEmpty())
+        // History is an explicit read; only referenced rows are selected, never all members.
+        assertEquals(setOf("former"), reviewMemberIds(members, true, p, true))
+    }
+
+    @Test fun runningReviewCannotConfirmUnstablePendingNotes() {
+        val p = ReviewProgress("run", "g", 1, listOf("one", "two"), 0, 16,
+            notes = listOf(ReviewNote("one", 1, merge = "two")))
+        assertTrue(runCatching { p.confirmedNotes(setOf("one"), mapOf("one" to "receipt")) }.isFailure)
+    }
+
     @Test fun pausedAndCompletedReviewsLoadBothSidesOfEachPendingPair() {
         val p = ReviewProgress("run", "g", 1, listOf("one", "two"), 0, 16,
             notes = listOf(ReviewNote("one", 1, merge = "moved"), ReviewNote("other", 1)))

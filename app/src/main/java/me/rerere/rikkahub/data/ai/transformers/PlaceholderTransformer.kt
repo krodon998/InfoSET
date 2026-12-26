@@ -9,6 +9,7 @@ import androidx.compose.ui.res.stringResource
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.PromptCacheDirective
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
@@ -131,9 +132,15 @@ object PlaceholderTransformer : InputMessageTransformer, KoinComponent {
                         if (part.text.contains("<retrieved_archive_evidence>")) {
                             part
                         } else {
-                            part.copy(
-                                text = replacePlaceholders(text = part.text, ctx = ctx, settingsStore = settingsStore)
-                            )
+                            val resolved = replacePlaceholders(text = part.text, ctx = ctx, settingsStore = settingsStore)
+                            // A live placeholder can change independently of the slot. Preserve
+                            // exact message authority, but do not extend explicit writes into it.
+                            val dynamic = listOf("{cur_date}", "{battery_level}", "{device_info}").any {
+                                part.text.contains(it, ignoreCase = true)
+                            }
+                            part.copy(text = resolved, promptCacheDirective =
+                                if (dynamic && part.promptCacheDirective != null) PromptCacheDirective.NO_BREAKPOINT
+                                else part.promptCacheDirective)
                         }
                     } else {
                         part

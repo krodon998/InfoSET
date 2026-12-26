@@ -3,8 +3,10 @@ package me.rerere.rikkahub.data.ai
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.providers.google.usesInteractionsApi
+import me.rerere.ai.provider.providers.openai.supportsExplicitResponseCache
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.PromptCacheDirective
 
 data class ProviderContextProjection(
     val messages: List<UIMessage>,
@@ -30,6 +32,7 @@ object ContextProviderAdapter {
         compiled: CompiledContext,
         provider: ProviderSetting,
         selectedToolNames: Set<String> = emptySet(),
+        explicitCacheModelId: String? = null,
     ): ProviderContextProjection {
         val selected = compiled.selectedItems
         val dialogueKinds = setOf(
@@ -125,7 +128,7 @@ object ContextProviderAdapter {
         val responses = provider is ProviderSetting.ChatGPT ||
             provider is ProviderSetting.OpenAI && provider.useResponseApi
         val nativeDeveloper = responses || provider is ProviderSetting.OpenAI &&
-            provider.baseUrl.trimEnd('/') == "https://api.openai.com/v1"
+            provider.baseUrl.trimEnd('/') == "https://api.openai.com/v1" && provider.responsesPath == "/responses"
         val mappings = linkedMapOf<String, String>()
         val messages = mutableListOf<UIMessage>()
         fun top(item: ContextItem) = when (item.authority()) {
@@ -134,10 +137,35 @@ object ContextProviderAdapter {
             else -> false
         }
         val ordered = systemItems + dialogueItems
+        // Mark existing authority/order, never re-rank it. Actual endpoint/model validation is
+        // repeated by the Responses serializer before any provider-specific fields are emitted.
+        val officialResponses = provider is ProviderSetting.OpenAI && provider.useResponseApi &&
+            provider.baseUrl.trimEnd('/') == "https://api.openai.com/v1"
+        val optedIn = selected.any { item ->
+            item.cachePolicy in setOf(ContextCachePolicy.CACHEABLE, ContextCachePolicy.TTL_30M, ContextCachePolicy.TTL_12H) ||
+                item.cachePolicy == ContextCachePolicy.NO_CACHE && item.layer !in setOf(ContextLayerKind.RUNTIME_STATE,
+                    ContextLayerKind.RETRIEVED_EVIDENCE, ContextLayerKind.CURRENT_USER_MESSAGE)
+        }
+        fun cacheDirective(item: ContextItem): PromptCacheDirective = when {
+            item.layer in setOf(ContextLayerKind.RUNTIME_STATE, ContextLayerKind.RETRIEVED_EVIDENCE,
+                ContextLayerKind.CURRENT_USER_MESSAGE) -> PromptCacheDirective.NO_BREAKPOINT
+            item.cachePolicy == ContextCachePolicy.NO_CACHE || item.scope?.contains("once=true") == true -> PromptCacheDirective.NO_BREAKPOINT
+            item.cachePolicy == ContextCachePolicy.TTL_12H -> PromptCacheDirective.TTL_12H
+            item.cachePolicy in setOf(ContextCachePolicy.TTL_30M, ContextCachePolicy.CACHEABLE) -> PromptCacheDirective.TTL_30M
+            else -> PromptCacheDirective.TTL_30M
+        }
+        fun mark(part: UIMessagePart, item: ContextItem): UIMessagePart =
+            if (officialResponses && optedIn && part is UIMessagePart.Text)
+                part.copy(promptCacheDirective = cacheDirective(item))
+            else part
+
         val systemParts = ordered.filter(::top).flatMap { item ->
-            val parts = item.messages.flatMap { it.parts }.filterIsInstance<UIMessagePart.Text>()
+            val parts = item.messages.flatMap { it.parts }.filterIsInstance<UIMessagePart.Text>().map { mark(it, item) }
             if (parts.isNotEmpty()) {
-                mappings[item.id] = provider.systemTarget() + when {
+                val prefixTarget = if (officialResponses && optedIn && explicitCacheModelId?.let(::supportsExplicitResponseCache) == true)
+                    "input · developer (eligible explicit prefix; otherwise instructions)"
+                else provider.systemTarget()
+                mappings[item.id] = prefixTarget + when {
                     item.authority() == ContextSlotRole.DEVELOPER -> " (degraded developer equivalent)"
                     item in injectedDialogueItems -> " (prefix)"
                     else -> ""
@@ -151,7 +179,8 @@ object ContextProviderAdapter {
         for (item in ordered.filterNot(::top)) {
             val role = item.authority()
             val index = messages.size
-            for (message in item.messages) {
+            for (original in item.messages) {
+                val message = if (officialResponses) original.copy(parts = original.parts.map { mark(it, item) }) else original
                 messages += when (role) {
                     // Imported transcript rows are evidence. A legacy SYSTEM row would otherwise
                     // become Responses' first top-level instruction, or disappear behind another.

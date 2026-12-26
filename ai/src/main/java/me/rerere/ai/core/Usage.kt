@@ -3,6 +3,11 @@ package me.rerere.ai.core
 import kotlinx.serialization.Serializable
 
 @Serializable
+data class CacheWriteTtlUsage(val ttl30mTokens: Int, val ttl12hTokens: Int) {
+    val total: Int get() = (ttl30mTokens.toLong() + ttl12hTokens).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+}
+
+@Serializable
 data class TokenUsage(
     val promptTokens: Int = 0,
     val completionTokens: Int = 0,
@@ -10,6 +15,10 @@ data class TokenUsage(
     val totalTokens: Int = 0,
     val cacheWriteTokens: Int = 0,
     val reasoningTokens: Int = 0,
+    /** Provider-reported effective service tier; absent is not billing evidence. */
+    val serviceTier: String? = null,
+    // Null means no matching provider receipt, not zero writes at these lifetimes.
+    val cacheWriteTtlUsage: CacheWriteTtlUsage? = null,
 )
 
 /**
@@ -50,6 +59,9 @@ fun TokenUsage?.merge(other: TokenUsage): TokenUsage {
         cachedTokens = cachedTokens,
         cacheWriteTokens = cacheWriteTokens,
         reasoningTokens = reasoningTokens,
+        serviceTier = other.serviceTier ?: this?.serviceTier,
+        cacheWriteTtlUsage = other.cacheWriteTtlUsage?.takeIf { it.total == cacheWriteTokens }
+            ?: this?.cacheWriteTtlUsage?.takeIf { other.cacheWriteTokens == 0 && it.total == cacheWriteTokens },
     )
 }
 
@@ -66,5 +78,19 @@ fun TokenUsage?.sum(other: TokenUsage?): TokenUsage? {
         cacheWriteTokens = cacheWriteTokens + other.cacheWriteTokens,
         reasoningTokens = reasoningTokens + other.reasoningTokens,
         totalTokens = totalTokens + other.totalTokens,
+        serviceTier = serviceTier?.takeIf { it == other.serviceTier },
+        cacheWriteTtlUsage = sumCacheWriteTtl(this, other),
     )
+}
+
+private fun sumCacheWriteTtl(left: TokenUsage, right: TokenUsage): CacheWriteTtlUsage? {
+    fun split(usage: TokenUsage) = usage.cacheWriteTtlUsage?.takeIf { it.total == usage.cacheWriteTokens }
+        ?: if (usage.cacheWriteTokens == 0) CacheWriteTtlUsage(0, 0) else null
+    if (left.cacheWriteTtlUsage == null && right.cacheWriteTtlUsage == null) return null
+    val a = split(left) ?: return null
+    val b = split(right) ?: return null
+    val short = a.ttl30mTokens.toLong() + b.ttl30mTokens
+    val long = a.ttl12hTokens.toLong() + b.ttl12hTokens
+    if (short + long > Int.MAX_VALUE) return null
+    return CacheWriteTtlUsage(short.toInt(), long.toInt())
 }

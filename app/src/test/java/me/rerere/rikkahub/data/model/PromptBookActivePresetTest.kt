@@ -18,6 +18,32 @@ class PromptBookActivePresetTest {
         assertEquals(c.values, d.values)
         assertEquals(a.presets["B"], d.presets["B"])
     }
+    @Test fun scopedSelectionAndNewEditsDoNotTouchOtherTasksOrPresets() {
+        val keys = setOf("TITLE", "OCR")
+        val original = PromptBook().edit("TITLE", "saved title").edit("COMPRESSION", "saved summary")
+            .save("A").edit("COMPRESSION", "live summary").edit("TITLE", "live title").save("B")
+        val applied = original.applyPreset("A", keys)
+        assertTrue(applied.isApplied("A", keys))
+        assertEquals("saved title", applied.values["TITLE"])
+        assertEquals("live summary", applied.values["COMPRESSION"])
+        val updated = applied.edit("OCR", "new OCR").edit("TITLE", "edited title")
+        assertEquals("edited title", updated.presets.getValue("A")["TITLE"])
+        assertEquals("new OCR", updated.presets.getValue("A")["OCR"])
+        assertEquals("saved summary", updated.presets.getValue("A")["COMPRESSION"])
+        assertEquals(original.presets["B"], updated.presets["B"])
+        val unrelated = updated.edit("COMPRESSION", "changed independently")
+        assertEquals(updated.presets, unrelated.presets)
+        val reset = unrelated.restore(keys)
+        assertEquals("changed independently", reset.values["COMPRESSION"])
+    }
+    @Test fun identicalSnapshotStillRequiresAnExplicitSelectionToEdit() {
+        val saved = PromptBook().edit("TITLE", "same").save("A")
+        assertFalse(saved.isApplied("A"))
+        assertEquals("same", saved.edit("TITLE", "draft").presets.getValue("A")["TITLE"])
+        val applied = saved.applyPreset("A")
+        assertTrue(applied.isApplied("A"))
+        assertEquals("edited", applied.edit("TITLE", "edited").presets.getValue("A")["TITLE"])
+    }
     @Test fun oldSnapshotHasNoClaimedActivePreset() {
         val book = PromptBook(values = mapOf("TITLE" to "x"), presets = mapOf("old" to mapOf("TITLE" to "x")))
         assertNull(book.activePreset)

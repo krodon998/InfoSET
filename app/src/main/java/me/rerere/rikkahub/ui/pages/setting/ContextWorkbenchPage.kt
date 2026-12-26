@@ -888,11 +888,24 @@ private fun ContextSlotEditor(
                 item {
                     OutlinedButton(
                         onClick = {
-                            val entries = ContextCachePolicy.entries
-                            slot = slot.copy(cachePolicy = entries[(slot.cachePolicy.ordinal + 1) % entries.size])
+                            val entries = listOf(ContextCachePolicy.FOLLOW_PROVIDER, ContextCachePolicy.NO_CACHE,
+                                ContextCachePolicy.TTL_30M, ContextCachePolicy.TTL_12H)
+                            val index = entries.indexOf(slot.cachePolicy).takeIf { it >= 0 } ?: 2
+                            slot = slot.copy(cachePolicy = entries[(index + 1) % entries.size])
                         },
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text("缓存 · ${slot.cachePolicy.name.lowercase()}") }
+                    ) {
+                        Text("缓存 · " + when (slot.cachePolicy) {
+                            ContextCachePolicy.FOLLOW_PROVIDER -> "自动"
+                            ContextCachePolicy.NO_CACHE -> "不主动写入"
+                            ContextCachePolicy.CACHEABLE, ContextCachePolicy.TTL_30M -> "30 分钟"
+                            ContextCachePolicy.TTL_12H -> "12 小时"
+                        })
+                    }
+                    Text("仅官方 API Key 的支持模型生效。全自动时沿用服务商默认；选择分段后，自动插槽使用 30 分钟，12 小时需明确指定。临时内容停止写入，长时效断点须在短时效前，避免升级计费。TTL 不是删除期限；费用仅估算。",
+                        style = MaterialTheme.typography.bodySmall)
+                    Text("30 分钟缓存仅随正常请求自然续期。尚无可验证的下一次真实请求、前缀／授权／路由和费用，自动额外调用关闭。12 小时缓存不因读取重新开始计时。",
+                        style = MaterialTheme.typography.bodySmall)
                 }
                 item {
                     Text("来源 · ${slot.sourceType.name.lowercase()} · managedBy ${slot.managedBy.name.lowercase()}")

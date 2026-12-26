@@ -15,6 +15,7 @@ import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.provider.providers.openai.requireOfficialProcessingProvider
 import me.rerere.rikkahub.data.ai.UsageRecorder
 import me.rerere.rikkahub.data.ai.UsageTag
 import me.rerere.rikkahub.data.ai.adultPermissionEnabled
@@ -151,6 +152,7 @@ class RuntimeModelExecutor(
             messages: List<UIMessage>,
             params: TextGenerationParams,
         ): Pair<List<UIMessage>, TextGenerationParams> {
+            model.requireOfficialProcessingProvider(providerSetting)
             val effectiveMessages = messages.withAdultSourcePermission(policy, adultPermissionEnabled)
             policy.validate(effectiveMessages)
             return effectiveMessages to policy.textParams(routingEngine.limitEffort(operation, params, usageTag.assistantId, usageTag.memoryStage), taskId)
@@ -357,6 +359,12 @@ class RuntimeModelExecutor(
             failureKind = classifyFailure(error),
             failureDetail = buildFailureDetail(error),
         )
+        // Flex errors never enter the generic candidate fallback loop: another route may cost more.
+        if (error is me.rerere.ai.provider.providers.openai.DiscountedProcessingException) {
+            val taskId = state.value.attempts.firstOrNull { it.id == attemptId }?.taskId
+            taskId?.let { routingEngine.failTask(it, "discounted_processing_stopped") }
+            throw error
+        }
     }
 
     suspend fun ensureChatTask(taskId: String, conversationId: kotlin.uuid.Uuid, checkpoint: String, assistantId: kotlin.uuid.Uuid? = null) {

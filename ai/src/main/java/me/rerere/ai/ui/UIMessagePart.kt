@@ -63,6 +63,9 @@ enum class ServerToolStatus {
     FAILED,
 }
 
+/** Request-only cache hint. Never persists in chat archives, import/export, or provider-neutral messages. */
+enum class PromptCacheDirective { TTL_30M, TTL_12H, NO_BREAKPOINT }
+
 /** The kind of text carried by a reasoning part. */
 @Serializable
 enum class ReasoningType {
@@ -84,6 +87,7 @@ sealed class UIMessagePart {
         val text: String,
         override var metadata: JsonObject? = null,
         override val partId: Uuid? = null,
+        @kotlinx.serialization.Transient val promptCacheDirective: PromptCacheDirective? = null,
     ) : UIMessagePart()
 
     @Serializable

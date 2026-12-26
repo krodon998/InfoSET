@@ -405,7 +405,7 @@ data class ContextProvenanceSnapshot(
 )
 
 /** 按模型价格估算一次或多步请求的费用，单位为 micro USD。 */
-fun TokenUsage.estimatedCostMicros(pricing: ModelPricing): Long? {
+fun TokenUsage.estimatedCostMicros(pricing: ModelPricing, officialExplicitCache: Boolean = false): Long? {
     val inputPrice = pricing.inputPerMillion ?: return null
     val cachedPrice = pricing.cachedInputPerMillion ?: inputPrice
     val cacheWritePrice = pricing.cacheWritePerMillion ?: inputPrice
@@ -416,7 +416,14 @@ fun TokenUsage.estimatedCostMicros(pricing: ModelPricing): Long? {
     val longContext = pricing.longContextThreshold?.let { promptTokens > it } == true
     val inputMultiplier = if (longContext) pricing.longContextInputMultiplier else 1.0
     val outputMultiplier = if (longContext) pricing.longContextOutputMultiplier else 1.0
-    val usd = (uncachedInput * inputPrice + cachedTokens * cachedPrice + cacheWriteTokens * cacheWritePrice) *
+    val cacheWriteCost = if (officialExplicitCache) {
+        val breakdown = cacheWriteTtlUsage?.takeIf { it.total == cacheWriteTokens }
+        if (breakdown != null) breakdown.ttl30mTokens * inputPrice * 1.25 + breakdown.ttl12hTokens * inputPrice * 2.5
+        // An aggregate-only receipt cannot establish the lifetime mix. Upper-bound estimate
+        // protects the user's budget and deliberately does not claim invoice precision.
+        else cacheWriteTokens * maxOf(cacheWritePrice, inputPrice * 2.5)
+    } else cacheWriteTokens * cacheWritePrice
+    val usd = (uncachedInput * inputPrice + cachedTokens * cachedPrice + cacheWriteCost) *
         inputMultiplier / 1_000_000.0 +
         (visibleOutput * outputPrice + reasoningTokens * reasoningPrice) * outputMultiplier / 1_000_000.0
     return (usd * 1_000_000.0).roundToLong()

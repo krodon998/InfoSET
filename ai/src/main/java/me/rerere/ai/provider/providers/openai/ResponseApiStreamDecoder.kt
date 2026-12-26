@@ -214,7 +214,9 @@ internal class ResponseApiStreamDecoder : StreamChunkDecoder {
         }
 
         return buildList {
-            parseUsage(response?.get("usage") as? JsonObject)?.let { add(StreamChunk.Usage(it)) }
+            parseUsage(response?.get("usage") as? JsonObject)?.let {
+                add(StreamChunk.Usage(it.copy(serviceTier = response?.get("service_tier")?.jsonPrimitive?.contentOrNull)))
+            }
             addAll(state.finish(
                 finishReason = finishReason,
                 responseId = response?.get("id")?.jsonPrimitive?.contentOrNull,
@@ -262,10 +264,8 @@ internal class ResponseApiStreamDecoder : StreamChunkDecoder {
             totalTokens = usage["total_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
             cachedTokens = usage["input_tokens_details"]?.jsonObjectOrNull
                 ?.get("cached_tokens")?.jsonPrimitive?.intOrNull ?: 0,
-            cacheWriteTokens = usage["input_tokens_details"]?.jsonObjectOrNull
-                ?.get("cache_write_tokens")?.jsonPrimitive?.intOrNull
-                ?: usage["cache_creation_input_tokens"]?.jsonPrimitive?.intOrNull
-                ?: 0,
+            cacheWriteTokens = responseCacheWrittenTokens(usage),
+            cacheWriteTtlUsage = responseCacheWriteBreakdown(usage),
             reasoningTokens = usage["output_tokens_details"]?.jsonObjectOrNull
                 ?.get("reasoning_tokens")?.jsonPrimitive?.intOrNull ?: 0,
         )

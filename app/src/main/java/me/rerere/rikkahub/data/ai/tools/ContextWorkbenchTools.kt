@@ -306,7 +306,8 @@ fun buildContextWorkbenchTools(
                             name = name.take(80),
                             slots = current.previewSlots().map { slot ->
                                 ContextPresetSlotState(slot.id, slot.enabled, slot.order, slot.tokenBudget, slot.maxTokens,
-                                    slot.scope.takeIf { it != base[slot.id]?.scope })
+                                    slot.scope.takeIf { it != base[slot.id]?.scope },
+                                    slot.cachePolicy.takeIf { it != base[slot.id]?.cachePolicy })
                             },
                         )
                         presetId = preset.id

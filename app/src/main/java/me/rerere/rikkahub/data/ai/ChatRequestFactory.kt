@@ -1415,6 +1415,11 @@ class ChatRequestFactory(
             compiled = compiled,
             provider = turn.providerSetting,
             selectedToolNames = selectedToolNames,
+            explicitCacheModelId = turn.model.modelId.takeUnless {
+                (assistant.customBodies + turn.model.customBodies).any { body ->
+                    body.key in setOf("model", "input", "instructions", "previous_response_id", "conversation")
+                }
+            },
         )
         Log.d(
             TAG,

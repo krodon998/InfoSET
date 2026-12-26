@@ -83,6 +83,7 @@ internal fun ContextConfiguration.saveControlsAsPreset(
             tokenBudget = previous.tokenBudget,
             maxTokens = previous.maxTokens,
             scope = previous.scope,
+            cachePolicy = previous.cachePolicy,
         )
     }
     val baseById = base.associateBy(ContextSlot::id)
@@ -90,6 +91,7 @@ internal fun ContextConfiguration.saveControlsAsPreset(
         ContextPresetSlotState(
             slot.id, slot.enabled, slot.order, slot.tokenBudget, slot.maxTokens,
             slot.scope.takeIf { it != baseById[slot.id]?.scope },
+            slot.cachePolicy.takeIf { it != baseById[slot.id]?.cachePolicy },
         )
     })
     return copy(slots = base, presets = saved.presets + next, activePresetId = next.id)
@@ -153,7 +155,7 @@ private class ExportEntry(val state: ContextPresetSlotState, val slot: ContextSl
         put("maxTokens", limit)
         put("scope", presetJson.encodeToJsonElement(slot?.scope ?: state.scopeOverride))
         put("activationCondition", presetJson.encodeToJsonElement(slot?.activationCondition))
-        put("cachePolicy", slot?.cachePolicy?.name)
+        put("cachePolicy", (slot?.cachePolicy ?: state.cachePolicyOverride)?.name)
         put("managedBy", slot?.managedBy?.name)
         put("editable", slot?.editable)
         put("locked", slot?.locked)

@@ -53,6 +53,39 @@ class SettingsFieldsTest {
         assertEquals(baseline.fastModelReasoningLevel, restored.fastModelReasoningLevel)
     }
 
+    @Test fun legacyPreferencesAndPartialWritesMaintainNewIndependentSettings() {
+        val preferences = mutablePreferencesOf().apply { putSettings(SAMPLE) }
+        val newKeys = setOf("vault_model_effort", "enable_proactive_compress", "auto_compress_headroom_tokens",
+            "compress_keep_recent_messages", "compression_output_tokens", "compression_summary_target_tokens")
+        SETTINGS_FIELDS.filter { it.key.name in newKeys }.forEach { preferences.remove(it.key) }
+        val legacy = preferences.toSettings()
+        val default = emptyPreferences().toSettings()
+        assertEquals(SAMPLE.copy(vaultModelEffort = default.vaultModelEffort,
+            enableProactiveCompress = default.enableProactiveCompress,
+            autoCompressHeadroomTokens = default.autoCompressHeadroomTokens,
+            compressKeepRecentMessages = default.compressKeepRecentMessages,
+            compressionOutputTokens = default.compressionOutputTokens,
+            compressionSummaryTargetTokens = default.compressionSummaryTargetTokens), legacy)
+        preferences.putSettings(SAMPLE, persisted = legacy)
+        assertEquals(SAMPLE, preferences.toSettings())
+        val next = SAMPLE.copy(compressionOutputTokens = 32_000)
+        preferences.putSettings(next, persisted = SAMPLE)
+        assertEquals(next, preferences.toSettings())
+    }
+
+    @Test
+    fun selectedTaskPromptPresetIdentitySurvivesPreferences() {
+        val originalBook = me.rerere.rikkahub.data.model.PromptBook().edit("TITLE", "old title")
+            .edit("COMPRESSION", "archive").save("A").applyPreset("A", setOf("TITLE")).edit("TITLE", "new title")
+        val original = SAMPLE.copy(assistants = listOf(Assistant(id = id(20), promptBook = originalBook)))
+        val restored = mutablePreferencesOf().apply { putSettings(original) }.toSettings()
+        assertEquals(original, restored)
+        val book = restored.assistants.single().promptBook
+        assertEquals(true, book.isApplied("A", setOf("TITLE")))
+        assertEquals("new title", book.presets.getValue("A")["TITLE"])
+        assertEquals("archive", book.values["COMPRESSION"])
+    }
+
     @Test
     fun bubbleMaterialSurvivesReloadIndependentlyOfReplyModeAndInputBackground() {
         val old = mutablePreferencesOf(SettingsStore.DISPLAY_SETTING to """{"bubbleOpacity":0.5}""").toSettings()
@@ -211,6 +244,12 @@ class SettingsFieldsTest {
 
         assertEquals(STORED_KEYS, stored.keys)
         assertEquals("private-model-fixture", stored["vault_model_pin"])
+        assertEquals("""{"min":"low","max":"high"}""", stored["vault_model_effort"])
+        assertEquals(false, stored["enable_proactive_compress"])
+        assertEquals(12_000, stored["auto_compress_headroom_tokens"])
+        assertEquals(17, stored["compress_keep_recent_messages"])
+        assertEquals(24_000, stored["compression_output_tokens"])
+        assertEquals(1_024, stored["compression_summary_target_tokens"])
         assertEquals(false, stored["dynamic_color"])
         assertEquals(9090, stored["web_server_port"])
         assertEquals(1.5f, stored["default_tts_playback_speed"])
@@ -347,6 +386,7 @@ private val SAMPLE = Settings(
     favoriteModels = listOf(id(30)),
     chatModelId = id(1),
     vaultModelPin = "private-model-fixture",
+    vaultModelEffort = EffortRange(ReasoningLevel.LOW, ReasoningLevel.HIGH),
     fastModelId = id(2),
     fastModelReasoningLevel = ReasoningLevel.LOW,
     memoryModelId = id(6),
@@ -365,6 +405,11 @@ private val SAMPLE = Settings(
     enableAutoCompress = false,
     autoCompressThreshold = 0.9f,
     autoCompressTokenThreshold = 75_000,
+    enableProactiveCompress = false,
+    autoCompressHeadroomTokens = 12_000,
+    compressKeepRecentMessages = 17,
+    compressionOutputTokens = 24_000,
+    compressionSummaryTargetTokens = 1_024,
     assistantId = id(20),
     providers = listOf(ProviderSetting.OpenAI(id = id(31), name = "Provider")),
     assistants = listOf(Assistant(id = id(20), name = "Assistant")),
@@ -429,6 +474,7 @@ private val STORED_KEYS = setOf(
     "favorite_models",
     "chat_model",
     "vault_model_pin",
+    "vault_model_effort",
     "fast_model",
     "fast_model_reasoning_level",
     "memory_model",
@@ -447,6 +493,11 @@ private val STORED_KEYS = setOf(
     "enable_auto_compress",
     "auto_compress_threshold",
     "auto_compress_token_threshold",
+    "enable_proactive_compress",
+    "auto_compress_headroom_tokens",
+    "compress_keep_recent_messages",
+    "compression_output_tokens",
+    "compression_summary_target_tokens",
     "providers",
     "select_assistant",
     "assistants",

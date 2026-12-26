@@ -5,6 +5,7 @@ import kotlinx.coroutines.CancellationException
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.PromptCacheDirective
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.workspace.WorkspaceLayout
@@ -324,7 +325,8 @@ private fun UIMessage.appendText(extra: String): UIMessage {
     val firstTextIndex = updatedParts.indexOfFirst { it is UIMessagePart.Text }
     if (firstTextIndex >= 0) {
         val text = updatedParts[firstTextIndex] as UIMessagePart.Text
-        updatedParts[firstTextIndex] = text.copy(text = text.text + extra)
+        updatedParts[firstTextIndex] = text.copy(text = text.text + extra,
+            promptCacheDirective = text.promptCacheDirective?.let { PromptCacheDirective.NO_BREAKPOINT })
     } else {
         updatedParts.add(UIMessagePart.Text(extra))
     }

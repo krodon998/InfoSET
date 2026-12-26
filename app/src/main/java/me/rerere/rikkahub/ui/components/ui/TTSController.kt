@@ -44,78 +44,10 @@ fun TTSController() {
     val ttsState = LocalTTSState.current
     val toaster = LocalToaster.current
 
-    val isSpeaking by ttsState.isSpeaking.collectAsState()
-    var isVisible by remember { mutableStateOf(false) }
-
+    // Legacy text read-aloud retains error reporting but no bottom Dock overlay.
     LaunchedEffect(ttsState, toaster) {
         ttsState.error.collect { error ->
-            if (error != null) {
-                toaster.show(message = error, type = ToastType.Error)
-            }
-        }
-    }
-
-    LaunchedEffect(isSpeaking) {
-        if (isSpeaking) {
-            // 如果开启，显示悬浮窗
-            isVisible = true
-        }
-    }
-
-    FloatingWindow(
-        tag = "tts_controller",
-        visibility = isVisible
-    ) {
-        val playbackState by ttsState.playbackState.collectAsState()
-        var expand by remember { mutableStateOf(false) }
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 4.dp,
-            modifier = Modifier.padding(8.dp),
-            shadowElevation = 4.dp,
-        ) {
-            Row(
-                modifier = Modifier.padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PlayPauseButton(playbackState = playbackState, ttsState = ttsState)
-
-                IconButton(
-                    onClick = {
-                        ttsState.stop()
-                        isVisible = false
-                    }
-                ) {
-                    Icon(
-                        imageVector = HugeIcons.Cancel01,
-                        contentDescription = null,
-                    )
-                }
-
-                AnimatedVisibility(expand) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        SpeedButton(playbackState, ttsState)
-
-                        FastForwardButton(ttsState = ttsState)
-                    }
-                }
-
-                IconButton(
-                    onClick = {
-                        expand = !expand
-                    }
-                ) {
-                    Icon(
-                        imageVector = if (expand) HugeIcons.ArrowLeft01 else HugeIcons.ArrowRight01,
-                        contentDescription = null,
-                    )
-                }
-            }
+            if (error != null) toaster.show(message = error, type = ToastType.Error)
         }
     }
 }

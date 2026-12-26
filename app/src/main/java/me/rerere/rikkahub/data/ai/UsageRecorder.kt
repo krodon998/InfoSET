@@ -12,6 +12,9 @@ import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.TextGenerationResult
 import me.rerere.ai.provider.effectivePricing
+import me.rerere.ai.provider.providers.openai.isOfficialOpenAI
+import me.rerere.ai.provider.providers.openai.supportsOfficialFlex
+import me.rerere.ai.provider.providers.openai.supportsExplicitResponseCache
 import me.rerere.ai.ui.StreamChunk
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.estimatedCostMicros
@@ -70,7 +73,23 @@ class UsageRecorder(
         durationMs: Long,
     ) {
         if (usage.promptTokens <= 0 && usage.completionTokens <= 0) return
-        val estimatedCost = usage.estimatedCostMicros(params.model.effectivePricing())
+        val officialExplicit = providerSetting is ProviderSetting.OpenAI && providerSetting.useResponseApi &&
+            providerSetting.baseUrl.trimEnd('/') == "https://api.openai.com/v1" &&
+            providerSetting.responsesPath == "/responses" && supportsExplicitResponseCache(params.model.modelId)
+        val standardEstimate = usage.estimatedCostMicros(params.model.effectivePricing(), officialExplicitCache = officialExplicit)
+        // Model token estimates use actual provider-reported tier; do not infer a bill.
+        val verifiedFlex = providerSetting.isOfficialOpenAI() &&
+            params.model.supportsOfficialFlex() && usage.serviceTier == "flex"
+        val estimatedCost = if (verifiedFlex) standardEstimate?.div(2) else standardEstimate
+        if (providerSetting.isOfficialOpenAI()) {
+            Log.i(TAG, "Official API service_tier=${usage.serviceTier ?: "unconfirmed"}; token estimate only, not invoice")
+        }
+        if (officialExplicit && usage.cacheWriteTokens > 0) {
+            val split = usage.cacheWriteTtlUsage?.takeIf { it.total == usage.cacheWriteTokens }
+            Log.i(TAG, "Official cache receipt: read=${usage.cachedTokens}, write=${usage.cacheWriteTokens}, " +
+                "30m=${split?.ttl30mTokens ?: "unknown"}, 12h=${split?.ttl12hTokens ?: "unknown"}; " +
+                (if (split == null) "upper-bound write estimate" else "token estimate, not invoice"))
+        }
         val record = UsageRecordEntity(
             createdAt = System.currentTimeMillis(),
             source = tag.source.name,

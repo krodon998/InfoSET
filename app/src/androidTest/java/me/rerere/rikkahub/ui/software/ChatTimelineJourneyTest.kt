@@ -89,6 +89,36 @@ class ChatTimelineJourneyTest {
     }
 
     @Test
+    fun composerMeasuresNarrowGlyphsAndKeepsFocusedDraftAcrossLayoutChanges() {
+        val owner = runBlocking { GlobalContext.get().get<SettingsStore>().awaitLoaded().assistantId }
+        val chat = Conversation.ofId(Uuid.random(), assistantId = owner)
+            .updateCurrentMessages(listOf(UIMessage.assistant("你好")))
+        withPrimaryChat(chat) {
+            val input = hasTestTag("chat_input")
+            awaitNode(input)
+            val editor = compose.onNode(input, useUnmergedTree = true)
+            editor.performTouchInput { click() }
+            val narrow = "iiiiiiiiiiiiiiiiii"
+            editor.performTextReplacement(narrow)
+            awaitNode(hasTestTag("chat.composer.compact"))
+            val compactHeight = editor.fetchSemanticsNode().boundsInRoot.height
+            val long = "今天想看星星。This is a much longer mixed-language draft."
+            editor.performTextReplacement(long)
+            awaitNode(hasTestTag("chat.composer.stacked"))
+            assertEquals(long, editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            assertTrue(editor.fetchSemanticsNode().config[SemanticsProperties.Focused])
+            editor.performTextReplacement("一行\n第二行")
+            awaitNode(hasTestTag("chat.composer.stacked"))
+            editor.performTextReplacement("短句")
+            awaitNode(hasTestTag("chat.composer.compact"))
+            assertEquals("短句", editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            assertTrue(editor.fetchSemanticsNode().config[SemanticsProperties.Focused])
+            assertTrue(editor.fetchSemanticsNode().boundsInRoot.height <= compactHeight + 8f)
+            compose.onNode(hasTestTag("chat_send_button"), useUnmergedTree = true).assertIsDisplayed()
+        }
+    }
+
+    @Test
     fun scrubDraftWithGlassAndVisitArchive() {
         val owner = runBlocking { GlobalContext.get().get<SettingsStore>().awaitLoaded().assistantId }
         val chat = Conversation.ofId(Uuid.random(), assistantId = owner)

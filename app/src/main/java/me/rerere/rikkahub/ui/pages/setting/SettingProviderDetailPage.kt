@@ -82,6 +82,12 @@ import kotlinx.coroutines.launch
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.providers.openai.OfficialOpenAITier
+import me.rerere.ai.provider.providers.openai.isOfficialOpenAI
+import me.rerere.ai.provider.providers.openai.officialTier
+import me.rerere.ai.provider.providers.openai.withOfficialTier
+import me.rerere.ai.provider.providers.openai.supportsOfficialFlex
+import me.rerere.ai.provider.providers.openai.supportsOfficialDiscountedBackground
 import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.ModelPricing
 import me.rerere.ai.provider.ModelType
@@ -767,6 +773,42 @@ private fun ModelSettingsForm(
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
+
+                        if ((model.providerOverwrite ?: parentProvider).isOfficialOpenAI() && model.type == ModelType.CHAT) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("官方 API · 处理档位")
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf(null, OfficialOpenAITier.AUTO, OfficialOpenAITier.STANDARD, OfficialOpenAITier.FLEX).forEach { tier ->
+                                        androidx.compose.material3.FilterChip(
+                                            selected = model.officialTier() == tier,
+                                            enabled = tier != OfficialOpenAITier.FLEX || model.supportsOfficialFlex(),
+                                            onClick = { onModelChange(model.withOfficialTier(tier)) },
+                                            label = { Text(when(tier) {
+                                                null -> "不指定"
+                                                OfficialOpenAITier.AUTO -> "自动"
+                                                OfficialOpenAITier.STANDARD -> "标准"
+                                                OfficialOpenAITier.FLEX -> "Flex · 省费"
+                                            }) },
+                                        )
+                                    }
+                                }
+                                Text(if (model.supportsOfficialFlex())
+                                    "Flex 可能较慢；容量不足只按服务端延时有限重试，不自动换标准价。"
+                                    else "此模型的 Flex 未确认或不支持，不发送 Flex 参数。",
+                                    style = MaterialTheme.typography.bodySmall)
+                                Text(if (model.supportsOfficialDiscountedBackground())
+                                    "2h / 8h 官方后台窗口：模型支持，但本应用尚无可靠断线恢复队列，暂不可用。"
+                                    else "2h / 8h：此模型不在官方折扣后台窗口名单。",
+                                    style = MaterialTheme.typography.bodySmall)
+                                Text("服务档位以响应 service_tier 为准；价格栏填写标准价，不代表实际账单。",
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+
+                        if (!(model.providerOverwrite ?: parentProvider).isOfficialOpenAI() && model.officialTier() != null) {
+                            Text("当前端点不支持已选官方处理档位；请求会暂停。")
+                            TextButton(onClick = { onModelChange(model.withOfficialTier(null)) }) { Text("清除官方处理档位") }
+                        }
 
                         ModelPricingEditor(
                             pricing = model.pricing,

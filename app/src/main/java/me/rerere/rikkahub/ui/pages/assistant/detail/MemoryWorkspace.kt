@@ -507,6 +507,7 @@ internal fun AtomWorkspace(library: String, atoms: List<MemoryAtom>, galaxies: L
 }
 
 internal fun ReviewProgress.confirmedNotes(applied: Set<String>, mergeReceipts: Map<String, String>): ReviewProgress {
+    check(done || paused)
     val confirmed = notes.filter { it.id in applied }
     check(confirmed.size == applied.size && confirmed.filter { it.merge != null }.map { it.id }.toSet() == mergeReceipts.keys)
     val merges = mergeReceipts.map { (id, receipt) -> ReviewChange(id, "已合并", receipt) }
@@ -541,6 +542,7 @@ internal fun reviewMemberIds(
     !loaded -> emptySet()
     progress == null -> members
     history -> progress.changes.mapTo(hashSetOf()) { it.atomId }
+    !progress.done && !progress.paused -> emptySet()
     else -> buildSet {
         for (note in progress.notes) {
             add(note.id)
@@ -614,8 +616,9 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
     var offset by remember(session) { mutableIntStateOf(0) }
     var portion by remember(session) { mutableIntStateOf(Int.MAX_VALUE) }
     var remainder by remember(session) { mutableStateOf<List<String>?>(null) }
-    val required = remember(source.atomIds, loaded, p, history) {
-        reviewMemberIds(source.atomIds, loaded, p, history)
+    val required = remember(source.atomIds, loaded, p, history, ledger) {
+        // The ledger page renders its own files; it does not need atom bodies.
+        if (ledger) emptySet() else reviewMemberIds(source.atomIds, loaded, p, history)
     }
     // Reset the result when switching dialogs. Never offer to dismiss "missing" notes
     // while the first scoped read is still in flight.
@@ -788,7 +791,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                     }, modifier = Modifier.fillMaxWidth())
                     if (p.failure.isNotBlank()) Text(p.failure, color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.testTag("memory.review.failure"))
-                    if (result != null && p.notes.size > changes.size) Text("有 ${p.notes.size - changes.size} 条建议已变化，请重新核对")
+                    if (stable && result != null && p.notes.size > changes.size) Text("有 ${p.notes.size - changes.size} 条建议已变化，请重新核对")
                 }
                 if (busy || result == null || !loaded && !readFailed) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (changes.isNotEmpty()) {
@@ -840,7 +843,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
         },
         controls = {
             if (pause) TextButton({ close() }, enabled = !busy) { Text("后台继续") }
-            val applying = p != null && picked.isNotEmpty()
+            val applying = stable && picked.isNotEmpty()
             val count = picked.count { it.retireReason != null }
             FilledTonalButton(enabled = loaded && result != null && !busy && signal?.checking != true && (pause || enabled && when {
                 p == null -> !running && page.isNotEmpty()

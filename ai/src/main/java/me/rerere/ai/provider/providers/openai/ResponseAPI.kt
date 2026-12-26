@@ -87,6 +87,7 @@ private const val TAG = "ResponseAPI"
 internal class ResponsesEndpoint(
     val url: String,
     val capabilities: ResponseProviderCapabilities = ResponseProviderCapabilities(),
+    val explicitPromptCacheSupported: Boolean = false,
     // 构建请求时调用，负责请求头和鉴权；可挂起，以便先刷新 token
     val configureRequest: suspend Request.Builder.() -> Unit,
 )
@@ -110,6 +111,7 @@ class ResponseAPI(
     private fun ProviderSetting.OpenAI.toResponsesEndpoint(params: TextGenerationParams) = ResponsesEndpoint(
         url = "$baseUrl$responsesPath",
         capabilities = resolveResponseProviderCapabilities(baseUrl.toHttpUrl().host),
+        explicitPromptCacheSupported = baseUrl.trimEnd('/') == "https://api.openai.com/v1" && responsesPath == "/responses",
         configureRequest = {
             headers(mergeCustomHeaders(params.customHeaders))
             addHeader("Authorization", "Bearer ${keyRoulette.next(apiKey, id.toString())}")
@@ -128,6 +130,7 @@ class ResponseAPI(
             messages = messages,
             params = params,
             stream = false,
+            explicitPromptCacheSupported = endpoint.explicitPromptCacheSupported,
         )
         val protectedPayload = carriesVaultTools(params.tools, messages)
         val suppressLogging = protectedPayload || params.tools.hasDirectory()
@@ -165,6 +168,7 @@ class ResponseAPI(
             messages = messages,
             params = params,
             stream = true,
+            explicitPromptCacheSupported = endpoint.explicitPromptCacheSupported,
         )
         val protectedPayload = carriesVaultTools(params.tools, messages)
         val suppressLogging = protectedPayload || params.tools.hasDirectory()
@@ -249,8 +253,12 @@ class ResponseAPI(
         capabilities: ResponseProviderCapabilities,
         messages: List<UIMessage>,
         params: TextGenerationParams,
-        stream: Boolean
+        stream: Boolean,
+        explicitPromptCacheSupported: Boolean = false,
     ): JsonObject {
+        val explicitSupported = explicitPromptCacheSupported && supportsExplicitResponseCache(params.model.modelId)
+        val cache = responseExplicitCachePlan(messages, params, explicitSupported)
+        val wireCache = cache?.takeIf { it.hasBreakpoints }
         return buildJsonObject {
             put("model", params.model.modelId)
             put("stream", stream)
@@ -268,17 +276,22 @@ class ResponseAPI(
             val systemPrompt = messages.firstOrNull { it.role == MessageRole.SYSTEM }
                 ?.parts?.filterIsInstance<UIMessagePart.Text>()?.joinToString("\n") { it.text }
             val systemRole = capabilities.systemMessageRole
-            if (systemPrompt != null && systemRole == null) put("instructions", systemPrompt)
+            if (systemPrompt != null && systemRole == null && wireCache == null) put("instructions", systemPrompt)
 
             // messages
             putJsonArray("input") {
-                if (!systemPrompt.isNullOrEmpty() && systemRole != null) {
+                if (!systemPrompt.isNullOrEmpty() && (systemRole != null || wireCache != null)) {
                     add(buildJsonObject {
-                        put("role", systemRole)
-                        put("content", systemPrompt)
+                        // The official API documents developer input as the reusable equivalent
+                        // of its top-level instructions. Never elevate ordinary user evidence.
+                        put("role", systemRole ?: "developer")
+                        if (wireCache != null) {
+                            val parts = messages.first { it.role == MessageRole.SYSTEM }.parts.filterIsInstance<UIMessagePart.Text>()
+                            put("content", wireCache.joinedInput(parts))
+                        } else put("content", systemPrompt)
                     })
                 }
-                buildMessages(messages, capabilities).forEach { add(it) }
+                buildMessages(messages, capabilities, wireCache).forEach { add(it) }
             }
 
             // reasoning
@@ -350,12 +363,19 @@ class ResponseAPI(
                     }
                 }
             }
-        }.mergeCustomBody(params.customBody).normalizeEffort(params.model.modelId)
+        }.mergeCustomBody(params.customBody.filterNot {
+            it.key == "prompt_cache_breakpoint" ||
+                (it.key == "prompt_cache_options" && (cache != null || !explicitSupported))
+        })
+            .normalizeEffort(params.model.modelId).let { request ->
+                if (cache == null) request else JsonObject(request + ("prompt_cache_options" to cache.options))
+            }
     }
 
     internal fun buildMessages(
         messages: List<UIMessage>,
         capabilities: ResponseProviderCapabilities = ResponseProviderCapabilities(),
+        cache: ExplicitResponseCachePlan? = null,
     ) = buildJsonArray {
         messages
             .filter { message ->
@@ -373,9 +393,11 @@ class ResponseAPI(
                     if (message.isSynthetic && message.developerInstruction) {
                         add(buildJsonObject {
                             put("role", "developer")
-                            put("content", message.toText())
+                            if (cache != null && message.parts.all { it is UIMessagePart.Text }) {
+                                put("content", cache.joinedInput(message.parts.filterIsInstance<UIMessagePart.Text>()))
+                            } else put("content", message.toText())
                         })
-                    } else addUserItems(message)
+                    } else addUserItems(message, cache)
                 }
             }
     }
@@ -571,20 +593,20 @@ class ResponseAPI(
         })
     }
 
-    private fun JsonArrayBuilder.addUserItems(message: UIMessage) {
+    private fun JsonArrayBuilder.addUserItems(message: UIMessage, cache: ExplicitResponseCachePlan? = null) {
         val contentParts = message.parts.filter { it is UIMessagePart.Text || it is UIMessagePart.Image }
         if (contentParts.isNotEmpty()) {
-            addContentItem(message.role, contentParts)
+            addContentItem(message.role, contentParts, cache)
         }
     }
 
-    private fun JsonArrayBuilder.addContentItem(role: MessageRole, parts: List<UIMessagePart>) {
+    private fun JsonArrayBuilder.addContentItem(role: MessageRole, parts: List<UIMessagePart>, cache: ExplicitResponseCachePlan? = null) {
         if (parts.isEmpty()) return
 
         add(buildJsonObject {
             put("role", JsonPrimitive(role.name.lowercase()))
 
-            if (parts.isOnlyTextPart()) {
+            if (parts.isOnlyTextPart() && (cache == null || role != MessageRole.USER)) {
                 put("content", (parts.first() as UIMessagePart.Text).text)
             } else {
                 putJsonArray("content") {
@@ -594,6 +616,7 @@ class ResponseAPI(
                                 add(buildJsonObject {
                                     put("type", if (role == MessageRole.USER) "input_text" else "output_text")
                                     put("text", part.text)
+                                    if (role == MessageRole.USER) cache?.breakpoint(part)?.let { put("prompt_cache_breakpoint", it) }
                                 })
                             }
 
@@ -739,7 +762,9 @@ class ResponseAPI(
                     ?.get("reason")?.jsonPrimitive?.contentOrNull
                 if (status == "incomplete" && reason != null) "$status:$reason" else status
             },
-            usage = parseTokenUsage(jsonObject["usage"]?.jsonObject),
+            usage = parseTokenUsage(jsonObject["usage"]?.jsonObject)?.copy(
+                serviceTier = jsonObject["service_tier"]?.jsonPrimitive?.contentOrNull,
+            ),
             modelEvidenceSource = jsonObject["model"]?.jsonPrimitive?.contentOrNull
                 ?.takeIf(String::isNotBlank)?.let { "response.model" },
         )
@@ -754,10 +779,8 @@ class ResponseAPI(
             cachedTokens =
             jsonObject["input_tokens_details"]?.jsonObjectOrNull?.get("cached_tokens")?.jsonPrimitive?.intOrNull
                 ?: 0,
-            cacheWriteTokens =
-            jsonObject["input_tokens_details"]?.jsonObjectOrNull?.get("cache_write_tokens")?.jsonPrimitive?.intOrNull
-                ?: jsonObject["cache_creation_input_tokens"]?.jsonPrimitive?.intOrNull
-                ?: 0,
+            cacheWriteTokens = responseCacheWrittenTokens(jsonObject),
+            cacheWriteTtlUsage = responseCacheWriteBreakdown(jsonObject),
             reasoningTokens =
             jsonObject["output_tokens_details"]?.jsonObjectOrNull?.get("reasoning_tokens")?.jsonPrimitive?.intOrNull
                 ?: 0,

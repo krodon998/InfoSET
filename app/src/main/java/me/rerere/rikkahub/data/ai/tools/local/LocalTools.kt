@@ -31,7 +31,7 @@ class LocalTools(
 
     val clipboardTool by lazy { buildClipboardTool(context) }
 
-    val ttsTool by lazy { buildTextToSpeechTool(eventBus, ttsManager, settingsStore) }
+    val ttsTool by lazy { buildTextToSpeechTool(context, eventBus, ttsManager, settingsStore) }
 
     val askUserTool by lazy { buildAskUserTool() }
 
