@@ -60,6 +60,7 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.activityPolicyFor
 import me.rerere.rikkahub.data.datastore.resolveModelCandidates
+import me.rerere.rikkahub.data.datastore.routingForAssistant
 import me.rerere.rikkahub.data.repository.ActivityCategory
 import me.rerere.rikkahub.data.repository.ActivityPeriod
 import me.rerere.rikkahub.data.repository.ActivityResult
@@ -620,9 +621,10 @@ class AireNudgeRuntime(
         facts: AireNudgeStateFacts,
         allowedKinds: Set<AutonomousActivityKind>,
     ): AireNudgeAction? {
-        val candidates = settings.resolveModelCandidates(ModelOperation.BACKGROUND)
+        val scoped = settings.routingForAssistant(assistantUuid, ModelOperation.BACKGROUND)
+        val candidates = scoped.resolveModelCandidates(ModelOperation.BACKGROUND)
         if (candidates.isEmpty()) return null
-        val preferred = candidates.firstOrNull { it.ref.modelId == settings.fastModelId }?.ref
+        val preferred = candidates.firstOrNull { it.ref.modelId == scoped.fastModelId }?.ref
         val taskId = "aire-nudge:$assistantId:${UUID.randomUUID()}"
         val checkpoint = AIRE_NUDGE_CHECKPOINT_PREFIX + assistantId
         return try {

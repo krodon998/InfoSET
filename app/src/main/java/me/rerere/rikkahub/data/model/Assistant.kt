@@ -10,6 +10,7 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
 import me.rerere.rikkahub.data.datastore.AutonomousActivityPolicy
+import me.rerere.rikkahub.data.datastore.ModelRoutingPolicy
 import me.rerere.rikkahub.utils.SimpleCache
 import java.util.concurrent.TimeUnit
 import kotlin.uuid.Uuid
@@ -72,6 +73,8 @@ data class Assistant(
     val autonomousActivityOverride: AutonomousActivityPolicy? = null,
     val recallPolicy: RecallPolicy = RecallPolicy(),
     val promptBook: PromptBook = PromptBook(),
+    /** Optional task route overrides. Memory processing and private vault keep their dedicated policies. */
+    val taskRouting: ModelRoutingPolicy = ModelRoutingPolicy(),
 )
 
 const val AUTO_CONTEXT_TOKEN_BUDGET = 48_000

@@ -1512,7 +1512,7 @@ class ChatService(
             val continuing = target.history.lastOrNull()?.let { reply ->
                 reply.role == MessageRole.ASSISTANT && reply.getTools().any { !it.isExecuted }
             } == true
-            if (continuing) runtimeModelExecutor.ensureChatTask(runtimeTaskId, conversationId, runtimeCheckpointRef)
+            if (continuing) runtimeModelExecutor.ensureChatTask(runtimeTaskId, conversationId, runtimeCheckpointRef, conversation.assistantId)
             val turn = retained?.takeIf {
                 approvedMessage != null && approvedMessage == target.continuedMessageId &&
                     it.conversationId == conversationId && it.assistant == settings.getAssistantOf(conversation) &&

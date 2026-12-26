@@ -119,6 +119,7 @@ class RuntimeModelExecutor(
             requiredAbilities = requiredAbilities,
             requiredInputModalities = requiredInputModalities,
             initialProfile = initialProfile,
+            assistantId = usageTag.assistantId,
         )
         val selection = routingEngine.selectNext(taskId)
         val attempt = selection.attempt ?: throw waitingException(selection)
@@ -151,7 +152,7 @@ class RuntimeModelExecutor(
         ): Pair<List<UIMessage>, TextGenerationParams> {
             val effectiveMessages = messages.withAdultSourcePermission(policy, adultPermissionEnabled)
             policy.validate(effectiveMessages)
-            return effectiveMessages to policy.textParams(routingEngine.limitEffort(operation, params), taskId)
+            return effectiveMessages to policy.textParams(routingEngine.limitEffort(operation, params, usageTag.assistantId), taskId)
         }
         val spending = meter?.takeIf { usageTag.source == UsageSource.MEMORY }
         val meterKey = "${providerSetting.id}/${model.id}/${model.modelId}"
@@ -356,8 +357,8 @@ class RuntimeModelExecutor(
         )
     }
 
-    suspend fun ensureChatTask(taskId: String, conversationId: kotlin.uuid.Uuid, checkpoint: String) {
-        routingEngine.startTask(taskId, ModelOperation.CHAT, "model:0", checkpoint, conversationId = conversationId)
+    suspend fun ensureChatTask(taskId: String, conversationId: kotlin.uuid.Uuid, checkpoint: String, assistantId: kotlin.uuid.Uuid? = null) {
+        routingEngine.startTask(taskId, ModelOperation.CHAT, "model:0", checkpoint, conversationId = conversationId, assistantId = assistantId)
     }
 
     suspend fun markToolStarted(

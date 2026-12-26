@@ -47,13 +47,13 @@ class TranslationHandler(
         }
         val translation = TaskPrompt.TRANSLATE.resolve(settings.assistants.singleOrNull { it.id == owner }, settings.translatePrompt)
         val sourceKey = messageId?.toString() ?: sourceText.hashCode().toString()
-        val checkpoint = "translation:${conversationId ?: "global"}:$sourceKey:${targetLanguage.toLanguageTag()}:${memoryStamp(translation).take(16)}"
+        val checkpoint = "translation:${owner ?: "shared"}:${conversationId ?: "global"}:$sourceKey:${targetLanguage.toLanguageTag()}:${memoryStamp(translation).take(16)}"
 
         runtimeModelExecutor.executeSingleStep(
             taskId = checkpoint,
             operation = ModelOperation.TRANSLATION,
             checkpointRef = checkpoint,
-            usageTag = UsageTag(UsageSource.TRANSLATION, conversationId = conversationId),
+            usageTag = UsageTag(UsageSource.TRANSLATION, assistantId = owner, conversationId = conversationId),
             preferredCandidate = preferred,
             request = { prepared ->
                 if (!ModelRegistry.QWEN_MT.match(prepared.model.modelId)) {
