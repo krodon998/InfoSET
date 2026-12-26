@@ -24,6 +24,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -567,7 +568,7 @@ internal val StarReview.differentMentionTimes: Boolean
     get() = merge != null && atom.occurredAt != merge.occurredAt
 
 internal val StarReview.canBulkConfirm: Boolean
-    get() = retireReason == null && !differentMentionTimes
+    get() = retireReason == null && !differentMentionTimes && mergeKind != "evolution"
 
 private fun StarReview.mentionTimes(): String {
     val format = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.MEDIUM)
@@ -623,6 +624,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
     val db = koinInject<AppDatabase>()
     val service = koinInject<MemoryGalaxyService>()
     val repository = koinInject<AtomicMemoryRepository>()
+    val archive = koinInject<me.rerere.rikkahub.data.repository.ConversationRepository>()
     val edit = koinInject<MemoryAtomEditService>()
     val merge = koinInject<AtomMergeService>()
     val scope = rememberCoroutineScope()
@@ -958,6 +960,8 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                                         proposal.retireReason != null -> "建议删除 · " + proposal.retireReason
                                         proposal.rewrite != null -> "建议改为 · " + proposal.rewrite
                                         proposal.move != null -> "移到「" + proposal.move.name + "」，保留其他归属"
+                                        proposal.merge != null && proposal.mergeSummary != null ->
+                                            "建议统合 · " + proposal.mergeSummary + "\n保留原话与来源 · " + proposal.merge.statement
                                         proposal.merge != null -> "保留双方原文与来源，合并这条记忆\n" + proposal.merge.statement
                                         else -> "将「" + atom.tags.joinToString("、") + "」改成「" +
                                             proposal.tags.orEmpty().joinToString("、") + "」"
@@ -982,7 +986,8 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                     withContext(Dispatchers.IO) {
                         session.start(source, page, offset, portion, ordered.drop(offset + page.size).map { it.id },
                             repository.recallScopes(library).keys, home, allowDelete, full = fullReview, catalog = rows,
-                            promptVersion = assistant.promptBook.values["AUDIT"]?.let { me.rerere.rikkahub.data.ai.memoryStamp(it) }.orEmpty())
+                            promptVersion = assistant.promptBook.values["AUDIT"]?.let { me.rerere.rikkahub.data.ai.memoryStamp(it) }.orEmpty(),
+                            evidence = repository.ledgerSourceEdges(library))
                     }
                 } else if (!applying) launchChange {
                     pendingOnly = false
@@ -994,6 +999,10 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                             check(live == p && (live.done || live.paused))
                             val current = requireNotNull(store.awaitLoaded().getAssistantById(assistant.id))
                             check(current.enableMemory && current.memoryId == library)
+                            val archivedWindows = store.awaitLoaded().assistants.filter { it.memoryId == library }
+                                .flatMap { archive.observeBranchMetadata(it.id).first()
+                                    .mapNotNull { row -> row.join?.archiveId?.toString() } }.toSet()
+                            val guard = me.rerere.rikkahub.data.ai.RecallIntent("", archivedWindows)
                             val updated = db.withTransaction {
                                 val mergeReceipts = linkedMapOf<String, String>()
                                 val galaxies = db.memoryGalaxyDao().getGalaxies(library).associateBy { it.id }
@@ -1003,11 +1012,18 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                                         actual.lockLevel != "FIXED" && actual.name == g.name)
                                 }
                                 val scopes = repository.recallScopes(library)
+                                val archived = repository.excludedSources(library, guard)
                                 val originals = picked.flatMap { listOfNotNull(it.atom, it.merge) }
                                 val memberships = originals.associate { atom ->
-                                    check(atom.id !in scopes && repository.getAtom(library, atom.id)?.updatedAt == atom.updatedAt)
+                                    check(atom.id !in scopes && atom.id !in archived && !guard.maintenanceRestricted(atom) &&
+                                        repository.getAtom(library, atom.id)?.updatedAt == atom.updatedAt)
                                     val ids = service.memberships(library, atom.id).map { it.galaxyId }
                                     check(source.id in ids && ids.none { galaxies[it]?.lockLevel == "FIXED" })
+                                    val initial = live.stamps[atom.id]
+                                    check(initial == null || initial == me.rerere.rikkahub.data.repository.reviewIdentity(
+                                        atom, source.id, ids, repository.sourcesOf(library, atom.id).toSet()).stamp) {
+                                        "来源或归属已变化，请重新整理"
+                                    }
                                     atom.id to ids.filter { galaxies[it]?.status == "ACTIVE" }
                                 }
                                 for (proposal in picked) {
@@ -1021,9 +1037,14 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                                         proposal.move != null -> service.setMemberships(library, UniverseActor.User,
                                             atom.id, (memberships.getValue(atom.id) - source.id + proposal.move.id).distinct(),
                                             reason = "已确认的星系复核")
-                                        proposal.merge != null -> mergeReceipts[atom.id] = merge.merge(library, atom.id,
-                                            listOf(proposal.merge.id), listOf(atom.statement, proposal.merge.statement)
-                                                .distinct().joinToString("\n"))
+                                        proposal.merge != null -> {
+                                            val statement = proposal.mergeSummary?.let {
+                                                checkNotNull(me.rerere.rikkahub.data.repository.synthesisText(
+                                                    atom, proposal.merge, it, proposal.mergeKind))
+                                            } ?: listOf(atom.statement, proposal.merge.statement).distinct().joinToString("\n")
+                                            mergeReceipts[atom.id] = merge.merge(library, atom.id,
+                                                listOf(proposal.merge.id), statement)
+                                        }
                                         else -> {
                                             val draft = MemoryAtomEditDraft.from(atom).copy(tags = requireNotNull(proposal.tags))
                                             check(edit.update(library, atom.id, atom.updatedAt, draft) is MemoryAtomEditResult.Success)

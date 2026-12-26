@@ -4,6 +4,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WindowDigestTest {
+    @Test fun synthesisUsesOnlyDistinctLocalOrdinalsAndStructuredSafeText() {
+        val response = """{"changes":[
+            {"n":0,"synthesize":{"peer":1,"kind":"theme","text":"互补总结"}},
+            {"n":1,"tags":["已占用"]},
+            {"n":2,"synthesize":{"peer":0,"kind":"evolution","text":"不应复用"}},
+            {"n":2,"synthesize":{"peer":3,"kind":"unknown","text":"无效"}},
+            {"n":2,"synthesize":{"peer":3,"kind":"evolution","text":"过去和现在"}},
+            {"n":4,"synthesize":{"peer":5,"kind":"theme","text":"越界"}}
+        ]}"""
+        val actual = parseGalaxyReview(response, 5, 0)
+        assertEquals(listOf(
+            ReviewChoice(0, duplicate = 1, mergeSummary = "互补总结", mergeKind = "theme"),
+            ReviewChoice(2, duplicate = 3, mergeSummary = "过去和现在", mergeKind = "evolution")
+        ), actual)
+    }
+
     @Test fun reviewRejectsInjectedActionsStaleOrdinalsAndOverlappingChanges() {
         val result = parseGalaxyReview("""{"changes":[{"n":-1,"move":0},{"n":0,"move":8},
             {"n":0,"delete":true},{"n":0,"tags":["令牌"]},{"n":0,"merge":1},{"n":1,"move":1},

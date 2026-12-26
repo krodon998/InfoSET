@@ -93,6 +93,8 @@ internal data class ReviewChoice(
     val duplicate: Int? = null,
     val rewrite: String? = null,
     val retireReason: String? = null,
+    val mergeSummary: String? = null,
+    val mergeKind: String? = null,
 )
 
 internal fun parseGalaxyReview(reply: String, count: Int, destinations: Int): List<ReviewChoice> {
@@ -108,12 +110,23 @@ internal fun parseGalaxyReview(reply: String, count: Int, destinations: Int): Li
         val retire = safeText("retire_reason", 160)
         val dest = (obj["move"] as? JsonPrimitive)?.intOrNull
         val other = (obj["merge"] as? JsonPrimitive)?.intOrNull
+        val synth = obj["synthesize"] as? JsonObject
+        val peer = (synth?.get("peer") as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
+        val summary = (synth?.get("text") as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()
+            ?.takeIf { it.length in 1..1200 && extractableMemory(it) }
+        val kind = (synth?.get("kind") as? JsonPrimitive)?.takeIf { it.isString }?.content
         val tags = (obj["tags"] as? JsonArray)?.map {
             val text = (it as? JsonPrimitive)?.takeIf { part -> part.isString }?.content?.trim() ?: return@mapNotNull null
             if (text.length !in 1..32 || !extractableMemory(text) || '\n' in text) return@mapNotNull null
             text
         }?.distinct()
         val choice = when {
+            synth != null && synth.keys == setOf("peer", "text", "kind") && peer != null &&
+                peer in 0 until count && peer != index && peer !in used && summary != null &&
+                kind in setOf("theme", "evolution") -> {
+                used.add(peer)
+                ReviewChoice(index, duplicate = peer, mergeSummary = summary, mergeKind = kind)
+            }
             rewrite != null -> ReviewChoice(index, rewrite = rewrite)
             retire != null -> ReviewChoice(index, retireReason = retire)
             dest != null && dest in 0 until destinations -> ReviewChoice(index, destination = dest)

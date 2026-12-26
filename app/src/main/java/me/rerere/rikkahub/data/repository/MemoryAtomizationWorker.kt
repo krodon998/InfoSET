@@ -571,6 +571,8 @@ internal data class StarReview(
     val merge: me.rerere.rikkahub.data.model.MemoryAtom? = null,
     val rewrite: String? = null,
     val retireReason: String? = null,
+    val mergeSummary: String? = null,
+    val mergeKind: String? = null,
 )
 
 internal suspend fun auditGalaxy(
@@ -590,7 +592,7 @@ internal suspend fun auditGalaxy(
         extractableMemory(it.statement + it.tags.joinToString() + it.topic.orEmpty()) }
     require(extractableMemory(source.name) && selected.isNotEmpty())
     val suggestions = mutableListOf<StarReview>()
-    val batches = selected.memoryPages()
+    val batches = themeReviewPages(selected)
     for (batch in batches) {
         currentCoroutineContext().ensureActive()
         val settings = store.awaitLoaded()
@@ -609,7 +611,10 @@ internal suspend fun auditGalaxy(
                     put("n", index); put("text", atom.statement.take(800))
                     put("quotes", atom.reviewEvidence())
                     put("topic", atom.topic?.take(60)); put("tags", atom.tags.joinToString().take(160))
-                    put("event", atom.occurredAt)
+                    put("occurred_at", atom.occurredAt)
+                    put("event", atom.event?.take(80))
+                    put("people", atom.people.joinToString("、").take(160))
+                    put("place", atom.place?.take(80))
                 }) }
             })
         }
@@ -626,7 +631,8 @@ internal suspend fun auditGalaxy(
                         if (level == ReasoningLevel.OFF && model.modelId.contains("gpt-6.3-astra", true)) ReasoningLevel.LOW else level)
                     runtime.annotateAttempt(prepared.attempt.id, params)
                     prepared.provider.generateText(prepared.providerSetting, listOf(
-                        UIMessage.system(TaskPrompt.AUDIT.resolve(actor, galaxyAuditText) + "\n" + injection),
+                        UIMessage.system(TaskPrompt.AUDIT.resolve(actor, galaxyAuditText) + "\n" +
+                            """结构化输出补充：互补的同一主题事实可用 {"n":0,"synthesize":{"peer":1,"text":"依据两颗星证据重写为完整总结","kind":"theme"}}；保留双方源边和各自信息。稳定偏好变化可用 kind=evolution，清楚区分过去与现在。不同事件不能统合，不能编造或平均化矛盾。不能只是拼接，也不能只留下其中一条。reference 只供理解。其余结构仍按原任务。""" + "\n" + injection),
                         UIMessage.user(input.toString())
                     ), params).message.toText()
                 })
@@ -643,7 +649,10 @@ internal suspend fun auditGalaxy(
             if (choice.tags == atom.tags || choice.rewrite == atom.statement) continue
             if ((choice.rewrite != null || choice.retireReason != null) &&
                 (atom.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE || atom.statement.length > 800)) continue
-            suggestions += StarReview(atom, choice.destination?.let { editable[it] }, choice.tags, other, choice.rewrite, choice.retireReason)
+            if (choice.mergeSummary != null && (other == null ||
+                    synthesisText(atom, other, choice.mergeSummary, choice.mergeKind) == null)) continue
+            suggestions += StarReview(atom, choice.destination?.let { editable[it] }, choice.tags, other,
+                choice.rewrite, choice.retireReason, choice.mergeSummary, choice.mergeKind)
         }
     }
     return suggestions
