@@ -305,17 +305,18 @@ private fun DrawScope.hardback(
     }
     // A contact shadow under the case, fading as the volume lifts away from the shelf.
     val anchor = c.centre
-    val shadowAlpha = (1f - c.raised * .6f) * .021f
+    val shadowAlpha = (1f - c.raised * .6f) * .034f
     val shadowTint = Color(0xFF10294E)
     for (i in 8 downTo 1) {
-        val dist = (i * 3.35f + c.raised * i * 2.5f) * u
+        val penumbra = i / 8f
+        val dist = (3.8f + 24f * penumbra * penumbra + c.raised * 42f * penumbra) * u
         fun drop(x: Float, y: Float, z: Float): Offset {
             val q = c.project(x, y, z)
             return q +
                 (q - anchor) * (dist / (c.side * .46f)) +
-                Offset(4f * u, 7f * u + dist * .28f)
+                Offset(-keyLight.x, -keyLight.y) * ((7f + 30f * c.raised) * u + dist * .28f)
         }
-        val color = shadowTint.copy(alpha = shadowAlpha)
+        val color = shadowTint.copy(alpha = shadowAlpha * (1f - penumbra * .78f))
         if (abs(c.front.z) > .09f) {
             val far = if (c.front.z > 0f) -HALF else HALF
             quad(drop(0f, 0f, far), drop(W, 0f, far), drop(W, H, far), drop(0f, H, far), color)
@@ -1001,6 +1002,20 @@ private fun DrawScope.volumeFace(
             )
         }
 
+        // A broad reflection grazes the fore edge as a volume leaves the centre.
+        // Shade inside the jacket's projected plane so it never slides onto the title.
+        val incidence = abs(c.right.z).coerceAtMost(1f)
+        val left = c.right.z > 0f
+        val reach = W * (.09f + .22f * incidence)
+        val rim = if (left) W else 0f
+        val inner = if (left) W - reach else reach
+        drawRect(
+            Brush.linearGradient(
+                0f to Color.Transparent, .77f to shade.copy(.76f), .94f to shade, 1f to silver,
+                start = Offset(inner, 0f), end = Offset(rim, 0f),
+            ),
+            size = board, alpha = incidence * incidence * .26f,
+        )
         // Fold, groove and shallow shoulders in the case. Grazing light travels across the foil.
         drawRect(
             Brush.horizontalGradient(

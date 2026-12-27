@@ -150,7 +150,7 @@ internal fun DiaryCurtain(
     val haptic = LocalHapticFeedback.current
     val drape = remember(side) { diaryDrape(side) }
     val closed = drape.closed
-    val shift = skyOffset(tilt && closed < 1f)
+    val shift = skyOffset(tilt && !still && closed < 1f)
     val phase = curtainBeat(still || closed >= 1f)
     val scope = rememberCoroutineScope()
     val stars = remember(still) { Random(2061).run { List(if (still) 200 else 660) { Triple(nextFloat(), nextFloat(), nextFloat()) } } }
@@ -228,13 +228,17 @@ internal fun DiaryCurtain(
                     drawRect(Brush.horizontalGradient(listOf(ink.copy(.14f), p.paper.copy(.42f), ink.copy(.06f),
                         p.base.copy(.4f), ink.copy(.19f), p.ink.copy(.10f)), startX = min(x, edge), endX = max(x, edge)))
                     repeat(5) { fold ->
-                        val off = sign * w * (.076f + .087f * fold)
+                        val off = (edge - x) * (.11f + .18f * fold)
+                        val thickness = (abs(edge - x) * .074f).coerceIn(density, 17f * density)
                         val foldPath = Path().apply {
                             moveTo(x + off, 0f)
                             cubicTo(x + off * .77f, top * .48f, x + off + wind, top, edge, h + abs(off))
                         }
-                        drawPath(foldPath, Color.White.copy(if (p.night) .024f else .15f), style = Stroke(12.dp.toPx()))
-                        drawPath(foldPath, ink.copy(.07f), style = Stroke(.8.dp.toPx()))
+                        drawPath(foldPath, p.ink.copy(.038f), style = Stroke(thickness * 1.8f))
+                        translate(left = -sign * thickness * .53f) {
+                            drawPath(foldPath, Color.White.copy(if (p.night) .038f else .26f), style = Stroke(thickness))
+                        }
+                        drawPath(foldPath, ink.copy(.09f), style = Stroke(.74.dp.toPx()))
                     }
                 }
                 drawPath(hem, p.ink.copy(.12f), style = Stroke(9.dp.toPx()))

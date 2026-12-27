@@ -447,6 +447,9 @@ class ChatTimelineJourneyTest {
                 assertEquals(gapPx, bubbleAt(1).top - bubbleAt(0).bottom, 1f)
                 assertEquals(14f * compose.density.density, bubbleAt(2).top - bubbleAt(1).bottom, 1f)
                 compose.onNode(hasText("隐藏的己方名称")).assertDoesNotExist()
+                if (InstrumentationRegistry.getArguments().getString("captureAtlas") == "true") {
+                    captureJourneyWindow("atlas-bubbles.png")
+                }
                 runBlocking {
                     store.update {
                         it.copy(

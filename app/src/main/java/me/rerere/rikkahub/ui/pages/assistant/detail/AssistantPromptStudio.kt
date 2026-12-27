@@ -3,6 +3,10 @@ package me.rerere.rikkahub.ui.pages.assistant.detail
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import me.rerere.rikkahub.ui.components.ui.InkTab
+import me.rerere.rikkahub.ui.components.ui.CardGroup
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.*
@@ -14,7 +18,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import java.util.Locale
-import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.ai.ContextComposer
 import me.rerere.rikkahub.data.ai.NARRATION_PERSPECTIVE
 import me.rerere.rikkahub.data.ai.prompts.*
@@ -34,17 +37,16 @@ internal fun AssistantPromptStudio(
 ) {
     val tabs = if (actor.isSecretary) listOf("工作指令", "上下文编排") else listOf("叙说与模板", "上下文编排", "任务提示词")
     val pager = rememberPagerState { tabs.size }
-    val scope = rememberCoroutineScope()
     val nav = LocalNavController.current
     var secretaryContext by remember(actor.id) { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            tabs.forEachIndexed { i, label ->
-                FilterChip(pager.currentPage == i, { scope.launch { pager.animateScrollToPage(i) } },
-                    label = { Text(label, maxLines = 1) })
+        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).selectableGroup()) {
+                tabs.forEachIndexed { index, label -> InkTab(label, pager, index) }
             }
-            if (!actor.isSecretary) TextButton({ nav.navigate(Screen.AssistantInjections(actor.id.toString())) }) { Text("扩展") }
+            if (!actor.isSecretary) TextButton({ nav.navigate(Screen.AssistantInjections(actor.id.toString())) }) {
+                Text("扩展")
+            }
         }
         HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), beyondViewportPageCount = (tabs.size - 1).coerceAtLeast(0),
             userScrollEnabled = false) { tab ->
@@ -101,7 +103,7 @@ private fun TaskPrompts(actor: Assistant, settings: Settings, vm: AssistantDetai
     Column((if (standalone) Modifier.fillMaxSize().verticalScroll(rememberScrollState()) else Modifier.fillMaxWidth()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(actor.name.ifBlank { "当前助手" } + " · 任务预设", style = MaterialTheme.typography.titleLarge)
-        Text("仅用于这个助手和本页任务。另存创建快照；点按应用后编辑会更新该预设的本项正文，其他任务与预设不变。长按可重命名或删除。",
+        Text("预设只用于当前 Agent 的本页任务。应用后，编辑会同步到该预设。长按名称可重命名或删除。",
             style = MaterialTheme.typography.bodySmall)
         Row(Modifier.horizontalScroll(rememberScrollState())) {
             TextButton({ name = ""; saving = true }) { Text("另存任务预设") }
@@ -117,23 +119,28 @@ private fun TaskPrompts(actor: Assistant, settings: Settings, vm: AssistantDetai
             }
         }
         OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
-            label = { Text("查找任务") })
-        TaskPrompt.entries.filter { it in tasks && (it.group + it.title).contains(query.trim(), true) }
-            .groupBy { it.group }.forEach { (group, tasks) ->
-                Text(group, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
-                Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
-                    Column {
-                        tasks.forEach { task ->
-                            Row(Modifier.fillMaxWidth().clickable { editing = task }.heightIn(min = 52.dp)
-                                .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(task.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                                Text(if (task.name in book.values) "已自定义" else "沿用默认", style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }
+            shape = RoundedCornerShape(22.dp), label = { Text("查找任务") },
+            trailingIcon = if (query.isBlank()) null else {
+                { TextButton({ query = "" }) { Text("清除") } }
+            })
+        val matches = TaskPrompt.entries.filter { it in tasks && (it.group + it.title).contains(query.trim(), true) }
+        if (matches.isEmpty()) Text("没有匹配的任务", style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        matches.groupBy { it.group }.forEach { (group, rows) ->
+            CardGroup(title = { Text(group) }) {
+                rows.forEach { task ->
+                    val custom = task.name in book.values
+                    item(
+                        headlineContent = { Text(task.title) },
+                        trailingContent = {
+                            Text(if (custom) "已自定义" else "沿用默认", style = MaterialTheme.typography.labelMedium,
+                                color = if (custom) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        },
+                        onClick = { editing = task },
+                    )
                 }
             }
+        }
         Spacer(Modifier.height(32.dp))
     }
     if (saving) AlertDialog(onDismissRequest = { saving = false }, title = { Text("另存任务预设") },

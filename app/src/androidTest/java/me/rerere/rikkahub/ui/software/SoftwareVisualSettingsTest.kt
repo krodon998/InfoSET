@@ -88,6 +88,10 @@ class SoftwareVisualSettingsTest {
                 if (turn == 0) compose.onNode(title).performTouchInput { tapCenter() }
                 else compose.onNode(title).performSemanticsAction(SemanticsActions.OnClick)
                 waitFor(if (initiallyCompact == (turn == 0)) separated else compact)
+                if (InstrumentationRegistry.getArguments().getString("captureAtlas") == "true") {
+                    android.os.SystemClock.sleep(1650)
+                    captureJourneyWindow("atlas-rings-$turn.png")
+                }
             }
             click(hasTestTag("software.armillary.searchToggle"))
             waitFor(hasTestTag("software.armillary.search"))

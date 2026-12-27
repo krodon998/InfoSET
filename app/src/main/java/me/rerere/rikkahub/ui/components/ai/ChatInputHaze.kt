@@ -1,7 +1,10 @@
 package me.rerere.rikkahub.ui.components.ai
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.snap
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
+import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -66,9 +69,11 @@ internal fun Modifier.chatSurfaceGlass(
 ): Modifier {
     val darkMode = LocalDarkMode.current
     val glass = if (surface == GlassSurface.Lens) {
+        val env = Infoset.env
+        val still = env.reducedMotion || env.thermalSevere || env.lowGpu || !env.active || systemReducedMotion()
         val pressure by animateFloatAsState(
             if (lensPressed) 1f else 0f,
-            animationSpec = tween(if (lensPressed) 105 else 185),
+            animationSpec = if (still) snap() else if (lensPressed) InfosetMotion.press() else InfosetMotion.release(),
             label = "Glass lens pressure",
         )
         recipe.pressedLens(pressure)
