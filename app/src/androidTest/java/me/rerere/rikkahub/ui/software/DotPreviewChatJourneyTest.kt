@@ -241,6 +241,44 @@ class DotPreviewChatJourneyTest {
                 compose.onNode(hasScrollToIndexAction()).performScrollToNode(text)
                 open(hasClickAction() and (text or hasAnyDescendant(text)))
                 screenshot(name)
+                if (name == "14-agent-model-prompt") {
+                    val promptTab = hasText("提示词") and hasClickAction()
+                    open(promptTab)
+                    val contextTab = hasText("上下文编排") and hasClickAction()
+                    open(contextTab)
+                    screenshot("14-agent-context")
+                    val taskTab = hasText("任务提示词") and hasClickAction()
+                    open(taskTab)
+                    awaitNode(hasText("会话标题"))
+                    screenshot("14-agent-task-prompts")
+                    if (!atlasBefore) {
+                        val root = hasTestTag("agent.task-prompts")
+                        compose.onNode(hasText("另存任务预设")).assertDoesNotExist()
+                        compose.onNode(hasText("撤销上一版")).assertDoesNotExist()
+                        val model = compose.onNode(hasText("模型配置") and hasClickAction()).fetchSemanticsNode().boundsInRoot
+                        val prompt = compose.onNode(promptTab).fetchSemanticsNode().boundsInRoot
+                        val extensions = hasText("扩展") and hasClickAction()
+                        val ext = compose.onNode(extensions).fetchSemanticsNode().boundsInRoot
+                        check(kotlin.math.abs(model.width - prompt.width) <= 1.5f && kotlin.math.abs(prompt.width - ext.width) <= 1.5f)
+                        val search = hasContentDescription("查找任务") and hasClickAction()
+                        open(search)
+                        val field = hasContentDescription("查找任务") and hasSetTextAction()
+                        awaitNode(field)
+                        compose.onNode(field).performTextReplacement("会话标题")
+                        compose.onNode(field).performImeAction()
+                        compose.waitForIdle()
+                        compose.onNode(hasText("会话标题") and hasAnyAncestor(root)).assertIsDisplayed()
+                        compose.onNode(hasText("回复建议") and hasAnyAncestor(root)).assertDoesNotExist()
+                        screenshot("14-agent-task-search")
+                        open(hasContentDescription("清除搜索"))
+                        open(hasContentDescription("收起搜索"))
+                        open(extensions)
+                        awaitNode(hasText(context.getString(R.string.assistant_extensions_page_title)))
+                        screenshot("14-agent-extensions")
+                        back()
+                        awaitNode(promptTab)
+                    }
+                }
                 back()
                 awaitNode(text)
             }

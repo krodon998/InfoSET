@@ -53,8 +53,9 @@ rows = [
     ('28','01','真实路由与切换','dot-memory-01-overview',''),
     ('28','28','大字紧凑组件','atlas-compact-archive atlas-compact-sky',''),
     ('29','01','引力透镜与决策档案','dot-memory-02-galaxy','dot-memory-02-orbit dot-memory-02-decision'),
+    ('30','06','模型与提示词 · 三等分与任务搜索','dot-chat-14-agent-context dot-chat-14-agent-task-prompts','dot-chat-14-agent-task-search dot-chat-14-agent-extensions'),
 ]
-assert {int(r[0]) for r in rows} == set(range(1,30))
+assert {int(r[0]) for r in rows} == set(range(1,31))
 
 def chapters(variant):
     selected = {}
@@ -169,10 +170,10 @@ def compare(root):
             cards.append('</article>')
         cards.append('</div></section>')
     head = """<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>InfoSET · V01–V29</title><style>body{background:#0d1321;color:#e5e9f4;font:16px/1.65 system-ui;margin:auto;max-width:960px;padding:24px}
+<title>InfoSET · V01–V30</title><style>body{background:#0d1321;color:#e5e9f4;font:16px/1.65 system-ui;margin:auto;max-width:960px;padding:24px}
 nav{display:flex;flex-wrap:wrap}a{color:#96ccff;display:inline-block;margin:4px 10px 4px 0}img{width:100%;max-width:420px;border-radius:14px}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:16px}article{min-width:0}section{margin-top:42px;border-top:1px solid #344055}
-small,code{display:block;overflow-wrap:anywhere;color:#adc1dc}.bad{color:#ffac97}</style><h1>InfoSET　V01–V29</h1>
+small,code{display:block;overflow-wrap:anywhere;color:#adc1dc}.bad{color:#ffac97}</style><h1>InfoSET　V01–V30</h1>
 <p>Android 35 · Pixel 6 AVD · x86_64 · 720×1560 · 280 dpi · 软件渲染。合成数据，共用测试脚本。模拟器离线，无模型推理、付费预热、真实同步或签名发行。星图使用同一初始视角与同一组样例内容，数据库自动分配的原子 ID、时间与动态相位会变化。组件直入另标。真机触感、帧率与不同厂商的光学效果未验。</p>"""
     head += '<code>改前 ' + BASE + '</code><code>改后 ' + esc(os.environ.get('GITHUB_SHA','未标识')) + '</code>'
     if bad:

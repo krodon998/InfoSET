@@ -47,6 +47,8 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import me.rerere.rikkahub.ui.components.ui.PagerTab
 import me.rerere.rikkahub.ui.components.ui.PagerTabs
+import me.rerere.rikkahub.ui.components.ui.InkTab
+import androidx.compose.foundation.selection.selectableGroup
 import me.rerere.hugeicons.stroke.AiBrain01
 import me.rerere.hugeicons.stroke.AiEditing
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -233,7 +235,18 @@ private fun AgentModelPromptPage(id: String, compressionOnly: Boolean) {
             return@Scaffold
         }
         Column(Modifier.fillMaxSize().padding(innerPadding)) {
-            PagerTabs(pager, AssistantConfigurationTab.entries,
+            if (!compressionOnly && !assistant.isSecretary) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).selectableGroup(),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    AssistantConfigurationTab.entries.forEachIndexed { index, tab ->
+                        InkTab(tab.label, pager, index, Modifier.weight(1f))
+                    }
+                    TextButton(onClick = { navigator.navigate(Screen.AssistantInjections(assistant.id.toString())) },
+                        modifier = Modifier.weight(1f)) {
+                        Text("扩展", style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                    }
+                }
+            } else PagerTabs(pager, AssistantConfigurationTab.entries,
                 contentPadding = PaddingValues(horizontal = 16.dp))
             HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), beyondViewportPageCount = 1) { page ->
                 when (AssistantConfigurationTab.entries[page]) {
@@ -301,7 +314,7 @@ private fun AgentModelPromptPage(id: String, compressionOnly: Boolean) {
                     AssistantConfigurationTab.PROMPT -> key(assistant.id) {
                         if (compressionOnly) {
                             CompressionTaskPromptEditor(assistant, settings, vm)
-                        } else AssistantPromptStudio(assistant, settings, vm) {
+                        } else AssistantPromptStudio(assistant, settings, vm, active = pager.currentPage == AssistantConfigurationTab.PROMPT.ordinal) {
                             AssistantPromptContent(
                             innerPadding = PaddingValues(0.dp),
                             assistant = assistant,

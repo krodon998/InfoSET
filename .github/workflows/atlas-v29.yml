@@ -66,7 +66,7 @@ jobs:
             --tests '*ModelEffortSliderTest' --tests '*GalaxyRecordTest' --tests '*SectionLensTest' \
             --tests '*SkyMotionTest' --tests '*GlassMotionTest' --tests '*StarDepthOpacityTest' \
             --tests '*CompressionWindowTest' --tests '*CompressionRecoveryTest' --tests '*CompressionSummaryTest' \
-            --tests '*HistoryPressureTest' --tests '*SettingsFieldsTest' \
+            --tests '*HistoryPressureTest' --tests '*SettingsFieldsTest' --tests '*PromptBookActivePresetTest' \
             --tests '*CacheLimitTest' --tests '*CacheKeepAliveEvidenceTest' --tests '*ReadingShelfActionsTest' \
             --tests '*DecisionOpticsTest' --tests '*ArchiveMotionTest' --tests '*CameraFlightTest'
       - uses: actions/upload-artifact@v4

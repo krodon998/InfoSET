@@ -36,6 +36,12 @@ data class PromptBook(
             activePresetScope = activePresetScope.takeIf { selected != null })
     }
 
+    /** Task-prompt editing no longer manages presets. Preserve legacy snapshots and live values. */
+    fun editStandalone(key: String, value: String?): PromptBook {
+        if (values[key] == value) return this
+        return copy(activePreset = null, activePresetEditing = false, activePresetScope = null).edit(key, value)
+    }
+
     fun restore(keys: Set<String>? = null): PromptBook {
         if (history.isEmpty()) return this
         return copy(values = overlay(history.first(), keys), history = history.drop(1),

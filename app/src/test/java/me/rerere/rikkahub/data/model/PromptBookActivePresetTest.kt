@@ -44,6 +44,18 @@ class PromptBookActivePresetTest {
         assertTrue(applied.isApplied("A"))
         assertEquals("edited", applied.edit("TITLE", "edited").presets.getValue("A")["TITLE"])
     }
+    @Test fun standaloneEditorDoesNotRewriteOrApplyLegacyPresets() {
+        val selected = PromptBook().edit("TITLE", "old title").edit("COMPRESSION", "old summary")
+            .save("old").applyPreset("old", setOf("TITLE"))
+        val edited = selected.editStandalone("TITLE", "new title")
+        assertEquals("new title", edited.values["TITLE"])
+        assertEquals("old summary", edited.values["COMPRESSION"])
+        assertEquals(selected.presets, edited.presets)
+        assertNull(edited.activePreset)
+        assertFalse(edited.activePresetEditing)
+        assertEquals(selected.values, edited.history.first())
+        assertEquals(edited.presets, edited.editStandalone("TITLE", null).presets)
+    }
     @Test fun oldSnapshotHasNoClaimedActivePreset() {
         val book = PromptBook(values = mapOf("TITLE" to "x"), presets = mapOf("old" to mapOf("TITLE" to "x")))
         assertNull(book.activePreset)
