@@ -1,14 +1,15 @@
 name: InfoSET · Atlas visual evidence
 on:
   push:
-    branches: [design/atlas-v29-1227, fix/tool-efficiency-reliability]
+    branches: [design/atlas-v29-1227, fix/tool-efficiency-reliability, preview/v53-action-receipts]
     # The workflow-only signing gate does not change visuals.
     paths-ignore: ['.github/workflows/migration-recovery.yml']
 permissions:
   contents: read
 env:
   INFOSET_CENTRAL_MIRROR: google
-  ATLAS_BASE: dd56f22e109eb8786d48554321e4447663c3f5f7
+  ATLAS_RECEIPTS_ONLY: ${{ github.ref == 'refs/heads/preview/v53-action-receipts' && '1' || '0' }}
+  ATLAS_BASE: ${{ github.ref == 'refs/heads/preview/v53-action-receipts' && 'b8b331599ed93ae1d134d5851fa7f782dd63f953' || 'dd56f22e109eb8786d48554321e4447663c3f5f7' }}
 jobs:
   build-debug-capture:
     if: github.repository == 'krodon998/InfoSET'
@@ -57,8 +58,13 @@ jobs:
             app/build/outputs/apk/androidTest/github/debug/*.apk
           retention-days: 1
           if-no-files-found: error
-      - name: Run the related unit regressions on the new source
+      - name: Check chronological order, status, owner and protected approval boundaries
         if: matrix.variant == 'after'
+        run: |
+          bash scripts/verify-tool-recovery.sh :app:testGithubDebugUnitTest \
+            --tests '*ChatActionBadgesTest' --tests '*DelegatedActionBadgeTest'
+      - name: Run the related unit regressions on the new source
+        if: matrix.variant == 'after' && env.ATLAS_RECEIPTS_ONLY != '1'
         run: |
           bash scripts/verify-tool-recovery.sh :app:testGithubDebugUnitTest \
             --tests '*ModelEffortSliderTest' --tests '*GalaxyRecordTest' --tests '*SectionLensTest' \
@@ -79,7 +85,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [memory, chat, life, settings]
+        group: ${{ fromJSON(github.ref == 'refs/heads/preview/v53-action-receipts' && '["chat"]' || '["memory","chat","life","settings"]') }}
         variant: [before, after]
     env:
       ATLAS_VARIANT: ${{ matrix.variant }}
@@ -156,7 +162,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: InfoSET-V33-V52-Android
+          name: ${{ env.ATLAS_RECEIPTS_ONLY == '1' && 'InfoSET-V53-actions-Android' || 'InfoSET-V33-V52-Android' }}
           path: build/walkthrough-all
           retention-days: 7
           if-no-files-found: error

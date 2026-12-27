@@ -33,6 +33,16 @@ class ChatActionBadgesTest {
         assertTrue(stopped.single().needsAttention)
     }
 
+    @Test fun alternatingKindsKeepReceiptOrderAndFailureIsNotUnfinished() {
+        val steps = listOf(tool("conversation_read", "a"), tool("memory_write", "b", output = """{"ok":false}"""),
+            tool("conversation_read", "c", output = null)).map { ThinkingStep.ToolStep(it) }
+        val badges = groupChatActionBadges(steps, false)
+        assertEquals(listOf(ChatActionKind.Reading, ChatActionKind.Writing, ChatActionKind.Reading), badges.map { it.kind })
+        assertEquals(listOf(false, true, false), badges.map { it.failed })
+        assertTrue(badges.last().needsAttention)
+        assertFalse(badges.last().active)
+    }
+
     @Test fun approvalsCannotBeCollapsedBehindBadges() {
         val pending = tool("memory_delete", "pending", output = null).copy(approvalState = ToolApprovalState.Pending)
         val blocks = listOf(pending, UIMessagePart.Text("next")).groupMessageParts()

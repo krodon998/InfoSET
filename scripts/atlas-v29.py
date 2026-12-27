@@ -10,7 +10,7 @@ import time
 loader = importlib.util.spec_from_file_location('walk', Path(__file__).with_name('capture-dot-walkthrough.py'))
 walk = importlib.util.module_from_spec(loader)
 loader.loader.exec_module(walk)
-BASE = 'dd56f22e109eb8786d48554321e4447663c3f5f7'
+BASE = os.environ.get('ATLAS_BASE', 'dd56f22e109eb8786d48554321e4447663c3f5f7')
 walk.BASE = BASE
 source = {item['id'][:2]: item for item in walk.SPEC['chapters']}
 for name, group, title, method in [
@@ -43,8 +43,13 @@ rows = [
     ('50','17','重装确认','dot-settings-context-force',''),
     ('51','19','删除与恢复','dot-settings-todo-edit','dot-settings-todo-trash'),
     ('52','20','栖所','dot-habitat-01-atelier dot-habitat-01-desk dot-habitat-01-desk-orbit dot-habitat-02-collection',''),
+    ('53','22','叙说 · 气泡行动回执','dot-chat-53-closed dot-chat-53-success dot-chat-53-failed-secretary',''),
+    ('53','23','进行中 · 生产组件','dot-chat-53-running-day dot-chat-53-running-night-large',''),
 ]
-assert {int(r[0]) for r in rows} == set(range(33,53))
+assert {int(r[0]) for r in rows} == set(range(33,54))
+receipts_only = os.environ.get('ATLAS_RECEIPTS_ONLY') == '1'
+if receipts_only:
+    rows = [r for r in rows if r[0] == '53']
 
 def chapters(variant):
     selected = {}
@@ -125,11 +130,12 @@ def compare(root):
             cards.append('</article>')
         cards.append('</div></section>')
     head = """<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>InfoSET · V33–V52</title><style>body{background:#0d1321;color:#e5e9f4;font:16px/1.65 system-ui;margin:auto;max-width:960px;padding:24px}
+<title>InfoSET · Android 视觉对照</title><style>body{background:#0d1321;color:#e5e9f4;font:16px/1.65 system-ui;margin:auto;max-width:960px;padding:24px}
 nav{display:flex;flex-wrap:wrap}a{color:#96ccff;display:inline-block;margin:4px 10px 4px 0}img{width:100%;max-width:420px;border-radius:14px}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:16px}article{min-width:0}section{margin-top:42px;border-top:1px solid #344055}
-small,code{display:block;overflow-wrap:anywhere;color:#adc1dc}.bad{color:#ffac97}</style><h1>InfoSET　V33–V52</h1>
+small,code{display:block;overflow-wrap:anywhere;color:#adc1dc}.bad{color:#ffac97}</style><h1>InfoSET　Android 视觉对照</h1>
 <p>Android 35 · Pixel 6 AVD · x86_64 · 720×1560 · 280 dpi（V37 为 360 dpi、字号 200%）· 软件渲染。合成数据，共用测试脚本。模拟器离线，无模型推理、付费预热、真实同步或签名发行。星图使用同一初始视角与同一组样例内容，数据库自动分配的原子 ID、时间与动态相位会变化。组件直入另标。真机触感、帧率与不同厂商的光学效果未验。</p>"""
+    head += '<p>V53：叙说路由使用本地合成回执；运行中与深色大字为生产组件样例。均是静帧，不作为动态流畅度或真实调用证明。</p>'
     head += '<code>改前 ' + BASE + '</code><code>改后 ' + esc(os.environ.get('GITHUB_SHA','未标识')) + '</code>'
     if bad:
         head += '<p class="bad">缺项或待复核　' + esc('，'.join(bad)) + '</p>'

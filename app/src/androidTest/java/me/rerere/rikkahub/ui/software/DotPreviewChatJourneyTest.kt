@@ -195,6 +195,64 @@ class DotPreviewChatJourneyTest {
             }
         }
     }
+    @Test fun chronologicalActionReceipts() = fixture { seed ->
+        // Synthetic receipts, inserted locally; no model, permission grant or tool is invoked.
+        val start = kotlin.time.Instant.fromEpochMilliseconds(1_000)
+        val end = kotlin.time.Instant.fromEpochMilliseconds(2_400)
+        fun receipt(id: String, name: String, input: String, result: String) =
+            UIMessagePart.Tool(id, name, input, output = listOf(UIMessagePart.Text(result)), startedAt = start, finishedAt = end)
+        val first = "目录已经核过。"
+        val second = "新的一页稍后再写。"
+        val parts = listOf(
+            UIMessagePart.Reasoning("核对本地目录。", createdAt = start, finishedAt = end),
+            receipt("fixture-r1", "infoset_reading", """{"action":"list_sections"}""", """{"ok":true}"""),
+            receipt("fixture-r2", "infoset_reading", """{"action":"read_section"}""", """{"ok":true}"""),
+            UIMessagePart.Text(first),
+            receipt("fixture-w", "workspace_write_file", "{}", """{"status":"failed","error":"fixture-only"}"""),
+            receipt("fixture-s", "infoset_tool_directory", """{"action":"delegate_read"}""",
+                """{"actor":"secretary","results":[{"status":"returned"}]}"""),
+            UIMessagePart.Text(second),
+        )
+        val chat = seed.copy(messageNodes = emptyList()).updateCurrentMessages(listOf(UIMessage.user("请检查本地样例。"),
+            UIMessage.assistant("").copy(parts = parts)))
+        withPrimaryChat(chat) {
+            val tag = hasTestTag("chat.actionBadges")
+            val rows = compose.onAllNodes(tag, useUnmergedTree = true)
+            compose.waitUntil(15_000) { rows.fetchSemanticsNodes().size == 2 }
+            fun textTop(label: String) = compose.onAllNodes(hasText(label, substring = true), useUnmergedTree = true)
+                .fetchSemanticsNodes().first { it.boundsInRoot.height > 0f }.boundsInRoot.top
+            val inOrder = rows.fetchSemanticsNodes().sortedBy { it.boundsInRoot.top }
+            val a = textTop(first)
+            val b = textTop(second)
+            assertTrue("each action run must precede its own text",
+                inOrder[0].boundsInRoot.center.y < a && a < inOrder[1].boundsInRoot.center.y && inOrder[1].boundsInRoot.center.y < b)
+            val details = hasTestTag("chat.toolBlock")
+            assertTrue(compose.onAllNodes(details, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+            screenshot("53-closed")
+            // Use the actual badge owning each actor, not the long-press emoji menu.
+            fun toggle(actor: String) {
+                val target = tag and hasAnyDescendant(hasContentDescription(actor, substring = true))
+                compose.onNode(target, useUnmergedTree = true).assertIsDisplayed().performClick()
+            }
+            toggle("2 次")
+            val success = hasTestTag("chat.tool.Succeeded")
+            assertEquals(2, compose.onAllNodes(success, useUnmergedTree = true).fetchSemanticsNodes().size)
+            screenshot("53-success")
+            toggle("2 次")
+            toggle("秘书")
+            val failed = compose.onNode(hasTestTag("chat.tool.Failed"), useUnmergedTree = true)
+            failed.assertIsDisplayed()
+            compose.onNode(hasTestTag("chat.tool.Returned"), useUnmergedTree = true).assertIsDisplayed()
+            screenshot("53-failed-secretary")
+            failed.performTouchInput { click() }
+            // Verify the underlying sheet really opened; no raw provider result is put into a badge.
+            compose.waitUntil(8_000) {
+                compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle), useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+        }
+    }
+
     @Test fun compressionAndCache() = fixture { chat ->
         withPrimaryChat(chat) {
             open(hasContentDescription("聊天设置"))

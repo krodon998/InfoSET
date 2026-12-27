@@ -105,14 +105,32 @@ private fun ToolSpinner() {
     } else DotLoading(size = 10.dp)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ToolCaption(
     line: ToolLine,
     tool: UIMessagePart.Tool? = null,
     title: String = line.name,
     group: ToolGroup? = null,
+    compactReceipt: Boolean = false,
 ) {
     val ink = line.phase.color()
+    if (compactReceipt) {
+        // Keep status and measured duration readable when a larger font needs a second line.
+        FlowRow(Modifier.testTag("chat.tool." + line.phase.name),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
+            Text(line.status, style = MaterialTheme.typography.labelSmall, color = ink)
+            if (tool != null) {
+                val elapsed = rememberToolDuration(tool, line.phase == ToolPhase.Running)
+                if (elapsed != null && elapsed >= Duration.ZERO) Text(
+                    elapsed.toString(DurationUnit.SECONDS, 1), style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        return
+    }
     val compact = LocalDensity.current.fontScale > 1.25f
     val suffix =
         if (group != null) {
@@ -187,11 +205,13 @@ internal fun ToolGroupHeader(calls: List<ThinkingStep>, live: Boolean) {
 fun ChainOfThoughtScope.ChatMessageServerToolStep(
     tool: UIMessagePart.ServerTool,
     live: Boolean = false,
+    compactReceipt: Boolean = false,
 ) {
     val line = tool.toolLine(live)
     ChainOfThoughtStep(
         icon = {
-            if (line.phase.active) ToolSpinner()
+            if (compactReceipt) OpenActionGlyph(ThinkingStep.ServerToolStep(tool), live)
+            else if (line.phase.active) ToolSpinner()
             else
                 Icon(
                     if (line.phase == ToolPhase.Failed) HugeIcons.Cancel01 else HugeIcons.Tools,
@@ -200,7 +220,7 @@ fun ChainOfThoughtScope.ChatMessageServerToolStep(
                     tint = line.phase.color(),
                 )
         },
-        label = { ToolCaption(line) },
+        label = { ToolCaption(line, compactReceipt = compactReceipt) },
         content =
             if (tool.input != null || tool.output != null) {
                 {
@@ -258,6 +278,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
     onQuestionnaireLongPress: (() -> Unit)? = null,
+    compactReceipt: Boolean = false,
 ) {
     if (tool.isProtectedVaultInvocation()) {
         val safe = me.rerere.ai.core.safeVaultStatus(tool)
@@ -403,7 +424,8 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
         expanded = expanded,
         onExpandedChange = { expanded = it },
         icon = {
-            if (effectiveLoading) ToolSpinner()
+            if (compactReceipt) OpenActionGlyph(ThinkingStep.ToolStep(tool), loading)
+            else if (effectiveLoading) ToolSpinner()
             else
                 Icon(
                     when (line.phase) {
@@ -421,7 +443,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
             // Full paths, search text, typed text and commands belong to the opened detail only.
             val title =
                 if (
-                    renderer.toolName.isBlank() ||
+                    compactReceipt || renderer.toolName.isBlank() ||
                         display.toolName in
                             setOf(
                                 "workspace_shell",
@@ -439,7 +461,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                 )
                     line.name
                 else renderer.title(context)
-            ToolCaption(line, tool, title)
+            ToolCaption(line, tool, title, compactReceipt = compactReceipt)
         },
         extra =
             if (isPending && onToolApproval != null) {
