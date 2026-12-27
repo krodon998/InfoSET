@@ -10,6 +10,9 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
@@ -120,6 +123,75 @@ class ChatTimelineJourneyTest {
     }
 
     @Test
+    fun cacheSettingsAreScopedToTheCurrentChatAndNeedExplicitConsent() {
+        val owner = runBlocking { GlobalContext.get().get<SettingsStore>().awaitLoaded().assistantId }
+        val chat = Conversation.ofId(Uuid.random(), assistantId = owner)
+            .updateCurrentMessages(listOf(UIMessage.assistant("沿着河走。")))
+        val service = GlobalContext.get().get<ChatService>()
+        withPrimaryChat(chat) {
+            fun open(matcher: SemanticsMatcher) {
+                awaitNode(matcher)
+                compose.onNode(matcher).performClick()
+            }
+            fun backTo(label: String) {
+                InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                awaitNode(hasText(label))
+                compose.waitForIdle()
+            }
+            fun frame(name: String) {
+                compose.awaitUniverseFrame()
+                captureJourneyWindow("cache-$name.png")
+            }
+            val toggle = hasTestTag("chat.cache.switch")
+            open(hasContentDescription("聊天设置"))
+            awaitNode(hasText("窗口与档案"))
+            compose.onNode(hasText("设置")).performScrollTo()
+            compose.onNode(toggle).assertDoesNotExist()
+            compose.onNode(hasText("缓存保活")).assertDoesNotExist()
+            compose.onNode(hasText("缓存设置")).assertDoesNotExist()
+            frame("chat")
+            open(hasText("设置"))
+            awaitNode(hasText("界面背景"))
+            frame("folder")
+            fun top(label: String) = compose.onNode(hasText(label)).fetchSemanticsNode().boundsInRoot.top
+            assertTrue(top("压缩设置") < top("缓存设置") && top("缓存设置") < top("界面背景"))
+            compose.onNode(toggle).assertDoesNotExist()
+            open(hasText("缓存设置"))
+            awaitNode(toggle)
+            compose.onNode(toggle).assertIsOff().assertIsNotEnabled()
+            frame("detail")
+            val limit = compose.onNode(hasTestTag("chat.cache.limit"))
+            limit.performTextReplacement("1.01")
+            compose.onNode(toggle).assertIsNotEnabled()
+            limit.performTextReplacement("0.01")
+            // Row labels remain accessible, but a normal pointer touch only
+            // toggles the switch itself. A valid budget is not consent.
+            compose.onNode(toggle).assertIsEnabled().assertIsOff()
+                .performTouchInput { click() }
+            compose.waitForIdle()
+            compose.onNode(toggle).assertIsOff()
+            compose.onNode(hasText("确认开启")).assertDoesNotExist()
+            val control = hasTestTag("chat.cache.switch.control")
+            compose.waitUntil(25_000) {
+                compose.onAllNodes(control, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNode(control, useUnmergedTree = true).assertIsDisplayed()
+                .performTouchInput { click() }
+            awaitNode(hasText("确认开启"))
+            frame("confirm")
+            open(hasText("取消"))
+            compose.waitForIdle()
+            compose.onNode(toggle).assertIsOff()
+            assertTrue(chat.id !in service.getCacheKeepWarmDisplay().value)
+            frame("cancelled")
+            backTo("压缩设置")
+            compose.onNode(toggle).assertDoesNotExist()
+            backTo("窗口与档案")
+            compose.onNode(hasText("缓存设置")).assertDoesNotExist()
+        }
+    }
+
+    @Test
     fun scrubDraftWithGlassAndVisitArchive() {
         val owner = runBlocking { GlobalContext.get().get<SettingsStore>().awaitLoaded().assistantId }
         val chat = Conversation.ofId(Uuid.random(), assistantId = owner)
@@ -136,7 +208,10 @@ class ChatTimelineJourneyTest {
             val track = compose.onNode(hasTestTag("chat.cursor.track"), useUnmergedTree = true)
             val lens = hasTestTag("chat.cursor.lens")
             fun frame(name: String) {
-                if (capture) captureJourneyWindow("software74-$name.png")
+                if (capture) {
+                    compose.awaitUniverseFrame()
+                    captureJourneyWindow("software74-$name.png")
+                }
             }
             frame("1-editor")
             track.performTouchInput {
@@ -447,6 +522,9 @@ class ChatTimelineJourneyTest {
                 assertEquals(gapPx, bubbleAt(1).top - bubbleAt(0).bottom, 1f)
                 assertEquals(14f * compose.density.density, bubbleAt(2).top - bubbleAt(1).bottom, 1f)
                 compose.onNode(hasText("隐藏的己方名称")).assertDoesNotExist()
+                if (InstrumentationRegistry.getArguments().getString("captureAtlas") == "true") {
+                    captureJourneyWindow("atlas-bubbles.png")
+                }
                 runBlocking {
                     store.update {
                         it.copy(

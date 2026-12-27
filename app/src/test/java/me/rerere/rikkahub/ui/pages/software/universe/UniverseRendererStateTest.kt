@@ -111,7 +111,7 @@ class UniverseRendererStateTest {
     }
 
     @Test
-    fun bothLayersAndHitIndexFollowOneAtomUntilTheLastFrameInBothDirections() {
+    fun bothLayersTrackTheSameAtomButOnlyTheDiscAllowsAtomHits() {
         val far = tinyScene().copy(starWorldX = floatArrayOf(-.41f), starDepthBias = floatArrayOf(.08f))
         val near = far.copy(
             localDisc = true,
@@ -135,7 +135,12 @@ class UniverseRendererStateTest {
                 val y = after.project(to, 320f, 480f, 48f, 0f, 0f, 1f, 0f, 0f, 0f)
                 assertEquals(x.starX[0], y.starX[0], .0001f)
                 assertEquals(x.starY[0], y.starY[0], .0001f)
-                assertEquals(0, hits.hitStar(y.starX[0], y.starY[0]))
+                if (to.mode == UniverseSceneMode.FOCUSED) {
+                    assertEquals(0, hits.hitStar(y.starX[0], y.starY[0]))
+                } else {
+                    assertEquals(-1, hits.hitStar(y.starX[0], y.starY[0]))
+                    assertEquals(0, hits.hitGalaxy(y.galaxyX[0], y.galaxyY[0]))
+                }
                 if (frame == 100) assertEquals(last, y.starX[0], .15f)
                 last = y.starX[0]
             }

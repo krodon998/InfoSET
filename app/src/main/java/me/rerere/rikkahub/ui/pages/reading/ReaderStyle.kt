@@ -1,5 +1,9 @@
 package me.rerere.rikkahub.ui.pages.reading
 
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
+import me.rerere.rikkahub.ui.components.ui.GlassNotice
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -313,6 +317,7 @@ internal fun ShelfSettings(
     var deleting by remember { mutableStateOf<ReadingItemEntity?>(null) }
     val scope = rememberCoroutineScope()
     val feedback = remember { SnackbarHostState() }
+    val feedbackSource = rememberHazeState()
     var busy by remember { mutableStateOf(false) }
     fun change(item: ReadingItemEntity, purge: Boolean) {
         if (busy) return
@@ -331,7 +336,7 @@ internal fun ShelfSettings(
     }
     editing?.let { BookEditor(it, repository) { editing = null } }
     deleting?.let { item ->
-        AlertDialog(onDismissRequest = { deleting = null },
+        SoftwareAlertDialog(onDismissRequest = { deleting = null },
             title = { Text("彻底删除「" + item.title + "」？") },
             text = { Text("将同时清除本条阅读进度和笔记，无法从已移除恢复。") },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } },
@@ -343,13 +348,13 @@ internal fun ShelfSettings(
     val (trash, active) = remember(all, removed) { all.partition { it.readingItemId in removed } }
     Scaffold(modifier = modifier.testTag("reading.settings"),
         contentWindowInsets = if (embedded) WindowInsets(0, 0, 0, 0) else ScaffoldDefaults.contentWindowInsets,
-        snackbarHost = { SnackbarHost(feedback) },
+        snackbarHost = { GlassNotice(feedback, feedbackSource) },
         topBar = {
             if (!embedded) TopAppBar(navigationIcon = { BackButton() },
                 title = { Text("书架设置", color = p.ink, fontWeight = FontWeight.Bold) },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = p.base))
         }, containerColor = if (embedded) Color.Transparent else p.base) { padding ->
-        Column(Modifier.padding(padding).padding(horizontal = 14.dp).padding(bottom = if (embedded) 80.dp else 0.dp),
+        Column(Modifier.hazeSource(feedbackSource).padding(padding).padding(horizontal = 14.dp).padding(bottom = if (embedded) 80.dp else 0.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth().padding(vertical = 10.dp).clip(CircleShape)
                 .background(Brush.linearGradient(listOf(p.sheet, p.accent.copy(.08f), p.sheet)))

@@ -1,7 +1,19 @@
 package me.rerere.rikkahub.ui.pages.software.universe
 
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
+import me.rerere.rikkahub.ui.pages.assistant.detail.MemoryResult
+import me.rerere.rikkahub.ui.pages.assistant.detail.observedVerifiedMemoryFile
+import me.rerere.rikkahub.data.ai.MEMORY_TOTAL_PATH
+import me.rerere.rikkahub.data.ai.MEMORY_DECISION_PATH
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.TextButton
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -53,11 +65,24 @@ internal class GalaxyRecord(
     readingIndex: Int = 0,
     readingOffset: Int = 0,
 ) {
+    val optics = DecisionOptics()
+    var readingDecision by mutableStateOf(false)
     var galaxy by mutableStateOf(galaxy)
     var star by mutableStateOf(star)
     var playing by mutableStateOf(playing)
     var lyrics by mutableStateOf(lyrics)
     var drag by mutableStateOf<Float?>(null)
+    var position by mutableFloatStateOf(if (lyrics) 1f else 0f)
+    var velocity = 0f
+    var releaseId by mutableIntStateOf(0)
+
+    fun settle(show: Boolean, speed: Float = 0f) {
+        position = drag ?: position
+        velocity = speed
+        drag = null
+        releaseId++
+        if (lyrics != show) reveal(show)
+    }
     var query by mutableStateOf("")
     var finding by mutableStateOf(false)
     var reading = LazyListState(readingIndex, readingOffset)
@@ -94,31 +119,43 @@ internal fun Modifier.recordSwipe(record: GalaxyRecord, topPx: Float, bottomPx: 
         awaitEachGesture {
             val down = awaitFirstDown(false, PointerEventPass.Initial)
             if (!record.lyrics && down.position.y in topPx..bottomPx) return@awaitEachGesture
-            val start = if (record.lyrics) 1f else 0f
+            val start = record.position
+            val catching = start > 0f && start < 1f
+            if (catching) record.drag = start
+            val tracker = VelocityTracker()
+            tracker.addPosition(down.uptimeMillis, down.position)
             var turning = false
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 val change = event.changes.singleOrNull()
                 if (change == null || change.id != down.id || change.isConsumed) {
-                    record.drag = null
+                    if (record.drag != null) record.settle(record.lyrics)
                     break
                 }
+                tracker.addPosition(change.uptimeMillis, change.position)
                 if (!change.pressed) {
-                    if (turning) record.reveal(RecordTurnPolicy.finish(record.drag ?: start))
+                    if (turning) {
+                        val speed = (-tracker.calculateVelocity().x / (size.width.coerceAtLeast(1) * .65f))
+                            .coerceIn(-3f, 3f)
+                        record.settle(RecordTurnPolicy.release(record.drag ?: start, speed), speed)
+                    } else if (catching) record.settle(record.lyrics)
                     break
                 }
                 val travel = change.position - down.position
                 if (!turning) {
                     if (travel.getDistance() < viewConfiguration.touchSlop) continue
-                    if (!RecordTurnPolicy.claim(record.lyrics, travel.x, travel.y)) break
+                    if (!RecordTurnPolicy.claim(if (catching) travel.x > 0f else record.lyrics, travel.x, travel.y)) {
+                        if (catching) record.settle(record.lyrics)
+                        break
+                    }
                     turning = true
                 }
                 change.consume()
-                record.drag = RecordTurnPolicy.progress(record.lyrics, travel.x, size.width.toFloat())
+                record.drag = RecordTurnPolicy.progressFrom(start, travel.x, size.width.toFloat())
             }
         }
     } finally {
-        record.drag = null
+        if (record.drag != null) record.settle(record.lyrics)
     }
 }
 
@@ -164,6 +201,7 @@ internal fun BoxScope.GalaxyRecordSurface(
     opticalTopPx: Int,
     overviewExtras: @Composable () -> Unit,
     interact: Boolean = true,
+    camera: UniverseCamera? = null,
 ) {
     val palette = Infoset.palette
     val env = Infoset.env
@@ -191,7 +229,26 @@ internal fun BoxScope.GalaxyRecordSurface(
     fun step(delta: Int) {
         if (tracks.isNotEmpty()) record.star = tracks[(index + delta + tracks.size) % tracks.size].id
     }
-    val running = sky && env.active && record.playing && !choosing && interact && tracks.size > 1
+    LaunchedEffect(detail, sky) {
+        if (!detail || !sky) record.readingDecision = false
+    }
+    if (detail && sky && record.readingDecision) {
+        val close = { record.readingDecision = false }
+        SoftwareAlertDialog(
+            onDismissRequest = close,
+            title = { Text("决策档案") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()).testTag("memory.decision.archive")) {
+                    MemoryResult("总账本", observedVerifiedMemoryFile(snapshot.memoryId, MEMORY_TOTAL_PATH),
+                        "record.decision.total", true)
+                    MemoryResult("常驻记忆注入", observedVerifiedMemoryFile(snapshot.memoryId, MEMORY_DECISION_PATH),
+                        "record.decision.resident", true)
+                }
+            },
+            confirmButton = { TextButton(onClick = close) { Text("合上") } },
+        )
+    }
+    val running = !record.readingDecision && sky && env.active && record.playing && !choosing && interact && tracks.size > 1
     LaunchedEffect(running, track?.id, id, tracks) {
         if (running) {
             delay(6500L)
@@ -208,17 +265,32 @@ internal fun BoxScope.GalaxyRecordSurface(
             Box(Modifier.offset(x = left, y = 4.dp + travel * (1f - spiral))
                 .testTag(if (sky) "memory.mode.archive" else "memory.mode.sky")
                 .atlasAction(if (sky) "总档案" else "总星图", onMode), contentAlignment = Alignment.Center) {
-                RecordGlyph(RecordIcon.Spiral, palette.ink)
+                AtlasSpiral(spiral)
             }
         }
     }
     if (!sky) return
     val signal = if (id != null) skyReview(actor, snapshot.memoryId, id) else null
     val reviewing = signal?.active == true
-    val turn by animateFloatAsState(
-        record.drag ?: if (detail && record.lyrics) 1f else 0f,
-        if (motion && record.drag == null) tween(390) else snap(), label = "歌词浮现",
-    )
+    val destination = if (detail && record.lyrics) 1f else 0f
+    val dragging = record.drag != null
+    LaunchedEffect(record, destination, dragging, record.releaseId, motion) {
+        if (dragging) return@LaunchedEffect
+        if (motion && detail && record.position != destination) {
+            val initial = record.velocity
+            record.velocity = 0f
+            animate(record.position, destination, initialVelocity = initial,
+                animationSpec = spring(dampingRatio = 1f, stiffness = 245f, visibilityThreshold = .001f)) { value, speed ->
+                if (record.drag == null) {
+                    record.position = value.coerceIn(0f, 1f)
+                    record.velocity = speed
+                }
+            }
+        }
+        record.position = destination
+        record.velocity = 0f
+    }
+    val turn = record.drag ?: if (motion) record.position else destination
     if (!detail) {
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = bottom)
@@ -244,7 +316,7 @@ internal fun BoxScope.GalaxyRecordSurface(
         }
         RecordFaces(record, current, tracks, index, bottom, turn, signal?.title, reviewing,
             onOverview, onInfo, onRename, onStar, onReview, { step(it) }, { choosing = true }, footer,
-            detailFooter, opticalShiftY, opticalTopPx)
+            detailFooter, opticalShiftY, opticalTopPx, camera)
     }
 
     Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().heightIn(min = 56.dp)) {

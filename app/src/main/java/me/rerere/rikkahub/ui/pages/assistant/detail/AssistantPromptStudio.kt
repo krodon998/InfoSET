@@ -3,18 +3,20 @@ package me.rerere.rikkahub.ui.pages.assistant.detail
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectableGroup
+import me.rerere.rikkahub.ui.components.ui.InkTab
+import me.rerere.rikkahub.ui.components.ui.CardGroup
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import java.util.Locale
-import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.ai.ContextComposer
 import me.rerere.rikkahub.data.ai.NARRATION_PERSPECTIVE
 import me.rerere.rikkahub.data.ai.prompts.*
@@ -24,27 +26,24 @@ import me.rerere.rikkahub.ui.pages.setting.TaskProfileContextEditor
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.PromptBook
 import me.rerere.rikkahub.ui.pages.setting.ContextWorkbenchPage
-import me.rerere.rikkahub.Screen
-import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost
+import me.rerere.rikkahub.ui.pages.software.visual.RoundSearch
+import me.rerere.rikkahub.ui.pages.software.visual.SearchCapsule
+import me.rerere.rikkahub.ui.pages.software.visual.SearchHeader
 
 @Composable
 internal fun AssistantPromptStudio(
     actor: Assistant, settings: Settings, vm: AssistantDetailVM,
-    narration: @Composable () -> Unit,
+    active: Boolean = true, narration: @Composable () -> Unit,
 ) {
     val tabs = if (actor.isSecretary) listOf("工作指令", "上下文编排") else listOf("叙说与模板", "上下文编排", "任务提示词")
     val pager = rememberPagerState { tabs.size }
-    val scope = rememberCoroutineScope()
-    val nav = LocalNavController.current
     var secretaryContext by remember(actor.id) { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            tabs.forEachIndexed { i, label ->
-                FilterChip(pager.currentPage == i, { scope.launch { pager.animateScrollToPage(i) } },
-                    label = { Text(label, maxLines = 1) })
+        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).selectableGroup()) {
+                tabs.forEachIndexed { index, label -> InkTab(label, pager, index) }
             }
-            if (!actor.isSecretary) TextButton({ nav.navigate(Screen.AssistantInjections(actor.id.toString())) }) { Text("扩展") }
         }
         HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), beyondViewportPageCount = (tabs.size - 1).coerceAtLeast(0),
             userScrollEnabled = false) { tab ->
@@ -58,7 +57,7 @@ internal fun AssistantPromptStudio(
                     if (secretaryContext) TaskProfileContextEditor(settings, actor.id, TaskModelKey.SECRETARY,
                         update = { edit -> vm.updateSettings(edit) }, close = { secretaryContext = false })
                 } else ContextWorkbenchPage(forAssistant = actor.id)
-                else -> TaskPrompts(actor, settings, vm, TaskPrompt.entries.filterNot { it.group == "记忆" || it == TaskPrompt.COMPRESSION }.toSet())
+                else -> TaskPrompts(actor, settings, vm, TaskPrompt.entries.filterNot { it.group == "记忆" || it == TaskPrompt.COMPRESSION }.toSet(), active = active && pager.currentPage == 2)
             }
         }
     }
@@ -74,15 +73,14 @@ internal fun CompressionTaskPromptEditor(actor: Assistant, settings: Settings, v
 
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
-private fun TaskPrompts(actor: Assistant, settings: Settings, vm: AssistantDetailVM, tasks: Set<TaskPrompt>, standalone: Boolean = true) {
+private fun TaskPrompts(actor: Assistant, settings: Settings, vm: AssistantDetailVM, tasks: Set<TaskPrompt>, standalone: Boolean = true, active: Boolean = true) {
     var editing by remember { mutableStateOf<TaskPrompt?>(null) }
     var contextTask by remember { mutableStateOf<TaskModelKey?>(null) }
-    var saving by remember { mutableStateOf(false) }
-    var name by remember { mutableStateOf("") }
-    var remove by remember { mutableStateOf<String?>(null) }
-    var manage by remember { mutableStateOf<String?>(null) }
-    var rename by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
+    val canSearch = tasks.size > 1
+    BackHandler(enabled = searching && active) { searching = false; query = "" }
+    LaunchedEffect(active) { if (!active) { searching = false; query = "" } }
     val book = actor.promptBook
     val taskKeys = tasks.mapTo(hashSetOf()) { it.name }
     fun write(revision: Long, change: (PromptBook) -> PromptBook) {
@@ -92,75 +90,47 @@ private fun TaskPrompts(actor: Assistant, settings: Settings, vm: AssistantDetai
             val before = target.promptBook
             val changed = change(before)
             check(changed.values.filterKeys { it !in taskKeys } == before.values.filterKeys { it !in taskKeys }) {
-                "任务预设不可修改此页面之外的提示词"
+                "不可修改此页面之外的任务提示词"
             }
             val next = target.copy(promptBook = changed)
             current.copy(assistants = current.assistants.map { if (it.id == target.id) next else it })
         }
     }
-    Column((if (standalone) Modifier.fillMaxSize().verticalScroll(rememberScrollState()) else Modifier.fillMaxWidth()).padding(16.dp),
+    Column((if (standalone) Modifier.fillMaxSize().verticalScroll(rememberScrollState()) else Modifier.fillMaxWidth()).padding(16.dp).testTag("agent.task-prompts"),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(actor.name.ifBlank { "当前助手" } + " · 任务预设", style = MaterialTheme.typography.titleLarge)
-        Text("仅用于这个助手和本页任务。另存创建快照；点按应用后编辑会更新该预设的本项正文，其他任务与预设不变。长按可重命名或删除。",
-            style = MaterialTheme.typography.bodySmall)
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
-            TextButton({ name = ""; saving = true }) { Text("另存任务预设") }
-            TextButton({ write(book.revision) { it.restore(taskKeys) } }, enabled = book.history.isNotEmpty()) { Text("撤销上一版") }
-            Text("第 ${book.revision} 版", Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.labelMedium)
-        }
-        book.presets.forEach { (label, preset) ->
-            Row(Modifier.fillMaxWidth().combinedClickable(onClick = { write(book.revision) { it.applyPreset(label, taskKeys) } }, onLongClick = { manage = label }), verticalAlignment = Alignment.CenterVertically) {
-                Text(label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                TextButton({ write(book.revision) { it.applyPreset(label, taskKeys) } }, enabled = !book.isApplied(label, taskKeys)) {
-                    Text(if (book.isApplied(label, taskKeys)) "使用中" else "应用")
-                }
-            }
-        }
-        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
-            label = { Text("查找任务") })
-        TaskPrompt.entries.filter { it in tasks && (it.group + it.title).contains(query.trim(), true) }
-            .groupBy { it.group }.forEach { (group, tasks) ->
-                Text(group, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
-                Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
-                    Column {
-                        tasks.forEach { task ->
-                            Row(Modifier.fillMaxWidth().clickable { editing = task }.heightIn(min = 52.dp)
-                                .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(task.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                                Text(if (task.name in book.values) "已自定义" else "沿用默认", style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
+        SearchHeader(active = searching && canSearch) { open ->
+            SoftwareVisualHost {
+                if (open) {
+                    SearchCapsule(query, { query = it }, "查找任务",
+                        { searching = false; query = "" }, active = searching,
+                        clearLabel = "清除搜索", showClose = false, collapseOnEmpty = true)
+                } else {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("任务提示词", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                        if (canSearch) RoundSearch("查找任务") { searching = true }
                     }
                 }
             }
+        }
+        val matches = TaskPrompt.entries.filter { it in tasks && (it.group + it.title).contains(query.trim(), true) }
+        if (matches.isEmpty()) Text("没有匹配的任务", style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        matches.groupBy { it.group }.forEach { (group, rows) ->
+            CardGroup(title = { Text(group) }) {
+                rows.forEach { task ->
+                    val custom = task.name in book.values
+                    item(
+                        headlineContent = { Text(task.title) },
+                        trailingContent = {
+                            Text(if (custom) "已自定义" else "沿用默认", style = MaterialTheme.typography.labelMedium,
+                                color = if (custom) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        },
+                        onClick = { editing = task },
+                    )
+                }
+            }
+        }
         Spacer(Modifier.height(32.dp))
-    }
-    if (saving) AlertDialog(onDismissRequest = { saving = false }, title = { Text("另存任务预设") },
-        text = { OutlinedTextField(name, { name = it.take(48) }, singleLine = true, label = { Text("预设名称") },
-            isError = name.trim() in book.presets) },
-        confirmButton = { TextButton({
-            val title = name.trim()
-            write(book.revision) { it.save(title, taskKeys) }
-            saving = false
-        }, enabled = name.isNotBlank() && name.trim() !in book.presets && book.presets.size < 16) { Text("保存") } },
-        dismissButton = { TextButton({ saving = false }) { Text("取消") } })
-    manage?.let { label ->
-        AlertDialog(onDismissRequest = { manage = null }, title = { Text(label) },
-            text = { Column { TextButton({ name = label; rename = label; manage = null }) { Text("重命名") }; TextButton({ remove = label; manage = null }) { Text("删除", color = MaterialTheme.colorScheme.error) } } },
-            confirmButton = { TextButton({ manage = null }) { Text("关闭") } })
-    }
-    rename?.let { old ->
-        AlertDialog(onDismissRequest = { rename = null }, title = { Text("重命名预设") },
-            text = { OutlinedTextField(name, { name = it.take(48) }, singleLine = true) },
-            confirmButton = { TextButton({ write(book.revision) { it.rename(old, name.trim()) }; rename = null }, enabled = name.isNotBlank() && (name.trim() == old || name.trim() !in book.presets)) { Text("保存") } },
-            dismissButton = { TextButton({ rename = null }) { Text("取消") } })
-    }
-    remove?.let { label ->
-        AlertDialog(onDismissRequest = { remove = null }, title = { Text("移除预设「$label」？") },
-            text = { Text("当前任务正文会保留。") },
-            confirmButton = { TextButton({ write(book.revision) { it.forget(label) }; remove = null }) { Text("移除") } },
-            dismissButton = { TextButton({ remove = null }) { Text("取消") } })
     }
     editing?.let { task -> key(task) {
         val initial = remember { book.revision }
@@ -196,7 +166,7 @@ private fun TaskPrompts(actor: Assistant, settings: Settings, vm: AssistantDetai
                         TextButton({ draft = original; preview = false }) { Text("恢复默认") }
                         Button({
                             val value = draft.takeUnless { it == original }
-                            write(initial) { it.edit(task.name, value) }
+                            write(initial) { it.editStandalone(task.name, value) }
                             editing = null
                         }, enabled = draft.isNotBlank() && draft.length <= 64000 && initial == book.revision) {
                             Text("保存")

@@ -33,6 +33,27 @@ class HistoryPressureTest {
         assertFalse(compressionPrefixMatches(source, source.copy(messageNodes = source.messageNodes.take(end - 1)), end))
     }
 
+    @Test fun zeroRetainsNoOldRawTurnsButFreshTailAndSourceGuardsRemain() {
+        val checkpoint = UIMessage.user("previous summary").copy(isContextCheckpoint = true)
+        val old = listOf(checkpoint, UIMessage.user("old user"), UIMessage.assistant("old reply"))
+        assertEquals(0, proactiveCompressionKeepRecent(old, 0))
+        assertNull(proactiveCompressionKeepRecent(listOf(checkpoint), 0))
+        assertNull(proactiveCompressionKeepRecent(emptyList(), 0))
+        assertNull(proactiveCompressionKeepRecent(listOf(checkpoint, UIMessage.user("deleted").asPermanentDeleteTombstone()), 0))
+        val source = Conversation.ofId(Uuid.random()).updateCurrentMessages(old)
+        val end = old.size - requireNotNull(proactiveCompressionKeepRecent(old, 0))
+        val appended = source.copy(messageNodes = source.messageNodes + listOf(
+            UIMessage.user("new question").toMessageNode(),
+            UIMessage.assistant("new reply").toMessageNode(),
+        ))
+        assertEquals(old.size, end)
+        assertTrue(compressionPrefixMatches(source, appended, end))
+        assertEquals(2, appended.messageNodes.drop(end).size)
+        assertFalse(compressionPrefixMatches(source, appended.copy(messageNodes = appended.messageNodes.toMutableList().also {
+            it[1] = UIMessage.user("changed old source").toMessageNode()
+        }), end))
+    }
+
     @Test fun tombstonedLegacyCheckpointDoesNotHideSurvivingRawPrefix() {
         val history = (0 until 5).flatMap { listOf(UIMessage.user("u$it"), UIMessage.assistant("a$it")) }
         val deleted = UIMessage.user("old summary").copy(isContextCheckpoint = true).asPermanentDeleteTombstone()

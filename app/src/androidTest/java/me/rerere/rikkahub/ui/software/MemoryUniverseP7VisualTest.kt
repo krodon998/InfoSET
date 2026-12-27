@@ -132,9 +132,9 @@ class MemoryUniverseP7VisualTest {
             val canvas = hasTestTag("memory.galaxy.canvas")
             awaitNode(canvas)
             if (useV2) {
-                awaitNode(hasUniverseOverviewCounts(galaxies = 6, drifting = 0))
+                compose.assertGalaxyOverview(6)
             } else {
-                awaitNode(hasText("GLOBAL · 6 GALAXIES · 0 FREE", substring = true))
+                compose.onNode(hasText("GALAXIES ·", substring = true)).assertDoesNotExist()
             }
             Thread.sleep(650)
             compose.waitForIdle()

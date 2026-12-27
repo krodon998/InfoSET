@@ -1,0 +1,165 @@
+name: InfoSET · Atlas V01–V29
+on:
+  push:
+    branches: [design/atlas-v29-1227]
+permissions:
+  contents: read
+env:
+  INFOSET_CENTRAL_MIRROR: google
+  ATLAS_BASE: f07dfe1ea28c1f88cd0e5ce18c625954148e9d49
+jobs:
+  build-debug-capture:
+    if: github.repository == 'krodon998/InfoSET'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [before, after]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Use identical Android probes with the selected production sources
+        if: matrix.variant == 'before'
+        run: |
+          test "$(git rev-parse "$ATLAS_BASE^{commit}")" = "$ATLAS_BASE"
+          git merge-base --is-ancestor "$ATLAS_BASE" HEAD
+          git restore --source="$ATLAS_BASE" -- app/src/main app/src/test 软件/src/main ui/src/main
+          # The old notice hosts take no optical modifier or shared source.
+          probe=app/src/androidTest/java/me/rerere/rikkahub/ui/software/AtlasNoticeJourneyTest.kt
+          sed -i -e '/^import .*\.GlassNotice$/d' -e '/^import .*\.noticeLens$/d' \
+            -e 's/, glass = noticeLens(front)//' -e 's/GlassNotice(state, front,/SnackbarHost(state,/' "$probe"
+          git diff --exit-code "$ATLAS_BASE" -- app/src/main 软件/src/main ui/src/main
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+      - working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build debug capture APKs once (never release-sign)
+        run: |
+          chmod +x gradlew
+          bash scripts/verify-tool-recovery.sh :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: atlas-build-${{ matrix.variant }}
+          path: |
+            app/build/outputs/apk/github/debug/*x86_64*.apk
+            app/build/outputs/apk/androidTest/github/debug/*.apk
+          retention-days: 1
+          if-no-files-found: error
+      - name: Run the related unit regressions on the new source
+        if: matrix.variant == 'after'
+        run: |
+          bash scripts/verify-tool-recovery.sh :app:testGithubDebugUnitTest \
+            --tests '*ModelEffortSliderTest' --tests '*GalaxyRecordTest' --tests '*SectionLensTest' \
+            --tests '*SkyMotionTest' --tests '*GlassMotionTest' --tests '*StarDepthOpacityTest' \
+            --tests '*CompressionWindowTest' --tests '*CompressionRecoveryTest' --tests '*CompressionSummaryTest' \
+            --tests '*HistoryPressureTest' --tests '*SettingsFieldsTest' --tests '*PromptBookActivePresetTest' \
+            --tests '*CacheLimitTest' --tests '*CacheKeepAliveEvidenceTest' --tests '*ReadingShelfActionsTest' \
+            --tests '*DecisionOpticsTest' --tests '*ArchiveMotionTest' --tests '*CameraFlightTest'
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.variant == 'after'
+        with:
+          name: atlas-tests
+          path: app/build/test-results/testGithubDebugUnitTest/
+          retention-days: 7
+  capture:
+    if: always() && !cancelled()
+    needs: build-debug-capture
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [memory, chat, life, settings]
+        variant: [before, after]
+    env:
+      ATLAS_VARIANT: ${{ matrix.variant }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: atlas-build-${{ matrix.variant }}
+          path: build/walkthrough-apks
+      - name: Confirm image and recording inspection tools
+        run: |
+          command -v ffmpeg && command -v ffprobe || { sudo apt-get update && sudo apt-get install -y ffmpeg; }
+          python3 -m py_compile scripts/capture-dot-walkthrough.py
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Use the exact Atlas native UI display path
+        run: |
+          Xvfb :97 -screen 0 1280x1600x24 -nolisten tcp > "$RUNNER_TEMP/walkthrough-xvfb.log" 2>&1 &
+          display_pid=$!
+          for attempt in {1..30}; do
+            kill -0 "$display_pid" || { cat "$RUNNER_TEMP/walkthrough-xvfb.log"; exit 1; }
+            [[ -S /tmp/.X11-unix/X97 ]] && break
+            sleep 1
+          done
+          test -S /tmp/.X11-unix/X97
+          echo "DISPLAY=:97" >> "$GITHUB_ENV"
+          echo "LIBGL_ALWAYS_SOFTWARE=true" >> "$GITHUB_ENV"
+          echo "GALLIUM_DRIVER=llvmpipe" >> "$GITHUB_ENV"
+          echo "LP_NUM_THREADS=2" >> "$GITHUB_ENV"
+      - uses: ReactiveCircus/android-emulator-runner@v2
+        with:
+          emulator-build: 13610412
+          api-level: 35
+          target: default
+          cores: 2
+          ram-size: 4096
+          emulator-options: -no-snapshot -no-window -memory 4096 -skin 720x1560 -gpu host -noaudio -no-boot-anim -camera-back none -camera-front none -feature -Vulkan
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: false
+          script: python3 scripts/atlas-v29.py ${{ matrix.group }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: atlas-scenes-${{ matrix.variant }}-${{ matrix.group }}
+          path: build/walkthrough/${{ matrix.group }}
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0
+  index:
+    needs: [build-debug-capture, capture]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: atlas-scenes-*-*
+          path: build/walkthrough-all
+          merge-multiple: false
+      - name: Build index from actual files; mark any uncaptured chapter
+        run: python3 scripts/atlas-v29.py index build/walkthrough-all
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: InfoSET-V01-V29-Android
+          path: build/walkthrough-all
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0

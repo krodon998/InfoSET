@@ -102,7 +102,7 @@ internal fun rememberLensTravel(index: Int, still: Boolean): LensTravel {
         when {
             quiet -> snap()
             aborted.value -> InfosetMotion.cancel()
-            scrubbing.value -> spring(.89f, 1450f, .0008f)
+            scrubbing.value -> spring(.96f, 2550f, .0008f)
             // A tap should still cross the intervening slots after a quick finger-up.
             else -> InfosetMotion.share(.0008f)
         },
@@ -221,10 +221,11 @@ internal fun GlassTabTrack(
                             val speed = travel.stretch()
                             // Let the rear surface linger. Anchor the advancing edge as it stretches.
                             val lag = glassDrift(travel.position.value, travel.trailing.value)
-                            translationX = -direction * lag * size.width * .13f
+                            translationX = -direction * lag * size.width * .082f
                             val lean = travel.lean.value
                             translationY = lean * 7.dp.toPx()
-                            rotationX = -lean * 12f
+                            rotationX = -lean * 10f
+                            rotationY = direction * lag * 6f
                             rotationZ = direction * lag * lean * 5f
                             cameraDistance = 18f * density
                             scaleX = 1f + .10f * lift + .42f * speed - .045f * abs(lean)
@@ -254,8 +255,8 @@ internal fun GlassTabTrack(
                                 drawRoundRect(rim, cornerRadius = r, style = edge, alpha = luminance)
                                 val held = travel.pressure.value.coerceIn(0f, 1f)
                                 val sweep = glassDrift(travel.position.value, travel.trailing.value, direction)
-                                val x = size.width * (.5f + .18f * sweep)
-                                val shine = (.62f + .38f * held) * luminance
+                                val x = size.width * (.5f + .27f * sweep + .07f * travel.lean.value)
+                                val shine = (.42f + .45f * held + .13f * abs(sweep)) * luminance
                                 if (live) {
                                     // Move the light along the curved boundary without tinting the aperture.
                                     translate(x, 0f) {

@@ -8,7 +8,16 @@ internal object RecordTurnPolicy {
         abs(dx) > abs(dy) && (dx > 0f) == lyrics
 
     fun progress(lyrics: Boolean, dx: Float, widthPx: Float): Float =
-        ((if (lyrics) 1f else 0f) - dx / (widthPx.coerceAtLeast(1f) * .65f)).coerceIn(0f, 1f)
+        progressFrom(if (lyrics) 1f else 0f, dx, widthPx)
+
+    fun progressFrom(origin: Float, dx: Float, widthPx: Float): Float =
+        (origin - dx / (widthPx.coerceAtLeast(1f) * .65f)).coerceIn(0f, 1f)
+
+    // Beyond slop a short flick projects 84 ms ahead. A twitch never flips a whole page.
+    fun release(progress: Float, pagesPerSecond: Float): Boolean {
+        val momentum = if (pagesPerSecond.isFinite()) pagesPerSecond.coerceIn(-3f, 3f) else 0f
+        return finish(progress + momentum * .084f)
+    }
 
     fun finish(progress: Float): Boolean = progress >= .5f
 }

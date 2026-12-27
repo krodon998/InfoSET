@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.pages.reading
 
+import me.rerere.rikkahub.ui.software.atlasBefore
+import me.rerere.rikkahub.ui.software.captureJourneyWindow
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
@@ -170,7 +172,7 @@ class MixedShelfTest {
             visible(node)
             node.performSemanticsAction(SemanticsActions.OnClick)
         }
-        fun scrollToAction(node: SemanticsNodeInteraction) {
+        fun scrollToAction(node: SemanticsNodeInteraction, capture: String? = null) {
             val target = node.fetchSemanticsNode()
             compose.runOnIdle {
                 val parent = generateSequence(target.parent) { it.parent }
@@ -188,6 +190,7 @@ class MixedShelfTest {
                 }
             }
             compose.waitForIdle()
+            if (capture != null) captureJourneyWindow(capture)
             click(node)
         }
         fun longPress(node: SemanticsNodeInteraction) {
@@ -218,8 +221,16 @@ class MixedShelfTest {
         waitFor(hasContentDescription("展开分组"))
         click(compose.onNodeWithContentDescription("展开分组"))
         waitFor(hasTestTag("reading.group." + mine.groupId))
+        if (!atlasBefore) {
+            waitFor(hasText("整理伙伴分类"))
+            compose.onNode(hasTestTag("reading.group." + other.groupId)).assertDoesNotExist()
+        }
+        captureJourneyWindow("dot-life-13-shelf-own-groups.png")
+        if (!atlasBefore) click(compose.onNodeWithText("整理伙伴分类"))
+        waitFor(hasTestTag("reading.group." + mine.groupId))
         longPress(compose.onNodeWithTag("reading.group." + mine.groupId))
         visible(compose.onNodeWithText("编辑分类"))
+        captureJourneyWindow("dot-life-12-shelf-group-menu.png")
         visible(compose.onNodeWithText("删除分类"))
         click(compose.onNodeWithText("取消"))
         waitFor(hasTestTag("reading.group." + other.groupId))
@@ -228,7 +239,7 @@ class MixedShelfTest {
         waitFor(bookCard)
         longPress(compose.onNode(bookCard))
         click(compose.onNodeWithContentDescription("归类"))
-        scrollToAction(compose.onNodeWithText("加入 自己的分类"))
+        scrollToAction(compose.onNodeWithText("加入 自己的分类"), "dot-life-13-shelf-classify.png")
         waitFor(hasTestTag("reading.group." + mine.groupId) and isSelected())
         waitFor(bookCard)
         runBlocking {
@@ -247,9 +258,12 @@ class MixedShelfTest {
         waitFor(bookCard)
         longPress(compose.onNodeWithTag("reading.group." + other.groupId))
         visible(compose.onNodeWithText("Aire 的分类"))
+        captureJourneyWindow("dot-life-14-shelf-partner-group.png")
         visible(compose.onNodeWithText("删除分类"))
         click(compose.onNodeWithText("复制为我的分类"))
         waitFor(hasText("已复制为我的分类，原分类未改动"))
+        Thread.sleep(350)
+        captureJourneyWindow("dot-life-15-shelf-notice.png")
         waitFor(hasText("伙伴分类（我的副本）"))
         runBlocking {
             val groups = books.observeGroups().first()

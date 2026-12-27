@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.components.ui.SettingInfo
+import me.rerere.hugeicons.stroke.Layers01
 import me.rerere.rikkahub.data.datastore.promptView
 import me.rerere.rikkahub.data.datastore.saveContextFor
 
@@ -270,23 +272,37 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
         }
     }
 
+    var reloadAsked by remember { mutableStateOf(false) }
+    @Composable
+    fun ContextControls() {
+        FilterChip(selected = draft.minimalMode, enabled = canSave,
+            onClick = { draft = draft.copy(minimalMode = !draft.minimalMode) },
+            label = { Text(if (draft.minimalMode) "最小上下文 · 开" else "最小上下文") })
+        SettingInfo("编排详情") {
+            Text("第 ${draft.version} 版 · 重载 ${draft.reloadGeneration} 次")
+            Text("最小上下文保留本轮消息。保存后用于下一轮。下方刷新只读取会话和请求快照。")
+        }
+        IconButton(onClick = { reloadAsked = true }, enabled = canSave) {
+            Icon(HugeIcons.Layers01, contentDescription = "重新装配上下文")
+        }
+    }
+    if (reloadAsked) me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
+        onDismissRequest = { reloadAsked = false },
+        title = { Text("重新装配上下文？") },
+        text = { Text("保存本页改动，下一轮强制重新装配上下文。") },
+        confirmButton = { TextButton(enabled = canSave, onClick = {
+            reloadAsked = false
+            draft = draft.copy(reloadGeneration = draft.reloadGeneration + 1)
+            persist("强制重新装配上下文", "force_reload")
+        }) { Text("保存并重装") } },
+        dismissButton = { TextButton({ reloadAsked = false }) { Text("取消") } },
+    )
     Scaffold(
         topBar = {
             if (forAssistant == null) LargeFlexibleTopAppBar(
                 title = { Text("上下文编排 · 共用默认值") },
                 navigationIcon = { BackButton() },
-                actions = {
-                    IconButton(
-                        enabled = canSave,
-                        onClick = {
-                            val next = draft.copy(reloadGeneration = draft.reloadGeneration + 1)
-                            draft = next
-                            persist("强制重新装配上下文", "force_reload")
-                        },
-                    ) {
-                        Icon(HugeIcons.Refresh, contentDescription = "重新装配上下文")
-                    }
-                },
+                actions = { ContextControls() },
                 scrollBehavior = scrollBehavior,
                 colors = CustomColors.topBarColors,
             )
@@ -337,33 +353,10 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
             },
         ) {
             item {
-                Surface(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
-                    shape = MaterialTheme.shapes.extraLarge,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                ) {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("下一轮上下文", style = MaterialTheme.typography.titleLarge)
-                        if (forAssistant != null) Text(
-                            if (forAssistant.toString() in raw.assistantContexts) "独立编排 · 仅用于此助手"
-                            else "沿用共用默认值 · 保存后仅用于此助手",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            FilterChip(
-                                selected = draft.minimalMode,
-                                onClick = { draft = draft.copy(minimalMode = !draft.minimalMode) },
-                                label = { Text("最小上下文") },
-                            )
-                            Text(
-                                "第 ${draft.version} 版 · 重载 ${draft.reloadGeneration} 次",
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        }
-                    }
+                if (forAssistant != null) Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
+                    Text(if (forAssistant.toString() in raw.assistantContexts) "独立编排 · 仅用于此助手"
+                        else "沿用共用默认值 · 保存后仅用于此助手", style = MaterialTheme.typography.bodySmall)
+                    Row(verticalAlignment = Alignment.CenterVertically) { ContextControls() }
                 }
             }
 
@@ -376,6 +369,9 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text("上下文预设", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { showPreset = true }, enabled = canSave && draft.presets.size < 100) {
+                            Text(if (draft.presets.size >= 100) "已满 100 项" else "另存为")
+                        }
                         }
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilterChip(
@@ -399,9 +395,7 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
                                 }
                             }
                         }
-                        TextButton(onClick = { showPreset = true }, enabled = canSave && draft.presets.size < 100) {
-                            Text(if (draft.presets.size >= 100) "已达 100 个预设上限" else "另存开关、顺序与预算")
-                        }
+
                     }
                 }
             }

@@ -1,0 +1,276 @@
+package me.rerere.rikkahub.ui.software
+
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.isEnabled
+import android.content.Intent
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDisplayed
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import me.rerere.rikkahub.RouteActivity
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
+import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
+import me.rerere.rikkahub.ui.pages.software.SkyRenderHealth
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.koin.core.context.GlobalContext
+
+/** Synthetic, on-device preview. All surfaces are the production routes and local DB;
+ * no provider requests, memory processing or remote sync are initiated. */
+@RunWith(AndroidJUnit4::class)
+class DotPreviewMemoryJourneyTest {
+    @get:Rule val compose = createEmptyComposeRule()
+
+    private data class Fixture(val galaxy: String, val name: String, val atom: String)
+
+    @Test fun archiveAndAtom() = withMemory { _, fixture ->
+        val canvas = hasTestTag("memory.galaxy.canvas")
+        val galaxy = hasTestTag("memory.universe.semantic.galaxy/" + fixture.galaxy)
+        await(canvas)
+        await(galaxy)
+        // Semantic nodes may publish before the native renderer has presented
+        // its first frame. Match Atlas' verified six-galaxy overview handshake.
+        compose.assertGalaxyOverview(6)
+        compose.awaitUniverseFrame()
+        Thread.sleep(900L)
+        frame("01-overview")
+        compose.onNode(galaxy).performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        await(hasTestTag("memory.galaxy.focused.info"))
+        compose.awaitUniverseFrame()
+        frame("02-galaxy")
+        if (!atlasBefore) {
+            val surface = compose.onNode(canvas)
+            surface.performTouchInput {
+                swipe(androidx.compose.ui.geometry.Offset(width * .56f, height * .35f),
+                    androidx.compose.ui.geometry.Offset(width * .34f, height * .28f), 600)
+            }
+            settle()
+            frame("02-orbit")
+            compose.onNode(hasTestTag("memory.decision.lens")).performTouchInput { click() }
+            await(hasTestTag("memory.decision.archive"))
+            frame("02-decision")
+            open(hasText("合上"))
+            absent(hasTestTag("memory.decision.archive"))
+        }
+        // In player mode the total archive switch belongs only to the
+        // overview (GalaxyRecordSurface: focused == null). Do not wait for
+        // that absent control while looking at a single galaxy.
+        val mode = hasTestTag("memory.mode.archive") and hasClickAction()
+        val list = hasTestTag("memory.archive.list")
+        val group = hasTestTag("memory.archive.galaxy/" + fixture.galaxy)
+        val atom = hasTestTag("memory.archive.atom/" + fixture.atom)
+        compose.mainClock.autoAdvance = false
+        try {
+            archiveStep("return to total sky", hasContentDescription("返回全部星系") and hasClickAction(), mode)
+            archiveStep("open total archive", mode, list)
+            boundedArchiveWait("archive list", list)
+            // The new total archive folds galaxy chapters by default. It is
+            // a real lazy list, so reveal this fixture's exact galaxy first.
+            if (compose.onAllNodes(group).fetchSemanticsNodes().isEmpty()) {
+                compose.onNode(list).performScrollToNode(group)
+                compose.mainClock.advanceTimeBy(400L)
+            }
+            boundedArchiveWait("fixture galaxy header", group)
+            if (compose.onAllNodes(atom).fetchSemanticsNodes().isEmpty()) {
+                archiveStep("expand fixture galaxy", group and hasClickAction(), atom)
+            }
+            boundedArchiveWait("fixture atom row", atom)
+            compose.onNode(atom).assertIsDisplayed()
+            frame("03-galaxy-archive")
+            archiveStep("open exact atom", atom and hasClickAction(),
+                hasTestTag("memory.atom.details/" + fixture.atom))
+            frame("04-atom")
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test fun processingFolders() = withMemory { scenario, fixture ->
+        fun folder(id: String) = hasTestTag("memory.settings." + id)
+        open(hasTestTag("memory.galaxy.settings"))
+        await(folder("process"))
+        frame("10-workbench")
+        open(folder("process"))
+        await(folder("atom-hub"))
+        frame("11-process")
+        open(folder("atom-hub"))
+        await(folder("organize"))
+        frame("12-atom-folder")
+        open(folder("organize"))
+        val fixtureAtom = hasTestTag("memory.atom." + fixture.atom)
+        await(fixtureAtom)
+        compose.onNode(fixtureAtom).assertIsDisplayed()
+        frame("14-atom-archive")
+        back(scenario, folder("organize"))
+        back(scenario, folder("galaxies"))
+        open(folder("galaxies"))
+        await(hasText(fixture.name))
+        frame("15-galaxy-workbench")
+        back(scenario, folder("decisions"))
+        open(folder("decisions"))
+        await(hasTestTag("memory.decide"))
+        frame("17-decisions")
+        await(hasText("前往启用模型处理"))
+        runBlocking {
+            GlobalContext.get().get<SettingsStore>().update { settings ->
+                settings.copy(assistants = settings.assistants.map {
+                    if (it.id == settings.assistantId) it.copy(atomizationModelEnabled = true) else it
+                })
+            }
+        }
+        await(hasTestTag("memory.decide") and isEnabled())
+        if (!atlasBefore) absent(hasText("前往启用模型处理"))
+        frame("17-ready")
+    }
+
+    @Test fun settingsFolders() = withMemory { scenario, _ ->
+        fun folder(id: String) = hasTestTag("memory.settings." + id)
+        open(hasTestTag("memory.galaxy.settings"))
+        await(folder("settings"))
+        open(folder("settings"))
+        await(folder("base"))
+        frame("20-settings")
+        open(folder("process-settings"))
+        await(folder("atom-settings"))
+        frame("22-processing-settings")
+        for (id in listOf("atom-settings", "galaxy-settings", "decision-settings")) {
+            open(folder(id))
+            absent(folder(id))
+            frame("23-" + id)
+            if (id == "decision-settings" && !atlasBefore) {
+                open(hasTestTag("memory.ledger.pull"))
+                await(hasText("确认读取"))
+                frame("23-confirm")
+                open(hasText("取消"))
+            }
+            back(scenario, folder(id))
+        }
+    }
+
+    private fun withMemory(body: (ActivityScenario<RouteActivity>, Fixture) -> Unit) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val koin = GlobalContext.get()
+        val store = koin.get<SettingsStore>()
+        val atoms = koin.get<AtomicMemoryRepository>()
+        val galaxies = koin.get<MemoryGalaxyRepository>()
+        val previous = runBlocking { store.awaitLoaded() }
+        val assistant = Assistant(id = kotlin.uuid.Uuid.parse("5981c873-1722-438a-95b7-369cc7511aa7"),
+            name = "预览专用 · 示例", useGlobalMemory = false,
+            enableMemory = true, atomizationEnabled = false, atomizationModelEnabled = false)
+        val owner = assistant.id.toString()
+        try {
+            val fixture = runBlocking {
+                store.update {
+                    it.copy(assistants = it.assistants + assistant, assistantId = assistant.id,
+                        memoryUniverseV2 = true)
+                }
+                galaxies.ensurePrimaryGalaxies(owner)
+                val target = galaxies.observe(owner).first().first { it.seedKey == "about_yin" }
+                val atom = atoms.create(memoryId = owner, statement = "示例：晴日读书，记录海边的微光。",
+                    occurredAt = 1_900_000_000_000L, topic = "示例记忆", importance = .9, pinned = true)
+                @Suppress("DEPRECATION")
+                galaxies.addAtomToGalaxy(atom.id, target.id, owner)
+                atoms.create(memoryId = owner, statement = "示例：暂无归属的晨间笔记。",
+                    occurredAt = 1_900_000_200_000L, topic = "漂流星示例", importance = .3)
+                Fixture(target.id, target.name, atom.id)
+            }
+            SkyRenderHealth(context).clearForRetry()
+            ActivityScenario.launch<RouteActivity>(
+                Intent(context, RouteActivity::class.java).setAction(Intent.ACTION_VIEW)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ).use { scenario ->
+                val software = hasText("打开 Infoset 软件")
+                val memory = hasTestTag("software.axis.memory")
+                compose.waitUntil(25_000) {
+                    compose.onAllNodes(software).fetchSemanticsNodes().isNotEmpty() ||
+                        compose.onAllNodes(memory).fetchSemanticsNodes().isNotEmpty()
+                }
+                if (compose.onAllNodes(software).fetchSemanticsNodes().isNotEmpty()) open(software)
+                open(memory)
+                await(hasTestTag("memory.galaxy.canvas"))
+                body(scenario, fixture)
+            }
+        } finally {
+            runBlocking {
+                atoms.deleteAll(owner)
+                galaxies.deleteAll(owner)
+                store.update { previous }
+            }
+        }
+    }
+
+    private fun await(matcher: SemanticsMatcher) {
+        compose.waitUntil(25_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+    }
+    private fun absent(matcher: SemanticsMatcher) {
+        compose.waitUntil(25_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isEmpty() }
+    }
+    private fun open(matcher: SemanticsMatcher) {
+        await(matcher)
+        val node = compose.onNode(matcher)
+        if (!node.isDisplayed()) node.performScrollTo()
+        node.assertIsDisplayed().performClick()
+        compose.waitForIdle()
+    }
+    private fun back(scenario: ActivityScenario<RouteActivity>, expected: SemanticsMatcher) {
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        await(expected)
+        compose.waitForIdle()
+    }
+    // With the sky's continuously rendered background, let Compose advance
+    // explicitly only while the route/accordion animation settles. Fail with
+    // a named step instead of waiting for a nonexistent semantic action.
+    private fun boundedArchiveWait(step: String, matcher: SemanticsMatcher) {
+        android.util.Log.i("DotMemoryPreview", "Await " + step)
+        try {
+            compose.waitUntil(12_000) {
+                compose.mainClock.advanceTimeBy(160L)
+                compose.onAllNodes(matcher).fetchSemanticsNodes().size == 1
+            }
+        } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
+            throw AssertionError("Archive preview did not reach " + step + ": " + matcher, failure)
+        }
+    }
+    private fun archiveStep(step: String, action: SemanticsMatcher, destination: SemanticsMatcher) {
+        boundedArchiveWait("action: " + step, action)
+        compose.onNode(action).performSemanticsAction(SemanticsActions.OnClick)
+        compose.mainClock.advanceTimeBy(1_200L)
+        boundedArchiveWait(step, destination)
+    }
+    private fun settle() {
+        compose.mainClock.advanceTimeBy(1_200L)
+        compose.waitForIdle()
+    }
+    private fun frame(name: String) {
+        // A successful semantics assertion does not prove a new Android
+        // surface/GL buffer is already visible to screencap. Allow actual
+        // presentation and then capture, instead of delaying only afterwards.
+        compose.mainClock.advanceTimeBy(700L)
+        compose.waitForIdle()
+        Thread.sleep(750L)
+        compose.waitForIdle()
+        captureJourneyWindow("dot-memory-$name.png")
+        Thread.sleep(350L)
+    }
+}

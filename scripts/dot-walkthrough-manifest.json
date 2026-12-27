@@ -1,0 +1,430 @@
+{
+  "base": "7f2290cfc06a3301c2a801fbb8fffb9c659f2644",
+  "baseDescription": "P22 独立美化设计线，预览工具/测试另提交，不更改业务源码",
+  "atlas": "https://github.com/krodon998/InfoSET/actions/runs/52039648033",
+  "functionalContract": "https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/功能总表/README.md",
+  "chapters": [
+    {
+      "group": "memory",
+      "id": "01-archive",
+      "title": "总星图、单星系与原子档案",
+      "entry": "底栏记忆之宇 → 独立星系 → 总星图 → 总档案 → 原子",
+      "ids": "F20 F22",
+      "method": "me.rerere.rikkahub.ui.software.DotPreviewMemoryJourneyTest#archiveAndAtom",
+      "images": {
+        "dot-memory-01-overview.png": "总星图",
+        "dot-memory-02-galaxy.png": "进入独立星系",
+        "dot-memory-03-galaxy-archive.png": "总档案中的星系章节",
+        "dot-memory-04-atom.png": "原子详情"
+      },
+      "optional": {},
+      "level": "route",
+      "note": "Atlas #9 另外包含星图转动、波纹和返回动效。"
+    },
+    {
+      "group": "memory",
+      "id": "02-processing",
+      "title": "记忆工作台：五类处理入口",
+      "entry": "记忆之宇 → 齿轮 → 记忆处理",
+      "ids": "F10 F21 F22 F23 F24 F25 F26",
+      "method": "me.rerere.rikkahub.ui.software.DotPreviewMemoryJourneyTest#processingFolders",
+      "images": {
+        "dot-memory-10-workbench.png": "记忆工作台",
+        "dot-memory-11-process.png": "记忆处理",
+        "dot-memory-12-atom-folder.png": "原子文件夹",
+        "dot-memory-13-extraction.png": "原子提取",
+        "dot-memory-14-atom-archive.png": "原子档案",
+        "dot-memory-15-galaxy-workbench.png": "星系处理",
+        "dot-memory-16-single-galaxy-workbench.png": "独立星系工作台",
+        "dot-memory-17-decisions.png": "决策账本",
+        "dot-memory-18-dream.png": "做梦",
+        "dot-memory-19-recall.png": "召回"
+      },
+      "optional": {},
+      "level": "route",
+      "note": "只展示真实入口和合成数据，不发出模型请求，不伪造运行进度。"
+    },
+    {
+      "group": "memory",
+      "id": "03-settings",
+      "title": "记忆设置：文件夹与五类详细参数",
+      "entry": "记忆工作台 → 设置",
+      "ids": "F10 F21 F22 F23 F24 F25 F26 F60",
+      "method": "me.rerere.rikkahub.ui.software.DotPreviewMemoryJourneyTest#settingsFolders",
+      "images": {
+        "dot-memory-20-settings.png": "设置文件夹",
+        "dot-memory-21-base.png": "基础设置",
+        "dot-memory-21-models.png": "记忆模型与提示词",
+        "dot-memory-22-processing-settings.png": "记忆处理设置",
+        "dot-memory-23-atom-settings.png": "原子设置",
+        "dot-memory-23-galaxy-settings.png": "星系设置",
+        "dot-memory-23-decision-settings.png": "决策设置",
+        "dot-memory-23-dream-settings.png": "做梦设置",
+        "dot-memory-23-recall-settings.png": "召回设置"
+      },
+      "optional": {},
+      "level": "route",
+      "note": ""
+    },
+    {
+      "group": "chat",
+      "id": "04-narration",
+      "title": "叙说、选模型、气泡操作与输入框",
+      "entry": "底栏叙说 → 模型 / 消息 / 输入",
+      "ids": "F00 F30 F31 F40",
+      "method": "me.rerere.rikkahub.ui.software.DotPreviewChatJourneyTest#narrationAndModelPicker",
+      "images": {
+        "dot-chat-01-narration.png": "叙说",
+        "dot-chat-02-model-picker.png": "模型选择器",
+        "dot-chat-03-message-actions.png": "消息操作",
+        "dot-chat-04-reactions.png": "回应表情",
+        "dot-chat-05-composer-draft.png": "输入草稿"
+      },
+      "optional": {},
+      "level": "route",
+      "note": ""
+    },
+    {
+      "group": "chat",
+      "id": "05-compression",
+      "title": "叙说设置、压缩、模型/思考与缓存",
+      "entry": "叙说 → 设置 → 压缩设置 / 缓存",
+      "ids": "F26 F30 F60",
+      "method": "me.rerere.rikkahub.ui.software.DotPreviewChatJourneyTest#compressionAndCache",
+      "images": {
+        "dot-chat-06-chat-settings.png": "叙说设置",
+        "dot-chat-07-settings-folder.png": "设置文件夹",
+        "dot-chat-08-compression.png": "压缩设置",
+        "dot-chat-09-compression-model.png": "压缩模型",
+        "dot-chat-10-compression-effort.png": "压缩思考设置",
+        "dot-chat-11-cache-settings.png": "缓存设置"
+      },
+      "optional": {},
+      "level": "route",
+      "note": "不发真实压缩请求，也不制造缓存命中率。"
+    },
+    {
+      "group": "chat",
+      "id": "06-agent",
+      "title": "Agent 设置、模型提示词、自主唤醒与工具",
+      "entry": "叙说 → Agent 配置",
+      "ids": "F40 F50 F51",
+      "method": "me.rerere.rikkahub.ui.software.DotPreviewChatJourneyTest#agentSettings",
+      "images": {
+        "dot-chat-12-agent.png": "Agent 配置",
+        "dot-chat-13-agent-basic.png": "基础设置",
+        "dot-chat-14-agent-model-prompt.png": "模型与提示词",
+        "dot-chat-15-agent-wake.png": "自主唤醒",
+        "dot-chat-16-agent-tools.png": "工具"
+      },
+      "optional": {},
+      "level": "route",
+      "note": ""
+    },
+    {
+      "group": "chat",
+      "id": "07-secretary",
+      "title": "秘书列表和独立配置",
+      "entry": "设置 → Agent → 秘书",
+      "ids": "F40 F51",
+      "method": "me.rerere.rikkahub.ui.software.DotPreviewChatJourneyTest#secretarySettings",
+      "images": {
+        "dot-chat-17-secretary-list.png": "秘书列表",
+        "dot-chat-18-secretary-detail.png": "秘书详情",
+        "dot-chat-19-secretary-model-prompt.png": "秘书模型与提示词"
+      },
+      "optional": {},
+      "level": "route",
+      "note": "合成秘书默认关闭，不派发实际工作。"
+    },
+    {
+      "group": "chat",
+      "id": "08-discount",
+      "title": "Flex 和独立后台分析开关",
+      "entry": "设置 → 配置商/模型 → 模型高级设置",
+      "ids": "F60",
+      "method": "me.rerere.rikkahub.ui.software.DotPreviewChatJourneyTest#providerDiscountControls",
+      "images": {
+        "dot-chat-20-flex-default.png": "Flex 默认",
+        "dot-chat-21-flex-selected.png": "Flex 选择",
+        "dot-chat-22-background-window.png": "独立后台分析设置"
+      },
+      "optional": {
+        "dot-chat-23-background-8h.png": "8小时档（仅符合条件）",
+        "dot-chat-24-background-2h.png": "2小时档（仅符合条件）"
+      },
+      "level": "route",
+      "note": "真实设置控件；仅在模型实际符合条件时切换2h/8h，未触发任何外部付费请求。"
+    },
+    {
+      "group": "chat",
+      "id": "09-draft",
+      "title": "长草稿、光标透镜、窗口和档案",
+      "entry": "叙说草稿 → 长草稿编辑 → 光标拖动 → 窗口/档案",
+      "ids": "F00 F30 F31",
+      "method": "me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#scrubDraftWithGlassAndVisitArchive",
+      "images": {
+        "software74-1-editor.png": "长草稿编辑",
+        "software74-2-lens.png": "触点透镜",
+        "software74-3-caret.png": "光标终点",
+        "software74-4-windows.png": "窗口选择",
+        "software74-5-archive.png": "档案"
+      },
+      "optional": {},
+      "level": "route",
+      "note": ""
+    },
+    {
+      "group": "life",
+      "id": "10-reading",
+      "title": "书架、书本详情、沉浸阅读和阅读设置",
+      "entry": "万象 → 书架 → 书本 → 阅读 → 中央触点",
+      "ids": "F00 F65",
+      "method": "me.rerere.rikkahub.ui.software.DotPreviewLifeJourneyTest#bookshelfReaderAndReadingSettings",
+      "images": {
+        "dot-life-01-bookshelf.png": "书架",
+        "dot-life-02-book-detail.png": "书本详情",
+        "dot-life-03-reader.png": "阅读正文",
+        "dot-life-04-reader-controls.png": "阅读控件",
+        "dot-life-05-reader-settings.png": "阅读设置"
+      },
+      "optional": {},
+      "level": "route",
+      "note": ""
+    },
+    {
+      "group": "life",
+      "id": "11-diary",
+      "title": "日记编辑、保存与回看",
+      "entry": "万象 → 日记 → 写日记 → 保存",
+      "ids": "F00 F70",
+      "method": "me.rerere.rikkahub.ui.software.DotPreviewLifeJourneyTest#diaryEditorAndSavedPage",
+      "images": {
+        "dot-life-06-diary-curtain.png": "日记入口",
+        "dot-life-07-diary-editor.png": "日记编辑",
+        "dot-life-08-diary-saved.png": "保存后阅读"
+      },
+      "optional": {},
+      "level": "route",
+      "note": ""
+    },
+    {
+      "group": "life",
+      "id": "12-mark",
+      "title": "已存在划线再操作、本人划线形态与段评入口",
+      "entry": "实际 Reader 组件 → 点击已存在划线",
+      "ids": "F65",
+      "method": "me.rerere.rikkahub.ui.pages.reading.ReaderMarkInteractionTest#tappingExistingOwnMarkReopensSameChoiceAndPreservesIdentity",
+      "images": {
+        "dot-life-09-reader-existing-mark.png": "已划线操作",
+        "dot-life-10-reader-mark-shape.png": "划线形态"
+      },
+      "optional": {},
+      "level": "component",
+      "note": "实际生产阅读组件的合成段落与真实点击，非完整导航页；段评回调验证，不代表完整评论编辑器。"
+    },
+    {
+      "group": "life",
+      "id": "13-partner-mark",
+      "title": "双方划线权限",
+      "entry": "实际 Reader 组件 → 他方划线",
+      "ids": "F65",
+      "method": "me.rerere.rikkahub.ui.pages.reading.ReaderMarkInteractionTest#partnerMarkCanBeCommentedButHasNoAppearanceControls",
+      "images": {
+        "dot-life-11-reader-partner-mark.png": "他方划线评论权限"
+      },
+      "optional": {},
+      "level": "component",
+      "note": "实际生产组件，非完整导航页。"
+    },
+    {
+      "group": "life",
+      "id": "14-shelf-classify",
+      "title": "书架文件夹长按、分类、双方权限",
+      "entry": "实际 ShelfScene → 文件夹长按与分类",
+      "ids": "F00 F65",
+      "method": "me.rerere.rikkahub.ui.pages.reading.MixedShelfTest#longPressOwnAndPartnerFoldersUsesTheirRealPermissions",
+      "images": {
+        "dot-life-12-shelf-group-menu.png": "文件夹菜单",
+        "dot-life-13-shelf-classify.png": "分类操作",
+        "dot-life-14-shelf-partner-group.png": "他方分类"
+      },
+      "optional": {},
+      "level": "component",
+      "note": "生产书架和合成 Room 数据，非完整导航页。"
+    },
+    {
+      "group": "life",
+      "id": "15-now",
+      "title": "此刻动态、回复与返回现场",
+      "entry": "底栏此间/此刻 → 动态详情 → 回复 → 同一动态",
+      "ids": "F00 F70",
+      "method": "me.rerere.rikkahub.ui.software.SoftwareMomentJourneyTest#replyReturnsToSameTimelineItemWithUpdatedCount",
+      "images": {
+        "InfoSET-Home.png": "此间",
+        "atlas-timeline.png": "回复返回后的时间线"
+      },
+      "optional": {},
+      "level": "route",
+      "note": "Atlas #9 已有静态图，本章补真实操作录屏。"
+    },
+    {
+      "group": "life",
+      "id": "16-mail",
+      "title": "信件送出审核、收信与拆封",
+      "entry": "万象 → 信箱 → 已送 / 收信 → 拆封",
+      "ids": "F00 F70",
+      "method": "me.rerere.rikkahub.ui.software.SoftwareMomentJourneyTest#futureMailSendReviewAndRecipientUnseal",
+      "images": {
+        "InfoSET-Mail-sent.png": "信件送出",
+        "InfoSET-Mail-inbox.png": "收信箱",
+        "InfoSET-Mail-open.png": "拆封阅读"
+      },
+      "optional": {},
+      "level": "route",
+      "note": "测试使用合成信件；无外部邮箱或网络发送。"
+    },
+    {
+      "group": "settings",
+      "id": "17-agent-menu",
+      "title": "设置：Agent、活动、上下文、模型路由、日志",
+      "entry": "万象 → 设置 → 搜索实际设置入口",
+      "ids": "F40 F50 F51 F60",
+      "method": "me.rerere.rikkahub.ui.software.DotPreviewSettingsJourneyTest#agentAndRuntimeSettings",
+      "images": {
+        "dot-settings-agent-directory.png": "万象",
+        "dot-settings-agent-root.png": "设置首页",
+        "dot-settings-aire_intelligence.png": "Agent 与智能",
+        "dot-settings-daddy_home.png": "栖所配置",
+        "dot-settings-activity_journal.png": "活动记录",
+        "dot-settings-autonomous_activity.png": "自主活动",
+        "dot-settings-context_workbench.png": "上下文工作台",
+        "dot-settings-assistants.png": "Agent 列表",
+        "dot-settings-model_routing.png": "模型路由",
+        "dot-settings-request_logs.png": "请求日志"
+      },
+      "optional": {},
+      "level": "route",
+      "note": ""
+    },
+    {
+      "group": "settings",
+      "id": "18-system-menu",
+      "title": "系统外观、通知、应用、数据、搬家与存储",
+      "entry": "万象 → 设置 → 搜索各实际设置入口",
+      "ids": "F00 F40 F70",
+      "method": "me.rerere.rikkahub.ui.software.DotPreviewSettingsJourneyTest#appearanceAndDataSettings",
+      "images": {
+        "dot-settings-system-directory.png": "万象入口",
+        "dot-settings-system-root.png": "设置首页",
+        "dot-settings-account.png": "账户",
+        "dot-settings-infoos_general.png": "通用设置",
+        "dot-settings-display_brightness.png": "显示与亮度",
+        "dot-settings-font.png": "字体",
+        "dot-settings-infoos_notifications.png": "通知",
+        "dot-settings-apps_services.png": "应用与服务",
+        "dot-settings-data_management.png": "数据管理",
+        "dot-settings-move_center.png": "搬家中心",
+        "dot-settings-storage.png": "存储"
+      },
+      "optional": {},
+      "level": "route",
+      "note": ""
+    },
+    {
+      "group": "settings",
+      "id": "19-todo",
+      "title": "万象形态和待办创建、编辑、完成",
+      "entry": "此间 → 万象 → 日历 → 日程／待办",
+      "ids": "F00 F50 F60",
+      "method": "me.rerere.rikkahub.ui.software.DotPreviewSettingsJourneyTest#directoryAndTodoJourney",
+      "images": {
+        "dot-settings-home.png": "此间",
+        "dot-settings-armillary.png": "万象",
+        "dot-settings-armillary-expanded.png": "环展开",
+        "dot-settings-todo-before.png": "待办列表",
+        "dot-settings-todo-created.png": "新增待办",
+        "dot-settings-todo-edit.png": "编辑待办",
+        "dot-settings-todo-completed.png": "完成待办"
+      },
+      "optional": {},
+      "level": "route",
+      "note": ""
+    },
+    {
+      "group": "settings",
+      "id": "20-habitat",
+      "title": "栖所：实际楼层、机房与设置",
+      "entry": "底栏栖所 → 工作台 → 收藏室/机房 → 设置",
+      "ids": "F50",
+      "method": "me.rerere.rikkahub.ui.software.DotPreviewHabitatJourneyTest#landOnFloorsAndSettings",
+      "images": {
+        "dot-habitat-01-atelier.png": "工作台",
+        "dot-habitat-02-collection.png": "收藏室",
+        "dot-habitat-03-machine.png": "机房",
+        "dot-habitat-04-settings.png": "栖所设置"
+      },
+      "optional": {},
+      "level": "route",
+      "note": ""
+    },
+    {
+      "group": "chat",
+      "id": "21-cache-consent",
+      "title": "缓存保活：金额校验、开关、明确同意与取消",
+      "entry": "叙说 → 设置 → 缓存设置 → 填写上限 → 实体开关 → 取消",
+      "ids": "F60",
+      "method": "me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#cacheSettingsAreScopedToTheCurrentChatAndNeedExplicitConsent",
+      "images": {
+        "cache-detail.png": "缓存设置初始状态",
+        "cache-confirm.png": "明确开启确认",
+        "cache-cancelled.png": "取消后关闭"
+      },
+      "optional": {},
+      "level": "route",
+      "note": "使用本地合成测试：仅验证真实实体开关与取消，不执行保活，不产生费用。可访问性定位标签来自独立审核的 Atlas 缓存修正，无行为/视觉改造。"
+    }
+  ],
+  "gaps": [
+    [
+      "F00",
+      "全局交互",
+      "暗/浅主题、大字、窄/宽屏全组合和所有全局弹窗尚未逐项拍；系统通知图标/实际系统通知未完整采证；消息全文搜索筛选具体路径未拍。"
+    ],
+    [
+      "F20",
+      "记忆之宇欣赏",
+      "Atlas #9 独立有真实入口的星系/波纹/返回录屏及组件运动证据。未逐项拍沉睡、星团/彗星、每个天象的业务事件；不伪造。"
+    ],
+    [
+      "F21/F22",
+      "星系与原子",
+      "工作页、档案、处理入口有计划录屏；真实编辑、双重删除确认、跨系归属、恢复、批量待审每个动作无专门画面者仍缺。"
+    ],
+    [
+      "F23/F24/F25/F26",
+      "旁观、账本、梦、召回",
+      "只录真入口和默认/合成状态；未发送真实模型请求，未伪造后台运行、旁观交接、失败重试、同步结果、召回命中和真实费用。"
+    ],
+    [
+      "F30/F31",
+      "叙说",
+      "真实输入/动作/模型/设置；未录完整无感压缩、实际流式生成及各种工具运行态、真实缓存计费、TTS（无已验证离线播放夹具）。"
+    ],
+    [
+      "F50/F51/F60",
+      "栖所、秘书、省钱",
+      "已录真实设置；不做外部唤醒、实际网络/付费、后台分析、MCP 定时调用、秘书执行；只读调度/预算回执状态如无专门截图标缺。栖所3D最终美化未验。"
+    ],
+    [
+      "F65",
+      "共读",
+      "已存划线与分类为真实生产组件测试（明确不是整页导航）；双语长文、完整评论录入、所有书架玻璃手势未逐项拍。"
+    ],
+    [
+      "F70 / P26",
+      "版本与真机",
+      "本次是P22独立设计基线7f2290cf，不含P26后续修复的最终合并实机/发行；模拟器不是隐的vivo真机。APK仍以独立严格 CI/签名发布验收为准。"
+    ]
+  ]
+}

@@ -35,6 +35,7 @@ internal class UniverseFrameProjector(
             targetY = targetY,
             targetZ = targetZ,
             out = projection,
+            galaxiesOnly = scene.mode == UniverseSceneMode.OVERVIEW && passage == null,
         )
         passage?.project(scene, width, height, projection)
         hitIndex.rebuild(
@@ -42,6 +43,7 @@ internal class UniverseFrameProjector(
             height = height,
             cellSizePx = cellSizePx,
             projection = projection,
+            allowStars = scene.mode == UniverseSceneMode.FOCUSED,
             minimumStarRadius = if (scene.localDisc) cellSizePx * .5f else 18f,
         )
         return projection

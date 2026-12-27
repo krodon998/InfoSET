@@ -36,6 +36,8 @@ object UniverseSearch {
         snapshot: UniverseSnapshot,
         query: String,
         limit: Int = MAX_RESULTS,
+        galaxiesOnly: Boolean = false,
+        withinGalaxy: String? = null,
     ): List<UniverseSearchResult> {
         val normalized = query.trim().lowercase(Locale.ROOT)
         if (normalized.isBlank() || limit <= 0) return emptyList()
@@ -67,7 +69,8 @@ object UniverseSearch {
             }
         }
 
-        snapshot.atoms.forEach { atom ->
+        if (!galaxiesOnly) snapshot.atoms.forEach { atom ->
+            if (withinGalaxy != null && snapshot.activeMembershipsByAtom[atom.id].orEmpty().none { it.galaxyId == withinGalaxy }) return@forEach
             val searchable = snapshot.searchTextByAtomId[atom.id].orEmpty()
             val score = matchScore(searchable, normalized, 700)
             if (score > 0) {

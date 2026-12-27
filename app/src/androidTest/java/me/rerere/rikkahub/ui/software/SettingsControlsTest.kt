@@ -26,6 +26,8 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
@@ -225,7 +227,7 @@ class SettingsControlsTest {
     }
 
     @Test
-    fun thumbAndLabelEachToggleOnceAndRespectDisabledState() {
+    fun thumbTogglesOnceLabelIsInertAndAccessibilityRespectsDisabledState() {
         var checked by mutableStateOf(false)
         var enabled by mutableStateOf(true)
         var changes = 0
@@ -252,11 +254,20 @@ class SettingsControlsTest {
         }
         val row = compose.onNodeWithText("头像")
         row.assertIsOff().performTouchInput { click(Offset(width - 42f, center.y)) }
+        compose.runOnIdle { assertEquals(1, changes) }
         row.assertIsOn().performTouchInput { click(Offset(32f, center.y)) }
-        row.assertIsOff()
-        compose.runOnIdle { enabled = false }
+        row.assertIsOn()
+        compose.runOnIdle { assertEquals(1, changes) }
+        // Direct touches have a single target. TalkBack can operate the labelled semantic row.
+        row.performSemanticsAction(SemanticsActions.OnClick).assertIsOff()
+        row.performTouchInput { click(Offset(width - 42f, center.y)) }.assertIsOn()
+        compose.runOnIdle {
+            assertEquals(3, changes)
+            enabled = false
+        }
         row.assertIsNotEnabled().performTouchInput { click(Offset(width - 42f, center.y)) }
-        compose.runOnIdle { assertEquals(2, changes) }
+        row.assertIsOn()
+        compose.runOnIdle { assertEquals(3, changes) }
     }
 
     @Test

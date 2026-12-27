@@ -1,4 +1,9 @@
 package me.rerere.rikkahub.ui.pages.software.visual
+import androidx.compose.runtime.mutableStateOf
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Bookshelf01
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -142,6 +147,7 @@ fun HabitatScreen(
     onOpenMaintenance: (() -> Unit)? = null,
     onOpenSettings: (() -> Unit)? = null,
     taskCount: Int = 0,
+    taskTitles: List<String> = emptyList(),
     onTasks: (() -> Unit)? = null,
     onCollect: (() -> Unit)? = null,
     wakeNotesContent: @Composable () -> Unit = {},
@@ -149,19 +155,6 @@ fun HabitatScreen(
     val day = Infoset.palette
     val t = Infoset.type
     val list = rememberLazyListState()
-    // depth 0 (atelier) … 1 (machine room): the ground darkens as you go down
-    val depth by remember {
-        derivedStateOf {
-            val i = list.firstVisibleItemIndex
-            val f =
-                list.layoutInfo.visibleItemsInfo.firstOrNull()?.let { info ->
-                    -info.offset.toFloat() /
-                        info.size.coerceAtLeast(1)
-                }
-                    ?: 0f
-            clamp01((i + f - .6f) / 2.2f)
-        }
-    }
     val chrome = LocalHabitatNight.current
     // The restored list has no measured items for the first composition of a back transition.
     val measured by remember(list) { derivedStateOf { list.layoutInfo.visibleItemsInfo.isNotEmpty() } }
@@ -179,78 +172,85 @@ fun HabitatScreen(
     }
     val below = if (measured) railOnDarkFloor else chrome?.value == true
     SideEffect { if (measured) chrome?.value = below }
-    val ground = if (!measured && below) NightPalette.base else lerp(day.base, NightPalette.base, depth)
-    Box(Modifier.fillMaxSize().background(ground).paperGrain(.045f, depth > .5f)) {
-        FadingColumn(Modifier.fillMaxSize().testTag(
-            "software.habitat.floors"
-        ), state = list, fadeInset = statusInset, contentPadding = PaddingValues(bottom =
-            40.dp + bottomInset)) {
-            item(key = "head") {
-                Column(Modifier.fillMaxWidth().padding(top = statusInset)) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        if (onBack != null) RoundBack(onBack)
-                        Column(Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.Bottom,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                IText("栖所", t.section, Modifier.semantics { heading() })
-                                IText("Atelier", t.script.copy(fontSize = t.script.fontSize * .72f))
+    // Light belongs to a floor, not to the entire scrolling viewport. The upper
+    // floor must still carry dark lettering when the basement has already entered.
+    SectionView(list) { viewpoint, lens ->
+        Box(Modifier.fillMaxSize().then(viewpoint).drawBehind {
+            val layout = list.layoutInfo
+            val stairs = layout.visibleItemsInfo.firstOrNull { it.key == "stair2" }
+            when {
+                day.night -> drawRect(day.base)
+                stairs != null -> {
+                    val top = (stairs.offset - layout.viewportStartOffset).toFloat()
+                    drawRect(Brush.verticalGradient(listOf(day.base, NightPalette.base),
+                        top, top + stairs.size.coerceAtLeast(1)))
+                }
+                list.firstVisibleItemIndex > 4 || (!measured && below) -> drawRect(NightPalette.base)
+                else -> drawRect(day.base)
+            }
+        }.paperGrain(.045f, day.night)) {
+            FadingColumn(Modifier.fillMaxSize().testTag(
+                "software.habitat.floors"
+            ), state = list, fadeInset = statusInset, contentPadding = PaddingValues(bottom =
+                40.dp + bottomInset)) {
+                item(key = "head") {
+                    Column(Modifier.fillMaxWidth().padding(top = statusInset)) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (onBack != null) RoundBack(onBack)
+                            Column(Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.Bottom,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    IText("栖所", t.section, Modifier.semantics { heading() })
+                                    IText("Atelier", t.script.copy(fontSize = t.script.fontSize * .72f))
+                                }
                             }
-                            Mono("SECTION A–A · 两层与地下 · Aire 的住处", micro = true)
+                            if (onOpenSettings != null) {
+                                SurfaceSettingsButton("栖所设置", onOpenSettings)
+                            }
                         }
-                        if (onOpenSettings != null) {
-                            SurfaceSettingsButton("栖所设置", onOpenSettings)
-                        }
+                        IText(
+                            "沿工作台往下，是收藏室和机房。",
+                            t.bodySmall,
+                            Modifier.padding(horizontal = 22.dp, vertical = 6.dp)
+                        )
                     }
-                    IText(
-                        "向下滑就是下楼：工作台上摊着 Aire 正在做的事，楼下是收藏和机房。",
-                        t.bodySmall,
-                        Modifier.padding(horizontal = 22.dp, vertical = 6.dp)
-                    )
                 }
-            }
-            item(key = "atelier") {
-                Column {
-                    AtelierFloor(traces, activitySummaries, onOpenTrace, onOpenJournal)
-                    Row(Modifier.fillMaxWidth().padding(vertical=10.dp),horizontalArrangement=Arrangement.SpaceEvenly) {
-                        if(onTasks!=null) me.rerere.rikkahub.ui.pages.software.OrbitChip("待办 · $taskCount",taskCount>0,onTasks)
-                        if(onCollect!=null) me.rerere.rikkahub.ui.pages.software.OrbitChip("＋ 物件",false,onCollect)
-                    }
+                item(key = "atelier") {
+                    Column {
+                        AtelierFloor(traces, activitySummaries, onOpenTrace, onOpenJournal,
+                        onTasks, taskCount, taskTitles) { lens("atelier") }
                     Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 6.dp)) { wakeNotesContent() }
-                    roomObjects.filter { it.visible && it.containerKey=="WORKBENCH" }.sortedBy { it.slot }.forEach { item ->
-                        Annotation(category="工作台 · "+(item.slot+1),title=item.label,
-                            sub=item.aireNote?.take(50),onClick={onOpenObject(item)})
+                        roomObjects.filter { it.visible && it.containerKey=="WORKBENCH" }.sortedBy { it.slot }.forEach { item ->
+                            Annotation(category="工作台 · "+(item.slot+1),title=item.label,
+                                sub=item.aireNote?.take(50),onClick={onOpenObject(item)})
+                        }
                     }
                 }
-            }
-            item(key = "stair1") { Stair(day, flip = false) }
-            item(key = "collection") { CollectionFloor(roomObjects, compactObjectLabels, onOpenObject) }
-            item(key = "stair2") {
-                Box(
-                    Modifier.fillMaxWidth().background(
-                        Brush.verticalGradient(listOf(Color.Transparent, NightPalette.base))
-                    )
-                ) { Stair(day, flip = true) }
-            }
-            item(key = "machine") {
-                ObservationSurface {
-                    MachineFloor(
-                        runtime = runtime,
-                        onOpenFailure = onOpenRuntimeFailure,
-                        onOpenAutonomousActivity = onOpenAutonomousActivity,
-                        autonomousStatus = autonomousStatus,
-                        maintenance = maintenance,
-                        onOpenMaintenance = onOpenMaintenance,
-                        onOpen = onOpenDaddyHome,
-                    )
+                item(key = "stair1") { Stair(day, flip = false) }
+                item(key = "collection") { CollectionFloor(roomObjects, compactObjectLabels, onOpenObject, onCollect) { lens("collection") } }
+                item(key = "stair2") { Stair(day, flip = true) }
+                item(key = "machine") {
+                    ObservationSurface {
+                        MachineFloor(
+                            runtime = runtime,
+                            pose = { lens("machine") },
+                            onOpenFailure = onOpenRuntimeFailure,
+                            onOpenAutonomousActivity = onOpenAutonomousActivity,
+                            autonomousStatus = autonomousStatus,
+                            maintenance = maintenance,
+                            onOpenMaintenance = onOpenMaintenance,
+                            onOpen = onOpenDaddyHome,
+                        )
+                    }
                 }
+                item(key = "vault") { ObservationSurface { VaultOutline(vaultLabel, onOpenVault) } }
             }
-            item(key = "vault") { ObservationSurface { VaultOutline(vaultLabel, onOpenVault) } }
         }
     }
 }
@@ -288,10 +288,20 @@ internal fun AtelierFloor(
     activitySummaries: List<HabitatActivitySummaryUi>,
     onOpen: (String) -> Unit,
     onJournal: () -> Unit,
+    tasks: (() -> Unit)? = null,
+    taskCount: Int = 0,
+    taskTitles: List<String> = emptyList(),
+    pose: () -> SectionPose = { SectionPose.Rest },
 ) {
+    val mesh = remember { Path() }
     val p = Infoset.palette
     val t = Infoset.type
     val rich = !Infoset.env.lowGpu && !Infoset.env.thermalSevere
+    var studying by rememberSaveable { mutableStateOf(false) }
+    if (studying && tasks != null) DeskView(taskTitles, taskCount, { studying = false }) {
+        studying = false
+        tasks()
+    }
     val skyTime = rememberDaylight()
     val clock by rememberAmbientSeconds(0f, paused = !rich)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -306,6 +316,10 @@ internal fun AtelierFloor(
                 Ornament(Modifier.fillMaxSize()) {
                     val w = size.width
                     val h = size.height
+                    if (rich && w >= 240.dp.toPx()) {
+                        SectionRoom(this, p, pose(), mesh).atelier(skyTime, clock)
+                        return@Ornament
+                    }
                     val wall = 18.dp.toPx()
                     val slab = 14.dp.toPx()
                     // roof line and walls (cut)
@@ -366,6 +380,10 @@ internal fun AtelierFloor(
                         glow = p.gold.copy(alpha = .6f)
                     )
                 }
+                if (tasks != null) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 36.dp)
+                    .fillMaxWidth(.68f).height(58.dp).testTag("habitat.desk.open")
+                    .semantics { contentDescription = "查看桌面，待办 $taskCount 项" }
+                    .clickable(role = Role.Button) { studying = true })
                 Row(
                     Modifier.align(Alignment.BottomCenter)
                         .fillMaxWidth()
@@ -500,22 +518,27 @@ private fun Stair(p: InfosetPalette, flip: Boolean) {
     Ornament(Modifier.fillMaxWidth().height(56.dp)) {
         val w = size.width
         val steps = 7
-        val x0 = if (flip) w * .7f else w * .3f
+        val direction = if (flip) -1 else 1
+        val run = 10.dp.toPx()
+        val x0 = w * .5f - direction * steps * run * .5f
+        val edge = if (flip) NightPalette.ice else p.ice
         for (i in 0 until steps) {
             val y = i * size.height / steps
-            val x = x0 + (if (flip) -1 else 1) * i * 10.dp.toPx()
-            drawLine(
-                p.line2.copy(alpha = .7f),
-                Offset(x, y),
-                Offset(x + (if (flip) -1 else 1) * 10.dp.toPx(), y),
-                .9.dp.toPx()
-            )
-            drawLine(
-                p.line2.copy(alpha = .7f),
-                Offset(x + (if (flip) -1 else 1) * 10.dp.toPx(), y),
-                Offset(x + (if (flip) -1 else 1) * 10.dp.toPx(), y + size.height / steps),
-                .9.dp.toPx()
-            )
+            val x = x0 + direction * i * run
+            val tint = lerp(p.line2, edge, i.toFloat()/steps)
+            val tread = Offset(x, y + 2.dp.toPx())
+            val tip = tread + Offset(direction * run, 0f)
+            val back = Offset(-direction * 8.dp.toPx(), -2.dp.toPx())
+            val top = Path().apply {
+                moveTo(tread.x, tread.y)
+                lineTo(tip.x, tip.y)
+                lineTo(tip.x + back.x, tip.y + back.y)
+                lineTo(tread.x + back.x, tread.y + back.y)
+                close()
+            }
+            drawPath(top, tint.copy(.48f))
+            drawLine(tint, tread, tip, 1.25.dp.toPx())
+            drawLine(tint.copy(.53f), tip, tip + Offset(0f, size.height/steps), .9.dp.toPx())
         }
         drawLine(p.line, Offset(18.dp.toPx(), 0f), Offset(18.dp.toPx(), size.height), .75.dp.toPx())
         drawLine(p.line, Offset(w - 18.dp.toPx(), 0f), Offset(w - 18.dp.toPx(), size.height), .75.dp.toPx())
@@ -527,7 +550,11 @@ private fun CollectionFloor(
     objects: List<HabitatObjectUi>,
     compactLabels: Boolean,
     onOpen: (HabitatObjectUi) -> Unit,
+    onCollect: (() -> Unit)?,
+    pose: () -> SectionPose,
 ) {
+    val mesh = remember { Path() }
+    val rich = !Infoset.env.lowGpu && !Infoset.env.thermalSevere
     val p = Infoset.palette
     val t = Infoset.type
     val displayed = remember(objects) {
@@ -542,7 +569,13 @@ private fun CollectionFloor(
         objects.filterNot { it in displayed || (it.visible && it.containerKey=="WORKBENCH") }.sortedByDescending { it.favorite }
     }
     Column(Modifier.fillMaxWidth()) {
-        FloorLabel("B0", "收藏室", "COLLECTION · 带回来的东西")
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            FloorLabel("B0", "收藏室", "COLLECTION · 带回来的东西", Modifier.weight(1f))
+            if (onCollect != null) IconButton(onClick = onCollect,
+                modifier = Modifier.padding(end = 14.dp).testTag("habitat.collection.add")) {
+                Icon(HugeIcons.Bookshelf01, "添加物件", tint = p.ink)
+            }
+        }
         Box(
             Modifier
                 .fillMaxWidth()
@@ -553,26 +586,30 @@ private fun CollectionFloor(
                 val w = size.width
                 val h = size.height
                 val slab = 14.dp.toPx()
-                hatch(Rect(10.dp.toPx(), 0f, 21.dp.toPx(), h - slab), p.line)
-                hatch(Rect(w - 21.dp.toPx(), 0f, w - 10.dp.toPx(), h - slab), p.line)
-                hatch(Rect(0f, h - slab, w, h), p.line)
                 val cab = Rect(w * .12f, 16.dp.toPx(), w * .88f, h - slab - 10.dp.toPx())
-                drawRect(p.paper, cab.topLeft, cab.size)
-                for (r in 1..2) {
-                    drawLine(p.line2, Offset(cab.left, cab.top + cab.height * r / 3), Offset(
-                        cab.right,
-                        cab.top + cab.height * r / 3
-                    ), 1.dp.toPx())
+                if (rich && w >= 240.dp.toPx()) {
+                    SectionRoom(this, p, pose(), mesh).cabinet(cab, bySlot)
+                } else {
+                    hatch(Rect(10.dp.toPx(), 0f, 21.dp.toPx(), h - slab), p.line)
+                    hatch(Rect(w - 21.dp.toPx(), 0f, w - 10.dp.toPx(), h - slab), p.line)
+                    hatch(Rect(0f, h - slab, w, h), p.line)
+                    drawRect(p.paper, cab.topLeft, cab.size)
+                    for (r in 1..2) {
+                        drawLine(p.line2, Offset(cab.left, cab.top + cab.height * r / 3), Offset(
+                            cab.right,
+                            cab.top + cab.height * r / 3
+                        ), 1.dp.toPx())
+                    }
+                    for (column in 1..3) {
+                        drawLine(
+                            p.line,
+                            Offset(cab.left + cab.width * column / 4, cab.top),
+                            Offset(cab.left + cab.width * column / 4, cab.bottom),
+                            .75.dp.toPx()
+                        )
+                    }
+                    drawRect(p.line2, cab.topLeft, cab.size, style = Stroke(1.dp.toPx()))
                 }
-                for (column in 1..3) {
-                    drawLine(
-                        p.line,
-                        Offset(cab.left + cab.width * column / 4, cab.top),
-                        Offset(cab.left + cab.width * column / 4, cab.bottom),
-                        .75.dp.toPx()
-                    )
-                }
-                drawRect(p.line2, cab.topLeft, cab.size, style = Stroke(1.dp.toPx()))
                 for (row in 0..2) {
                     for (column in 0..3) {
                         val slot = row * 4 + column
@@ -685,6 +722,7 @@ private fun collectionContainerLabel(key: String): String = when (key) {
 @Composable
 private fun MachineFloor(
     runtime: HabitatRuntimeUi,
+    pose: () -> SectionPose,
     onOpenFailure: (String) -> Unit,
     onOpenAutonomousActivity: (() -> Unit)?,
     autonomousStatus: String?,
@@ -692,6 +730,8 @@ private fun MachineFloor(
     onOpenMaintenance: (() -> Unit)?,
     onOpen: () -> Unit,
 ) {
+    val mesh = remember { Path() }
+    val rich = !Infoset.env.lowGpu && !Infoset.env.thermalSevere
     val p = Infoset.palette
     val t = Infoset.type
     val clock by rememberAmbientSeconds(0f, paused =
@@ -708,6 +748,8 @@ private fun MachineFloor(
                 hatch(Rect(10.dp.toPx(), 0f, 21.dp.toPx(), h - slab), p.line)
                 hatch(Rect(w - 21.dp.toPx(), 0f, w - 10.dp.toPx(), h - slab), p.line)
                 hatch(Rect(0f, h - slab, w, h), p.line)
+                val model = if (rich && w >= 240.dp.toPx()) SectionRoom(this, p, pose(), mesh) else null
+                model?.shell(0f)
                 // blueprint grid
                 var gx = 24.dp.toPx()
                 while (gx <
@@ -727,7 +769,8 @@ private fun MachineFloor(
                 for (k in 0..2) {
                     val rx = w * (.12f + k * .11f)
                     val rack = Rect(rx, 30.dp.toPx(), rx + 30.dp.toPx(), h - slab - 4.dp.toPx())
-                    drawRect(p.paper, rack.topLeft, rack.size)
+                    if (model == null) drawRect(p.paper, rack.topLeft, rack.size)
+                    else model.solid(rack, 0f, 36.dp.toPx(), p.paper)
                     drawRect(p.line2, rack.topLeft, rack.size, style = Stroke(.9.dp.toPx()))
                     for (j in 0 until 9) {
                         val y = rack.top + 10.dp.toPx() + j * 16.dp.toPx()
@@ -759,11 +802,12 @@ private fun MachineFloor(
                 }
                 // the heavy door (metal, riveted), Daddy Home behind it
                 val door = Rect(w * .56f, 28.dp.toPx(), w * .86f, h - slab)
+                model?.solid(door, 0f, 45.dp.toPx(), p.abyss)
                 drawRect(
                     Brush.horizontalGradient(
-                        listOf(p.steel.copy(alpha = .55f), p.silver.copy(alpha = .35f), p.steel.copy(alpha = .6f)),
-                        door.left,
-                        door.right
+                        listOf(p.steel.copy(.51f), p.abyss.copy(.45f), p.steel.copy(.7f),
+                            p.silver.copy(.52f), p.steel.copy(.67f), p.abyss.copy(.72f)),
+                        door.left, door.right
                     ),
                     door.topLeft,
                     door.size
@@ -780,6 +824,20 @@ private fun MachineFloor(
                     ))
                 }
                 val wheel = Offset(door.center.x, door.center.y - 6.dp.toPx())
+                if (model != null) {
+                    val margin = 10.dp.toPx()
+                    val inset = Rect(door.left + margin, door.top + margin, door.right - margin, door.bottom - margin)
+                    drawRect(Brush.linearGradient(listOf(p.abyss.copy(.86f), p.steel.copy(.24f), p.abyss.copy(.80f)),
+                        inset.topLeft, inset.bottomRight), inset.topLeft, inset.size)
+                    drawRect(p.ice.copy(.28f), inset.topLeft, inset.size, style = Stroke(.78.dp.toPx()))
+                    for (i in 0..11) {
+                        val theta = TAU * i / 12f
+                        drawLine(p.silver.copy(.76f), wheel.polar(21.dp.toPx(), theta),
+                            wheel.polar((if (i%3==0) 26 else 23).dp.toPx(), theta), .79.dp.toPx())
+                    }
+                    drawCircle(Brush.radialGradient(listOf(p.abyss, p.steel, p.silver, p.abyss),
+                        wheel, 19.dp.toPx()), 19.dp.toPx(), wheel)
+                }
                 drawCircle(p.gold.copy(alpha = .85f), 14.dp.toPx(), wheel, style = Stroke(1.4.dp.toPx()))
                 for (s in 0 until 4) {
                     val a = s * TAU / 4 + clock * .05f
@@ -787,17 +845,18 @@ private fun MachineFloor(
                 }
                 halo(Offset(door.center.x, door.bottom), 50.dp.toPx(), p.accent.copy(alpha = .35f))
             }
-            Box(
-                Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 26.dp, bottom = 22.dp)
-                    .pressSink(source)
-                    .focusRing(focused, RoundedCornerShape(50))
-                    .hairlineGlass(RoundedCornerShape(50), p, elevation = 0.dp)
-                    .clip(RoundedCornerShape(50))
-                    .clickable(source, indication = null, role = Role.Button, onClick = onOpen)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-            ) { IText("推开门 · Daddy Home", t.action) }
+            Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 14.dp)) {
+                Spacer(Modifier.weight(.56f))
+                Box(Modifier.weight(.30f).height(188.dp).testTag("habitat.machine.door")
+                    .pressSink(source).focusRing(focused, RoundedCornerShape(5.dp))
+                    .semantics { contentDescription = "推开门 · Daddy Home" }
+                    .clickable(source, indication = null, role = Role.Button, onClick = onOpen)) {
+                    IText("推开门", t.action, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)
+                        .hairlineGlass(RoundedCornerShape(50), p, elevation = 0.dp)
+                        .padding(horizontal = 10.dp, vertical = 6.dp))
+                }
+                Spacer(Modifier.weight(.14f))
+            }
         }
         Column(
             Modifier

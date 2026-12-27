@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material3.*
@@ -64,7 +65,7 @@ internal fun AtomWorkHandoffControl(owner: String, library: String, window: Stri
     }
     val stable = c != null && c.paused && !c.pauseRequested && c.batchKey == null &&
         c.writing.isEmpty() && c.idleBatch == null && !running
-    AlertDialog(onDismissRequest = { open = false }, title = { Text("压缩工作交接") }, text = {
+    SoftwareAlertDialog(onDismissRequest = { open = false }, title = { Text("压缩工作交接") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("只带上批模型选出的几句完整原话，不再整段带上前情摘要。原消息、原摘要和记忆都保留。本机整理不另发模型请求。")
             Text(when {

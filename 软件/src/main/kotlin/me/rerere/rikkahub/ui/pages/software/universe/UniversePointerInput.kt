@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.software.universe
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -36,6 +37,7 @@ fun Modifier.universePointerInput(
     onGestureEnd: () -> Unit = {},
     damped: Boolean = true,
     onStarPress: (starIndex: Int) -> Unit = {},
+    onInstrument: (Offset) -> Boolean = { false },
     gestureTopPx: Float = 0f,
     gestureBottomPx: Float = Float.MAX_VALUE,
 ): Modifier {
@@ -55,6 +57,7 @@ fun Modifier.universePointerInput(
     val nebulaHitState = rememberUpdatedState(onNebulaHit)
     val gestureStartState = rememberUpdatedState(onGestureStart)
     val gestureEndState = rememberUpdatedState(onGestureEnd)
+    val instrument = rememberUpdatedState(onInstrument)
     val touchTop = rememberUpdatedState(gestureTopPx)
     val touchBottom = rememberUpdatedState(gestureBottomPx)
     val runtime = remember(camera, focusedGalaxyId) { GestureRuntime() }
@@ -203,7 +206,8 @@ fun Modifier.universePointerInput(
                         return@detectTapGestures
                     }
                     if (point.y !in touchTop.value..touchBottom.value) return@detectTapGestures
-                    val star = hitIndex.hitStar(point.x, point.y)
+                    if (instrument.value(point)) return@detectTapGestures
+                val star = hitIndex.hitStar(point.x, point.y)
                     if (star >= 0) {
                         val overlapping = hitIndex.overlappingStars(star, 11f * density)
                         val show = overlapState.value

@@ -89,7 +89,7 @@ class MemoryUniverseP8ComposeTest {
                             UniverseSemanticItem(
                                 kind = UniverseSemanticKind.GALAXY,
                                 id = "g",
-                                description = "星系 测试星系，1 条记忆",
+                                description = "星系 测试星系",
                                 priority = 1L,
                             )
                         )
@@ -116,7 +116,7 @@ class MemoryUniverseP8ComposeTest {
         }
 
         compose
-            .onNodeWithContentDescription("星系 测试星系，1 条记忆")
+            .onNodeWithContentDescription("星系 测试星系")
             .performSemanticsAction(SemanticsActions.OnClick)
         compose.waitUntil(5_000) {
             runCatching {
@@ -181,7 +181,7 @@ class MemoryUniverseP8ComposeTest {
                         "memory.galaxy.focused.info"
                     )
                 } else {
-                    listOf("memory.mode.archive", "memory.mode.sky", "memory.universe.search", "memory.galaxy.settings")
+                    listOf("memory.mode.archive", "memory.universe.search", "memory.galaxy.settings")
                 }
                 val back = if (enter) "返回全部星系" else "离开星图"
                 compose.onNodeWithContentDescription(if (enter) "离开星图" else "返回全部星系").assertDoesNotExist()
@@ -227,17 +227,23 @@ class MemoryUniverseP8ComposeTest {
         }
         val dock = compose.onNodeWithTag("memory.mode.dock")
         val modes = dock.fetchSemanticsNode().boundsInRoot
+        val capture = androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("captureWalkthrough") == "true"
+        if (capture) captureJourneyWindow("atlas-compact-archive.png")
         val search = compose.onNodeWithTag("memory.archive.search.open")
         assertFalse(modes.overlaps(search.fetchSemanticsNode().boundsInRoot))
-        compose.onNodeWithTag("memory.mode.archive").assertIsSelected()
+        if (atlasBefore) compose.onNodeWithTag("memory.mode.archive").assertIsSelected()
+        else compose.onNodeWithTag("memory.mode.archive").assertDoesNotExist()
         compose.onNodeWithTag("memory.mode.sky").performClick()
-        compose.onNodeWithTag("memory.mode.sky").assertIsSelected()
+        if (atlasBefore) compose.onNodeWithTag("memory.mode.sky").assertIsSelected()
+        else compose.onNodeWithTag("memory.mode.sky").assertDoesNotExist()
         assertEquals(modes, dock.fetchSemanticsNode().boundsInRoot)
+        if (capture) captureJourneyWindow("atlas-compact-sky.png")
         compose.onNodeWithTag("memory.mode.archive").performClick()
         search.performClick()
         compose.onNodeWithTag("memory.archive.search").assertExists()
         dock.assertDoesNotExist()
         compose.onNodeWithTag("memory.archive.search.close").performClick()
-        compose.onNodeWithTag("memory.mode.archive").assertIsSelected()
+        if (atlasBefore) compose.onNodeWithTag("memory.mode.archive").assertIsSelected()
+        else compose.onNodeWithTag("memory.mode.archive").assertDoesNotExist()
     }
 }

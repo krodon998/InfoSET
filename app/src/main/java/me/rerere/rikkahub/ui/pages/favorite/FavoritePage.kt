@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.ui.pages.favorite
 
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
+import me.rerere.rikkahub.ui.components.ui.GlassNotice
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -80,6 +83,7 @@ fun FavoritePage(vm: FavoriteVM = koinViewModel()) {
     val navController = LocalNavController.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val noticeSource = rememberHazeState()
     val favorites = vm.nodeFavorites.collectAsStateWithLifecycle().value
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -146,12 +150,12 @@ fun FavoritePage(vm: FavoriteVM = koinViewModel()) {
             }
         },
         snackbarHost = {
-            FavoriteNoticeHost(snackbarHostState)
+            FavoriteNoticeHost(snackbarHostState, noticeSource)
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = CustomColors.topBarColors.containerColor,
     ) { innerPadding ->
-        Column(Modifier.fillMaxSize().padding(innerPadding)) {
+        Column(Modifier.fillMaxSize().hazeSource(noticeSource).padding(innerPadding)) {
             if (matches.isEmpty()) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
@@ -312,19 +316,6 @@ internal fun SwipeableFavoriteCard(
 }
 
 @Composable
-internal fun FavoriteNoticeHost(state: SnackbarHostState) {
-    val colors = MaterialTheme.colorScheme
-    val dark = LocalDarkMode.current || colors.surface.luminance() < .4f
-    SnackbarHost(hostState = state) { data ->
-        Snackbar(
-            snackbarData = data,
-            modifier = Modifier.testTag("favorite.notice"),
-            shape = RoundedCornerShape(22.dp),
-            containerColor = if (dark) NightPalette.sheet.copy(alpha = 1f) else colors.surfaceContainerHigh,
-            contentColor = if (dark) NightPalette.ink else colors.onSurface,
-            actionColor = if (dark) NightPalette.accent else colors.primary,
-            actionContentColor = if (dark) NightPalette.accent else colors.primary,
-            dismissActionContentColor = if (dark) NightPalette.ink2 else colors.onSurfaceVariant,
-        )
-    }
+internal fun FavoriteNoticeHost(state: SnackbarHostState, source: dev.chrisbanes.haze.HazeState? = null) {
+    GlassNotice(state, source, card = Modifier.testTag("favorite.notice"))
 }

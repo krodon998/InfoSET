@@ -408,16 +408,18 @@ class ConverterJourneyTest {
                     compose.onNode(axis).performClick()
                     val canvas = hasTestTag("memory.galaxy.canvas")
                     awaitNode(canvas)
-                    awaitNode(hasUniverseOverviewCounts(galaxies = 6, drifting = 1))
+                    compose.assertGalaxyOverview(6)
                     val chapter = runBlocking {
                         val owner = first.id.toString()
                         val atom = atoms.getAtoms(owner).single()
                         galaxies.ensurePrimaryGalaxies(owner)
                         val galaxy = galaxies.observe(owner).first().first { it.name == "关于隐" }
+                        check(galaxies.galaxyIdsForAtom(atom.id).isEmpty())
                         galaxies.addAtomToGalaxy(atom.id, galaxy.id, owner)
+                        check(galaxy.id in galaxies.galaxyIdsForAtom(atom.id))
                         galaxy.id
                     }
-                    awaitNode(hasUniverseOverviewCounts(galaxies = 6, drifting = 0))
+                    compose.assertGalaxyOverview(6)
                     openFile(first.id.toString(), "Body A", chapter)
                     runBlocking { store.selectAssistant(second.id) }
                     verifyReturnedToLibrary(first.id.toString(), "Body A")

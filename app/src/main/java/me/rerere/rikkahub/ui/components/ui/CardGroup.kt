@@ -2,6 +2,10 @@ package me.rerere.rikkahub.ui.components.ui
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
+import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -327,14 +331,22 @@ private fun CardGroupListItem(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
 
-    val inner = if (LocalSoftwareSurface.current) 0.dp else CardGroupInnerCorner
+    val paper = LocalSoftwareSurface.current
+    val env = Infoset.env
+    val quiet = env.reducedMotion || env.lowGpu || env.thermalSevere || systemReducedMotion()
+    val cornerMotion: androidx.compose.animation.core.AnimationSpec<androidx.compose.ui.unit.Dp> = when {
+        quiet -> snap<androidx.compose.ui.unit.Dp>()
+        isPressed -> InfosetMotion.press()
+        else -> InfosetMotion.release()
+    }
+    val inner = if (paper) 0.dp else CardGroupInnerCorner
     val topCorner by animateDpAsState(
         targetValue = if (isPressed || count == 1 || isFirst) CardGroupCorner else inner,
-        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        animationSpec = cornerMotion,
     )
     val bottomCorner by animateDpAsState(
         targetValue = if (isPressed || count == 1 || isLast) CardGroupCorner else inner,
-        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        animationSpec = cornerMotion,
     )
 
     ListItem(
@@ -409,7 +421,7 @@ fun CardGroup(
                     HorizontalDivider(
                         modifier = Modifier.background(CustomColors.listItemColors.containerColor)
                             .padding(start = if (iconColumn) 64.dp else 16.dp, end = 16.dp),
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = .12f),
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = .084f),
                         thickness = androidx.compose.ui.unit.Dp.Hairline,
                     )
                 } else {

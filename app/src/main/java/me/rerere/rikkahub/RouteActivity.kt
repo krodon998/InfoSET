@@ -1,5 +1,8 @@
 package me.rerere.rikkahub
 
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
+import me.rerere.rikkahub.ui.components.ui.noticeLens
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -1228,10 +1231,13 @@ class RouteActivity : ComponentActivity() {
                                 ChatSettingsPage(assistantId = key.assistantId, currentId = key.currentId)
                             }
                             entry<Screen.ChatSettingsFolder> { key ->
-                                me.rerere.rikkahub.ui.pages.chat.ChatSettingsFolderPage(key.assistantId)
+                                me.rerere.rikkahub.ui.pages.chat.ChatSettingsFolderPage(key.assistantId, key.currentId)
                             }
                             entry<Screen.ChatCompressionSettings> { key ->
                                 me.rerere.rikkahub.ui.pages.chat.ChatCompressionSettingsPage(key.assistantId)
+                            }
+                            entry<Screen.ChatCacheSettings> { key ->
+                                me.rerere.rikkahub.ui.pages.chat.ChatCacheSettingsPage(key.currentId)
                             }
                             entry<Screen.ChatCompressionModels> { key ->
                                 me.rerere.rikkahub.ui.pages.assistant.detail.AssistantCompressionModelPage(key.assistantId)
@@ -1627,6 +1633,8 @@ class RouteActivity : ComponentActivity() {
                             SetAxis.CORE -> backStack.size == 2 && activeScreen == Screen.Habitat
                             SetAxis.ARMILLARY -> backStack.lastOrNull() == Screen.SetArmillary
                         }
+                        val noticeSource = rememberHazeState()
+                        Box(Modifier.fillMaxSize().hazeSource(noticeSource)) {
                         SetAxisFrame(axis, primaryVisible, { target ->
                             travelToAxis(target)
                         }) {
@@ -1743,7 +1751,9 @@ class RouteActivity : ComponentActivity() {
                                 }
                             }
                         }
+                        }
                         Toaster(
+                            glass = noticeLens(noticeSource),
                             state = toastState,
                             modifier = Modifier.align(Alignment.TopCenter),
                         )
@@ -1830,8 +1840,9 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data class ChatSettings(val assistantId: String, val currentId: String? = null) : Screen
-    @Serializable data class ChatSettingsFolder(val assistantId: String) : Screen
+    @Serializable data class ChatSettingsFolder(val assistantId: String, val currentId: String? = null) : Screen
     @Serializable data class ChatCompressionSettings(val assistantId: String) : Screen
+    @Serializable data class ChatCacheSettings(val currentId: String?) : Screen
     @Serializable data class ChatCompressionModels(val assistantId: String) : Screen
     @Serializable data class ChatBackground(val assistantId: String) : Screen
 

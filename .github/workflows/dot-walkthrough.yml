@@ -1,0 +1,136 @@
+name: InfoSET · Real UI walkthrough
+on:
+  push:
+    branches: [preview/dot-full-walkthrough-1227]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Full capture or only the current follow-up chapters
+        type: choice
+        options: [full, follow-up]
+        default: full
+permissions:
+  contents: read
+env:
+  INFOSET_CENTRAL_MIRROR: google
+  WALKTHROUGH_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'full' && 'all' || '04-narration,19-todo' }}
+jobs:
+  build-debug-capture:
+    if: github.repository == 'krodon998/InfoSET'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+      - working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build debug capture APKs once (never release-sign)
+        run: |
+          chmod +x gradlew
+          bash scripts/verify-tool-recovery.sh :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: internal-debug-capture-build
+          path: |
+            app/build/outputs/apk/github/debug/*x86_64*.apk
+            app/build/outputs/apk/androidTest/github/debug/*.apk
+          retention-days: 1
+          if-no-files-found: error
+  capture:
+    needs: build-debug-capture
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.mode == 'full' && '["memory", "chat", "life", "settings"]' || '["chat", "settings"]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: internal-debug-capture-build
+          path: build/walkthrough-apks
+      - name: Confirm image and recording inspection tools
+        run: |
+          command -v ffmpeg && command -v ffprobe || { sudo apt-get update && sudo apt-get install -y ffmpeg; }
+          python3 -m py_compile scripts/capture-dot-walkthrough.py
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Use the exact Atlas native UI display path
+        run: |
+          Xvfb :97 -screen 0 1280x1600x24 -nolisten tcp > "$RUNNER_TEMP/walkthrough-xvfb.log" 2>&1 &
+          display_pid=$!
+          for attempt in {1..30}; do
+            kill -0 "$display_pid" || { cat "$RUNNER_TEMP/walkthrough-xvfb.log"; exit 1; }
+            [[ -S /tmp/.X11-unix/X97 ]] && break
+            sleep 1
+          done
+          test -S /tmp/.X11-unix/X97
+          echo "DISPLAY=:97" >> "$GITHUB_ENV"
+          echo "LIBGL_ALWAYS_SOFTWARE=true" >> "$GITHUB_ENV"
+          echo "GALLIUM_DRIVER=llvmpipe" >> "$GITHUB_ENV"
+          echo "LP_NUM_THREADS=2" >> "$GITHUB_ENV"
+      - uses: ReactiveCircus/android-emulator-runner@v2
+        with:
+          emulator-build: 13610412
+          api-level: 35
+          target: default
+          cores: 2
+          ram-size: 4096
+          emulator-options: -no-snapshot -no-window -memory 4096 -skin 720x1560 -gpu host -noaudio -no-boot-anim -camera-back none -camera-front none -feature -Vulkan
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: false
+          script: python3 scripts/capture-dot-walkthrough.py ${{ matrix.group }} --only "$WALKTHROUGH_ONLY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dot-walkthrough-part-${{ matrix.group }}
+          path: build/walkthrough/${{ matrix.group }}
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0
+  index:
+    needs: [build-debug-capture, capture]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: dot-walkthrough-part-*
+          path: build/walkthrough-all
+          merge-multiple: false
+      - name: Build index from actual files; mark any uncaptured chapter
+        run: python3 scripts/capture-dot-walkthrough.py report --out build/walkthrough-all --only "$WALKTHROUGH_ONLY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: InfoSET-真实操作全章与中文索引
+          path: build/walkthrough-all
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0

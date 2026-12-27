@@ -123,7 +123,11 @@ fun IdentityDot(aire: Boolean, modifier: Modifier = Modifier, size: Dp = 6.dp) {
 /** Glass reacts to the original control's input, without changing its layout or hit area. */
 @Composable
 fun Modifier.pressSink(source: MutableInteractionSource): Modifier =
-    indication(source, GlassPress(Infoset.env.reducedMotion || Infoset.env.lowGpu, Infoset.palette.accent))
+    indication(source, GlassPress(
+        Infoset.env.reducedMotion || Infoset.env.lowGpu || Infoset.env.thermalSevere ||
+            me.rerere.rikkahub.ui.pages.software.systemReducedMotion(),
+        Infoset.palette.accent,
+    ))
 
 /** A named return keeps the origin visible beside the circular mailbox control. */
 @Composable

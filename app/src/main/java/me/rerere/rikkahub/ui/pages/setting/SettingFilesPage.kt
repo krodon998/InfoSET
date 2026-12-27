@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import androidx.compose.foundation.selection.selectable
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -377,19 +378,17 @@ private fun SourceRow(
     ) {
         sources.forEach { source ->
             val selected = selectedSource == source
-            ToggleButton(
-                checked = selected,
-                onCheckedChange = { if (!selected) onSourceSelected(source) },
-                modifier = Modifier.semantics { role = Role.Tab },
-                colors = ToggleButtonDefaults.colors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                ),
-            ) {
-                Text(
-                    text = stringResource(source.titleRes),
-                    maxLines = 1,
-                    softWrap = false,
-                )
+            val ink = MaterialTheme.colorScheme.primary
+            val fill by androidx.compose.animation.animateColorAsState(
+                if (selected) ink.copy(alpha = .13f) else androidx.compose.ui.graphics.Color.Transparent,
+                label = "文件类别")
+            Box(Modifier.heightIn(min = 48.dp).selectable(selected, role = Role.Tab) {
+                if (!selected) onSourceSelected(source)
+            }, contentAlignment = Alignment.Center) {
+                Text(stringResource(source.titleRes), maxLines = 1, softWrap = false,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (selected) ink else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.background(fill, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 6.dp))
             }
         }
     }

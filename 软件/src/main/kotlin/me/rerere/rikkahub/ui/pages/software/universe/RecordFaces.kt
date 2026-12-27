@@ -1,5 +1,10 @@
 package me.rerere.rikkahub.ui.pages.software.universe
 
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -62,6 +67,7 @@ internal fun BoxScope.RecordFaces(
     detailFooter: (Int) -> Unit,
     opticalShiftY: Float,
     opticalTopPx: Int,
+    camera: UniverseCamera?,
 ) {
     val p = Infoset.palette
     val t = Infoset.type
@@ -73,13 +79,19 @@ internal fun BoxScope.RecordFaces(
     // play/queue/rename action receive a tap through the incoming lyrics.
     val detailInteractive = !record.lyrics && record.drag == null && turn <= .01f
     val lyricsInteractive = record.lyrics && record.drag == null && turn >= .99f
-    val gold = Color(0xFFFFD285)
+    val gold = if (p.night) Color(0xFFFFD285) else Color(0xFF886020)
     if (turn < 1f) {
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
             // The outside measurement includes the dock/navigation reservation as well as the actual text/controls.
             .onSizeChanged { detailFooter(it.height) }.padding(bottom = bottom)
             .onSizeChanged { footer(it.height) }
-            .graphicsLayer { alpha = 1f - turn }
+            .graphicsLayer {
+                alpha = 1f - smooth(turn)
+                if (motion) {
+                    translationY = turn * 22.dp.toPx()
+                    translationX = -turn * 14.dp.toPx()
+                }
+            }
             .background(Brush.verticalGradient(listOf(Color.Transparent, p.base.copy(.88f), p.base)))
             .padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 4.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -93,15 +105,6 @@ internal fun BoxScope.RecordFaces(
                     }
                 }
                 RecordButton(RecordIcon.Info, "星系信息", Modifier.testTag("memory.galaxy.focused.info"), enabled = detailInteractive) { info(galaxy.id) }
-            }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                // The two principal actions are independent of the playback cursor. Opening the
-                // workbench does not start another review, and showing lyrics does not pause it.
-                QuietAction(if (working) "整理进度" else "整理", { review(galaxy.id) },
-                    Modifier.weight(1f).testTag("memory.record.review.primary"), enabled = detailInteractive)
-                QuietAction("看账本", { record.reveal(true) },
-                    Modifier.weight(1f).testTag("memory.record.ledger"), enabled = detailInteractive)
             }
             Text(track?.statement ?: "这个星系还没有记忆", style = t.body, color = p.ink,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -123,7 +126,13 @@ internal fun BoxScope.RecordFaces(
                         if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
                     }
                     drawPath(path, if (working) gold else p.accent, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
-                    if (track != null) drawCircle(p.ink, 3.dp.toPx(), Offset(end, center.y))
+                    if (track != null) {
+                        val point = Offset(end, center.y)
+                        val light = if (working) gold else p.accent
+                        drawCircle(light, 6.dp.toPx(), point, alpha = .17f)
+                        drawCircle(light, 3.5.dp.toPx(), point)
+                        drawCircle(p.sheet, 1.65.dp.toPx(), point)
+                    }
                 }
                 IText("${if (track == null) 0 else index + 1}/${tracks.size}", t.mono, color = p.ink2)
             }
@@ -165,7 +174,7 @@ internal fun BoxScope.RecordFaces(
         }
         val searching = record.query.isNotBlank()
         val reading = if (searching) record.matches else record.reading
-        Column(Modifier.fillMaxSize().background(p.base.copy(.79f * turn))
+        Column(Modifier.fillMaxSize().background(p.base.copy(.84f * smooth(turn)))
             .padding(top = 58.dp, bottom = bottom + 66.dp).padding(horizontal = 24.dp)) {
             Text(galaxy.name, style = t.section, color = p.ink.copy(alpha = turn),
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(vertical = 12.dp))
@@ -188,8 +197,12 @@ internal fun BoxScope.RecordFaces(
                     Column(Modifier.fillMaxWidth().graphicsLayer {
                         val lag = (i - reading.firstVisibleItemIndex).coerceIn(0, 6) * .065f
                         val amount = ((turn - lag) / (1f - lag)).coerceIn(0f, 1f)
-                        alpha = amount
-                        translationY = if (motion) 20.dp.toPx() * (1f - amount) else 0f
+                        val reveal = smooth(amount)
+                        alpha = reveal
+                        if (motion) {
+                            translationX = 22.dp.toPx() * (1f - reveal)
+                            translationY = 12.dp.toPx() * (1f - reveal)
+                        }
                     }.clickable(enabled = lyricsInteractive) { star(atom.id) }.padding(vertical = 12.dp)) {
                         if (heading != null) IText(heading, t.label, Modifier.padding(bottom = 5.dp), color = gold)
                         Text(atom.statement, style = t.title.copy(lineHeight = 30.sp),
@@ -207,7 +220,22 @@ internal fun BoxScope.RecordFaces(
                 textAlign = androidx.compose.ui.text.style.TextAlign.End)
         }
     }
-    RecordArm(Modifier.fillMaxSize().padding(bottom = bottom), turn, p.ink, bottom, opticalShiftY, opticalTopPx)
+    RecordArm(Modifier.fillMaxSize().padding(bottom = bottom), turn, p.ink, bottom, opticalShiftY, opticalTopPx,
+        record.playing && track != null, index.toFloat() / (tracks.size - 1).coerceAtLeast(1), camera, record.optics)
+    // Limit accessibility focus to the moving pivot. Keep raw taps and drags on the scene.
+    if (detailInteractive) BoxWithConstraints(Modifier.fillMaxSize().padding(bottom = bottom)) {
+        val width = constraints.maxWidth.toFloat()
+        val height = constraints.maxHeight.toFloat()
+        Box(Modifier.offset {
+            val mid = ((height + bottom.toPx()) * .5f + opticalShiftY).coerceIn(0f, height)
+            val top = opticalTopPx.toFloat().coerceIn(0f, mid)
+            val at = armBearing(width, top, 2f * (mid - top), camera?.yaw ?: 0f, camera?.pitch ?: 0f)
+            IntOffset((at.x - 24.dp.toPx()).roundToInt(), (at.y - 24.dp.toPx()).roundToInt())
+        }.size(48.dp).testTag("memory.decision.lens").semantics {
+            contentDescription = "唱臂与引力透镜"
+            onClick("查看决策档案") { record.readingDecision = true; true }
+        })
+    }
     if (lyricsInteractive) Box(Modifier.align(Alignment.BottomEnd)
         .padding(end = 14.dp, bottom = bottom + 5.dp).size(56.dp)
         .testTag("memory.record.mini.disc")
@@ -232,39 +260,89 @@ private fun Modifier.lyricBottomFade(state: androidx.compose.foundation.lazy.Laz
         }
     }
 
+private fun armBearing(width: Float, top: Float, height: Float, yaw: Float, pitch: Float) =
+    Offset(width * (.815f + .038f * sin(yaw)), top + height * (.173f + .048f * sin(pitch)))
+
+/** Slide the bearing along its arc and fold both segments around it. The near
+ * edge casts a longer shadow while the stylus is raised. No independent clocks. */
 @Composable
 private fun RecordArm(
     modifier: Modifier, turn: Float, color: Color, bottom: Dp,
-    opticalShiftY: Float, opticalTopPx: Int,
+    opticalShiftY: Float, opticalTopPx: Int, playing: Boolean, progress: Float,
+    camera: UniverseCamera?, optics: DecisionOptics,
 ) {
+    val p = Infoset.palette
+    val motion = Infoset.env.atlasMotion
+    val raised by animateFloatAsState(if (playing) 0f else 1f,
+        if (motion) spring(.83f, 340f) else snap(), label = "抬针")
+    val groove by animateFloatAsState(progress,
+        if (motion) spring(1f, 180f) else snap(), label = "循轨")
     Canvas(modifier) {
-        val small = 22.dp.toPx()
-        // Align the opening arm with the actual disc aperture, not the full-screen midpoint.
-        // The smaller spindle retains its existing bottom-right destination throughout the page turn.
-        val opticalCenter = ((size.height + bottom.toPx()) * .5f + opticalShiftY).coerceIn(0f, size.height)
-        val opticalTop = opticalTopPx.toFloat().coerceIn(0f, opticalCenter)
-        val apertureHeight = (opticalCenter - opticalTop) * 2f
-        val pivot = Offset(size.width * .87f, opticalTop + apertureHeight * .16f)
-        val joint = Offset(size.width * .78f, opticalTop + apertureHeight * .43f)
-        val tip = Offset(size.width * .60f, opticalCenter)
-        val spindle = Offset(size.width - 42.dp.toPx(), size.height - 31.dp.toPx())
-        val stroke = 2.dp.toPx()
-        fun travel(from: Offset, x: Float, y: Float) =
-            from * (1f - turn) + (spindle + Offset(x, y) * small) * turn -
-                Offset(0f, sin(turn * 3.141593f) * small)
-        if (turn > 0f) {
-            drawCircle(color.copy(.7f * turn), small * turn, spindle, style = Stroke(stroke))
-            drawCircle(color.copy(.4f * turn), small * .68f * turn, spindle, style = Stroke(stroke / 2f))
-            drawCircle(color.copy(turn), small * .16f * turn, spindle)
+        val r = 22.dp.toPx()
+        val centerY = ((size.height + bottom.toPx()) * .5f + opticalShiftY).coerceIn(0f, size.height)
+        val top = opticalTopPx.toFloat().coerceIn(0f, centerY)
+        val h = (centerY - top) * 2f
+        if (h <= 0f || size.width <= 0f) return@Canvas
+        val spindle = Offset(size.width - 42.dp.toPx(), size.height - 33.dp.toPx())
+        val lift = if (motion) 4f * turn * (1f - turn) else 0f
+        val armScale = 1f - .53f * turn
+        val azimuth = camera?.yaw ?: 0f
+        val elevation = camera?.pitch ?: 0f
+        val magnification = (camera?.zoom ?: 1f).coerceIn(.6f, 2f)
+        val bearing = armBearing(size.width, top, h, azimuth, elevation)
+        val pivot = bearing * (1f - turn) + (spindle + Offset(.80f, -.80f) * r) * turn +
+            Offset(.54f, -1.6f) * (r * lift)
+        val angle = (raised * -.15f + (groove - .5f) * .106f) * (1f - turn) - lift * .24f
+        val c = cos(angle)
+        val s = sin(angle)
+        fun fold(x: Float, y: Float, endX: Float, endY: Float): Offset {
+            val shaft = (Offset(size.width * x, top + h * y) - bearing) * (1f - turn) +
+                Offset(endX, endY) * (r * turn)
+            val yaw = .54f * sin(azimuth) * (1f - turn)
+            val pitch = .4f * sin(elevation) * (1f - turn)
+            val z = shaft.x * sin(yaw)
+            val scale = 1f / (1f - (z * cos(pitch) + shaft.y * sin(pitch)) / size.maxDimension)
+            val dx = shaft.x * cos(yaw) * scale
+            val dy = (shaft.y * cos(pitch) - z * sin(pitch)) * scale
+            return pivot + Offset(c * dx - s * dy, s * dx + c * dy)
         }
-        val a = travel(pivot, .9f, -.84f)
-        val b = travel(joint, .84f, .24f)
-        val c = travel(tip, .43f, .52f)
-        drawLine(color.copy(.72f), a, b, stroke, StrokeCap.Round)
-        drawLine(color.copy(.72f), b, c, stroke, StrokeCap.Round)
-        drawLine(color, c, c + (b - c) * .22f, stroke * 2.8f, StrokeCap.Round)
-        drawCircle(color.copy(.18f), small * (.77f - .52f * turn), a)
-        drawCircle(color, small * (.32f - .18f * turn), a, style = Stroke(stroke))
+        val elbow = fold(.787f, .397f, -.06f, .94f)
+        val stylus = fold(.597f, .486f, -.51f, 1.24f)
+        val steel = if (p.night) Color(0xFFABC0DF) else Color(0xFF4F6386)
+        val shade = Color(0xFF060E21)
+        if (turn > .001f) {
+            val disc = r * turn
+            drawCircle(Brush.sweepGradient(listOf(shade, steel, shade, p.abyss, steel, shade), spindle),
+                disc, spindle, alpha = turn)
+            drawCircle(p.abyss, disc * .97f, spindle, alpha = .55f * turn)
+            for (i in 0..4) drawCircle(Color.White, disc * (.45f + .112f * i), spindle,
+                alpha = (.13f + .06f * (i % 2)) * turn, style = Stroke(.48.dp.toPx()))
+            drawCircle(p.accent, disc * .35f, spindle, alpha = turn)
+            drawCircle(Color.White, disc * .095f, spindle, alpha = turn)
+        }
+        val shadow = Offset(.7f, 1.6f + 3.8f * lift + 2.4f * raised) * density * armScale
+        fun metal(a: Offset, b: Offset, width: Float) {
+            val w = width * density * armScale
+            val axis = b - a
+            val normal = Offset(-axis.y, axis.x) * (w / axis.getDistance().coerceAtLeast(1f))
+            drawLine(shade, a + shadow, b + shadow, w * 1.42f, StrokeCap.Round, alpha = .26f)
+            drawLine(steel, a, b, w, StrokeCap.Round)
+            drawLine(shade, a - normal * .36f, b - normal * .36f, w * .25f, StrokeCap.Round, alpha = .52f)
+            drawLine(Color.White, a + normal * .18f, b + normal * .18f, w * .31f, StrokeCap.Round, alpha = .9f)
+        }
+        optics.project(pivot, elbow, stylus, r * (1.52f + .23f * magnification), azimuth, elevation, density)
+        if (turn < 1f) optics.paint(this, false, 1f - turn)
+        metal(pivot, elbow, 2.05f)
+        metal(elbow, stylus, 2.05f)
+        metal(stylus, stylus + (elbow - stylus) * .26f, 5.4f)
+        drawCircle(if (playing) p.gold else color, 1.4.dp.toPx() * armScale, stylus)
+        val hub = r * (.61f - .39f * turn)
+        drawCircle(shade, hub * 1.13f, pivot + shadow, alpha = .28f)
+        drawCircle(Brush.sweepGradient(listOf(steel, shade, steel, Color.White, steel, shade, steel), pivot), hub, pivot)
+        drawCircle(p.sheet, hub * .89f, pivot, alpha = .86f)
+        drawCircle(steel, hub * .56f, pivot, style = Stroke(.86.dp.toPx() * armScale))
+        drawCircle(color, hub * .21f, pivot)
+        if (turn < 1f) optics.paint(this, true, 1f - turn)
     }
 }
 
@@ -293,7 +371,12 @@ internal fun RecordGlyph(icon: RecordIcon, ink: Color) {
         val stroke = 1.85.dp.toPx()
         fun line(x: Float, y: Float, a: Float, b: Float, w: Float = stroke) =
             drawLine(ink, at(x, y), at(a, b), w, StrokeCap.Round)
-        if (primary || icon == RecordIcon.Info) drawCircle(ink.copy(.72f), r - stroke, style = Stroke(stroke * .78f))
+        if (primary) {
+            drawCircle(Brush.linearGradient(listOf(ink.copy(.14f), ink.copy(.024f))), r - stroke)
+            drawCircle(Brush.sweepGradient(listOf(ink.copy(.36f), ink.copy(.7f), ink.copy(.2f), ink, ink.copy(.36f))),
+                r - stroke, style = Stroke(stroke * .67f))
+        }
+        if (icon == RecordIcon.Info) drawCircle(ink.copy(.72f), r - stroke, style = Stroke(stroke * .78f))
         when (icon) {
             RecordIcon.Spiral -> {
                 val path = Path()

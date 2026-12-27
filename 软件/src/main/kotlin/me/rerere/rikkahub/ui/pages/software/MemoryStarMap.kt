@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.pages.software
 
+import me.rerere.rikkahub.ui.pages.software.universe.AtlasSpiral
+import me.rerere.rikkahub.ui.pages.software.universe.atlasAction
 import android.app.DatePickerDialog
 import android.graphics.Paint
 import android.util.Log
@@ -244,7 +246,6 @@ internal fun MemoryStarMap(
                 if (widthPx <= 0 || heightPx <= 0) {
                     emptyList()
                 } else {
-                    val freeAtoms = groups.unassigned
                     buildList {
                         galaxies.forEachIndexed { galaxyIndex, galaxy ->
                             val allMembers = groups.members.getValue(galaxy.id)
@@ -282,20 +283,6 @@ internal fun MemoryStarMap(
                             }
                         }
 
-                        freeAtoms.forEachIndexed { index, atom ->
-                            add(
-                                projectUnassignedAtom(
-                                    atom = atom,
-                                    index = index,
-                                    count = freeAtoms.size,
-                                    width = widthPx.toFloat(),
-                                    height = heightPx.toFloat(),
-                                    yaw = yaw,
-                                    pitch = pitch,
-                                    zoom = zoom,
-                                )
-                            )
-                        }
                     }.sortedBy { it.depth }
                 }
             }
@@ -460,7 +447,7 @@ internal fun MemoryStarMap(
                             }
                             .semantics {
                                 contentDescription = if (focused == null) {
-                                    "记忆之宇多星系总览，共${galaxies.size}个星系、${atoms.size}颗原子星。右拖看左面，左拖看右面；下拖看顶面，上拖看底面；双指缩放；点星系进入单星系观察。"
+                                    "记忆之宇多星系总览。右拖看左面，左拖看右面；下拖看顶面，上拖看底面；双指缩放；点星系进入单星系观察。"
                                 } else {
                                     "记忆之宇单星系观察：${focused.name}，共${projected.size}颗原子星。右拖看左面，左拖看右面；下拖看顶面，上拖看底面；双指缩放；点星查看原文。"
                                 }
@@ -965,29 +952,13 @@ internal fun MemoryStarMap(
                                 }
                             }
                         }
-                        if (galaxies.isEmpty() && atoms.isNotEmpty() && selected == null) {
-                            IText("游离星 · ${atoms.size}", t.label, Modifier.align(Alignment.BottomStart).padding(16.dp))
-                        }
-                        if (galaxies.isNotEmpty() && selected == null) {
-                            Row(
+                        if (focused != null && selected == null) {
+                            IText(
+                                focused.name + " · " + groups.members[focused.id].orEmpty().size + " 颗",
+                                t.label,
                                 Modifier.align(Alignment.BottomStart).padding(12.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (focused != null) {
-                                    IText(
-                                        focused.name + " · " + groups.members[focused.id].orEmpty().size + " 颗",
-                                        t.label,
-                                        Modifier.align(Alignment.CenterVertically),
-                                        color = galaxyColor(focused.colorKey, focused.id),
-                                    )
-                                } else {
-                                    Mono(
-                                        "GLOBAL · ${galaxies.size} GALAXIES · ${groups.unassigned.size} FREE",
-                                        micro = true
-                                    )
-                                }
-                            }
+                                color = galaxyColor(focused.colorKey, focused.id),
+                            )
                         }
                         if (atoms.isEmpty() || (focused != null && projected.isEmpty() && widthPx > 0)) {
                             IText(
@@ -1107,56 +1078,13 @@ internal fun MemoryModeSwitch(
     onChange: (MemoryDisplayMode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val p = Infoset.palette
-    val t = Infoset.type
-    val thumbX by animateDpAsState(
-        targetValue = if (mode == MemoryDisplayMode.SKY) 56.dp else 0.dp,
-        animationSpec = tween(if (Infoset.env.reducedMotion) 0 else 220),
-        label = "memory mode thumb",
-    )
-    val shape = RoundedCornerShape(50)
-    Box(
-        modifier
-            .background(p.paper.copy(alpha = .64f), shape)
-            .padding(2.dp),
-    ) {
-        Box(
-            Modifier
-                .offset(x = thumbX)
-                .width(56.dp)
-                .height(32.dp)
-                .background(p.accent.copy(alpha = .14f), shape),
-        )
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(0.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            listOf(
-                MemoryDisplayMode.ARCHIVE to "档案",
-                MemoryDisplayMode.SKY to "星图",
-            ).forEach { (value, label) ->
-                val interaction = remember(value) { MutableInteractionSource() }
-                Box(
-                    Modifier
-                        .width(56.dp)
-                        .height(32.dp)
-                        .testTag(if (value == MemoryDisplayMode.ARCHIVE) "memory.mode.archive" else "memory.mode.sky")
-                        .clickable(
-                            interactionSource = interaction,
-                            indication = null,
-                            onClick = { onChange(value) },
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    IText(
-                        label,
-                        t.label,
-                        color = if (mode == value) p.accent else p.ink2,
-                    )
-                }
-            }
-        }
-    }
+    val sky = mode == MemoryDisplayMode.SKY
+    val phase by animateFloatAsState(if (sky) 0f else 1f,
+        tween(if (Infoset.env.reducedMotion) 0 else 420), label = "切换档案")
+    Box(modifier.testTag(if (sky) "memory.mode.archive" else "memory.mode.sky")
+        .atlasAction(if (sky) "总档案" else "总星图") {
+            onChange(if (sky) MemoryDisplayMode.ARCHIVE else MemoryDisplayMode.SKY)
+        }, contentAlignment = Alignment.Center) { AtlasSpiral(phase) }
 }
 
 @Composable

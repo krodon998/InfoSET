@@ -91,6 +91,9 @@ fun Modifier.universeRenderer(
 ): Modifier =
     drawWithCache {
         val frameProjector = UniverseFrameProjector(scene, hitIndex, galaxyPassage)
+        val catalogue = if (scene.mode == UniverseSceneMode.OVERVIEW) {
+            CatalogueLight(scene, palette, night, lowGpu || budget.simplifiedForJank)
+        } else null
         val sprites = StarSprites.create(palette.accent, palette.ink)
         val galaxyPhases = FloatArray(scene.galaxyIds.size) { hash01(scene.galaxyIds[it], 0x6295) }
         val phases = FloatArray(scene.starAtomIds.size) { hash01(scene.starAtomIds[it], 0x273B) * 6.283185f }
@@ -156,12 +159,21 @@ fun Modifier.universeRenderer(
         val penumbra = Stroke(4.5.dp.toPx(), cap = StrokeCap.Round)
         val pointScratch = ProjectionScratch()
         val worldScratch = WorldScratch()
+        val occultation = Brush.radialGradient(
+            listOf(palette.base, palette.base.copy(.61f), palette.base.copy(0f)), Offset.Zero, 1f,
+        )
+        val skyDepth = SkyDepth(scene.galaxyIds.size)
         val discs = Array(scene.galaxyIds.size) { GalaxyPlane(scene.galaxyIds[it]) }
         val starlight = FocusedGalaxyLight(
             economical = lowGpu,
             galaxyId = scene.focusedGalaxyId.orEmpty(),
             tint = galaxyColor(scene.galaxyColorBuckets.firstOrNull()?.toInt() ?: 0, palette).toArgb(),
         )
+        val atmosphere = if (scene.localDisc && scene.starAtomIds.isNotEmpty() &&
+            shaders != null && !lowGpu && budget.nebulaDetail == 2 && !budget.simplifiedForJank
+        ) {
+            discAtmosphere(discs[0], galaxyColor(scene.galaxyColorBuckets[0].toInt(), palette), night)
+        } else null
         val neighbourScratch = ProjectionScratch()
         val phenomenonMarkers = ArrayList<PhenomenaStaticMarker>(24)
 
@@ -204,6 +216,13 @@ fun Modifier.universeRenderer(
                     drawCelestialMeridian(palette, yaw, pitch, seconds)
                 }
             }
+            if (catalogue != null) {
+                // The sky is a galaxy picker. Keep point evidence in the archive and in
+                // the matched flight, never paint another layer of full-sized atom discs.
+                drawTidalBridges(seconds, scene, projection, palette, relationStroke, lowGpu)
+                catalogue.draw(this, camera, projection, skyDepth.backToFront(projection.galaxyDepth), seconds)
+                return@onDrawBehind
+            }
             if (scene.localDisc) {
                 drawNeighbours(neighbours, camera, neighbourScratch, sprites, palette)
             }
@@ -222,6 +241,7 @@ fun Modifier.universeRenderer(
             }
             if (scene.localDisc && scene.starAtomIds.isNotEmpty()) {
                 starlight.draw(this, camera, scene.galaxyExtent[0], seconds)
+                atmosphere?.draw(this, camera, scene.galaxyExtent[0], seconds)
             }
             drawGalaxies(
                 seconds = seconds,
@@ -233,6 +253,8 @@ fun Modifier.universeRenderer(
                 sprites = sprites,
                 planes = planes,
                 discs = discs,
+                depthOrder = skyDepth.backToFront(projection.galaxyDepth),
+                occultation = occultation,
                 frontRail = frontRail,
                 hairline = hairline,
                 rim = rim,
@@ -252,15 +274,6 @@ fun Modifier.universeRenderer(
                 thinStroke = thinStroke,
                 pointScratch = pointScratch,
                 worldScratch = worldScratch,
-            )
-            drawTidalBridges(
-                seconds = seconds,
-                selectedStar = selected,
-                scene = scene,
-                projection = projection,
-                palette = palette,
-                strokeWidth = relationStroke,
-                lowGpu = lowGpu,
             )
             drawDust(
                 scene = scene,
@@ -426,6 +439,8 @@ private fun DrawScope.drawGalaxies(
     sprites: StarSprites,
     planes: Array<Brush>,
     discs: Array<GalaxyPlane>,
+    depthOrder: IntArray,
+    occultation: Brush,
     frontRail: Path,
     hairline: Stroke,
     rim: Stroke,
@@ -446,7 +461,7 @@ private fun DrawScope.drawGalaxies(
     pointScratch: ProjectionScratch,
     worldScratch: WorldScratch,
 ) {
-    scene.galaxyIds.indices.forEach { galaxyIndex ->
+    depthOrder.forEach { galaxyIndex ->
         if (projection.galaxyVisible[galaxyIndex].toInt() == 0) return@forEach
         val flags = scene.galaxyFlags[galaxyIndex]
         val morphology = scene.galaxyMorphology[galaxyIndex]
@@ -491,6 +506,16 @@ private fun DrawScope.drawGalaxies(
             val major = (extentPx * .94f).coerceIn(1f, size.minDimension.coerceAtLeast(1f))
             opening = abs(nz).coerceIn(.13f, 1f)
             val minor = major * opening
+            if (!focused && major > 18.dp.toPx()) {
+                // A galaxy eclipses the light behind its bulge, not the label or touch layer.
+                withTransform({
+                    translate(nucleus.x, nucleus.y)
+                    rotate(angle, Offset.Zero)
+                    scale(major * .68f, minor * .74f, Offset.Zero)
+                }) {
+                    drawCircle(occultation, 1f, Offset.Zero, alpha = layerAlpha * .79f)
+                }
+            }
             withTransform({
                 translate(nucleus.x, nucleus.y)
                 rotate(angle, Offset.Zero)
@@ -773,7 +798,6 @@ private fun DrawScope.drawGalaxies(
 
 private fun DrawScope.drawTidalBridges(
     seconds: Float,
-    selectedStar: Int,
     scene: Scene,
     projection: ProjectionBuffer,
     palette: UniverseRenderPalette,
@@ -799,7 +823,7 @@ private fun DrawScope.drawTidalBridges(
         val end = Offset(projection.galaxyX[to], projection.galaxyY[to])
         if (!lowGpu) {
             drawLine(
-                color = palette.accent.copy(alpha = (.035f + strength * .055f) * opacity),
+                color = palette.accent.copy(alpha = (.012f + strength * .026f) * opacity),
                 start = start,
                 end = end,
                 strokeWidth = strokeWidth * 4.2f,
@@ -821,30 +845,14 @@ private fun DrawScope.drawTidalBridges(
             }
         }
         drawLine(
-            color = palette.ink2.copy(alpha = (.12f + strength * .18f) * opacity),
+            color = palette.ink2.copy(alpha = (.046f + strength * .082f) * opacity),
             start = start,
             end = end,
             strokeWidth = if (lowGpu) strokeWidth * .72f else strokeWidth,
         )
     }
 
-    if (lowGpu) return
-    scene.bridgeEvidenceStar.indices.forEach { evidenceIndex ->
-        val star = scene.bridgeEvidenceStar[evidenceIndex]
-        val bridge = scene.bridgeEvidenceBridge[evidenceIndex]
-        if (
-            bridge !in scene.bridgeStrength.indices ||
-            star !in projection.starX.indices ||
-            projection.starVisible[star].toInt() == 0
-        ) {
-            return@forEach
-        }
-        drawCircle(
-            color = palette.ink.copy(alpha = .46f * projection.starOpacity(star, selectedStar)),
-            radius = 1.15.dp.toPx(),
-            center = Offset(projection.starX[star], projection.starY[star]),
-        )
-    }
+
 }
 
 private fun DrawScope.drawDust(
@@ -1342,7 +1350,7 @@ private class ReusableOffsetBucket(
     }
 }
 
-private fun galaxyColor(
+internal fun galaxyColor(
     bucket: Int,
     palette: UniverseRenderPalette,
 ): Color =

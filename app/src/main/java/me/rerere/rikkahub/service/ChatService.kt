@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.service
 
+import me.rerere.rikkahub.ui.hooks.readStringPreference
+import me.rerere.rikkahub.data.model.narrationMain
 import me.rerere.rikkahub.data.ai.prompts.TaskPrompt
 
 import me.rerere.ai.core.ToolTiming
@@ -500,9 +502,39 @@ class ChatService(
 
     /** User explicitly plans to continue this foreground window at a given time and caps a
      * single official prewarm. The future path is never armed by ordinary chat or opening a page. */
+    // Follow exactly the pinned narration role, including persisted branch joins.
+    internal suspend fun isWarmableTimeline(conversationId: Uuid): Boolean {
+        // A paged narration can display a persisted main without loading its full
+        // session. Resolve the header only; opening the settings cannot initiate
+        // prewarm, and non-main/archived windows remain ineligible.
+        val session = sessionManager.get(conversationId) ?: return false
+        val owner = (if (session.isInitialized) session.state.value else conversationRepo.atomHeader(conversationId))
+            ?.assistantId ?: return false
+        val trusted = context.readStringPreference("infoset.primaryConversationIdV2.$owner")
+            ?.let { runCatching { Uuid.parse(it) }.getOrNull() }
+        val owned = conversationRepo.observeBranchMetadata(owner).first()
+        return owned.any { it.id == conversationId && it.join == null } &&
+            narrationMain(owner, trusted, owned) == conversationId
+    }
+
     suspend fun startCacheKeepWarm(conversationId: Uuid, expectedMinutes: Int, budgetMicros: Long): Boolean {
         val manager = cacheKeepAlive ?: return false
-        val session = sessionManager.get(conversationId)?.takeIf { it.isInitialized && it.isInUse } ?: return false
+        if (!isWarmableTimeline(conversationId)) return false
+        val openSession = sessionManager.get(conversationId)?.takeIf { it.isInUse } ?: return false
+        // This entry is reached only after explicit user consent. Load the same
+        // persisted conversation (never create a new one), then recheck its role
+        // and session identity in case navigation or branch ownership changed.
+        if (!openSession.isInitialized) {
+            try {
+                withLoadedSession(conversationId, createIfMissing = false) { }
+            } catch (_: NotFoundException) {
+                return false
+            }
+        }
+        if (!isWarmableTimeline(conversationId)) return false
+        val session = sessionManager.get(conversationId)?.takeIf {
+            it === openSession && it.isInitialized && it.isInUse
+        } ?: return false
         withContext(Dispatchers.Main.immediate) {
             if (!cacheForegroundObserved) {
                 cacheForegroundObserved = true
@@ -523,7 +555,7 @@ class ChatService(
             baseline.isAwaitingToolApproval || baseline.modeInjectionIds.isNotEmpty() || baseline.lorebookIds.isNotEmpty()) return false
         return manager.start(baseline.assistantId, conversationId, expectedMinutes, budgetMicros,
             live = live@{ task, due ->
-                if (!isForeground() || sessionManager.get(conversationId) !== session ||
+                if (!isWarmableTimeline(conversationId) || !isForeground() || sessionManager.get(conversationId) !== session ||
                     !session.isInUse || session.incarnation != incarnation || session.getJob() != null ||
                     session.hasBackgroundCompression() || session.inbox.state.value.items.isNotEmpty())
                     return@live null

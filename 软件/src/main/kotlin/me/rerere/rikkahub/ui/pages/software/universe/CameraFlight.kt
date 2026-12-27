@@ -157,17 +157,18 @@ internal class GalaxyLens(
     private val z: Float,
     extent: Float,
     depthBias: Float,
+    private val presentation: GalaxyPlane? = null,
 ) {
     private val ratio = extent / DISC_RADIUS
     private val magnification = magnification(extent, depthBias)
 
-    /** Finish at the nucleus with its bearing unchanged. Never zoom out after a pinch-in. */
+    /** Direct record picks ease towards the visible face. Pinches retain their exact bearing. */
     fun closeUp(overview: CameraPose) = overview.copy(
         zoom = maxOf(1.21f, overview.zoom * magnification),
         targetX = 0f,
         targetY = 0f,
         targetZ = 0f,
-    )
+    ).let { pose -> if (presentation == null) pose else pose.presentDisc(presentation) }
 
     fun focused(overview: CameraPose): CameraPose = overview.copy(
         zoom = overview.zoom * magnification,
@@ -204,7 +205,7 @@ internal class GalaxyLens(
         fun magnification(extent: Float, depthBias: Float): Float =
             (extent / DISC_RADIUS) * 2.75f / (2.75f - depthBias)
 
-        fun from(scene: Scene, galaxyId: String): GalaxyLens? {
+        fun from(scene: Scene, galaxyId: String, presentRecord: Boolean = true): GalaxyLens? {
             val i = scene.galaxyIds.indexOf(galaxyId)
             if (i < 0 || scene.localDisc || scene.galaxyExtent[i] <= 0f) return null
             return GalaxyLens(
@@ -213,6 +214,7 @@ internal class GalaxyLens(
                 scene.galaxyWorldZ[i],
                 scene.galaxyExtent[i],
                 scene.galaxyDepthBias[i],
+                if (presentRecord) GalaxyPlane(galaxyId) else null,
             )
         }
     }

@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -410,7 +411,7 @@ internal fun LifeZipDialog(zip: ZipMigration, close: () -> Unit) {
     }
     if (choose.isNotEmpty()) {
         val targets = zipTargets
-        AlertDialog(onDismissRequest = { choose = emptySet() }, title = { Text("更改本组分类") }, text = {
+        SoftwareAlertDialog(onDismissRequest = { choose = emptySet() }, title = { Text("更改本组分类") }, text = {
             LazyColumn {
                 items(targets) { target ->
                     TextButton(onClick = {
@@ -423,7 +424,7 @@ internal fun LifeZipDialog(zip: ZipMigration, close: () -> Unit) {
         }, confirmButton = { TextButton({ choose = emptySet() }) { Text("取消") } })
     }
     if (confirm || undo != null) {
-        AlertDialog(onDismissRequest = { confirm = false; undo = null },
+        SoftwareAlertDialog(onDismissRequest = { confirm = false; undo = null },
             title = { Text(if (confirm) "确认迁入 · ${zip.owner}" else "撤销此批次？") },
             text = {
                 Text(if (confirm) preview.values.groupingBy { zipLabel(it.target) }.eachCount()

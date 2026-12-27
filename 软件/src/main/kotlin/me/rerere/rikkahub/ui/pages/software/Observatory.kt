@@ -107,7 +107,7 @@ internal fun DrawScope.observatory(
         val destination = Offset(center.x + r * .19f, center.y + r * .123f)
         val position = eye + (destination - eye) * rise + Offset(.31f, -.08f) * (arc * r)
         val lens = r * (.539f + .085f * arc - .093f * settle) * rise
-        if (lens > 1f) sampleSky(atlas, event, position, lens, eye, rad, angle, time, rise)
+        if (lens > 1f) sampleSky(atlas, event, position, lens, eye, rad, angle, time, rise, bg, arm, quiet)
     }
 }
 
@@ -122,19 +122,26 @@ private fun DrawScope.sampleSky(
     angle: Float,
     time: Float,
     light: Float,
+    field: Offset,
+    drive: Float,
+    quiet: Boolean,
 ) {
     val mask = Path().apply { addOval(Rect(c, r)) }
     halo(c + Offset(.05f, .13f) * r, r * 1.25f, observatoryInk, .55f * light)
     clipPath(mask) {
-        val zoom = 1.23f
-        skyMap(
-            atlas?.dust,
-            c + (center - c) * zoom,
-            size.width * 1.41f * zoom,
-            size.height * .965f * zoom,
-        )
-        val lensedEye = c + (eye - c) * zoom
-        rotate(angle, lensedEye) { skyMap(atlas?.lens, lensedEye, rad * 2f * zoom) }
+        // The meniscus samples the same sky position as the main view.
+        // Successive annuli have a shorter optical path near the edge.
+        fun plate(zoom: Float) {
+            skyMap(atlas?.dust, c + (field - c) * zoom,
+                size.width * (1.41f + .18f * drive) * zoom, size.height * (.965f + .025f * drive) * zoom)
+            val sample = c + (eye - c) * zoom
+            rotate(angle, sample) { skyMap(atlas?.lens, sample, rad * 2f * zoom) }
+        }
+        if (quiet) plate(1.23f) else {
+            val glass = Path().apply { addOval(Rect(c, r * .92f)) }
+            clipPath(glass) { plate(1.23f) }
+            clipPath(glass, ClipOp.Difference) { plate(1.08f) }
+        }
         drawCircle(
             Brush.radialGradient(
                 0f to Color(0xff182339),
@@ -159,7 +166,7 @@ private fun DrawScope.sampleSky(
                 skyMap(atlas?.moon, c, m * 2)
                 val lunar = Path().apply { addOval(Rect(c, m)) }
                 clipPath(lunar) {
-                    val off = c + Offset(.61f, -.25f) * m
+                    val off = c + Offset(.61f + (1f - light) * .85f, -.25f) * m
                     drawCircle(
                         Brush.radialGradient(
                             listOf(Color(0xff0a0f20), Color(0xff241f2c), Color.Transparent),
@@ -173,40 +180,47 @@ private fun DrawScope.sampleSky(
                 fourStar(c + ray(2.37f) * m, r * .124f, glint, .96f)
             }
             SkyEvent.Aurora -> {
+                val count = if (quiet) 28 else 76
                 for (j in 0..2) {
                     val path = Path()
-                    for (i in 0..64) {
-                        val x = i / 32f - 1f
-                        val y =
-                            .16f * sin(4.7f * x + .87f * time - j * .62f) +
-                                .092f * cos(8 * x + .41f * time) - .15f + j * .23f
+                    val ink = when (j) {
+                        0 -> Color(0xFFB1B7FC)
+                        1 -> Color(0xFF86E2E7)
+                        else -> Color(0xFFA1F5CF)
+                    }
+                    // One spectral ramp per veil. The filament endpoints ripple
+                    // independently without building a shader for every strand.
+                    val veil = Brush.verticalGradient(listOf(ink.copy(0f), ink.copy(.18f), ink),
+                        c.y - r * .91f + j * r * .20f, c.y + r * j * .20f)
+                    for (i in 0..count) {
+                        val x = 2f * i / count - 1f
+                        val y = .16f * sin(4.7f * x + .87f * time - j * .62f) +
+                            .092f * cos(8 * x + .41f * time) - .15f + j * .23f
                         val p = c + Offset(x, y) * r
                         if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
-                        val q = p - Offset(.17f, .47f + .23f * sin(x * 5f + time + .04f * i)) * r
-                        drawLine(
-                            Brush.linearGradient(
-                                listOf(Color(0xffbbebe3), Color.Transparent),
-                                p,
-                                q,
-                            ),
-                            p,
-                            q,
-                            r * .037f,
-                            alpha = .51f,
-                        )
+                        val height = .51f + .22f * sin(x * 6.4f + time) + .065f * sin(i * 2.4f)
+                        val q = p + Offset(-x * .18f, -height) * r
+                        drawLine(veil, p, q, 2.4f * r / count, alpha = .39f + .16f * cos(i * 1.45f - time))
                     }
-                    drawPath(path, Color(0xffcaefec), .69f, style = Stroke(.67.dp.toPx()))
+                    drawPath(path, ink, .15f, style = Stroke(3.8.dp.toPx()))
+                    drawPath(path, ink, .81f, style = Stroke(.74.dp.toPx()))
                 }
             }
             SkyEvent.Pair -> {
-                rotate(-31f + 9f * sin(time * .53f), c) {
-                    for (i in 0..1) {
-                        val star = c + Offset(if (i == 0) -.356f else .356f, 0f) * r
-                        val ink = if (i == 0) Color(0xfff8dfc5) else silver
-                        halo(star, r * .66f, ink, .73f)
-                        drawCircle(ink, r * .099f, star)
-                        fourStar(star, r * .34f, glint, .97f)
-                    }
+                val near = binaryPosition(time, light)
+                // Both bodies share a barycentre. Draw the far component first.
+                val first = if (near.z < 0f) 0 else 1
+                for (layer in 0..1) {
+                    val warm = layer == first
+                    val point = if (warm) near else OrreryPoint(-near.x, -near.y, -near.z)
+                    val star = point.project(c, r)
+                    val opacity = (.79f + .43f * point.z).coerceIn(.45f, 1f)
+                    val ink = if (warm) Color(0xFFFFDBAA) else Color(0xFFA4D1FF)
+                    val radius = r * point.scale()
+                    halo(star, radius * .68f, ink, .60f * opacity)
+                    halo(star, radius * .24f, glint, opacity)
+                    drawCircle(ink, radius * .054f, star, alpha = opacity)
+                    fourStar(star, radius * .235f, glint, opacity)
                 }
             }
             SkyEvent.Shower -> {

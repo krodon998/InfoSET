@@ -116,6 +116,6 @@ fun overviewLabelPresentation(fontScale: Float): OverviewLabelPresentation {
     val compact = fontScale <= 1.3f
     return OverviewLabelPresentation(
         showLeaderLines = compact,
-        showMeta = compact,
+        showMeta = false,
     )
 }

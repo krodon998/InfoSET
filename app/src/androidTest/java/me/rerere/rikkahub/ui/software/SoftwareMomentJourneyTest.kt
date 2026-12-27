@@ -13,6 +13,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasAnySibling
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -119,7 +121,10 @@ class SoftwareMomentJourneyTest {
         )
         val nav = me.rerere.rikkahub.ui.context.Navigator(stack)
         compose.setJourneyContent {
-            CompositionLocalProvider(me.rerere.rikkahub.ui.context.LocalNavController provides nav) {
+            CompositionLocalProvider(
+                me.rerere.rikkahub.ui.context.LocalNavController provides nav,
+                me.rerere.rikkahub.ui.context.LocalToaster provides me.rerere.ui.toast.rememberToasterState(),
+            ) {
                 val route = stack.last()
                 if (route is me.rerere.rikkahub.Screen.MailboxLetter) {
                     me.rerere.rikkahub.ui.pages.mailbox.MailboxLetterPage(route.id, dao = mailbox)
@@ -133,24 +138,35 @@ class SoftwareMomentJourneyTest {
                 }
             }
         }
+        val inboxTab = hasText("收信") and hasAnySibling(hasText("寄信"))
+        fun selectFolder(label: String) {
+            compose.onNodeWithContentDescription("信箱菜单").performClick()
+            compose.waitForIdle()
+            // The drawer can stay composed offscreen. Match the folder, not the page title.
+            val option = hasText(label) and hasAnySibling(hasText("收藏的信件"))
+            compose.onNode(option).performScrollTo().assertIsDisplayed().performClick()
+            compose.waitForIdle()
+        }
         awaitText("收信")
         compose.onNodeWithContentDescription("搜索").assertExists()
-        compose.onNodeWithContentDescription("信箱菜单").performClick()
+        selectFolder("未到的信件")
         awaitText("未到的信件")
-        compose.onNode(hasText("未到的信件")).performClick()
-        awaitText("未到的信件")
-        compose.onNode(hasText("收信")).performClick()
-        compose.onNodeWithContentDescription("信箱菜单").performClick()
-        awaitText("已寄出")
-        compose.onNode(hasText("已寄出")).performClick()
+        // The bottom tab returns to the last inbound folder, so choose the inbox explicitly.
+        selectFolder("收信")
+        compose.onNode(inboxTab).assertIsDisplayed()
+        selectFolder("已寄出")
         awaitText("写信")
         compose.onNode(hasText("写信")).performClick()
         compose.onNodeWithText("保存草稿").assertDoesNotExist()
         compose.onNodeWithText("现在寄出").assertDoesNotExist()
         compose.onNodeWithContentDescription("标题").performTextInput("合成标题")
         compose.onNodeWithContentDescription("正文").performTextInput("合成的已寄原文")
+        compose.waitForIdle()
+        compose.captureJourneyFrame("InfoSET-Mail-write.png")
         compose.onNode(hasText("装信封")).performClick()
         awaitText("完成")
+        compose.waitForIdle()
+        compose.captureJourneyFrame("InfoSET-Mail-envelope.png")
         compose.onNodeWithContentDescription("返回编辑").performClick()
         awaitText("合成的已寄原文")
         compose.onNode(hasText("装信封")).performClick()
@@ -166,11 +182,13 @@ class SoftwareMomentJourneyTest {
         compose.onNode(sentCard).performClick()
         awaitText("合成的已寄原文")
         android.util.Log.i("MailJourney", "sent original visible")
-        compose.onNode(hasText("关闭")).performClick()
+        compose.onNodeWithContentDescription("返回信箱").performClick()
+        compose.awaitUniverseFrame()
         compose.captureJourneyFrame("InfoSET-Mail-sent.png")
-        compose.onNode(hasText("收信")).performClick()
-        compose.captureJourneyFrame("InfoSET-Mail-inbox.png")
+        compose.onNode(inboxTab).performClick()
         awaitText("待拆的信")
+        compose.awaitUniverseFrame()
+        compose.captureJourneyFrame("InfoSET-Mail-inbox.png")
         compose.onNode(hasText("待拆的信")).performClick()
         awaitText("拆封")
         check(compose.onAllNodes(hasText(fixture.body)).fetchSemanticsNodes().isEmpty())
@@ -178,6 +196,7 @@ class SoftwareMomentJourneyTest {
         android.util.Log.i("MailJourney", "due envelope still sealed")
         compose.onNode(hasText("拆封")).performClick()
         awaitText(fixture.body)
+        compose.awaitUniverseFrame()
         compose.captureJourneyFrame("InfoSET-Mail-open.png")
         android.util.Log.i("MailJourney", "recipient opened original")
         check(runBlocking { mailbox.getOpened(fixture.id, System.currentTimeMillis()) }?.openedAt != null)
@@ -392,6 +411,9 @@ class SoftwareMomentJourneyTest {
             compose.onNodeWithTag("software.timeline").performScrollToKey("post:p5")
             val source = compose.onNodeWithTag("moment:p5")
             val top = source.fetchSemanticsNode().boundsInRoot.top
+            if (InstrumentationRegistry.getArguments().getString("captureAtlas") == "true") {
+                compose.captureJourneyFrame("atlas-timeline.png")
+            }
             source.performClick()
             compose.waitUntil(10_000) {
                 detail.detail.value is me.rerere.rikkahub.ui.pages.software.MomentState.Open

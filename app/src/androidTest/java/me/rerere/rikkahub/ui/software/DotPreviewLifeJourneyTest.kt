@@ -1,0 +1,111 @@
+package me.rerere.rikkahub.ui.software
+
+import android.content.Intent
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.runBlocking
+import me.rerere.rikkahub.RouteActivity
+import me.rerere.rikkahub.data.repository.ReadingRepository
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.koin.core.context.GlobalContext
+
+/** Native previews on the disposable CI emulator. No remote source, model or account data. */
+@RunWith(AndroidJUnit4::class)
+class DotPreviewLifeJourneyTest {
+    @get:Rule val compose = createEmptyComposeRule()
+
+    private fun await(matcher: SemanticsMatcher) {
+        compose.waitUntil(25_000) {
+            compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    private fun open(matcher: SemanticsMatcher) {
+        await(matcher)
+        compose.onNode(matcher).performClick()
+        compose.waitForIdle()
+    }
+
+    private fun frame(name: String) {
+        compose.waitForIdle()
+        compose.captureJourneyFrame("dot-life-$name.png")
+        // Present the verified screen long enough to read in the continuous recording.
+        Thread.sleep(900)
+    }
+
+    private fun fromHome(block: (ActivityScenario<RouteActivity>) -> Unit) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val intent = Intent(context, RouteActivity::class.java).setAction(Intent.ACTION_VIEW)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ActivityScenario.launch<RouteActivity>(intent).use { activity ->
+            open(hasText("打开 Infoset 软件"))
+            await(hasTestTag("software.timeline"))
+            open(hasTestTag("software.axis.armillary"))
+            await(hasTestTag("software.armillary.instrument"))
+            block(activity)
+        }
+    }
+
+    @Test
+    fun bookshelfReaderAndReadingSettings() {
+        val repository = GlobalContext.get().get<ReadingRepository>()
+        val item = runBlocking {
+            repository.importLocal(
+                "fixture://dot-preview/reader",
+                "月光之下.md",
+                ("# 月光之下\n\n## 第一章 · 海边\n\n" +
+                    List(18) { n -> "第${n + 1}段。海面安静下来，远处的灯火映在浪尖。我们沿着岸边散步，记下今晚的星光。" }
+                        .joinToString("\n\n") +
+                    "\n\n## 第二章 · 星光\n\n潮声渐远，窗边的书页还亮着。").encodeToByteArray()
+            )
+        }
+        fromHome { _ ->
+            open(hasTestTag("software.armillary.reading"))
+            await(hasTestTag("reading.shelf"))
+            val volume = hasTestTag("reading.book.${item.readingItemId}")
+            await(volume)
+            compose.onNode(volume).assertIsDisplayed()
+            frame("01-bookshelf")
+            open(volume)
+            await(hasTestTag("reading.detail.${item.readingItemId}"))
+            val openBook = hasTestTag("reading.open.${item.readingItemId}")
+            await(openBook)
+            frame("02-book-detail")
+            open(openBook)
+            val reader = hasTestTag("reading.reader")
+            await(reader)
+            await(hasText("月光之下", substring = true) or hasText("海边", substring = true) or hasText("海面安静", substring = true))
+            frame("03-reader")
+            compose.onNode(reader).performTouchInput { click(center) }
+            val settings = hasContentDescription("阅读设置")
+            await(settings)
+            frame("04-reader-controls")
+            open(settings)
+            await(hasText("亮度"))
+            frame("05-reader-settings")
+        }
+    }
+
+    @Test
+    fun diaryEditorAndSavedPage() {
+        fromHome { _ ->
+            open(hasContentDescription("日记节点"))
+            await(hasTestTag("diary.curtain"))
+            frame("06-diary-curtain")
+            open(hasContentDescription("写一篇日记"))
+            val body = hasContentDescription("日记正文") and hasSetTextAction()
+            await(body)
+            compose.onNode(body).performTextReplacement("今天走到海边，看见天色从淡蓝渐渐变深。\n\n把这一小段宁静留在家里。")
+            await(hasText("写今天"))
+            frame("07-diary-editor")
+            open(hasText("完成"))
+            await(hasTestTag("diary.reader.body"))
+            frame("08-diary-saved")
+        }
+    }
+}

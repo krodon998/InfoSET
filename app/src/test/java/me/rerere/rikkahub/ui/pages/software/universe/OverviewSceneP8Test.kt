@@ -63,6 +63,13 @@ class OverviewSceneP8Test {
         assertTrue(bothIndex >= 0)
         assertTrue(scene.starGalaxyIndex[bothIndex] >= 0)
         assertEquals(0, scene.starFlags[bothIndex] and SceneStarFlags.DRIFTING)
+        val hits = HitIndex()
+        val frame = UniverseFrameProjector(scene, hits).project(
+            scene, 360f, 720f, 48f, SKY_YAW, SKY_PITCH, .84f, 0f, 0f, 0f,
+        )
+        assertEquals(0, frame.starVisible[reviewIndex].toInt())
+        assertEquals(-1, hits.hitStar(frame.starX[bothIndex], frame.starY[bothIndex]))
+        assertEquals(0, hits.hitGalaxy(frame.galaxyX.single(), frame.galaxyY.single()))
     }
 
     @Test
