@@ -174,6 +174,25 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                 destination != SettingDestination.MEMORY -> destination.screen(owner)
                 else -> Screen.AssistantMemory(owner, management = true, section = entry.memoryRoute)
             }
+            // Search may jump straight into a focused workbench folder. Local
+            // folder navigation now uses actual entries, so seed its immediate
+            // parent for the same hardware/toolbar/predictive return behavior.
+            // Normal workbench navigation already has that parent and bypasses
+            // this search-only dispatcher.
+            if (target is Screen.AssistantMemory) {
+                val section = target.section
+                val group = when (section?.substringBefore('/')) {
+                    "recall" -> if (section?.contains('/') == true) "recall-settings" else "recall"
+                    "sync" -> "models"
+                    "clock" -> "base"
+                    else -> section?.substringBefore('/')
+                }
+                me.rerere.rikkahub.ui.pages.assistant.detail.memoryParent(group)?.let { parent ->
+                    navController.navigate(Screen.AssistantMemory(owner, management = true, section = parent)) {
+                        launchSingleTop = true
+                    }
+                }
+            }
             navController.navigate(target)
         }
     }
