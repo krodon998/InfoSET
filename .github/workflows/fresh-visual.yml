@@ -55,7 +55,8 @@ jobs:
           bash scripts/verify-tool-recovery.sh :app:testGithubDebugUnitTest \
             --tests '*GalaxyRecordTest' --tests '*GlassMotionTest' --tests '*GravityBeatTest' --tests '*DiskProjectionTest' \
             --tests '*DiaryGestureTest' --tests '*HabitatCollectionBackupScopeTest' \
-            --tests '*ReadingShelfPolicyTest' --tests '*ReadingShelfActionsTest' --tests '*SkyMotionTest'
+            --tests '*ReadingShelfPolicyTest' --tests '*ReadingShelfActionsTest' --tests '*SkyMotionTest' \
+            --tests '*VaultMessageBoundaryTest'
       - uses: actions/upload-artifact@v4
         if: always() && matrix.variant == 'after'
         with:

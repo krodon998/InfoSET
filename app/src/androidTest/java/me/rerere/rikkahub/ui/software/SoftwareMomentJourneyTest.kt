@@ -163,6 +163,9 @@ class SoftwareMomentJourneyTest {
         compose.onNodeWithContentDescription("正文").performTextInput("合成的已寄原文")
         compose.waitForIdle()
         compose.captureJourneyFrame("InfoSET-Mail-write.png")
+        // The compose root resizes while the IME is visible. Preserve the
+        // complete real window (including keyboard) for full-screen evidence.
+        captureJourneyWindow("InfoSET-Mail-write-window.png")
         compose.onNode(hasText("装信封")).performClick()
         awaitText("完成")
         compose.waitForIdle()

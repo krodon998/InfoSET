@@ -70,6 +70,7 @@ import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.model.deleteMessage
 import me.rerere.rikkahub.data.model.getChatModelOf
+import me.rerere.rikkahub.data.model.insertContextCheckpoint
 import me.rerere.rikkahub.data.model.pendingToolCalls
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.DaddyCapability
@@ -270,6 +271,49 @@ class DotPreviewChatJourneyTest {
                 compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle), useUnmergedTree = true)
                     .fetchSemanticsNodes().isNotEmpty()
             }
+        }
+    }
+
+    /** Saved checkpoint via the same repository and real chat route as normal messages.
+     * Endpoint stills only: Compose synchronizes animations before screenshots. No inference,
+     * compression request, provider call or generated checkpoint is made in this fixture. */
+    @Test fun savedCheckpointOrbitReturnsToChat() = fixture { seed ->
+        val summary = "本地预览摘要：今晚看过星光，约好明日沿河散步。"
+        val following = "明天见，我们带上那本书。"
+        val source = seed.updateCurrentMessages(seed.currentMessages + listOf(
+            UIMessage.user("就这样约定吧。"), UIMessage.assistant(following),
+        ))
+        val chat = requireNotNull(source.insertContextCheckpoint(source.messageNodes[1].id, summary))
+        val saved = chat.currentMessages.single { it.isContextCheckpoint }
+        val marker = hasTestTag("chat.checkpoint.marker.${saved.id}")
+        val panel = hasTestTag("chat.checkpoint.summary")
+        val close = hasTestTag("chat.checkpoint.collapse")
+        withPrimaryChat(chat) {
+            awaitNode(hasText(following, substring = true))
+            awaitNode(marker)
+            val parked = compose.onNode(marker, useUnmergedTree = true)
+            parked.assertIsDisplayed()
+            val y = parked.fetchSemanticsNode().boundsInRoot.center.y
+            screenshot("checkpoint-parked")
+            parked.performTouchInput { click() }
+            awaitNode(panel)
+            awaitNode(hasText(summary, substring = true))
+            compose.onNode(panel, useUnmergedTree = true).assertIsDisplayed()
+            screenshot("checkpoint-summary")
+            compose.onNode(close, useUnmergedTree = true).assertIsDisplayed().performTouchInput { click() }
+            compose.waitUntil(15_000) {
+                compose.onAllNodes(panel, useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+            }
+            awaitNode(marker)
+            parked.assertIsDisplayed()
+            compose.onNode(hasText(following, substring = true)).assertIsDisplayed()
+            assertEquals("The parked checkpoint must return to its actual chat anchor",
+                y, parked.fetchSemanticsNode().boundsInRoot.center.y, 1.5f)
+            screenshot("checkpoint-restored")
+            val persisted = runBlocking {
+                GlobalContext.get().get<ConversationRepository>().getConversationById(chat.id)
+            }
+            assertTrue(persisted?.currentMessages?.any { it.id == saved.id && it.isContextCheckpoint } == true)
         }
     }
 

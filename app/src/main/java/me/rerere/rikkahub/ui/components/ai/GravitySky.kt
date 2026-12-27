@@ -154,10 +154,12 @@ internal fun DrawScope.accretion(
             .0f to Color(0xff04060e), .72f to Color(0xff050811),
             .91f to Color(0xff101629), 1f to Color(0xff292637), center = at, radius = r,
         ), r, at, opacity)
-        val rimRadius = r * .976f
+        // Keep the upper caustic resolved just inside the event horizon. Its
+        // inner half is light, not an anti-aliased fringe of the opaque shadow.
+        val rimRadius = r * .955f
         drawArc(lens, 174f, 196f, false, at - Offset(rimRadius, rimRadius),
-            Size(rimRadius * 2f, rimRadius * 2f), alpha = .88f * opacity,
-            style = Stroke(max(hair, r * .056f), cap = StrokeCap.Round))
+            Size(rimRadius * 2f, rimRadius * 2f), alpha = .94f * opacity,
+            style = Stroke(max(hair, r * .060f), cap = StrokeCap.Round))
         drawArc(copper, -29f, 102f, false, at - Offset(r, r), Size(r * 2f, r * 2f),
             alpha = .65f * opacity, style = Stroke(hair, cap = StrokeCap.Round))
         // Near plane passes in front, with a broad softened band and a single resolved

@@ -244,33 +244,74 @@ internal fun DiaryCurtain(
                 drawPath(fabric, p.base)
                 clipPath(fabric) {
                     drawRect(Brush.horizontalGradient(listOf(
-                        p.ink.copy(if (p.night) .14f else .09f), p.paper.copy(.45f),
-                        p.base.copy(.60f), ink.copy(.09f), p.ink.copy(.12f)),
+                        p.ink.copy(if (p.night) .065f else .09f), p.paper.copy(.45f),
+                        p.base.copy(.60f), ink.copy(.09f), p.ink.copy(if (p.night) .035f else .12f)),
                         startX = min(x, edge), endX = max(x, edge)))
-                    val folds = if (still) 4 else 7
+                    val folds = if (still) 4 else if (sign < 0) 7 else 6
+                    val samples = if (still) 20 else 48
+                    val shadow = if (p.night) Color.Black else Color(0xff55596a)
+                    fun ease(u: Float): Float {
+                        val t = u.coerceIn(0f, 1f)
+                        return t * t * (3f - 2f * t)
+                    }
                     repeat(folds) { fold ->
-                        val ratio = (fold + .5f) / folds
-                        val off = (edge - x) * ratio
-                        val thickness = (abs(edge - x) / folds * .64f).coerceIn(density, 24f * density)
-                        // Wide sculpted pleats run down to the gathered, curved edge.
-                        val ridge = Path().apply {
-                            moveTo(x + off, 0f)
-                            cubicTo(x + off * .94f, top * .58f,
-                                x + off * .68f, top * .88f, x + off * .30f, top)
-                            cubicTo(x + off * .3f + wind, top + drop*.2f,
-                                edge - off*.45f, top + drop*.75f, edge - off*.1f, h)
+                        // Individual pleats have different spacings, widths and gathering
+                        // depths. The two curtains are cut from the same material but hand
+                        // bunched independently. Never line every fold up at one kink.
+                        val variation = fold * 2.21f + sign * .83f
+                        val ratio = ((fold + .5f) / folds + .026f * sin(variation))
+                            .coerceIn(.04f, .96f)
+                        val gather = .25f + .13f * sin(variation * .81f + .4f)
+                        val fullWidth = (abs(edge - x) / folds * (.74f + .17f * sin(variation + 1f)))
+                            .coerceIn(density, 25f * density)
+
+                        // The same profile has zero tangent at its upper/lower join.
+                        // The lower fabric follows the widening opening and the narrowing
+                        // amount of cloth left beside it; unlike a constant Stroke, a full
+                        // ribbon naturally tapers towards the hem without a bright knot.
+                        val crests = ArrayList<Offset>(samples + 1)
+                        val widths = FloatArray(samples + 1)
+                        for (k in 0..samples) {
+                            val y = h * k / samples
+                            val above = y <= top
+                            val u = if (above) y / top.coerceAtLeast(1f)
+                                else (y - top) / drop.coerceAtLeast(1f)
+                            val blend = ease(u)
+                            val hemRatio = if (above) 0f else u*u*(.72f+.28f*u)
+                            val compression = if (above) 1f - gather * blend
+                                else 1f - gather + gather * .75f * blend
+                            val waviness = sin(u * PI.toFloat()).let { it*it }
+                            val drift = waviness * (if (above) 1f else -1f) *
+                                sin(variation + .5f) * .016f * (edge-x)
+                            val crest = x + (edge-x) * (hemRatio + (1f-hemRatio) *
+                                ratio * compression) + drift +
+                                if (above) 0f else wind * waviness
+                            crests += Offset(crest, y)
+                            widths[k] = fullWidth * (1f-hemRatio) *
+                                (.76f+.24f*compression) * (1f+.13f*waviness*sin(variation))
                         }
-                        for (band in 0..2) {
-                            translate(left = sign * thickness * (.35f - band*.29f)) {
-                                drawPath(ridge, p.ink.copy((if (p.night) .04f else .06f) * (band+1)),
-                                    style = Stroke(thickness * (1.7f - band*.42f)))
+                        fun band(from: Float, to: Float, color: Color) {
+                            val ribbon = Path().apply {
+                                for (k in 0..samples) {
+                                    val q = crests[k]
+                                    val xx = q.x + sign * widths[k] * from
+                                    if (k == 0) moveTo(xx,q.y) else lineTo(xx,q.y)
+                                }
+                                for (k in samples downTo 0) {
+                                    val q = crests[k]
+                                    lineTo(q.x + sign * widths[k] * to,q.y)
+                                }
+                                close()
                             }
+                            drawPath(ribbon,color)
                         }
-                        translate(left = -sign * thickness * .53f) {
-                            drawPath(ridge, Color.White.copy(if (p.night) .10f else .30f),
-                                style = Stroke(thickness * .38f))
-                        }
-                        drawPath(ridge, ink.copy(.14f), style = Stroke(.55.dp.toPx()))
+                        // Satin's broad soft reflected light is dark-toned at night; only
+                        // a sliver of the crest can catch the aperture's cool light.
+                        band(-.55f,.95f, shadow.copy(if (p.night) .10f else .075f))
+                        band(.08f,.74f, shadow.copy(if (p.night) .17f else .09f))
+                        band(.26f,.55f, shadow.copy(if (p.night) .11f else .065f))
+                        band(-.48f,.04f, Color.White.copy(if (p.night) .055f else .16f))
+                        band(-.23f,-.05f, Color.White.copy(if (p.night) .052f else .20f))
                     }
                 }
                 drawPath(hem, p.ink.copy(.22f), style = Stroke(8.dp.toPx()))

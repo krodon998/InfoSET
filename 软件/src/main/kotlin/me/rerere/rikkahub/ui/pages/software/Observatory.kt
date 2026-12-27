@@ -47,12 +47,12 @@ internal fun DrawScope.observatory(
     // An outer wash belongs to the space around the instrument; the resolved
     // image belongs inside its aperture. Neither layer is used for hit testing.
     skyMap(atlas?.dust, bg, size.width * (1.41f + .18f * arm),
-        size.height * (.965f + .025f * arm), alpha = .40f)
+        size.height * (.965f + .025f * arm), alpha = .73f)
     val holeRadius = rad / 2.69f
-    val aperture = rad * .795f
+    val aperture = rad * .83f
     val recess = aperture * .89f
     val metal = Brush.linearGradient(
-        listOf(Color(0xffe5e9f2), Color(0xff8b9aaf), Color(0xff465269), Color(0xff9ba9ba)),
+        listOf(Color(0xfff2f5fa), Color(0xff9aa9bd), Color(0xff33415a), Color(0xffafbdcf)),
         eye - Offset(aperture, aperture), eye + Offset(aperture, aperture),
     )
     val lensMask = Path().apply { addOval(Rect(eye, recess)) }

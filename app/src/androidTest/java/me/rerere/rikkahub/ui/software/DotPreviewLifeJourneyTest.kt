@@ -61,8 +61,15 @@ class DotPreviewLifeJourneyTest {
                 ("# 月光之下\n\n## 第一章 · 海边\n\n" +
                     List(18) { n -> "第${n + 1}段。海面安静下来，远处的灯火映在浪尖。我们沿着岸边散步，记下今晚的星光。" }
                         .joinToString("\n\n") +
-                    "\n\n## 第二章 · 星光\n\n潮声渐远，窗边的书页还亮着。").encodeToByteArray()
-            )
+                    "\n\n## 第二章 · 星光\n\n潮声渐远，窗边的书页还亮着。").encodeToByteArray(),
+                objectId = "75fac911-0db4-49a8-a4da-100000000001"
+            ).also {
+                listOf("河岸", "晨光", "潮汐笔记", "海风").forEachIndexed { index, title ->
+                    repository.importLocal("fixture://dot-preview/spine-$index", "$title.md",
+                        ("# $title\n\n这是一页用于书脊预览的合成文本。").encodeToByteArray(),
+                        objectId = "75fac911-0db4-49a8-a4da-10000000000${index + 2}")
+                }
+            }
         }
         fromHome { _ ->
             open(hasTestTag("software.armillary.reading"))
@@ -71,6 +78,13 @@ class DotPreviewLifeJourneyTest {
             await(volume)
             compose.onNode(volume).assertIsDisplayed()
             frame("01-bookshelf")
+            open(hasTestTag("reading.view"))
+            open(hasTestTag("reading.view.Spine"))
+            await(hasTestTag("reading.spines"))
+            frame("01a-bookshelf-spine")
+            open(hasTestTag("reading.view"))
+            open(hasTestTag("reading.view.Flat"))
+            await(volume)
             open(volume)
             await(hasTestTag("reading.detail.${item.readingItemId}"))
             val openBook = hasTestTag("reading.open.${item.readingItemId}")
@@ -89,6 +103,14 @@ class DotPreviewLifeJourneyTest {
             await(hasText("亮度"))
             frame("05-reader-settings")
         }
+    }
+
+    @Test
+    fun observatoryRoute() = fromHome { _ ->
+        open(hasTestTag("software.armillary.shake"))
+        await(hasTestTag("sky.dial"))
+        compose.onNode(hasTestTag("sky.dial")).assertIsDisplayed()
+        frame("observatory-route")
     }
 
     @Test

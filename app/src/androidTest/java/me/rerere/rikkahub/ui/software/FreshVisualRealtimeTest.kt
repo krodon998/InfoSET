@@ -3,12 +3,14 @@ package me.rerere.rikkahub.ui.software
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.SystemClock
-import android.view.accessibility.AccessibilityNodeInfo
+import android.view.MotionEvent
+import android.view.InputDevice
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
+import androidx.test.uiautomator.Configurator
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
@@ -29,7 +31,7 @@ import org.junit.runner.RunWith
 import org.koin.core.context.GlobalContext
 
 /** No Compose test rule or test frame clock. UIAutomator injects ordinary physical
- *  taps and swipes, plus exact accessibility actions for moving stars;
+ *  taps and swipes, including sky targets located by accessibility bounds;
  *  Android's production Choreographer drives all frames. */
 @RunWith(AndroidJUnit4::class)
 class FreshVisualRealtimeTest {
@@ -37,26 +39,38 @@ class FreshVisualRealtimeTest {
     private val context = instrumentation.targetContext
     private val device = UiDevice.getInstance(instrumentation)
 
-    private fun await(selector: BySelector): UiObject2 =
-        checkNotNull(device.wait(Until.findObject(selector), 25_000)) { "Missing native target: $selector" }
+    private fun await(selector: BySelector): UiObject2 {
+        android.util.Log.i("DotMemoryPreview", "Native await: $selector")
+        device.wait(Until.findObject(selector), 25_000)?.let { return it }
+        // The stock emulator launcher can put an ANR modal above our actual
+        // screen. Distinguish that specific external blocker from missing UI.
+        // The recorder's existing full-window check detects it and marks the
+        // captured failure, enabling at most one independently proven retry.
+        captureJourneyWindow("fresh-native-missing-target.png")
+        error("Missing native target: $selector")
+    }
 
     private fun tap(selector: BySelector) {
         await(selector).click()
     }
 
-    // The sky publishes exact accessibility targets over a moving projection.
-    // Activate the production accessibility callback for the intended body,
-    // rather than risk hitting its moving neighbor with a stale coordinate.
+    // Locate the production sky body by stable tag, immediately send its
+    // actual pointer coordinates to the renderer. The prior direct
+    // AccessibilityNodeInfo lookup stalled on the continuously rotating
+    // virtual tree after the overview screenshot; do not repeat that binder
+    // request. The next exact route/atom assertion still guards against
+    // tapping an overlapping neighbor.
     private fun activateSky(tag: String) {
-        await(By.res(tag))
-        val root = checkNotNull(instrumentation.uiAutomation.rootInActiveWindow)
-        val node = root.findAccessibilityNodeInfosByViewId(tag).firstOrNull()
-        checkNotNull(node) { "No accessible sky target: $tag" }
-        check(node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { "Sky target rejected activation: $tag" }
+        android.util.Log.i("DotMemoryPreview", "Native sky tap: $tag")
+        val target = await(By.res(tag)).visibleBounds
+        check(!target.isEmpty) { "Sky target not visibly tappable: $tag" }
+        check(device.click(target.centerX(), target.centerY())) { "Sky pointer rejected: $tag" }
+        android.util.Log.i("DotMemoryPreview", "Native sky tap finished: $tag")
     }
 
     private fun frame(name: String, target: BySelector) {
         await(target)
+        android.util.Log.i("DotMemoryPreview", "Native capture: $name")
         SystemClock.sleep(1500)
         captureJourneyWindow("fresh-$name.png")
         SystemClock.sleep(700)
@@ -71,13 +85,23 @@ class FreshVisualRealtimeTest {
     }
 
     private fun launch(expected: String, block: () -> Unit) {
-        ActivityScenario.launch<RouteActivity>(
-            Intent(context, RouteActivity::class.java).setAction(Intent.ACTION_VIEW)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        ).use {
-            assertTheme(expected)
-            tap(By.text("打开 Infoset 软件"))
-            block()
+        // The sky and desk deliberately animate; a global accessibility-idle
+        // wait can cost 10 seconds repeatedly despite a visible target.
+        // Bound that wait without accelerating production rendering.
+        val automation = Configurator.getInstance()
+        val previousIdleWait = automation.getWaitForIdleTimeout()
+        automation.setWaitForIdleTimeout(1_000L)
+        try {
+            ActivityScenario.launch<RouteActivity>(
+                Intent(context, RouteActivity::class.java).setAction(Intent.ACTION_VIEW)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ).use {
+                assertTheme(expected)
+                tap(By.text("打开 Infoset 软件"))
+                block()
+            }
+        } finally {
+            automation.setWaitForIdleTimeout(previousIdleWait)
         }
     }
 
@@ -167,15 +191,63 @@ class FreshVisualRealtimeTest {
     private fun habitatMotion(expected: String) = launch(expected) {
         tap(By.res("software.axis.core"))
         val desk = By.res("habitat.desk.open")
-        val scene = By.res("habitat.desk.scene")
+        // Desktop is a new Dialog window, outside RouteActivity's inherited
+        // testTagsAsResourceId semantics. The actual capture proves entry and
+        // this unique close control belongs only to the desktop dialog.
+        val close = By.text("回到栖所")
         frame("habitat", desk)
         tap(desk)
-        frame("desk", scene)
-        val bounds = await(scene).visibleBounds
-        device.swipe(bounds.right - bounds.width() / 5, bounds.centerY(),
-            bounds.left + bounds.width() / 5, bounds.centerY(), 45)
-        frame("desk-orbit", scene)
-        tap(By.text("回到栖所"))
+        frame("desk", close)
+        val width = device.displayWidth.toFloat()
+        val height = device.displayHeight.toFloat()
+        val y = height * .72f // bare table, not the clickable/scrolled task sheet
+        val downAt = SystemClock.uptimeMillis()
+        fun pointer(action: Int, x: Float) {
+            val event = MotionEvent.obtain(downAt, SystemClock.uptimeMillis(), action, x, y, 0)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            try {
+                check(instrumentation.uiAutomation.injectInputEvent(event, true)) { "Desk input rejected" }
+            } finally {
+                event.recycle()
+            }
+        }
+        // The camera returns to its neutral pose on release. Capture and
+        // verify the held pose while the pointer really remains down.
+        val before = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+        pointer(MotionEvent.ACTION_DOWN, width * .82f)
+        try {
+            for (step in 1..32) {
+                pointer(MotionEvent.ACTION_MOVE, width * (.82f - .57f * step / 32))
+                SystemClock.sleep(24)
+            }
+            SystemClock.sleep(500)
+            val held = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+            try {
+                check(before.width == held.width && before.height == held.height)
+                var samples = 0
+                var changed = 0
+                for (yy in (held.height * .25f).toInt() until (held.height * .8f).toInt() step 12) {
+                    for (xx in (held.width * .08f).toInt() until (held.width * .92f).toInt() step 12) {
+                        samples++
+                        val a = before.getPixel(xx, yy)
+                        val b = held.getPixel(xx, yy)
+                        val difference = kotlin.math.abs(android.graphics.Color.red(a) - android.graphics.Color.red(b)) +
+                            kotlin.math.abs(android.graphics.Color.green(a) - android.graphics.Color.green(b)) +
+                            kotlin.math.abs(android.graphics.Color.blue(a) - android.graphics.Color.blue(b))
+                        if (difference > 24) changed++
+                    }
+                }
+                check(changed > samples / 50) { "Held desk gesture did not visibly alter the tabletop" }
+                captureJourneyWindow("fresh-desk-orbit.png")
+                SystemClock.sleep(700)
+            } finally {
+                held.recycle()
+            }
+        } finally {
+            pointer(MotionEvent.ACTION_UP, width * .25f)
+            before.recycle()
+        }
+        tap(close)
         frame("habitat-return", desk)
     }
 }

@@ -45,31 +45,37 @@ for theme in ("light", "dark"):
     cap = theme.capitalize()
     add("memory", "sky-" + theme, "星图、唱片、转动、歌词、原子往返", prefix + "FreshVisualRealtimeTest#memoryMotion" + cap,
         ["fresh-" + n for n in ("sky", "disc", "orbit", "lyrics", "disc-return", "passage-arrival", "passage-return")],
-        realtime=True, theme=theme, note="真实系统时钟；移动星体使用生产无障碍点击，转动用普通手势。原子打开/返回端点不单独证明中途过场或帧率。")
+        realtime=True, theme=theme, note="真实系统时钟；移动星体按实际无障碍边界发出普通触摸，转动用普通手势。原子打开/返回端点不单独证明中途过场或帧率。")
     add("habitat", "room-" + theme, "栖所、工作桌、旋转、返回", prefix + "FreshVisualRealtimeTest#habitatMotion" + cap,
         ["fresh-" + n for n in ("habitat", "desk", "desk-orbit", "habitat-return")],
         realtime=True, theme=theme)
     for ident, group, title, original, names in [
-        ("archive", "memory", "档案与星系切换", "01-archive",
-         "dot-memory-03-folded dot-memory-03-galaxy-archive dot-memory-04-atom dot-memory-02-queue dot-memory-02-expanded"),
+        ("archive", "memory", "总星图、唱片静帧与档案切换", "01-archive",
+         "dot-memory-01-overview dot-memory-02-galaxy dot-memory-02-orbit dot-memory-02-lyrics dot-memory-03-folded dot-memory-03-galaxy-archive dot-memory-04-atom dot-memory-02-queue dot-memory-02-expanded"),
         ("compression", "chat", "压缩与缓存", "05-compression",
          "dot-chat-08-compression dot-chat-08-compression-zero dot-chat-11-cache-settings"),
         ("chat", "chat", "叙说与玻璃", "04-narration",
          "dot-chat-01-narration dot-chat-02-model-picker dot-chat-03-message-actions dot-chat-04-reactions dot-chat-05-composer-draft"),
         ("shelf", "life", "书架与阅读", "10-reading",
-         "dot-life-01-bookshelf dot-life-02-book-detail dot-life-03-reader dot-life-04-reader-controls"),
+         "dot-life-01-bookshelf dot-life-01a-bookshelf-spine dot-life-02-book-detail dot-life-03-reader dot-life-04-reader-controls"),
         ("diary", "life", "日记", "11-diary",
          "dot-life-06-diary-curtain dot-life-07-diary-editor dot-life-08-diary-saved"),
         ("mail", "life", "信箱、信封和拆封", "16-mail",
-         "InfoSET-Mail-write InfoSET-Mail-envelope InfoSET-Mail-sent InfoSET-Mail-inbox InfoSET-Mail-open"),
+         "InfoSET-Mail-write-window InfoSET-Mail-envelope InfoSET-Mail-sent InfoSET-Mail-inbox InfoSET-Mail-open"),
     ]:
         add(group, ident + "-" + theme, title, source[original]["method"], names.split(),
             theme=theme, level="component" if ident == "mail" else "route",
             note="静帧测试，不能证明真实动效。" + (" 真实生产信箱组件与本地内存数据库，非完整导航。" if ident == "mail" else ""))
 
-add("life", "observatory", "天象台四个已知天象", prefix + "FreshVisualObservatoryTest#fixedEventStills",
-    ["fresh-observatory-" + n for n in ("Pair", "Shower", "Aurora", "Eclipse")],
-    level="component", note="真实天象渲染组件固定时刻，非完整导航或连续动效。")
+for theme in ("light", "dark"):
+    add("chat", "checkpoint-" + theme, "已存压缩检查点、光带与返回位置", prefix + "DotPreviewChatJourneyTest#savedCheckpointOrbitReturnsToChat",
+        ["dot-chat-checkpoint-parked", "dot-chat-checkpoint-summary", "dot-chat-checkpoint-restored"],
+        theme=theme, note="真实本地叙说入口与已保存合成压缩检查点；端点静帧，不执行压缩或伪称连续动效。")
+    add("life", "observatory-route-" + theme, "真实天象台入口", prefix + "DotPreviewLifeJourneyTest#observatoryRoute",
+        ["dot-life-observatory-route"], theme=theme, note="真实导航初始星盘；不触发随机抽取。")
+    add("life", "observatory-events-" + theme, "天象台四个已知天象", prefix + "FreshVisualObservatoryTest#fixedEventStills" + theme.capitalize(),
+        ["fresh-observatory-" + n for n in ("Pair", "Shower", "Aurora", "Eclipse")],
+        level="component", theme=theme, note="生产绘制组件使用全测试窗口与真实主题背景；固定时刻，不是原生页面导航或连续动效。")
 add("memory", "optics", "新光学着色器真机像素检验", prefix + "FreshVisualOpticsTest#filmChangesPixelsForThemeAndTilt",
     ["fresh-optics-" + n for n in ("night-face", "night-tilt", "day-face")],
     level="component", note="API35 硬件 Canvas 执行实际 AGSL；比较非背景像素、俯仰差异。仅改后，旧版无此着色器。")
@@ -100,6 +106,20 @@ def capture_group(group, variant, revision):
             time.sleep(1)
             print("Capture", variant, ch["id"], flush=True)
             rec = walk.capture(ch, root, revision)
+            # Reuse the existing strict Quickstep-only recovery. It requires a
+            # failed instrumentation assertion plus matching real am_anr log
+            # and a currently visible launcher ANR. Keep both attempts.
+            # The shared fixture expects atlasVariant=after for V53 on both
+            # sides; before only denotes the production source revision here.
+            prior_variant = os.environ.get("ATLAS_VARIANT")
+            try:
+                os.environ["ATLAS_VARIANT"] = "after"
+                rec = walk.retry_system_launcher(ch, root, revision, rec)
+            finally:
+                if prior_variant is None:
+                    os.environ.pop("ATLAS_VARIANT", None)
+                else:
+                    os.environ["ATLAS_VARIANT"] = prior_variant
             rec["variant"] = variant
             rec["theme_os_observed"] = observed.strip()
             (root / ch["id"] / "证据.json").write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
