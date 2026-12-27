@@ -26,8 +26,8 @@ internal class SectionRoom(
     private val dark = Color(0xff121828)
     private val rim = Color(0xffffedd2)
     private val bronze = Color(0xffad815e)
-    private val walnut = if (p.night) Color(0xff533e3a) else Color(0xff91644d)
-    private val plaster = if (p.night) Color(0xff28314d) else Color(0xffe6d8c5)
+    private val walnut = if (p.night) Color(0xff44434a) else Color(0xffa89a89)
+    private val plaster = if (p.night) Color(0xff343943) else Color(0xffe6e0d5)
 
     private fun plane(r: Rect, z: Float) = Rect(eye.x(r.left,z), eye.y(r.top,z), eye.x(r.right,z), eye.y(r.bottom,z))
 
@@ -99,7 +99,7 @@ internal class SectionRoom(
             val tip = Offset(ridge.x, ridge.y+6*d)
             quad(face.topLeft, tip, face.topRight, face.topRight, plaster)
             drawLine(bronze, ridge, face.topRight, 1.6f*d)
-            val pane = plane(Rect(.55f*w, top+8*d, .924f*w, 131*d), deep)
+            val pane = plane(Rect(.54f*w, top+5*d, .924f*w, 165*d), deep)
             val a = pane.left - 6*d
             val b = pane.right + 6*d
             val apron = Rect(rear.left, pane.bottom+6*d, rear.right, far)
@@ -135,10 +135,14 @@ internal class SectionRoom(
                     face.top,face.bottom), face.topLeft, face.size)
                 if (item != null) {
                     // A glass door in front of the object, not a new or duplicate hit target.
-                    drawRect(p.paper.copy(.78f),face.topLeft,face.size)
+                    // Frosted display glass, inner contact shadow. Colour is reserved
+                    // for the currently pressed object in the real Compose hit region.
+                    drawRect(p.paper.copy(.68f),face.topLeft,face.size)
                     val u = width*(.5f+.23f*pose.pan)
                     quad(Offset(x+u,y), Offset(x+u+width*.26f,y),Offset(x+u,y+height),
-                        Offset(x+u-width*.26f,y+height), Color.White.copy(.10f))
+                        Offset(x+u-width*.26f,y+height), Color.White.copy(.12f))
+                    drawOval(dark.copy(.12f), Offset(face.left+face.width*.16f,face.bottom-8*d),
+                        Size(face.width*.68f,4*d))
                     if (item.favorite) drawLine(p.gold,face.bottomLeft,face.bottomRight,2*d)
                 }
             }
@@ -149,12 +153,32 @@ internal class SectionRoom(
     fun atelier(time: Float, seconds: Float) = with(scope) {
         shell(34*d, workshop = true)
         val desk = h - 72*d
-        val win = plane(Rect(.55f*w, 42*d, .924f*w, 131*d), deep)
+        val win = plane(Rect(.54f*w, 39*d, .924f*w, 165*d), deep)
         val trim = lerp(walnut,dark,.53f)
         val light = lerp(Color(0xffa5cdff), Color(0xffffe9b6), dayLight(time))
         val foot = Rect(.16f*w, desk, .84f*w, desk+5*d)
         val back = plane(foot, .42f*deep)
         observatoryWindow(win, back.top, time, seconds, true)
+        // Raking afternoon light: the window throws long, projected bands across
+        // wall and floor. The perspective follows the same eye as the jambs.
+        val roomFace = Rect(12*d, 34*d, w-12*d, h-14*d)
+        clipRect(roomFace.left, roomFace.top, roomFace.right, roomFace.bottom) {
+            val ray = Path().apply {
+                moveTo(win.left, win.top)
+                lineTo(win.right, win.bottom)
+                lineTo(w*.52f, roomFace.bottom)
+                lineTo(w*.08f, roomFace.bottom)
+                close()
+            }
+            drawPath(ray, Brush.linearGradient(
+                listOf(light.copy(if (p.night) .28f else .51f), light.copy(.04f), Color.Transparent),
+                win.center, Offset(w*.12f, roomFace.bottom)))
+            for (i in 0..2) {
+                val a = win.left + win.width * i / 2
+                val tip = Offset(w*(.12f+i*.19f), roomFace.bottom)
+                drawLine(dark.copy(.14f), Offset(a, win.bottom), tip, 3*d)
+            }
+        }
         drawRect(trim, win.topLeft, win.size, style=Stroke(3.2f*d))
         drawLine(trim, Offset(win.center.x,win.top), Offset(win.center.x,win.bottom), 2*d)
         drawLine(trim, Offset(win.left,win.center.y), Offset(win.right,win.center.y), 1.25f*d)

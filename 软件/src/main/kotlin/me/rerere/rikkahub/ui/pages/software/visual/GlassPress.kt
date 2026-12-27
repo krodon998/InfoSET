@@ -159,9 +159,30 @@ private class GlassPressNode(
                 val radius = minOf(size.maxDimension, 142.dp.toPx()).coerceAtLeast(32.dp.toPx()) *
                     (.48f + .52f * amount)
                 drawRect(Brush.radialGradient(listOf(
-                    Color.White.copy(alpha = .16f), style.tint.copy(alpha = .095f),
+                    Color.White.copy(alpha = .13f), style.tint.copy(alpha = .07f),
                     Color.Transparent,
                 ), at, radius), alpha = amount)
+                // The finger displaces light towards the nearest lip of the existing
+                // bubble. One cyan leading line, a warm underside seen obliquely;
+                // never draw a second bubble/rim or move the text under a held finger.
+                if (!style.still && size.width > 4.dp.toPx()) {
+                    val top = at.y <= center.y
+                    val edge = if (top) 1.65.dp.toPx() else size.height - 1.65.dp.toPx()
+                    val proximity = (1f - abs(at.y-edge)/radius).coerceIn(0f,1f)
+                    if (proximity > 0f) {
+                        val r = minOf(radius*.49f, size.width*.36f)
+                        val start = Offset(at.x-r,edge)
+                        val end = Offset(at.x+r,edge)
+                        val lift = if(top) .85.dp.toPx() else -.85.dp.toPx()
+                        val spectral = Brush.linearGradient(
+                            0f to Color.Transparent, .27f to style.tint.copy(.09f),
+                            .49f to Color(0xffeefaff).copy(.65f), .63f to Color(0xffffdfb7).copy(.29f),
+                            1f to Color.Transparent, start=start,end=end)
+                        drawLine(spectral,start,end,1.dp.toPx(),alpha=amount*proximity)
+                        drawLine(spectral,start+Offset(0f,lift),end+Offset(0f,lift),.8.dp.toPx(),
+                            alpha=amount*proximity*.32f)
+                    }
+                }
             }
             if (focus) drawRect(style.tint.copy(alpha = .10f))
             return

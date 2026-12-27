@@ -45,10 +45,10 @@ fun DrawScope.envelope(area: Rect, look: EnvelopeLook, palette: InfosetPalette, 
     val t = area.top
     val r = area.right
     val b = area.bottom
-    val radius = 6.dp.toPx()
+    val radius = minOf(4.dp.toPx(), h*.045f)
     val night = palette.night
-    val body = if (night) Color(0xFF151D33) else Color(0xFFF7F5EF)
-    val pocketShade = if (night) Color(0xFF0E1527) else Color(0xFFE9E6DC)
+    val body = if (night) Color(0xFF30333B) else Color(0xFFF6F2E7)
+    val pocketShade = if (night) Color(0xFF181C24) else Color(0xFFDAD4C8)
     val edge = palette.line2.copy(alpha = .45f)
     // flap geometry: apex travels from inside (closed) to above (open)
     val apexClosed = t + h * .56f
@@ -80,7 +80,10 @@ fun DrawScope.envelope(area: Rect, look: EnvelopeLook, palette: InfosetPalette, 
         drawPath(p, edge, style = Stroke(.75.dp.toPx()))
     }
     // back panel (inside of the envelope)
-    drawRoundRect(pocketShade, Offset(l, t), Size(w, h), androidx.compose.ui.geometry.CornerRadius(radius))
+    drawRoundRect(Brush.verticalGradient(listOf(pocketShade, body), t, b),
+        Offset(l, t), Size(w, h), androidx.compose.ui.geometry.CornerRadius(radius))
+    if (flapBack) drawRect(Brush.verticalGradient(listOf(Color.Black.copy(.30f), Color.Transparent), t, t+h*.27f),
+        Offset(l+radius,t), Size(w-2*radius,h*.27f))
     // paper inside, drawn out upward
     if (look.paperOut > 0f) {
         val out = smooth(look.paperOut)
@@ -89,7 +92,10 @@ fun DrawScope.envelope(area: Rect, look: EnvelopeLook, palette: InfosetPalette, 
         val py = mix(t + h * .08f, t - ph * .72f, out)
         val pr = Rect(area.center.x - pw / 2, py, area.center.x + pw / 2, py + ph)
         clipPath(Path().apply { addRect(Rect(l - w, t - h * 3, r + w, b - 2f)) }) {
-            drawRoundRect(paper.sheet, pr.topLeft, pr.size, androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()))
+            drawRoundRect(Color.Black.copy(if (night) .45f else .18f),
+                pr.topLeft+Offset(w*.018f,h*.018f), pr.size, androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()))
+            drawRoundRect(Brush.verticalGradient(listOf(paper.sheet, body, paper.sheet), pr.top, pr.bottom),
+                pr.topLeft, pr.size, androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()))
             for (i in 0 until 7) {
                 val y = pr.top + 16.dp.toPx() + i * 11.dp.toPx()
                 drawLine(paper.ink.copy(alpha = .14f), Offset(pr.left + 14.dp.toPx(), y), Offset(pr.right - (if (i == 6) pw * .4f else 14.dp.toPx()), y), 1.4.dp.toPx())
@@ -135,7 +141,13 @@ fun DrawScope.envelope(area: Rect, look: EnvelopeLook, palette: InfosetPalette, 
             halftone(area, palette.accent.copy(alpha = .16f), step = 5.dp.toPx(), maxRadius = .8.dp.toPx()) { u, v -> .25f + .75f * v * (1f - u * .4f) }
         }
     }
-    drawRect(grainBrush(), area.topLeft, area.size, alpha = .05f)
+    clipPath(pocket) {
+        drawRect(grainBrush(), area.topLeft, area.size, alpha = .085f)
+        drawLine(Color.White.copy(if (night) .15f else .57f), Offset(l+radius, t+radius+1.dp.toPx()),
+            Offset(area.center.x, t+h*.58f+1.dp.toPx()), .6.dp.toPx())
+        drawLine(Color.White.copy(if (night) .13f else .50f), Offset(l+radius,b-1.dp.toPx()),
+            Offset(r-radius,b-1.dp.toPx()), .55.dp.toPx())
+    }
     drawRoundRect(edge, Offset(l, t), Size(w, h), androidx.compose.ui.geometry.CornerRadius(radius), style = Stroke(.75.dp.toPx()))
     // flap in front (closed or opening)
     if (!flapBack) {
@@ -151,7 +163,7 @@ fun DrawScope.envelope(area: Rect, look: EnvelopeLook, palette: InfosetPalette, 
                 drawPath(p, Color(0xFF08172B).copy(alpha = .23f * incline))
             }
         }
-        drawPath(p, Brush.verticalGradient(listOf(body, if (night) Color(0xFF1B2440) else Color(0xFFEFEDE6)), t, apexY))
+        drawPath(p, Brush.verticalGradient(listOf(body, if (night) Color(0xFF383C46) else Color(0xFFE3DBCB)), t, apexY))
         drawPath(p, Color(0xFF0A1440).copy(alpha = (1f - lit).coerceIn(0f, 1f) * .12f))
         drawPath(p, edge, style = Stroke(.75.dp.toPx()))
     }

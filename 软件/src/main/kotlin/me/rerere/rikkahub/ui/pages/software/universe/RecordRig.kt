@@ -13,8 +13,11 @@ internal class RecordRig {
     private var anchor: String? = null
     private var yaw = 0f
     private var pitch = 0f
-    private val points = Array(200) { Offset.Zero }
-    private val depths = FloatArray(200)
+    private val bridge = PickupBridge()
+    private val metalStart = 197
+    private val points = Array(metalStart + bridge.count) { Offset.Zero }
+    private val depths = FloatArray(points.size)
+    private var cameraFocal = 1f
     private var radius = 0f
     private var light = 0f
 
@@ -43,6 +46,8 @@ internal class RecordRig {
             val scale = focal / (2.75f - depths[i]).coerceAtLeast(.15f)
             points[i] = Offset(width*.5f + (x*cy + z*sy)*scale, height*.5f + (y*cp - z1*sp)*scale)
         }
+        cameraFocal = focal
+        bridge.project(playing) { index, x, y, z -> place(metalStart + index, x, y, z) }
         val x = .773f
         val y = -.604f
         val z = .206f
@@ -84,21 +89,10 @@ internal class RecordRig {
             }
         }
         ring(false)
-        for (j in 0..1) {
-            val axis = points[j+1] - points[j]
-            for (k in 0 until 16) {
-                val t = (k+.5f)/16
-                if (((1f-t)*depths[j] + t*depths[j+1] >= 0f) != front) continue
-                val start = points[j] + axis * (k/16f)
-                val end = points[j] + axis * ((k+1)/16f)
-                val width = if (j == 1 && k > 11) 4f else 1.9f
-                drawLine(ice, start, end, width*unit, StrokeCap.Round, alpha = opacity*(.42f+.5f*light))
-                drawLine(Color.White, start, end, .62f*unit, StrokeCap.Round, alpha = opacity*light)
-            }
-        }
+        bridge.draw(this, points, depths, metalStart, front, opacity, cameraFocal, economy)
         if (belongs) {
-            drawCircle(Brush.radialGradient(listOf(ice.copy(.42f), Color.Transparent), hub, radius*3.4f),
-                radius*3.4f, hub, alpha = opacity)
+            drawCircle(Brush.radialGradient(listOf(ice.copy(.26f), Color.Transparent), hub, radius*2.35f),
+                radius*2.35f, hub, alpha = opacity)
             val glint = hub + Offset(-.36f,-.41f)*radius
             drawCircle(Brush.radialGradient(listOf(Color.White, ice, Color(0xff365081), Color(0xff071021), gold),
                 glint, radius*1.55f), radius, hub, alpha = opacity)

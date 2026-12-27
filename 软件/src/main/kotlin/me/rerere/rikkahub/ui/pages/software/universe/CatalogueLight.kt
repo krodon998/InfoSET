@@ -33,6 +33,9 @@ internal class CatalogueLight(
 ) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
     private val points = FloatArray(2 * SAMPLES)
+    private val emulsion = if (cheap) null else spectralEmulsion(night)
+    private val emptyRim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val aperture = android.graphics.RectF()
     private val obscuration = mist(palette.base)
     private val core = mist(if (night) Color(0xFFFFE4B3) else Color(0xFF765282))
     private val bodies = Array(scene.galaxyIds.size) { i ->
@@ -72,7 +75,8 @@ internal class CatalogueLight(
         val stride = if (cheap) 5 else if (order.size > 18) 3 else 1
         scope.drawIntoCanvas { canvas ->
             val target = canvas.nativeCanvas
-            for (i in order) {
+            for (sorted in order.indices) {
+                val i = order[sorted]
                 if (p.galaxyVisible[i].toInt() == 0) continue
                 val body = bodies[i]
                 val plane = body.normal
@@ -132,6 +136,26 @@ internal class CatalogueLight(
                 target.bloom(body.haze, major * 1.35f, minor * 1.46f, light * .67f)
                 target.bloom(core, major * .47f, min(major, minor * 1.7f) * .44f, light * .88f)
                 target.restore()
+                if (populated && sorted >= order.size-9 && radius >= 16f*scope.density) {
+                    emulsion?.expose(target,cx,cyScreen,focal,x,y,scale,extent,
+                        u,uy,uz,v,vy,vz,h,hy,hz,body.bands[0],scene.galaxyMorphology[i],body.phase,light)
+                } else if (!populated) {
+                    // Two fine registration arcs: unexposed regions of the atlas are
+                    // located, not populated with invented stars or imitation folders.
+                    target.save()
+                    target.translate(x,y)
+                    target.rotate(angle)
+                    val a = major*.78f
+                    val b = minor*.78f
+                    aperture.set(-a,-b,a,b)
+                    emptyRim.color = body.bands[0]
+                    emptyRim.alpha = (light*178f).toInt()
+                    emptyRim.strokeWidth = scope.density*.67f
+                    target.drawArc(aperture,197f,128f,false,emptyRim)
+                    emptyRim.alpha = (light*93f).toInt()
+                    target.drawArc(aperture,19f,112f,false,emptyRim)
+                    target.restore()
+                }
                 val dot = (radius / 96f).coerceIn(.58f, 1.85f * scope.density)
                 val stars = body.samples
                 if (populated) {

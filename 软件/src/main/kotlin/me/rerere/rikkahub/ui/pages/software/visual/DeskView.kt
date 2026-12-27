@@ -35,15 +35,20 @@ import kotlin.math.sin
 internal fun DeskView(titles: List<String>, count: Int, close: () -> Unit, open: () -> Unit) {
     val still = Infoset.env.let { it.lowGpu || it.reducedMotion || it.thermalSevere }
     val type = Infoset.type
-    val paper = Color(0xFFFFF4D8)
-    val ink = Color(0xFF342C33)
+    val palette = Infoset.palette
+    val night = palette.night
+    val paper = if (night) Color(0xFFDCD8C9) else Color(0xFFFFF8EA)
+    val ink = Color(0xFF302D2B)
+    val backdrop = if (night) Color(0xFF171B23) else Color(0xFFD9D4C8)
+    val tabletop = if (night) Color(0xFF575052) else Color(0xFFB8AA95)
+    val shade = if (night) Color(0xFF25242A) else Color(0xFF80766D)
     var eye by remember { mutableStateOf(Offset.Zero) }
     var held by remember { mutableStateOf(false) }
     val yaw by animateFloatAsState(eye.x, if (held || still) snap() else spring(.78f, 135f), label = "桌面转向")
     val pitch by animateFloatAsState(eye.y, if (held || still) snap() else spring(.78f, 135f), label = "桌面俯仰")
     val mesh = remember { Path() }
     Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize().testTag("habitat.desk.scene").background(Color(0xFF101624))
+        Box(Modifier.fillMaxSize().testTag("habitat.desk.scene").background(backdrop)
             .pointerInput(still) {
                 if (!still) detectDragGestures(onDragStart = { held = true },
                     onDragCancel = { held = false; eye = Offset.Zero },
@@ -78,17 +83,25 @@ internal fun DeskView(titles: List<String>, count: Int, close: () -> Unit, open:
                 }
                 val light = at(-.86f, .51f, -.68f)
                 val warm = Color(0xFFFFCE7C)
-                drawRect(Brush.radialGradient(listOf(Color(0xFF524044), Color(0xFF101624)), light, scale * 2f))
-                val oak = Color(0xFF694135)
+                drawRect(Brush.radialGradient(listOf(if (night) Color(0xFF55504A) else Color(0xFFF1E7CF), backdrop), light, scale * 2f))
+                val oak = if (night) Color(0xFF544D4B) else Color(0xFF94816C)
                 face(at(-1.5f, 0f, -1.53f), at(1.5f, 0f, -1.53f), at(1.5f, 0f, 1.27f),
-                    at(-1.5f, 0f, 1.27f), Color(0xFFAC7650), Color(0xFF211F31))
+                    at(-1.5f, 0f, 1.27f), tabletop, shade)
                 for (i in -40..35) {
                     val z = i * .036f
-                    drawLine(if (i % 8 == 0) ink.copy(.44f) else warm.copy(.058f),
+                    drawLine(if (i % 8 == 0) ink.copy(.27f) else Color.White.copy(.07f),
                         at(-1.5f, 0f, z), at(1.5f, 0f, z), density * .85f)
                 }
                 face(at(-1.5f, 0f, 1.27f), at(1.5f, 0f, 1.27f), at(1.5f, -.12f, 1.27f),
-                    at(-1.5f, -.12f, 1.27f), oak, Color(0xFF160F1C))
+                    at(-1.5f, -.12f, 1.27f), oak, shade)
+                // Project the window's jambs onto the tabletop before drawing its
+                // inhabitants. Their angle changes with the desk camera.
+                for (i in 0..1) {
+                    val x = -.1f + i*.72f
+                    face(at(x, .003f, -1.48f), at(x+.48f,.003f,-1.48f),
+                        at(x-.12f,.003f,1.25f), at(x-.72f,.003f,1.25f),
+                        Color(0xFFE9F0ED).copy(.35f), Color(0xFFFFEAC8).copy(.06f))
+                }
                 drawCircle(Brush.radialGradient(listOf(warm.copy(.46f), Color.Transparent), light, scale * 1.42f),
                     scale * 1.42f, light)
                 val foot = at(-.86f, 0f, -.68f)
@@ -128,7 +141,7 @@ internal fun DeskView(titles: List<String>, count: Int, close: () -> Unit, open:
                 IText("翻开待办", type.action, color = Color(0xFF344A70))
             }
             TextButton(onClick = close, modifier = Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(12.dp)) {
-                IText("回到栖所", type.action, color = paper)
+                IText("回到栖所", type.action, color = if (night) paper else ink)
             }
         }
     }

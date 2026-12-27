@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -52,6 +53,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -154,6 +156,9 @@ fun HabitatScreen(
 ) {
     val day = Infoset.palette
     val t = Infoset.type
+    val benchObjectLimit = if (LocalDensity.current.fontScale <= 1.4f &&
+        LocalConfiguration.current.screenWidthDp >= 240) 2 else 0
+    val workbench = roomObjects.filter { it.visible && it.containerKey == "WORKBENCH" }.sortedBy { it.slot }
     val list = rememberLazyListState()
     val chrome = LocalHabitatNight.current
     // The restored list has no measured items for the first composition of a back transition.
@@ -224,9 +229,11 @@ fun HabitatScreen(
                 item(key = "atelier") {
                     Column {
                         AtelierFloor(traces, activitySummaries, onOpenTrace, onOpenJournal,
-                        onTasks, taskCount, taskTitles) { lens("atelier") }
+                        onTasks, taskCount, taskTitles,
+                        workbench.take(benchObjectLimit),
+                        onOpenObject) { lens("atelier") }
                     Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 6.dp)) { wakeNotesContent() }
-                        roomObjects.filter { it.visible && it.containerKey=="WORKBENCH" }.sortedBy { it.slot }.forEach { item ->
+                        workbench.drop(benchObjectLimit).forEach { item ->
                             Annotation(category="工作台 · "+(item.slot+1),title=item.label,
                                 sub=item.aireNote?.take(50),onClick={onOpenObject(item)})
                         }
@@ -291,6 +298,8 @@ internal fun AtelierFloor(
     tasks: (() -> Unit)? = null,
     taskCount: Int = 0,
     taskTitles: List<String> = emptyList(),
+    benchObjects: List<HabitatObjectUi> = emptyList(),
+    onObject: (HabitatObjectUi) -> Unit = {},
     pose: () -> SectionPose = { SectionPose.Rest },
 ) {
     val mesh = remember { Path() }
@@ -333,7 +342,7 @@ internal fun AtelierFloor(
                     hatch(Rect(w - 10.dp.toPx() - wall * .6f, 34.dp.toPx(), w - 10.dp.toPx(), h - slab), p.line)
                     hatch(Rect(0f, h - slab, w, h), p.line)
                     // window with the life-surface sky, the moon fragment outside
-                    val win = Rect(w * .62f, 52.dp.toPx(), w * .88f, 128.dp.toPx())
+                    val win = Rect(w * .54f, 39.dp.toPx(), w * .92f, 162.dp.toPx())
                     observatoryWindow(win, h - slab - 58.dp.toPx(), skyTime, clock, rich)
                     drawRect(p.line2, win.topLeft, win.size, style = Stroke(1.dp.toPx()))
                     drawLine(p.line2, Offset(win.center.x, win.top), Offset(win.center.x, win.bottom), .75.dp.toPx())
@@ -384,6 +393,32 @@ internal fun AtelierFloor(
                     .fillMaxWidth(.68f).height(58.dp).testTag("habitat.desk.open")
                     .semantics { contentDescription = "查看桌面，待办 $taskCount 项" }
                     .clickable(role = Role.Button) { studying = true })
+                // The real collection links are physical desk objects, not ornamental
+                // placeholders. Rest of the objects remain discoverable in the ledger.
+                benchObjects.take(2).forEachIndexed { index, item ->
+                    val source = remember(item.id) { MutableInteractionSource() }
+                    val pressed by source.collectIsPressedAsState()
+                    val focused by source.collectIsFocusedAsState()
+                    Box(Modifier.align(if (index == 0) Alignment.BottomStart else Alignment.BottomEnd)
+                        .padding(bottom = 68.dp, start = maxWidth*.08f, end = maxWidth*.08f)
+                        .size(54.dp, 50.dp)
+                        .testTag("habitat.workbench." + item.id)
+                        .focusRing(focused, RoundedCornerShape(4.dp))
+                        .semantics { contentDescription = item.label }
+                        .clickable(source, indication = null, role = Role.Button) { onObject(item) }
+                        .drawBehind {
+                            val plate = Rect(size.width*.06f, 2.dp.toPx(), size.width*.94f, size.height*.78f)
+                            drawOval(Color.Black.copy(.26f), Offset(plate.left, plate.bottom-2.dp.toPx()),
+                                Size(plate.width,8.dp.toPx()))
+                            drawRoundRect(Brush.linearGradient(listOf(p.paper, lerp(p.paper,p.steel,.22f)),
+                                plate.topLeft, plate.bottomRight), plate.topLeft, plate.size,
+                                androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()))
+                            if (pressed || focused) objectCaustic(plate, rich)
+                        }, contentAlignment = Alignment.Center) {
+                        IText(item.sourceTitle ?: item.label, t.micro.copy(color=p.ink),
+                            Modifier.padding(horizontal=5.dp).padding(bottom=5.dp), maxLines=2)
+                    }
+                }
                 Row(
                     Modifier.align(Alignment.BottomCenter)
                         .fillMaxWidth()
@@ -637,13 +672,21 @@ private fun CollectionFloor(
                         repeat(4) { column ->
                             val slot = row * 4 + column
                             val item = bySlot[slot]
+                            val interaction = remember(slot) { MutableInteractionSource() }
+                            val active by interaction.collectIsPressedAsState()
+                            val focused by interaction.collectIsFocusedAsState()
                             Box(
                                 Modifier
                                     .weight(1f)
                                     .height(50.dp)
                                     .then(
                                         if (item != null) {
-                                            Modifier.clickable(role = Role.Button) { onOpen(item) }
+                                            Modifier.clickable(interaction, indication = null, role = Role.Button) { onOpen(item) }
+                                                .drawBehind {
+                                                    if (active || focused) objectCaustic(
+                                                        Rect(3.dp.toPx(), 3.dp.toPx(),
+                                                            size.width-3.dp.toPx(), size.height-3.dp.toPx()), rich)
+                                                }
                                         } else {
                                             Modifier
                                         }
@@ -708,6 +751,24 @@ private fun CollectionFloor(
             if(tucked.size>shown) QuietAction("再看 ${minOf(6,tucked.size-shown)} 件", onClick={shown+=6})
         }
     }
+}
+
+/** A narrow dispersed reflection on the active material, never on surrounding objects. */
+private fun DrawScope.objectCaustic(area: Rect, rich: Boolean) {
+    if (area.width <= 0f || area.height <= 0f) return
+    val silver = Color(0xffe8edf4)
+    val path = Path().apply {
+        moveTo(area.left, area.top + area.height*.20f)
+        quadraticTo(area.center.x, area.top-area.height*.15f, area.right, area.top+area.height*.43f)
+        quadraticTo(area.center.x, area.top+area.height*.20f, area.left, area.top+area.height*.54f)
+        close()
+    }
+    if (rich) {
+        drawPath(path, Brush.linearGradient(listOf(
+            Color(0x9869A6B5), Color(0xC8D4C181), Color(0xBB958CA9), Color(0x88F0EBDB)),
+            area.topLeft, area.bottomRight))
+    } else drawPath(path, silver.copy(.35f))
+    drawLine(silver.copy(.76f), area.topLeft, area.topRight, .7.dp.toPx())
 }
 
 private fun collectionContainerLabel(key: String): String = when (key) {

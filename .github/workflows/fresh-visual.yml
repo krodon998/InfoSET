@@ -1,0 +1,163 @@
+name: InfoSET · Fresh visual before / after
+on:
+  push:
+    branches: [design/fresh-visual-1227]
+permissions:
+  contents: read
+env:
+  INFOSET_CENTRAL_MIRROR: google
+  FRESH_BASE: 446b7a5fc782a018e943f498c582d274b4b643b9
+jobs:
+  build-debug-capture:
+    if: github.repository == 'krodon998/InfoSET'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [before, after]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Use identical Android probes with the selected production sources
+        if: matrix.variant == 'before'
+        run: |
+          test "$(git rev-parse "$FRESH_BASE^{commit}")" = "$FRESH_BASE"
+          git merge-base --is-ancestor "$FRESH_BASE" HEAD
+          git restore --source="$FRESH_BASE" -- app/src/main app/src/test 软件/src/main ui/src/main ai/src/main ai/src/test app/src/androidTest/java/me/rerere/rikkahub/data
+          git diff --exit-code "$FRESH_BASE" -- app/src/main 软件/src/main ui/src/main ai/src/main
+          rm -f app/src/androidTest/java/me/rerere/rikkahub/ui/software/FreshVisualOpticsTest.kt \
+            app/src/androidTest/java/me/rerere/rikkahub/ui/software/HabitatWorkbenchObjectTest.kt
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+      - working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build debug capture APKs once (never release-sign)
+        run: |
+          chmod +x gradlew
+          bash scripts/verify-tool-recovery.sh :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
+      - name: Related visual and local data unit regressions
+        if: matrix.variant == 'after'
+        run: |
+          bash scripts/verify-tool-recovery.sh :app:testGithubDebugUnitTest \
+            --tests '*GalaxyRecordTest' --tests '*GlassMotionTest' --tests '*GravityBeatTest' --tests '*DiskProjectionTest' \
+            --tests '*DiaryGestureTest' --tests '*HabitatCollectionBackupScopeTest' \
+            --tests '*ReadingShelfPolicyTest' --tests '*ReadingShelfActionsTest' --tests '*SkyMotionTest'
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.variant == 'after'
+        with:
+          name: fresh-related-unit-tests
+          path: app/build/test-results/testGithubDebugUnitTest/
+          if-no-files-found: warn
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fresh-build-${{ matrix.variant }}
+          path: |
+            app/build/outputs/apk/github/debug/*x86_64*.apk
+            app/build/outputs/apk/androidTest/github/debug/*.apk
+          retention-days: 1
+          if-no-files-found: error
+  capture:
+    if: always() && !cancelled()
+    needs: build-debug-capture
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [memory, habitat, chat, life]
+        variant: [before, after]
+    env:
+      FRESH_VARIANT: ${{ matrix.variant }}
+      FRESH_SOURCE: ${{ matrix.variant == 'before' && '446b7a5fc782a018e943f498c582d274b4b643b9' || github.sha }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: fresh-build-${{ matrix.variant }}
+          path: build/walkthrough-apks
+      - name: Confirm image and recording inspection tools
+        run: |
+          command -v ffmpeg && command -v ffprobe || { sudo apt-get update && sudo apt-get install -y ffmpeg; }
+          python3 -m py_compile scripts/capture-dot-walkthrough.py scripts/capture-fresh-visual.py
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Use the exact Atlas native UI display path
+        run: |
+          Xvfb :97 -screen 0 1280x1600x24 -nolisten tcp > "$RUNNER_TEMP/walkthrough-xvfb.log" 2>&1 &
+          display_pid=$!
+          for attempt in {1..30}; do
+            kill -0 "$display_pid" || { cat "$RUNNER_TEMP/walkthrough-xvfb.log"; exit 1; }
+            [[ -S /tmp/.X11-unix/X97 ]] && break
+            sleep 1
+          done
+          test -S /tmp/.X11-unix/X97
+          echo "DISPLAY=:97" >> "$GITHUB_ENV"
+          echo "LIBGL_ALWAYS_SOFTWARE=true" >> "$GITHUB_ENV"
+          echo "GALLIUM_DRIVER=llvmpipe" >> "$GITHUB_ENV"
+          echo "LP_NUM_THREADS=2" >> "$GITHUB_ENV"
+      - uses: ReactiveCircus/android-emulator-runner@v2
+        with:
+          emulator-build: 13610412
+          api-level: 35
+          target: default
+          cores: 2
+          ram-size: 4096
+          emulator-options: -no-snapshot -no-window -memory 4096 -skin 720x1560 -gpu host -noaudio -no-boot-anim -camera-back none -camera-front none -feature -Vulkan
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: false
+          script: python3 scripts/capture-fresh-visual.py ${{ matrix.group }} --variant "$FRESH_VARIANT" --revision "$FRESH_SOURCE"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fresh-visual-${{ matrix.variant }}-${{ matrix.group }}
+          path: build/fresh-visual/${{ matrix.group }}
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0
+  index:
+    needs: [build-debug-capture, capture]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: fresh-visual-*-*
+          path: build/fresh-visual-all
+          merge-multiple: false
+      - name: Build index from actual files; mark any uncaptured chapter
+        run: python3 scripts/capture-fresh-visual.py index --root build/fresh-visual-all --revision "$GITHUB_SHA"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: InfoSET-Fresh-Visual-Android-Comparison
+          path: build/fresh-visual-all
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0

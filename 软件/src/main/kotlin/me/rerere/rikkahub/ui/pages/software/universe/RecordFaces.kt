@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -179,8 +180,18 @@ internal fun BoxScope.RecordFaces(
         val reading = if (searching) record.matches else record.reading
         Column(Modifier.fillMaxSize().background(p.base.copy(.84f * smooth(turn)))
             .padding(top = 58.dp, bottom = bottom + 64.dp).padding(horizontal = 20.dp)) {
+            // A printed record sleeve: the heading sits on a single engraved rule.
+            // The opening wipe follows the same drag coordinate as the needle, not a timer.
             Text(galaxy.name, style = headline, color = p.ink.copy(alpha = turn),
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(vertical = 12.dp))
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().drawBehind {
+                    val span = size.width * (if (motion) smooth(turn) else 1f)
+                    if (span > 1f) {
+                        val a = Offset(0f, size.height - 1.dp.toPx())
+                        val b = Offset(span,a.y)
+                        drawLine(Brush.linearGradient(listOf(gold.copy(.65f),p.ink2.copy(.35f),Color.Transparent),
+                            a,b),a,b,.8.dp.toPx(),alpha=turn)
+                    }
+                }.padding(top = 12.dp, bottom = 15.dp))
             // Do not mount an empty lazy list while ledger evidence is being verified:
             // Compose would clamp the saved reading position to row zero.
             if (content == null) {
@@ -207,8 +218,17 @@ internal fun BoxScope.RecordFaces(
                             translationY = 12.dp.toPx() * (1f - reveal)
                         }
                     }.clickable(enabled = lyricsInteractive) { star(atom.id) }.padding(vertical = 12.dp)) {
-                        if (heading != null) IText("•  " + heading, t.section, Modifier.padding(bottom = 6.dp), color = gold)
-                        Text(atom.statement, modifier = Modifier.padding(start = if (atom.topic.isNullOrBlank()) 0.dp else 24.dp),
+                        if (heading != null) IText(heading, t.section, Modifier.padding(start = 16.dp, bottom = 8.dp),
+                            color = gold)
+                        // A small cut in the gutter marks the REAL current track; no invented
+                        // timestamps, translated lyrics, extra user-facing label or hit target.
+                        Text(atom.statement, modifier = Modifier.fillMaxWidth().drawBehind {
+                            if (track?.id == atom.id) {
+                                val x = 3.dp.toPx()
+                                drawLine(gold,Offset(x,5.dp.toPx()),Offset(x,(size.height-5.dp.toPx())
+                                    .coerceAtLeast(6.dp.toPx())),1.5.dp.toPx(),StrokeCap.Round)
+                            }
+                        }.padding(start = if (atom.topic.isNullOrBlank()) 12.dp else 24.dp),
                             style = t.bodyLong.copy(lineHeight = 30.sp),
                             color = if (track?.id == atom.id) p.accent else p.ink)
                     }

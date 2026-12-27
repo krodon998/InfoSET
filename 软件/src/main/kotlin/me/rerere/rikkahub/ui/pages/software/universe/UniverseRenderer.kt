@@ -171,6 +171,8 @@ fun Modifier.universeRenderer(
             galaxyId = scene.focusedGalaxyId.orEmpty(),
             tint = galaxyColor(scene.galaxyColorBuckets.firstOrNull()?.toInt() ?: 0, palette).toArgb(),
         )
+        val pressing = if (scene.localDisc && discs.isNotEmpty() && recordAperture)
+            LacquerPressing(discs[0], night, lowGpu || budget.simplifiedForJank) else null
         val atmosphere = if (scene.localDisc && scene.starAtomIds.isNotEmpty() &&
             shaders != null && !lowGpu && budget.nebulaDetail == 2 && !budget.simplifiedForJank
         ) {
@@ -228,6 +230,12 @@ fun Modifier.universeRenderer(
             if (scene.localDisc) {
                 drawNeighbours(neighbours, camera, neighbourScratch, sprites, palette)
                 instrument?.invoke(this, camera, false)
+                val reveal = when {
+                    galaxyPassage == null -> 1f
+                    galaxyPassage.incoming === scene -> 1f - galaxyPassage.opacity
+                    else -> galaxyPassage.opacity
+                }
+                pressing?.draw(this, camera, scene.galaxyExtent[0], seconds, reveal)
             }
             with(NebulaLayer) {
                 draw(

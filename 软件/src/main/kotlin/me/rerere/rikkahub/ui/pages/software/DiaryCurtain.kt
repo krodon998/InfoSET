@@ -223,27 +223,59 @@ internal fun DiaryCurtain(
                     for (k in 1..48) { val pt = border(k / 48f); lineTo(pt.x, pt.y) }
                 }
                 val fabric = Path().apply { addPath(hem); lineTo(edge, 0f); close() }
+                // Cast the gathered hem's shadow INTO the sky opening, instead of
+                // painting a flat outline on the fabric. A shorter opening has softer
+                // shadows; the fabric follows the existing zipper coordinate exactly.
+                val openness = (drop / h.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                if (openness > .002f) {
+                    val shadow = Path().apply {
+                        moveTo(x, top)
+                        val segments = if (still) 16 else 36
+                        for (k in 1..segments) {
+                            val u = k.toFloat() / segments
+                            val pt = border(u)
+                            lineTo(pt.x - sign * sin(u * PI.toFloat()) * 13.dp.toPx() * openness, pt.y)
+                        }
+                        lineTo(edge, h); lineTo(x, top); close()
+                    }
+                    drawPath(shadow, Brush.horizontalGradient(
+                        listOf(Color.Black.copy(.46f), Color.Black.copy(.06f)), min(x, edge), max(x, edge)))
+                }
                 drawPath(fabric, p.base)
                 clipPath(fabric) {
-                    drawRect(Brush.horizontalGradient(listOf(ink.copy(.14f), p.paper.copy(.42f), ink.copy(.06f),
-                        p.base.copy(.4f), ink.copy(.19f), p.ink.copy(.10f)), startX = min(x, edge), endX = max(x, edge)))
-                    repeat(5) { fold ->
-                        val off = (edge - x) * (.11f + .18f * fold)
-                        val thickness = (abs(edge - x) * .074f).coerceIn(density, 17f * density)
-                        val foldPath = Path().apply {
+                    drawRect(Brush.horizontalGradient(listOf(
+                        p.ink.copy(if (p.night) .14f else .09f), p.paper.copy(.45f),
+                        p.base.copy(.60f), ink.copy(.09f), p.ink.copy(.12f)),
+                        startX = min(x, edge), endX = max(x, edge)))
+                    val folds = if (still) 4 else 7
+                    repeat(folds) { fold ->
+                        val ratio = (fold + .5f) / folds
+                        val off = (edge - x) * ratio
+                        val thickness = (abs(edge - x) / folds * .64f).coerceIn(density, 24f * density)
+                        // Wide sculpted pleats run down to the gathered, curved edge.
+                        val ridge = Path().apply {
                             moveTo(x + off, 0f)
-                            cubicTo(x + off * .77f, top * .48f, x + off + wind, top, edge, h + abs(off))
+                            cubicTo(x + off * .94f, top * .58f,
+                                x + off * .68f, top * .88f, x + off * .30f, top)
+                            cubicTo(x + off * .3f + wind, top + drop*.2f,
+                                edge - off*.45f, top + drop*.75f, edge - off*.1f, h)
                         }
-                        drawPath(foldPath, p.ink.copy(.038f), style = Stroke(thickness * 1.8f))
+                        for (band in 0..2) {
+                            translate(left = sign * thickness * (.35f - band*.29f)) {
+                                drawPath(ridge, p.ink.copy((if (p.night) .04f else .06f) * (band+1)),
+                                    style = Stroke(thickness * (1.7f - band*.42f)))
+                            }
+                        }
                         translate(left = -sign * thickness * .53f) {
-                            drawPath(foldPath, Color.White.copy(if (p.night) .038f else .26f), style = Stroke(thickness))
+                            drawPath(ridge, Color.White.copy(if (p.night) .10f else .30f),
+                                style = Stroke(thickness * .38f))
                         }
-                        drawPath(foldPath, ink.copy(.09f), style = Stroke(.74.dp.toPx()))
+                        drawPath(ridge, ink.copy(.14f), style = Stroke(.55.dp.toPx()))
                     }
                 }
-                drawPath(hem, p.ink.copy(.12f), style = Stroke(9.dp.toPx()))
-                drawPath(hem, ink.copy(.6f), style = Stroke(2.4.dp.toPx()))
-                drawPath(hem, Color.White.copy(.74f), style = Stroke(.78.dp.toPx()))
+                drawPath(hem, p.ink.copy(.22f), style = Stroke(8.dp.toPx()))
+                drawPath(hem, ink.copy(.66f), style = Stroke(2.4.dp.toPx()))
+                drawPath(hem, Color.White.copy(.76f), style = Stroke(.65.dp.toPx()))
                 var y = (if (sign > 0) pitch / 2 else 0f) - slide
                 while (y < h) {
                     val at = if (y < top) Offset(x, y) else border(((y - top) / drop).coerceIn(0f, 1f))
