@@ -243,6 +243,14 @@ class DotPreviewChatJourneyTest {
                 open(hasClickAction() and (text or hasAnyDescendant(text)))
                 screenshot(name)
                 if (name == "14-agent-model-prompt") {
+                    if (!atlasBefore) {
+                        val modelRow = hasTestTag("agent.model.CHAT")
+                        open(modelRow)
+                        awaitNode(hasTestTag("routing.picker"))
+                        screenshot("14-agent-model-pool")
+                        back()
+                        awaitNode(modelRow)
+                    }
                     val promptTab = hasText("提示词") and hasClickAction()
                     open(promptTab)
                     val contextTab = hasText("上下文编排") and hasClickAction()

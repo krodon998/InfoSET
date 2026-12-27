@@ -32,6 +32,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import me.rerere.rikkahub.ui.pages.software.localPageTravel
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -84,6 +86,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -184,6 +187,7 @@ private fun AgentModelPromptPage(id: String, compressionOnly: Boolean) {
     var effortOperation by rememberSaveable(id) { mutableStateOf<ModelOperation?>(null) }
     var budgetOperation by rememberSaveable(id) { mutableStateOf<ModelOperation?>(null) }
     fun taskKey(operation: ModelOperation) = TaskModelKey.forRequest(operation, secretary = assistant.isSecretary)
+    Box(Modifier.fillMaxSize().localPageTravel(poolOperation, if (poolOperation == null) 0 else 1)) {
     if (!settings.init && assistant.id.toString() == id) {
         poolOperation?.let { operation ->
             val key = taskKey(operation)
@@ -202,7 +206,7 @@ private fun AgentModelPromptPage(id: String, compressionOnly: Boolean) {
                         { poolOperation = null; navigator.navigate(Screen.AssistantRequest(id)) }
                     } else null)
             }
-            return
+            return@Box
         }
         effortOperation?.let { operation ->
             val key = taskKey(operation)
@@ -282,6 +286,7 @@ private fun AgentModelPromptPage(id: String, compressionOnly: Boolean) {
                             }
                             CardGroup {
                                 item(
+                                    modifier = Modifier.testTag("agent.model." + operation.name),
                                     headlineContent = { Text(if (assistant.isSecretary && operation == ModelOperation.CHAT) "秘书工作模型" else operation.label()) },
                                     leadingContent = { CardGroupIcon(icon) },
                                     onClick = { poolOperation = operation },
@@ -329,6 +334,7 @@ private fun AgentModelPromptPage(id: String, compressionOnly: Boolean) {
                 }
             }
         }
+    }
     }
 }
 

@@ -37,6 +37,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import me.rerere.rikkahub.ui.pages.software.localPageTravel
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
@@ -180,7 +181,6 @@ internal fun AtomQueueSettings(
         }
     }
     if (section == "dream") {
-        androidx.activity.compose.BackHandler { navigate() }
         Surface(Modifier.fillMaxSize().testTag("memory.dream.settings")) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp).verticalScroll(rememberScrollState())) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -202,8 +202,15 @@ internal fun AtomQueueSettings(
             else -> navigate()
         }
     }
-    androidx.activity.compose.BackHandler { back() }
-    Surface(Modifier.fillMaxSize().testTag("memory.$section")) {
+    androidx.activity.compose.BackHandler(enabled = history || selected != null) { back() }
+    val localDepth = when {
+        history -> if (pendingOnly) 3 else 2
+        selected != null && pendingOnly -> 2
+        selected != null -> 1
+        else -> 0
+    }
+    val localDestination = Triple(selected, pendingOnly, history)
+    Surface(Modifier.fillMaxSize().localPageTravel(localDestination, localDepth).testTag("memory.$section")) {
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IconButton({ back() }) { Icon(HugeIcons.ArrowLeft01, "返回") }

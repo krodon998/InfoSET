@@ -71,7 +71,7 @@ internal fun MemoryCostPanel(settings: Settings, owner: Uuid) {
     CardGroup(title = {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("记忆费用", style = MaterialTheme.typography.titleSmall)
-            Text(if (unpriced > 0) "¥$subtotal + $unpriced 笔未定价" else "¥$subtotal",
+            Text(if (unpriced > 0) "约 ¥$subtotal + $unpriced 笔未定价" else "约 ¥$subtotal",
                 style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }) {

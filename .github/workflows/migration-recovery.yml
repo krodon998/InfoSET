@@ -105,7 +105,7 @@ jobs:
             --tests '*AssistantTaskRoutingTest' --tests '*PromptBookActivePresetTest' --tests '*AtomicMemoryDormancyTest' --tests '*NightDreamScheduleTest' --tests '*NightOutcomeTest' --tests '*DiagnosticExportTest' --tests '*QuietInteractionHapticsTest' --tests '*ArchiveFiltersTest' --tests '*MomentSchedulePickerTest' \
             --tests '*CanonicalLedgerSyncTest' --tests '*ChatActionBadgesTest' --tests '*CompressionLeaseTest' --tests '*ContextCachePolicyTest' --tests '*GeneratedSpeechReceiptTest' --tests '*RequestPrefixEvidenceTest' --tests '*StableRequestPrefixTest' --tests '*TaskModelProfileTest' --tests '*TaskProfileDispatchTest' --tests '*UsageRecorderTest' --tests '*WakeProjectionTest' \
             --tests '*DelegatedActionBadgeTest' --tests '*MemoryWorkObserverTest' --tests '*NightWakeClaimTest' --tests '*ScheduledLocalActionTest' \
-            --tests '*CacheKeepAliveEvidenceTest' --tests '*HybridRecallTest' --tests '*CacheLimitTest' --tests '*SectionLensTest' --tests '*DecisionOpticsTest' --tests '*OverviewVolumeTest' \
+            --tests '*CacheKeepAliveEvidenceTest' --tests '*HybridRecallTest' --tests '*CacheLimitTest' --tests '*SoftwareMotionTest' --tests '*SectionLensTest' --tests '*DecisionOpticsTest' --tests '*OverviewVolumeTest' \
             --tests '*BoundedToolPageTest' \
             --tests '*MemoryAutoTriggerTest' \
             --tests '*DiscountWindowReviewTest' --tests '*MemoryAtomWorkHandoffTest' --tests '*NavigatorTest' \

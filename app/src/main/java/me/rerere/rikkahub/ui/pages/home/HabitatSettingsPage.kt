@@ -1,9 +1,5 @@
 package me.rerere.rikkahub.ui.pages.home
 
-import androidx.compose.ui.draw.rotate
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.hugeicons.stroke.Notification01
 import me.rerere.hugeicons.stroke.Database02
@@ -42,17 +38,15 @@ import org.koin.androidx.compose.koinViewModel
  * repositories; this page stores presentation preferences only.
  */
 @Composable
-fun HabitatSettingsPage(vm: SettingVM = koinViewModel()) {
+fun HabitatSettingsPage(folder: String? = null, vm: SettingVM = koinViewModel()) {
     val nav = LocalNavController.current
     val settings by vm.settings.collectAsStateWithLifecycle()
-    var folder by rememberSaveable { mutableStateOf<String?>(null) }
     val folders = listOf(
         Triple("notification", "通知", HugeIcons.Notification01),
         Triple("data", "数据管理", HugeIcons.Database02),
         Triple("room", "房间显示偏好", HugeIcons.Settings02),
         Triple("journal", "活动记录", HugeIcons.Book01),
     )
-    androidx.activity.compose.BackHandler(folder != null) { folder = null }
     val habitat = settings.habitatSetting
     val notification = settings.infoOsSettings.notifications["habitat"] ?: InfoOsNotificationPreference()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -72,12 +66,7 @@ fun HabitatSettingsPage(vm: SettingVM = koinViewModel()) {
         topBar = {
             LargeFlexibleTopAppBar(
                 title = { Text(folders.firstOrNull { it.first == folder }?.second ?: "栖所设置") },
-                navigationIcon = {
-                    if (folder == null) BackButton()
-                    else androidx.compose.material3.IconButton({ folder = null }) {
-                        Icon(HugeIcons.ArrowRight01, "返回设置", Modifier.rotate(180f))
-                    }
-                },
+                navigationIcon = { BackButton() },
                 scrollBehavior = scrollBehavior,
                 colors = CustomColors.topBarColors,
             )
@@ -93,7 +82,7 @@ fun HabitatSettingsPage(vm: SettingVM = koinViewModel()) {
             if (folder == null) item("folders") {
                 CardGroup {
                     folders.forEach { (id, title, icon) ->
-                        item(onClick = { folder = id },
+                        item(onClick = { nav.navigate(Screen.HabitatSettingsFolder(id)) },
                             leadingContent = { CardGroupIcon(icon) },
                             headlineContent = { Text(title) },
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) })
