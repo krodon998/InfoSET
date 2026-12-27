@@ -14,7 +14,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.withContext
 import me.rerere.document.EpubParser
 import me.rerere.document.PdfParser
@@ -593,7 +592,7 @@ class ReadingRepository(
             require(actorId.isNotBlank())
             val clean = name.trim()
             require(clean.isNotEmpty())
-            val existing = sharedGroups().singleOrNull { it.name.equals(clean, ignoreCase = true) }
+            val existing = sharedGroups().firstOrNull { it.name.equals(clean, ignoreCase = true) }
             if (existing != null) return@withTransaction existing.copy(ownerActorId = INFOSET_USER_ACTOR_ID)
             val group = ReadingGroupEntity(UUID.randomUUID().toString(), INFOSET_USER_ACTOR_ID, clean,
                 dao.nextGroupSortIndex(INFOSET_USER_ACTOR_ID), now, now)
@@ -604,7 +603,7 @@ class ReadingRepository(
     suspend fun renameGroup(actorId: String, groupId: String, name: String) = db.withTransaction {
         val group = requireNotNull(dao.getGroup(ordinaryReadingGroup(groupId)))
         require(actorId.isNotBlank())
-            require(group.ownerActorId == INFOSET_USER_ACTOR_ID) { "分类不可用" }
+        require(group.ownerActorId == INFOSET_USER_ACTOR_ID) { "分类不可用" }
         require(name.isNotBlank())
         require(sharedGroups().none { it.groupId != groupId && it.name.equals(name.trim(), true) }) { "已有同名分类" }
         dao.upsertGroup(group.copy(name = name.trim(), updatedAt = System.currentTimeMillis()))

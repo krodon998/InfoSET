@@ -48,11 +48,11 @@ internal fun taskManageTool(
     scheduleFixedMcp: (suspend (TaskEntity, FixedMcpReadGrant) -> ScheduledLocalAction)? = null,
 ) = Tool(
     name = "infoset_tasks",
-    description = "待办、子任务、计划与到期时间。给醒来的我用 wake_pin / wake_unpin，传自己未完成的公开待办 taskId。只把标题带进主叙说，最多六条。wake_pin 可选 wakeUntil（带时区的 ISO 时间，或 never 表示取消便签期限）；省略则保留原期限。到期仅撤便签，不修改原待办。List, read, create, edit, complete, reopen or delete tasks using the shared task service. Bulk lifecycle actions accept up to 100 stable task ids, run in one Room transaction, save an encrypted owner-state receipt, and support conflict-safe rollback. Create needs only action=create and title. Omit taskId for automatic creation. To deduplicate retries supply a stable requestId or taskId, never both. A conflicting payload returns REQUEST_CONFLICT with the id to read. scheduledFor is YYYY-MM-DD, dueLocal is YYYY-MM-DDTHH:mm. Read/list return object_ref, executionState and completedSteps/totalSteps from active subtasks. Own tasks are the default. scope=user needs TASK_USER_MANAGE. createdAt preserves imported historical creation time. Delete removes a task and cancels its reminder. Deleted tasks are unavailable; only active and completed tasks are listed. For scheduled tasks use details, remindMinutes (-1 disables) and repeatDays (0 disables). " +
+    description = "待办、子任务、计划与到期时间。给醒来的我用 wake_pin / wake_unpin，传自己未完成的公开待办 taskId。只把标题带进主叙说，最多六条。wake_pin 可选 wakeUntil（带时区的 ISO 时间，或 never 表示取消便签期限）；省略则保留原期限。到期仅撤便签，不修改原待办。List, read, create, edit, complete, reopen or delete tasks using the shared task service. Bulk lifecycle actions accept up to 100 stable task ids and run in one Room transaction. Completion/reopen support conflict-safe encrypted rollback; deletion cannot be restored. Create needs only action=create and title. Omit taskId for automatic creation. To deduplicate retries supply a stable requestId or taskId, never both. A conflicting payload returns REQUEST_CONFLICT with the id to read. scheduledFor is YYYY-MM-DD, dueLocal is YYYY-MM-DDTHH:mm. Read/list return object_ref, executionState and completedSteps/totalSteps from active subtasks. Own tasks are the default. scope=user needs TASK_USER_MANAGE. createdAt preserves imported historical creation time. Delete removes a task and cancels its reminder. Deleted tasks are unavailable; only active and completed tasks are listed. For scheduled tasks use details, remindMinutes (-1 disables) and repeatDays (0 disables). " +
         (if (scheduleFixed != null) "For an existing future own task, action=schedule_fixed_message, taskId, exact message body in fixedText: a user-approved prewritten local narration message, no new model call and no external send. A changed task revokes the old action. cancel_fixed_message cancels any fixed action by taskId. Actual receipt/status belongs to that task." else "") +
         (if (scheduleFixedReview != null) " Schedule a deterministic status check of a different own public task without a model: action=schedule_fixed_task_review. First read both tasks. Supply the scheduling taskId and its scheduleStamp, dueAt, repeatDays; reviewTaskId, reviewCreatedAt and exact reviewTitle from the target read. Show the user both tasks, time and repetition before approval. Only status (active/completed/archived) will be checked, not its details. Neither task is edited or marked complete. The receipt and cancellation are on the scheduling task. No arbitrary tool replay." else "") +
         (if (scheduleFixedMcp != null) " For a fixed MCP read, list_fixed_mcp_reads lists only opted-in existing read-only HTTPS tools. describe_fixed_mcp_read supplies exact schema and binding (mcpServerId, mcpToolName). For schedule_fixed_mcp_read supply an existing future own taskId, scheduleStamp, dueAt, repeatDays, the described mcpServerId/mcpToolName/mcpBinding, immutable mcpArguments object, human-readable purpose and grantUntil (ISO instant with offset, max 30 days). Show exact tool, arguments, destination, schedule and expiry to the user; a new schedule needs explicit approval. No external write, purchase or private access; no arbitrary tool replay. Results are bounded text receipts on the existing task, never automatic prompt input. cancel_fixed_message cancels this plan too. Expiration or changed service/authorization stops it." else ""),
-    needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("delete", "bulk_delete", "archive", "bulk_archive", "schedule_fixed_message", "schedule_fixed_task_review", "schedule_fixed_mcp_read", "cancel_fixed_message") },
+    needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("delete", "bulk_delete", "schedule_fixed_message", "schedule_fixed_task_review", "schedule_fixed_mcp_read", "cancel_fixed_message") },
     parameters = { InputSchema.Obj(buildJsonObject {
         fun choices(vararg values: String) = buildJsonObject {
             put("type", "string"); put("enum", JsonArray(values.map(::JsonPrimitive)))
@@ -251,7 +251,7 @@ internal fun taskManageTool(
                 selected.expiresAt[id]?.let { put("wakeUntil", Instant.ofEpochMilli(it).toString()) }
             }
         } else if (action == "list") {
-            val requested = arg("list") ?: "ALL"
+            val requested = TaskList.valueOf(arg("list") ?: "ALL")
             val requestedLimit = args["limit"]?.jsonPrimitive?.int ?: 12
             require(requestedLimit in 1..100)
             val limit = requestedLimit.coerceAtMost(20)
@@ -259,7 +259,7 @@ internal fun taskManageTool(
             val source = repository.observeOwned(owner).first()
             val progress = taskProgressById(source)
             val rows = source.filter {
-                val statusMatch = it.archivedAt == null && it.deletedAt == null && TaskList.valueOf(requested).includes(it, now)
+                val statusMatch = it.archivedAt == null && it.deletedAt == null && requested.includes(it, now)
                 statusMatch && it.id > arg("after").orEmpty() && it.title.contains(arg("query").orEmpty(), true)
             }.sortedBy { it.id }.take(limit + 1)
             buildJsonObject {

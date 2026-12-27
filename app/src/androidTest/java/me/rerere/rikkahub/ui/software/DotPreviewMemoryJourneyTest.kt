@@ -20,6 +20,7 @@ import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performImeAction
 import me.rerere.rikkahub.data.runtime.MemoryMeter
@@ -191,6 +192,7 @@ class DotPreviewMemoryJourneyTest {
         if (atlasFollowup) {
             open(hasText("全选"))
             await(hasText("取消全选"))
+            if (!beforeFollowup) compose.onNode(fixtureAtom).assertIsSelected()
             frame("14-selected-all")
             if (beforeFollowup) open(hasText("取消全选"))
             else open(hasContentDescription("取消多选"))
