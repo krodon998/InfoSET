@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 
 loader = importlib.util.spec_from_file_location('walk', Path(__file__).with_name('capture-dot-walkthrough.py'))
 walk = importlib.util.module_from_spec(loader)
@@ -69,22 +70,51 @@ _original_capture = walk.capture
 
 def capture_with_startup_retry(chapter, root, revision):
     result = _original_capture(chapter, root, revision)
-    if os.environ.get('ATLAS_VARIANT') != 'before' or chapter['id'] != '05-compression' or result.get('test_passed'):
+    if os.environ.get('ATLAS_VARIANT') != 'before' or chapter['id'] not in ('05-compression', '21-cache-consent') or result.get('test_passed'):
         return result
     out = root / chapter['id']
     raw = (out / '真实测试记录.txt').read_text(encoding='utf-8')
     diag = out / '失败诊断.txt'
     diagnostic = diag.read_text(encoding='utf-8') if diag.is_file() else ''
-    if 'INSTRUMENTATION_RESULT: shortMsg=Process crashed.' not in raw or not any(
+    startup_crash = chapter['id'] == '05-compression' and 'INSTRUMENTATION_RESULT: shortMsg=Process crashed.' in raw and any(
         'com.infoset.app.debug' in line and 'timeout publishing content providers' in line
         for line in diagnostic.splitlines()
-    ):
+    )
+    # Only the two observed navigation timeout stacks, with their preceding
+    # required scene evidence, qualify for launcher recovery. Not a general
+    # assertion retry, and never an after-side retry.
+    route_stack, required = {
+        '05-compression': ('DotPreviewChatJourneyTest.kt:210', {'dot-chat-07-settings-folder.png', 'dot-chat-08-compression.png'}),
+        '21-cache-consent': ('ChatTimelineJourneyTest.kt:187', {'cache-detail.png', 'cache-confirm.png', 'cache-cancelled.png'}),
+    }[chapter['id']]
+    captured = {shot['expected'] for shot in result.get('images_done', []) if shot.get('file')}
+    launcher_anr = 'ComposeTimeoutException' in raw and route_stack in raw and required <= captured and any(
+        'am_anr' in line and 'com.android.launcher3' in line and 'Input dispatching timed out' in line
+        for line in diagnostic.splitlines()
+    )
+    if not startup_crash and not launcher_anr:
         return result
-    first = root / (chapter['id'] + '-startup-crash-attempt-1')
+    reason = 'OS startup timeout publishing content providers' if startup_crash else 'OS Quickstep launcher ANR interrupted hardware Back'
+    if launcher_anr:
+        # The stock launcher is unrelated to InfoSET and may leave its modal
+        # over subsequent instrumentation. The recorder has already checked
+        # GITHUB_ACTIONS + a single synthetic emulator in fixture_only().
+        # Stop only that test-emulator launcher package, then check the modal.
+        walk.adb('shell', 'am', 'force-stop', 'com.android.launcher3')
+        for _ in range(10):
+            windows = walk.adb('shell', 'dumpsys', 'window', 'windows').stdout
+            if not any(('application not responding' in line.lower() or 'quickstep isn' in line.lower())
+                       for line in windows.splitlines()):
+                break
+            time.sleep(1)
+        else:
+            print(chapter['id'], '系统 ANR 弹窗未消失，不补拍', flush=True)
+            return result
+    first = root / (chapter['id'] + '-infra-attempt-1')
     out.rename(first)
-    print(chapter['id'], '启动时 ContentProvider 发布超时；保留首次失败证据，重新执行一次', flush=True)
+    print(chapter['id'], reason, '；保留首次失败证据，重新执行一次', flush=True)
     retried = _original_capture(chapter, root, revision)
-    retried['retry'] = {'reason': 'OS startup timeout publishing content providers', 'attempt': 2,
+    retried['retry'] = {'reason': reason, 'attempt': 2,
                         'prior_attempt': '../' + first.name + '/证据.json',
                         'prior_evidence_sha256': walk.sha256(first / '证据.json')}
     (out / '证据.json').write_text(json.dumps(retried, ensure_ascii=False, indent=2), encoding='utf-8')
@@ -123,7 +153,7 @@ def compare(root):
                 retry = rec.get('retry', {})
                 prior = retry.get('prior_attempt')
                 if prior:
-                    cards.append(f'<p>首次启动故障后仅补拍一次 · <a href="{esc(prefix + prior)}">首次失败证据</a></p>')
+                    cards.append(f'<p>首次系统故障后仅补拍一次 · <a href="{esc(prefix + prior)}">首次失败证据</a></p>')
             for i, clip in enumerate(rec.get('videos', []),1):
                 url = esc(prefix + clip['file'])
                 cards.append(f'<a href="{url}">第 {i} 段实录 ↗</a>')
