@@ -51,6 +51,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextOverflow
@@ -163,6 +164,7 @@ fun CardGroupScope.switchItem(
     enabled: Boolean = true,
     supportingContent: (@Composable () -> Unit)? = null,
     leadingContent: (@Composable () -> Unit)? = null,
+    controlTestTag: String? = null,
     headlineContent: @Composable () -> Unit,
 ) = item(
     modifier = modifier.semantics(mergeDescendants = true) {
@@ -179,7 +181,7 @@ fun CardGroupScope.switchItem(
             checked = checked,
             onCheckedChange = onCheckedChange,
             enabled = enabled,
-            modifier = Modifier.clearAndSetSemantics {},
+            modifier = Modifier.clearAndSetSemantics { controlTestTag?.let { testTag = it } },
         )
     },
     headlineContent = headlineContent,
