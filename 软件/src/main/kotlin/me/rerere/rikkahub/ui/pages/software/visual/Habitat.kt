@@ -180,77 +180,80 @@ fun HabitatScreen(
     val below = if (measured) railOnDarkFloor else chrome?.value == true
     SideEffect { if (measured) chrome?.value = below }
     val ground = if (!measured && below) NightPalette.base else lerp(day.base, NightPalette.base, depth)
-    Box(Modifier.fillMaxSize().background(ground).paperGrain(.045f, depth > .5f)) {
-        FadingColumn(Modifier.fillMaxSize().testTag(
-            "software.habitat.floors"
-        ), state = list, fadeInset = statusInset, contentPadding = PaddingValues(bottom =
-            40.dp + bottomInset)) {
-            item(key = "head") {
-                Column(Modifier.fillMaxWidth().padding(top = statusInset)) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        if (onBack != null) RoundBack(onBack)
-                        Column(Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.Bottom,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                IText("栖所", t.section, Modifier.semantics { heading() })
-                                IText("Atelier", t.script.copy(fontSize = t.script.fontSize * .72f))
+    SectionView(list) { viewpoint, lens ->
+        Box(Modifier.fillMaxSize().then(viewpoint).background(ground).paperGrain(.045f, depth > .5f)) {
+            FadingColumn(Modifier.fillMaxSize().testTag(
+                "software.habitat.floors"
+            ), state = list, fadeInset = statusInset, contentPadding = PaddingValues(bottom =
+                40.dp + bottomInset)) {
+                item(key = "head") {
+                    Column(Modifier.fillMaxWidth().padding(top = statusInset)) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (onBack != null) RoundBack(onBack)
+                            Column(Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.Bottom,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    IText("栖所", t.section, Modifier.semantics { heading() })
+                                    IText("Atelier", t.script.copy(fontSize = t.script.fontSize * .72f))
+                                }
+                                Mono("SECTION A–A · 两层与地下 · Aire 的住处", micro = true)
                             }
-                            Mono("SECTION A–A · 两层与地下 · Aire 的住处", micro = true)
+                            if (onOpenSettings != null) {
+                                SurfaceSettingsButton("栖所设置", onOpenSettings)
+                            }
                         }
-                        if (onOpenSettings != null) {
-                            SurfaceSettingsButton("栖所设置", onOpenSettings)
+                        IText(
+                            "向下滑就是下楼：工作台上摊着 Aire 正在做的事，楼下是收藏和机房。",
+                            t.bodySmall,
+                            Modifier.padding(horizontal = 22.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+                item(key = "atelier") {
+                    Column {
+                        AtelierFloor(traces, activitySummaries, onOpenTrace, onOpenJournal) { lens("atelier") }
+                        Row(Modifier.fillMaxWidth().padding(vertical=10.dp),horizontalArrangement=Arrangement.SpaceEvenly) {
+                            if(onTasks!=null) me.rerere.rikkahub.ui.pages.software.OrbitChip("待办 · $taskCount",taskCount>0,onTasks)
+                            if(onCollect!=null) me.rerere.rikkahub.ui.pages.software.OrbitChip("＋ 物件",false,onCollect)
+                        }
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 6.dp)) { wakeNotesContent() }
+                        roomObjects.filter { it.visible && it.containerKey=="WORKBENCH" }.sortedBy { it.slot }.forEach { item ->
+                            Annotation(category="工作台 · "+(item.slot+1),title=item.label,
+                                sub=item.aireNote?.take(50),onClick={onOpenObject(item)})
                         }
                     }
-                    IText(
-                        "向下滑就是下楼：工作台上摊着 Aire 正在做的事，楼下是收藏和机房。",
-                        t.bodySmall,
-                        Modifier.padding(horizontal = 22.dp, vertical = 6.dp)
-                    )
                 }
-            }
-            item(key = "atelier") {
-                Column {
-                    AtelierFloor(traces, activitySummaries, onOpenTrace, onOpenJournal)
-                    Row(Modifier.fillMaxWidth().padding(vertical=10.dp),horizontalArrangement=Arrangement.SpaceEvenly) {
-                        if(onTasks!=null) me.rerere.rikkahub.ui.pages.software.OrbitChip("待办 · $taskCount",taskCount>0,onTasks)
-                        if(onCollect!=null) me.rerere.rikkahub.ui.pages.software.OrbitChip("＋ 物件",false,onCollect)
+                item(key = "stair1") { Stair(day, flip = false) }
+                item(key = "collection") { CollectionFloor(roomObjects, compactObjectLabels, onOpenObject) { lens("collection") } }
+                item(key = "stair2") {
+                    Box(
+                        Modifier.fillMaxWidth().background(
+                            Brush.verticalGradient(listOf(Color.Transparent, NightPalette.base))
+                        )
+                    ) { Stair(day, flip = true) }
+                }
+                item(key = "machine") {
+                    ObservationSurface {
+                        MachineFloor(
+                            runtime = runtime,
+                            pose = { lens("machine") },
+                            onOpenFailure = onOpenRuntimeFailure,
+                            onOpenAutonomousActivity = onOpenAutonomousActivity,
+                            autonomousStatus = autonomousStatus,
+                            maintenance = maintenance,
+                            onOpenMaintenance = onOpenMaintenance,
+                            onOpen = onOpenDaddyHome,
+                        )
                     }
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 6.dp)) { wakeNotesContent() }
-                    roomObjects.filter { it.visible && it.containerKey=="WORKBENCH" }.sortedBy { it.slot }.forEach { item ->
-                        Annotation(category="工作台 · "+(item.slot+1),title=item.label,
-                            sub=item.aireNote?.take(50),onClick={onOpenObject(item)})
-                    }
                 }
+                item(key = "vault") { ObservationSurface { VaultOutline(vaultLabel, onOpenVault) } }
             }
-            item(key = "stair1") { Stair(day, flip = false) }
-            item(key = "collection") { CollectionFloor(roomObjects, compactObjectLabels, onOpenObject) }
-            item(key = "stair2") {
-                Box(
-                    Modifier.fillMaxWidth().background(
-                        Brush.verticalGradient(listOf(Color.Transparent, NightPalette.base))
-                    )
-                ) { Stair(day, flip = true) }
-            }
-            item(key = "machine") {
-                ObservationSurface {
-                    MachineFloor(
-                        runtime = runtime,
-                        onOpenFailure = onOpenRuntimeFailure,
-                        onOpenAutonomousActivity = onOpenAutonomousActivity,
-                        autonomousStatus = autonomousStatus,
-                        maintenance = maintenance,
-                        onOpenMaintenance = onOpenMaintenance,
-                        onOpen = onOpenDaddyHome,
-                    )
-                }
-            }
-            item(key = "vault") { ObservationSurface { VaultOutline(vaultLabel, onOpenVault) } }
         }
     }
 }
@@ -288,7 +291,9 @@ internal fun AtelierFloor(
     activitySummaries: List<HabitatActivitySummaryUi>,
     onOpen: (String) -> Unit,
     onJournal: () -> Unit,
+    pose: () -> SectionPose = { SectionPose.Rest },
 ) {
+    val mesh = remember { Path() }
     val p = Infoset.palette
     val t = Infoset.type
     val rich = !Infoset.env.lowGpu && !Infoset.env.thermalSevere
@@ -306,6 +311,10 @@ internal fun AtelierFloor(
                 Ornament(Modifier.fillMaxSize()) {
                     val w = size.width
                     val h = size.height
+                    if (rich && w >= 240.dp.toPx()) {
+                        SectionRoom(this, p, pose(), mesh).atelier(skyTime, clock)
+                        return@Ornament
+                    }
                     val wall = 18.dp.toPx()
                     val slab = 14.dp.toPx()
                     // roof line and walls (cut)
@@ -527,7 +536,10 @@ private fun CollectionFloor(
     objects: List<HabitatObjectUi>,
     compactLabels: Boolean,
     onOpen: (HabitatObjectUi) -> Unit,
+    pose: () -> SectionPose,
 ) {
+    val mesh = remember { Path() }
+    val rich = !Infoset.env.lowGpu && !Infoset.env.thermalSevere
     val p = Infoset.palette
     val t = Infoset.type
     val displayed = remember(objects) {
@@ -553,26 +565,30 @@ private fun CollectionFloor(
                 val w = size.width
                 val h = size.height
                 val slab = 14.dp.toPx()
-                hatch(Rect(10.dp.toPx(), 0f, 21.dp.toPx(), h - slab), p.line)
-                hatch(Rect(w - 21.dp.toPx(), 0f, w - 10.dp.toPx(), h - slab), p.line)
-                hatch(Rect(0f, h - slab, w, h), p.line)
                 val cab = Rect(w * .12f, 16.dp.toPx(), w * .88f, h - slab - 10.dp.toPx())
-                drawRect(p.paper, cab.topLeft, cab.size)
-                for (r in 1..2) {
-                    drawLine(p.line2, Offset(cab.left, cab.top + cab.height * r / 3), Offset(
-                        cab.right,
-                        cab.top + cab.height * r / 3
-                    ), 1.dp.toPx())
+                if (rich && w >= 240.dp.toPx()) {
+                    SectionRoom(this, p, pose(), mesh).cabinet(cab, bySlot)
+                } else {
+                    hatch(Rect(10.dp.toPx(), 0f, 21.dp.toPx(), h - slab), p.line)
+                    hatch(Rect(w - 21.dp.toPx(), 0f, w - 10.dp.toPx(), h - slab), p.line)
+                    hatch(Rect(0f, h - slab, w, h), p.line)
+                    drawRect(p.paper, cab.topLeft, cab.size)
+                    for (r in 1..2) {
+                        drawLine(p.line2, Offset(cab.left, cab.top + cab.height * r / 3), Offset(
+                            cab.right,
+                            cab.top + cab.height * r / 3
+                        ), 1.dp.toPx())
+                    }
+                    for (column in 1..3) {
+                        drawLine(
+                            p.line,
+                            Offset(cab.left + cab.width * column / 4, cab.top),
+                            Offset(cab.left + cab.width * column / 4, cab.bottom),
+                            .75.dp.toPx()
+                        )
+                    }
+                    drawRect(p.line2, cab.topLeft, cab.size, style = Stroke(1.dp.toPx()))
                 }
-                for (column in 1..3) {
-                    drawLine(
-                        p.line,
-                        Offset(cab.left + cab.width * column / 4, cab.top),
-                        Offset(cab.left + cab.width * column / 4, cab.bottom),
-                        .75.dp.toPx()
-                    )
-                }
-                drawRect(p.line2, cab.topLeft, cab.size, style = Stroke(1.dp.toPx()))
                 for (row in 0..2) {
                     for (column in 0..3) {
                         val slot = row * 4 + column
@@ -685,6 +701,7 @@ private fun collectionContainerLabel(key: String): String = when (key) {
 @Composable
 private fun MachineFloor(
     runtime: HabitatRuntimeUi,
+    pose: () -> SectionPose,
     onOpenFailure: (String) -> Unit,
     onOpenAutonomousActivity: (() -> Unit)?,
     autonomousStatus: String?,
@@ -692,6 +709,8 @@ private fun MachineFloor(
     onOpenMaintenance: (() -> Unit)?,
     onOpen: () -> Unit,
 ) {
+    val mesh = remember { Path() }
+    val rich = !Infoset.env.lowGpu && !Infoset.env.thermalSevere
     val p = Infoset.palette
     val t = Infoset.type
     val clock by rememberAmbientSeconds(0f, paused =
@@ -708,6 +727,8 @@ private fun MachineFloor(
                 hatch(Rect(10.dp.toPx(), 0f, 21.dp.toPx(), h - slab), p.line)
                 hatch(Rect(w - 21.dp.toPx(), 0f, w - 10.dp.toPx(), h - slab), p.line)
                 hatch(Rect(0f, h - slab, w, h), p.line)
+                val model = if (rich && w >= 240.dp.toPx()) SectionRoom(this, p, pose(), mesh) else null
+                model?.shell(0f)
                 // blueprint grid
                 var gx = 24.dp.toPx()
                 while (gx <
@@ -727,7 +748,8 @@ private fun MachineFloor(
                 for (k in 0..2) {
                     val rx = w * (.12f + k * .11f)
                     val rack = Rect(rx, 30.dp.toPx(), rx + 30.dp.toPx(), h - slab - 4.dp.toPx())
-                    drawRect(p.paper, rack.topLeft, rack.size)
+                    if (model == null) drawRect(p.paper, rack.topLeft, rack.size)
+                    else model.solid(rack, 0f, 36.dp.toPx(), p.paper)
                     drawRect(p.line2, rack.topLeft, rack.size, style = Stroke(.9.dp.toPx()))
                     for (j in 0 until 9) {
                         val y = rack.top + 10.dp.toPx() + j * 16.dp.toPx()
@@ -759,6 +781,7 @@ private fun MachineFloor(
                 }
                 // the heavy door (metal, riveted), Daddy Home behind it
                 val door = Rect(w * .56f, 28.dp.toPx(), w * .86f, h - slab)
+                model?.solid(door, 0f, 45.dp.toPx(), p.steel)
                 drawRect(
                     Brush.horizontalGradient(
                         listOf(p.steel.copy(alpha = .55f), p.silver.copy(alpha = .35f), p.steel.copy(alpha = .6f)),
@@ -780,6 +803,10 @@ private fun MachineFloor(
                     ))
                 }
                 val wheel = Offset(door.center.x, door.center.y - 6.dp.toPx())
+                if (model != null) {
+                    drawCircle(Brush.radialGradient(listOf(p.abyss, p.steel, p.silver, p.abyss),
+                        wheel, 19.dp.toPx()), 19.dp.toPx(), wheel)
+                }
                 drawCircle(p.gold.copy(alpha = .85f), 14.dp.toPx(), wheel, style = Stroke(1.4.dp.toPx()))
                 for (s in 0 until 4) {
                     val a = s * TAU / 4 + clock * .05f

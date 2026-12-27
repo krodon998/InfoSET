@@ -6,6 +6,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GlassMotionTest {
+    @Test fun actionRowsRespectTravelAndAReversalBeforeRelease() {
+        assertFalse(exposeActions(10f, 100f, 4500f))
+        assertTrue(exposeActions(24f, 100f, 900f))
+        assertFalse(exposeActions(48f, 100f, -700f))
+        assertTrue(exposeActions(100f, 100f, -700f))
+        assertFalse(exposeActions(35f, 100f, Float.NaN))
+        assertTrue(exposeActions(37f, 100f, 0f))
+        assertFalse(exposeActions(88f, 0f, 0f))
+    }
+
     @Test
     fun navigationPullIsRestlessOnlyWithinHalfOfOrdinaryGlassTravel() {
         for (delta in listOf(-1000f, -24f, -4f, 0f, 4f, 24f, 1000f)) {

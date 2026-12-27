@@ -24,6 +24,9 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.graphics.TransformOrigin
+import me.rerere.rikkahub.ui.pages.software.visual.exposeActions
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Dp
@@ -46,24 +49,30 @@ internal fun SwipeActionRow(
     val changeReveal by rememberUpdatedState(reveal)
     val width = with(LocalDensity.current) { extent.toPx() }
     var drag by remember(width, busy, revealed) { mutableFloatStateOf(Float.NaN) }
-    val slide by animateFloatAsState(
+    val springPosition by animateFloatAsState(
         if (drag.isFinite()) drag else if (revealed) width else 0f,
         if (still || drag.isFinite()) snap() else spring(.79f, 510f),
         label = "滑出操作",
     )
-    val exposure = (slide / width).coerceIn(0f, 1f)
+    val slide = if (drag.isFinite()) drag else springPosition.coerceIn(0f, width)
+    val exposure = (slide / width.coerceAtLeast(1f)).coerceIn(0f, 1f)
     Box(modifier.fillMaxWidth().clip(shape).background(background)
         .pointerInput(revealed, width, busy) {
-            if (!busy) detectHorizontalDragGestures(
-                onDragStart = { drag = slide.coerceIn(0f, width) },
+            val tracker = VelocityTracker()
+            if (!busy && width > 0f) detectHorizontalDragGestures(
+                onDragStart = {
+                    tracker.resetTracking()
+                    drag = springPosition.coerceIn(0f, width)
+                },
                 onDragCancel = { drag = Float.NaN },
                 onDragEnd = {
-                    val open = drag > width * .36f
+                    val open = exposeActions(drag, width, -tracker.calculateVelocity().x)
                     if (revealed != open) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     drag = Float.NaN
                     changeReveal(open)
                 },
             ) { change, dx ->
+                tracker.addPosition(change.uptimeMillis, change.position)
                 change.consume()
                 drag = (drag - dx).coerceIn(0f, width)
             }
@@ -73,9 +82,10 @@ internal fun SwipeActionRow(
                 Modifier.align(AbsoluteAlignment.CenterRight)
                     .graphicsLayer {
                         alpha = exposure
-                        translationX = size.width * .28f * (1f - exposure)
-                        scaleX = .75f + .25f * exposure
-                        scaleY = scaleX
+                        transformOrigin = TransformOrigin(1f, .5f)
+                        translationX = if (still) 0f else size.width * .18f * (1f - exposure)
+                        scaleX = if (still) 1f else .79f + .21f * exposure
+                        scaleY = if (still) 1f else .9f + .1f * exposure
                     },
                 verticalAlignment = Alignment.CenterVertically,
                 content = actions,
@@ -83,7 +93,7 @@ internal fun SwipeActionRow(
         }
         content(Modifier.fillMaxWidth().graphicsLayer {
             translationX = -slide
-            scaleY = 1f - exposure * .035f
+            scaleY = if (still) 1f else 1f - exposure * (1f - exposure) * .075f
         })
     }
 }

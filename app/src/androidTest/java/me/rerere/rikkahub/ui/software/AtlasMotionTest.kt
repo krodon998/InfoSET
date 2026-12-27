@@ -30,6 +30,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
+import me.rerere.rikkahub.ui.pages.software.visual.HabitatObjectUi
+import me.rerere.rikkahub.ui.pages.software.visual.HabitatRuntimeUi
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.geometry.Offset
 import me.rerere.rikkahub.ui.pages.software.homeNodes
@@ -130,6 +133,41 @@ class AtlasMotionTest {
                 vaultLabel = "私库", onBack = null, statusInset = 0.dp, bottomInset = 0.dp)
         }
         shots.frame("Habitat")
+    }
+
+    @Test fun walkDownstairs() {
+        val shots = P14Capture(compose)
+        val w = P14Window(width = 390, height = 844, night = false)
+        val notes = listOf("窗边的手记", "读到页尾", "写一封信").mapIndexed { i, title ->
+            TraceUi("note-$i", title, "阅读", 1L, false)
+        }
+        var opened = ""
+        var visits = 0
+        val displayed = HabitatObjectUi("o1", "夜航", "书签", 5, 0, favorite = true)
+        shots.show(w) {
+            HabitatScreen(notes, roomObjects = listOf(displayed),
+                onOpenTrace = { opened = it; visits++ }, onOpenJournal = {}, onOpenDaddyHome = {},
+                onOpenVault = {}, vaultLabel = "私库", onBack = null, statusInset = 0.dp, bottomInset = 0.dp,
+                runtime = HabitatRuntimeUi(runningCount = 2))
+        }
+        shots.frame("Studio")
+        val floors = compose.onNodeWithTag("software.habitat.floors")
+        floors.performTouchInput { down(Offset(width*.10f,height*.28f)) }
+        shots.frame("West")
+        for (i in 1..10) {
+            floors.performTouchInput { moveTo(Offset(width*(.10f+.08f*i),height*.28f), 40L) }
+            compose.awaitUniverseFrame()
+        }
+        shots.frame("East")
+        floors.performTouchInput { up() }
+        compose.onNodeWithTag("software.habitat.paper.0").performClick()
+        compose.runOnIdle { check(opened == "note-0" && visits == 1) }
+        floors.performScrollToKey("collection")
+        shots.frame("Collection")
+        floors.performScrollToKey("machine")
+        shots.frame("Engine")
+        floors.performScrollToKey("head")
+        shots.frame("Upstairs")
     }
 
     @Test fun printedAndOpticalSurfaces() {

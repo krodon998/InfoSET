@@ -28,18 +28,30 @@ frames() {
     adb exec-out run-as com.infoset.app.debug tar cf - cache/p14-frames |
         tar xf - --strip-components=2 -C "$out/p14-frames"
 }
-pid=$(adb shell "screenrecord --size 720x1560 --bit-rate 5200000 --time-limit 150 $movie >/dev/null 2>&1 </dev/null & echo \$!" | tr -d '\r')
+record() {
+    movie="/sdcard/Download/$1.mp4"
+    pid=$(adb shell "screenrecord --size 720x1560 --bit-rate 5200000 --time-limit 150 $movie >/dev/null 2>&1 </dev/null & echo \$!" | tr -d '\r')
+}
+stop_recording() {
+    if [[ "$pid" =~ ^[0-9]+$ ]]; then
+        adb shell "kill -2 $pid" || true
+        for _ in {1..20}; do
+            adb shell "test -d /proc/$pid" || break
+            sleep .25
+        done
+    fi
+    adb pull "$movie" "$out/" || status=1
+}
+record Atlas
 run_suite atlas "$prefix.AtlasMotionTest#skyAndRecord"
-if [[ "$pid" =~ ^[0-9]+$ ]]; then
-    adb shell "kill -2 $pid" || true
-    for _ in {1..20}; do
-        adb shell "test -d /proc/$pid" || break
-        sleep .25
-    done
-fi
-adb pull "$movie" "$out/" || status=1
+stop_recording
 frames || status=1
 cp "$out/p14-frames/frames.jsonl" "$out/sky.jsonl" || status=1
+record Habitat
+run_suite habitat "$prefix.AtlasMotionTest#walkDownstairs"
+stop_recording
+frames || status=1
+cp "$out/p14-frames/frames.jsonl" "$out/rooms.jsonl" || status=1
 run_suite optics "$prefix.AtlasMotionTest#printedAndOpticalSurfaces"
 frames || status=1
 test -s "$out/Atlas.mp4" || status=1
@@ -50,6 +62,10 @@ run_suite bubbles "$prefix.ChatTimelineJourneyTest#softwareChatPlacesPortraitsBe
 run_suite rings "$prefix.SoftwareVisualSettingsTest#armillaryTitleTogglesTheInstrumentInPlace" -e captureSoftwareHome true -e captureAtlas true
 for name in bubbles rings-0 rings-1; do
     adb pull "/sdcard/Download/InfoSET-native-preview/atlas-$name.png" "$out/" || status=1
+done
+run_suite life "$prefix.SoftwareMomentJourneyTest#replyReturnsToSameTimelineItemWithUpdatedCount,$prefix.SoftwareMomentJourneyTest#futureMailSendReviewAndRecipientUnseal" -e captureSoftwareHome true -e captureAtlas true
+for name in InfoSET-Home InfoSET-Mail-sent InfoSET-Mail-inbox InfoSET-Mail-open atlas-timeline; do
+    adb pull "/sdcard/Download/InfoSET-native-preview/$name.png" "$out/" || status=1
 done
 bash scripts/capture-software72.sh || status=1
 exit "$status"

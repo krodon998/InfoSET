@@ -46,7 +46,7 @@ jobs:
         run: |
           chmod +x gradlew
           bash scripts/verify-tool-recovery.sh :app:testGithubDebugUnitTest \
-            --tests '*GalaxyRecordTest' --tests '*SkyMotionTest' --tests '*GlassMotionTest' \
+            --tests '*GalaxyRecordTest' --tests '*SectionLensTest' --tests '*SkyMotionTest' --tests '*GlassMotionTest' \
             --tests '*StarDepthOpacityTest' --tests '*BubbleMotionTest' --tests '*BubbleVisibilityTest' \
             --tests '*BookLiftTest' --tests '*TimelineCompassTest' --tests '*UniverseAnalyzerTest' --tests '*ArmillaryMotionTest' \
             --tests '*PromptBookActivePresetTest' --tests '*GlassLabTest' --tests '*MessageHitActionsTest' \

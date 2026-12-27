@@ -392,6 +392,9 @@ class SoftwareMomentJourneyTest {
             compose.onNodeWithTag("software.timeline").performScrollToKey("post:p5")
             val source = compose.onNodeWithTag("moment:p5")
             val top = source.fetchSemanticsNode().boundsInRoot.top
+            if (InstrumentationRegistry.getArguments().getString("captureAtlas") == "true") {
+                compose.captureJourneyFrame("atlas-timeline.png")
+            }
             source.performClick()
             compose.waitUntil(10_000) {
                 detail.detail.value is me.rerere.rikkahub.ui.pages.software.MomentState.Open
