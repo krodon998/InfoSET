@@ -1,7 +1,9 @@
-name: InfoSET · Atlas V01–V29
+name: InfoSET · Atlas visual evidence
 on:
   push:
-    branches: [design/atlas-v29-1227]
+    branches: [design/atlas-v29-1227, fix/tool-efficiency-reliability]
+    # The workflow-only signing gate does not change visuals.
+    paths-ignore: ['.github/workflows/migration-recovery.yml']
 permissions:
   contents: read
 env:

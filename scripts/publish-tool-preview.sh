@@ -4,14 +4,14 @@ set -euo pipefail
 [[ "${GITHUB_REPOSITORY,,}" == krodon998/infoset && "$GITHUB_EVENT_NAME" == push ]]
 [[ "$GITHUB_REF" == refs/heads/fix/tool-efficiency-reliability ]]
 [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
-version=0.1.0-preview.1245-rc.1
+version=0.1.0-preview.1246-rc.1
 tag=v$version
-upgrade=v0.1.0-preview.1244-rc.1
+upgrade=v0.1.0-preview.1245-rc.1
 [[ "${INFOSET_NEXT_VERSION_NAME:?}" == "$version" && "${INFOSET_BASELINE_TAG:?}" == "$upgrade" ]]
 [[ "${INFOSET_NEXT_VERSION_CODE:?}" =~ ^[0-9]+$ && "${INFOSET_BASELINE_VERSION_CODE:?}" =~ ^[0-9]+$ ]]
 [[ "$INFOSET_NEXT_VERSION_CODE" -gt "$INFOSET_BASELINE_VERSION_CODE" && "$INFOSET_NEXT_VERSION_CODE" -le 2100000000 ]]
 [[ "${INFOSET_BASELINE_ARM64_SHA256:?}" =~ ^[[:xdigit:]]{64}$ && "$INFOSET_BASELINE_ARM64_SHA256" != 0000000000000000000000000000000000000000000000000000000000000000 ]]
-[[ "${INFOSET_BASELINE_SOURCE_HEAD:?}" == dd2746da85136be08044f7d2397cdf57f74bfc7e ]]
+[[ "${INFOSET_BASELINE_SOURCE_HEAD:?}" == 540a11a3695172d4e8bdb8729c9273a077954b6d ]]
 root=InfoSET-$version
 apk=$root-arm64-v8a.apk
 record=$root-verification.txt
@@ -36,13 +36,13 @@ import os, re
 from pathlib import Path
 e = os.environ
 base = Path('docs/maintenance')
-draft = (base / 'software-1245.md').read_text(encoding='utf-8')
-assert [int(n) for n in re.findall(r'^\| (\d+) ', draft, re.M)] == list(range(511, 532))
+draft = (base / 'software-1246.md').read_text(encoding='utf-8')
+assert [int(n) for n in re.findall(r'^\| (\d+) ', draft, re.M)] == list(range(532, 539))
 fields = dict(x.split('=',1) for x in Path(e['record']).read_text().splitlines())
 repo = 'https://github.com/' + e['GITHUB_REPOSITORY']
 sha, run = e['GITHUB_SHA'], e['GITHUB_RUN_ID']
 draft = draft.replace('../software-visual-checks/', f'{repo}/blob/{sha}/docs/software-visual-checks/')
-body = f"""# InfoSET {e['version']} · 任务模型、记忆证据、可信工具与阅读协作
+body = f"""# InfoSET {e['version']} · 完整版功能与 V01–V30 视觉整合
 
 com.infoset.app · arm64-v8a · 版本码 {fields['version_code']} · [源码]({repo}/commit/{sha}) · [签名与预发布]({repo}/actions/runs/{run})
 
@@ -53,7 +53,7 @@ com.infoset.app · arm64-v8a · 版本码 {fields['version_code']} · [源码]({
 ## 验证与未验项
 
 - [APK 签名与独立验证]({repo}/actions/runs/{run}) 已通过签名校验。JVM 和模拟器检查是独立作业，真实结论见同一运行的 check 作业；签名通过不代表检查全绿或手机已验。未执行模拟器覆盖升级。
-- 真机覆盖安装、在线工具链、服务端实际命中和整轮费用待验。实际外部服务可用性、价格、账单、真机及独立美化仍待核对，见本次清单。
+- 真机覆盖安装、在线工具链、服务端实际命中和整轮费用待验。实际外部服务可用性、价格、账单、真机和真机视觉仍待核对，见本次清单。
 - APK SHA-256 为 `{fields['arm64_sha256']}`。
 """
 assert len(body.encode()) < 65000
@@ -65,7 +65,7 @@ remote="repos/$GITHUB_REPOSITORY"
 [[ "$(gh api "$remote/git/ref/heads/fix/tool-efficiency-reliability" --jq .object.sha)" == "$GITHUB_SHA" ]]
 [[ "$(gh api "$remote/git/matching-refs/tags/$tag" --jq 'length')" == 0 ]]
 gh release create "$tag" "$apk" "$record" "$notes" --repo "$GITHUB_REPOSITORY" \
-    --target "$GITHUB_SHA" --prerelease --latest=false --title "InfoSET $version · 任务模型、记忆证据、可信工具与阅读协作" --notes-file "$notes"
+    --target "$GITHUB_SHA" --prerelease --latest=false --title "InfoSET $version · 完整版功能与 V01–V30 视觉整合" --notes-file "$notes"
 [[ "$(gh api "$remote/commits/$tag" --jq .sha)" == "$GITHUB_SHA" ]]
 gh api "$remote/releases/tags/$tag" |
     jq -e --arg tag "$tag" '.tag_name == $tag and .prerelease and (.draft | not) and (.assets | length == 3)' >/dev/null

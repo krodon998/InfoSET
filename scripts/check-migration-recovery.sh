@@ -57,6 +57,7 @@ case "$shard" in all|1|2|3|4) ;; *) echo 'Unknown test shard' >&2; exit 2 ;; esa
 if [[ "$shard" == all || "$shard" == 1 ]]; then
     run_case me.rerere.rikkahub.ui.pages.setting.ModelSelectionPageTest both
     run_case me.rerere.rikkahub.ui.pages.reading.MixedShelfTest both
+    run_case 'me.rerere.rikkahub.ui.software.DotPreviewChatJourneyTest#agentSettings' both
     run_case me.rerere.rikkahub.ui.components.ui.LauncherIconTest both
     run_case me.rerere.rikkahub.ui.components.ui.SetGlassActionTest both
     run_case me.rerere.rikkahub.ui.pages.mailbox.LetterMenuTest both
@@ -115,6 +116,7 @@ if [[ "$shard" == all || "$shard" == 2 ]]; then
     run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#chatBookReferenceRevalidatesEditionAndBothRemovedScopes' both
     run_case me.rerere.rikkahub.ui.pages.reading.ReaderMarkInteractionTest both
     run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#archiveSearchOpensOlderUnselectedMessage' both
+    run_case 'me.rerere.rikkahub.ui.software.DotPreviewChatJourneyTest#compressionAndCache' both
 fi
 if [[ "$shard" == all || "$shard" == 3 ]]; then
     run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#removingJoinedBranchKeepsMainAndRestoresRecordExactlyOnce' both
@@ -172,6 +174,7 @@ if [[ "$shard" == all || "$shard" == 4 ]]; then
     run_case me.rerere.rikkahub.ui.software.MemoryUniverseP11ManageComposeTest both
     run_case me.rerere.rikkahub.ui.software.MemoryUniverseP11ReviewComposeTest both
     run_case me.rerere.rikkahub.ui.software.MemoryUniverseP14ArchiveTest both
+    run_case 'me.rerere.rikkahub.ui.software.DotPreviewMemoryJourneyTest#settingsFolders' both
     run_case me.rerere.rikkahub.ui.components.ai.PaperComposerSizingTest both
     run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#composerMeasuresNarrowGlyphsAndKeepsFocusedDraftAcrossLayoutChanges' both
 fi
