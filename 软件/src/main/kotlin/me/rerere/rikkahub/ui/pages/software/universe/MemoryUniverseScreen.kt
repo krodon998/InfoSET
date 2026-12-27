@@ -331,12 +331,15 @@ fun MemoryUniverseScreen(
                     snapshot.activeGalaxies.firstOrNull { it.id == previewGalaxyId }
                 }
 
-            LaunchedEffect(searchQuery, snapshot.version) {
+            LaunchedEffect(searchQuery, snapshot.version, focused) {
                 val query = searchQuery
                 searchResults = if (query.isBlank()) {
                     emptyList()
                 } else {
-                    withContext(Dispatchers.Default) { UniverseSearch.search(snapshot, query) }
+                    val scopeId = focused
+                    withContext(Dispatchers.Default) {
+                        UniverseSearch.search(snapshot, query, galaxiesOnly = scopeId == null, withinGalaxy = scopeId)
+                    }
                 }
             }
 
@@ -1044,7 +1047,6 @@ fun MemoryUniverseScreen(
 
             val measurer = rememberTextMeasurer()
             val labelStyle = type.label.copy(fontSize = 12.sp, lineHeight = 16.sp)
-            val metaStyle = type.mono.copy(fontSize = 10.sp, lineHeight = 14.sp)
             LaunchedEffect(
                 scene,
                 mode,
@@ -1065,8 +1067,7 @@ fun MemoryUniverseScreen(
                 }
                 delay(LabelLayout.IDLE_LAYOUT_DELAY_MS)
                 if (!motion.moving) {
-                    val showMeta = overviewLabelPresentation(env.fontScale).showMeta
-                    val metrics = measureGalaxyLabels(current, width, showMeta, measurer, labelStyle, metaStyle)
+                    val metrics = measureGalaxyLabels(current, width, measurer, labelStyle)
                     val pose = camera.pose()
                     labels =
                         withContext(Dispatchers.Default) {
@@ -1226,30 +1227,10 @@ fun MemoryUniverseScreen(
                     },
             ) {
                 val currentScene = transfer?.scene ?: scene
-                @Composable
-                fun SkyReadout(placement: Modifier) {
-                    if (currentScene == null) return
-                    ObservationReadout(
-                        scene = currentScene,
-                        hidden = max(0, currentScene.galaxyIds.size - labels.size),
-                        drifting = snapshot.driftingAtoms.size,
-                        review = if (focused == null) snapshot.reviewGalaxies.size else 0,
-                        recent = eventPlan.recent.size,
-                        jankMessage = jank.message,
-                        onReview = {
-                            vm.updateArchiveSearchQuery("")
-                            vm.updateArchiveFilter(ArchiveFilter.REVIEW_GALAXIES)
-                            changeMode(MemoryDisplayMode.ARCHIVE)
-                            scope.launch { archiveList.scrollToItem(0) }
-                        },
-                        onDrift = null,
-                        onRecent = {
-                            crossing = null
-                            ambientEpoch += 1
-                            phenomenaSheetOpen = true
-                        },
-                        modifier = placement,
-                    )
+                fun openRecent() {
+                    crossing = null
+                    ambientEpoch += 1
+                    phenomenaSheetOpen = true
                 }
                 if ((sky || transfer != null || selected != null) && currentScene != null) {
                     Box(
@@ -1421,7 +1402,8 @@ fun MemoryUniverseScreen(
                                     fontScale = env.fontScale,
                                 )
                             }
-                            if (!player) SkyReadout(
+                            if (!player && currentScene.mode == UniverseSceneMode.FOCUSED) ObservationReadout(
+                                currentScene, eventPlan.recent.size, jank.message, ::openRecent,
                                 Modifier.align(Alignment.BottomCenter)
                                     .onSizeChanged { footerHeight = it.height }
                                     .then(controlsInset),
@@ -1809,6 +1791,7 @@ fun MemoryUniverseScreen(
                                 if (!sky) {
                                     ArchiveToolbar(
                                         recordMode = player,
+                                        onRecent = if (eventPlan.recent.isEmpty()) null else ::openRecent,
                                         onSearchState = { archiveSearching = it },
                                         query = archiveState.searchQuery,
                                         change = { query ->
@@ -1911,7 +1894,7 @@ fun MemoryUniverseScreen(
                                     detailFooter = { recordDetailFooterHeight = it },
                                     opticalShiftY = sceneShiftY,
                                     opticalTopPx = toolbarHeight,
-                                    overviewExtras = { SkyReadout(Modifier) },
+                                    overviewExtras = {},
                                     interact = !phenomenaSheetOpen && previewGalaxyId == null &&
                                         renameGalaxyId == null && selectedNebulaFingerprint == null,
                                 )
@@ -1921,7 +1904,10 @@ fun MemoryUniverseScreen(
                     if (searchOpen && sky) {
                         UniverseSearchOverlay(
                             query = searchQuery,
-                            results = if (focused == null) searchResults.filter { it.kind == UniverseSearchKind.GALAXY } else searchResults,
+                            results = searchResults.filter { result ->
+                                result.kind == UniverseSearchKind.GALAXY ||
+                                    focused?.let { id -> snapshot.activeMembershipsByAtom[result.id].orEmpty().any { it.galaxyId == id } } == true
+                            },
                             modifier = Modifier.align(Alignment.TopCenter).padding(top = topInset).then(controlsInset),
                             onSelect = { result ->
                                 ambientEpoch += 1
@@ -2097,30 +2083,18 @@ private class MotionState {
 internal fun measureGalaxyLabels(
     current: Scene,
     width: Int,
-    showMeta: Boolean,
     measurer: TextMeasurer,
     labelStyle: TextStyle,
-    metaStyle: TextStyle,
 ): List<IntSize> {
     val maxWidth = (width * .42f).roundToInt().coerceAtLeast(1)
-    return current.galaxyNames.mapIndexed { index, name ->
+    return current.galaxyNames.map { name ->
         val title = measurer.measure(
             name,
             labelStyle,
             maxLines = 1,
             constraints = Constraints(maxWidth = maxWidth),
         ).size
-        val meta = if (showMeta) {
-            measurer.measure(
-                current.caption(index),
-                metaStyle,
-                maxLines = 1,
-                constraints = Constraints(maxWidth = maxWidth),
-            ).size
-        } else {
-            IntSize.Zero
-        }
-        IntSize(max(title.width, meta.width) + 2, title.height + meta.height + 2)
+        IntSize(title.width + 2, title.height + 2)
     }
 }
 
@@ -2147,29 +2121,18 @@ internal fun layoutLabels(
         camera.targetY,
         camera.targetZ,
         projection,
+        galaxiesOnly = true,
     )
-    val blocked = ArrayList<LabelRect>(scene.starAtomIds.size + scene.galaxyIds.size)
+    val blocked = ArrayList<LabelRect>(scene.galaxyIds.size)
     scene.galaxyIds.indices.forEach { index ->
         if (projection.galaxyVisible[index].toInt() == 0) return@forEach
-        val r = max(14f * density, projection.galaxyHitRadius[index] * 0.14f)
+        val r = max(14f * density, projection.galaxyHitRadius[index] * .88f)
         blocked +=
             LabelRect(
                 projection.galaxyX[index] - r,
                 projection.galaxyY[index] - r,
                 projection.galaxyX[index] + r,
                 projection.galaxyY[index] + r,
-            )
-    }
-    scene.starAtomIds.indices.forEach { index ->
-        if (projection.starVisible[index].toInt() == 0) return@forEach
-        // Match HitIndex's radius in pixels, including its fixed 18 px floor.
-        val r = max(18f, projection.starRadius[index] * 2.2f)
-        blocked +=
-            LabelRect(
-                projection.starX[index] - r,
-                projection.starY[index] - r,
-                projection.starX[index] + r,
-                projection.starY[index] + r,
             )
     }
     val maxExtent = scene.galaxyExtent.maxOrNull() ?: 0f
@@ -2214,15 +2177,6 @@ internal fun layoutLabels(
         gap = ATLAS_LABEL_GAP_DP * density,
         maxLeaderDistance = 72f * density,
     )
-}
-
-private fun Scene.caption(index: Int): String = buildString {
-    append("${galaxyMemberCounts[index]} 颗")
-    when {
-        galaxyFlags[index] and GalaxySceneFlags.DORMANT != 0 -> append(" · 沉睡")
-        galaxyFlags[index] and GalaxySceneFlags.NEAR_FIELD != 0 -> append(" · 近场")
-        galaxyUnreadEventCounts[index] > 0 -> append(" · ${galaxyUnreadEventCounts[index]} 未读")
-    }
 }
 
 @Composable
@@ -2299,14 +2253,6 @@ internal fun GalaxyLabels(
                 color = palette.ink,
                 maxLines = 1,
             )
-            if (presentation.showMeta) {
-                IText(
-                    scene.caption(index),
-                    type.mono.copy(fontSize = 10.sp, lineHeight = 14.sp),
-                    color = palette.ink2,
-                    maxLines = 1,
-                )
-            }
         }
     }
 }

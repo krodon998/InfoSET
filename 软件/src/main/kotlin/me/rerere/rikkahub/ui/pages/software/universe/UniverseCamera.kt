@@ -13,8 +13,8 @@ import kotlin.math.PI
 
 @Stable
 class UniverseCamera(
-    initialYaw: Float = -0.34f,
-    initialPitch: Float = 0.56f,
+    initialYaw: Float = SKY_YAW,
+    initialPitch: Float = SKY_PITCH,
     initialZoom: Float = 1f,
 ) {
     internal val sky = SkyBearing(initialYaw, initialPitch)

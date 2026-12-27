@@ -288,6 +288,7 @@ internal fun ArchiveToolbar(
     axisRoot: Boolean = true,
     review: Boolean = false,
     recordMode: Boolean = false,
+    onRecent: (() -> Unit)? = null,
     onSearchState: (Boolean) -> Unit = {},
     onSky: (() -> Unit)? = null,
     chrome: @Composable BoxScope.() -> Unit = {},
@@ -316,6 +317,7 @@ internal fun ArchiveToolbar(
             if (recordMode) {
                 Box(Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
                     chrome()
+                    if (onRecent != null) RecentSkyAction(onRecent, Modifier.align(Alignment.CenterEnd).padding(end = 110.dp))
                     RoundSearch("搜索记忆", Modifier.align(Alignment.CenterEnd).padding(end = 60.dp)
                         .testTag("memory.archive.search.open")) { editing = true }
                 }
@@ -425,76 +427,31 @@ internal fun UniverseSearchOverlay(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun RecentSkyAction(onRecent: () -> Unit, modifier: Modifier = Modifier) {
+    Box(modifier.testTag("memory.phenomena.recent").atlasAction("最近天象", onRecent),
+        contentAlignment = Alignment.Center) {
+        PhenomenonGlyph(UniverseEventKind.COMET)
+    }
+}
+
 @Composable
 internal fun ObservationReadout(
     scene: Scene,
-    hidden: Int,
-    drifting: Int,
-    review: Int,
     recent: Int,
     jankMessage: String?,
-    onReview: () -> Unit,
     onRecent: () -> Unit,
     modifier: Modifier = Modifier,
-    onDrift: (() -> Unit)? = null,
 ) {
+    if (scene.mode != UniverseSceneMode.FOCUSED) return
     val p = Infoset.palette
     val t = Infoset.type
-    val footer = if (scene.mode == UniverseSceneMode.OVERVIEW) {
-        "${scene.galaxyIds.size} 个星系" + if (drifting > 0 && onDrift == null) "  ·  漂流 $drifting" else ""
-    } else {
-        val count = scene.galaxyMemberCounts.firstOrNull() ?: 0
-        if (count == 0) "这个星系还没有记忆" else "$count 颗记忆"
-    }
-    Column(
-        modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp),
-        horizontalAlignment = Alignment.End,
-    ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            IText(
-                footer,
-                t.mono,
-                Modifier.weight(1f).testTag("memory.universe.footer").semantics {
-                    if (hidden > 0 && scene.mode == UniverseSceneMode.OVERVIEW) {
-                        contentDescription = "$footer。可用搜索查找星系"
-                    }
-                },
-                color = p.ink2,
-            )
-            if (scene.mode == UniverseSceneMode.OVERVIEW && drifting > 0 && onDrift != null) {
-                Row(
-                    Modifier.testTag("memory.universe.drift.count").atlasAction("漂流星 $drifting 颗", onDrift),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    IText("漂流 $drifting", t.mono, color = p.accent)
-                }
-            }
-            if (review > 0) {
-                Row(
-                    Modifier.testTag("memory.universe.review.count").atlasAction("待整理星系 $review 个", onReview),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    GlyphIcon(Glyph.Book, p.accent, size = 18.dp)
-                    IText(review.toString(), t.mono, color = p.accent)
-                }
-            }
-            if (recent > 0) {
-                Row(
-                    Modifier.testTag("memory.phenomena.recent").atlasAction("最近天象 $recent 条", onRecent),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    PhenomenonGlyph(UniverseEventKind.COMET)
-                    IText(recent.toString(), t.mono, color = p.ink)
-                }
-            }
+    val count = scene.galaxyMemberCounts.firstOrNull() ?: 0
+    Column(modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            IText(if (count == 0) "这个星系还没有记忆" else "$count 颗记忆",
+                t.mono, Modifier.weight(1f).testTag("memory.universe.footer"), color = p.ink2)
+            if (recent > 0) RecentSkyAction(onRecent)
         }
         if (jankMessage != null) IText(jankMessage, t.label, Modifier.fillMaxWidth(), color = p.ink2)
     }

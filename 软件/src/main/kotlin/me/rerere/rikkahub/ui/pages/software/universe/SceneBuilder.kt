@@ -156,6 +156,11 @@ object SceneBuilder {
             galaxyNames[index] = galaxy.name
         }
 
+        if (p8Overview) {
+            arrangeOverview(viewport.widthPx, viewport.heightPx, galaxyWorldX, galaxyWorldY, galaxyWorldZ,
+                galaxyExtent, galaxyDepthBias)
+        }
+
         val stars = mutableListOf<StarBuild>()
         val ownerByAtom =
             if (mode == UniverseSceneMode.OVERVIEW) {

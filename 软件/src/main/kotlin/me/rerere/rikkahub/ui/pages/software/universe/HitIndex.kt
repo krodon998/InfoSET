@@ -30,13 +30,14 @@ class HitIndex {
         cellSizePx: Float,
         projection: ProjectionBuffer,
         minimumStarRadius: Float = 18f,
+        allowStars: Boolean = true,
     ) {
         require(cellSizePx > 0f)
-        configure(width, height, cellSizePx, projection.starX.size, projection.galaxyX.size)
+        starCount = if (allowStars) projection.starX.size else 0
+        configure(width, height, cellSizePx, starCount, projection.galaxyX.size)
 
         starVisible = projection.starVisible
         galaxyVisible = projection.galaxyVisible
-        starCount = projection.starX.size
         for (index in 0 until starCount) {
             starX[index] = projection.starX[index]
             starY[index] = projection.starY[index]

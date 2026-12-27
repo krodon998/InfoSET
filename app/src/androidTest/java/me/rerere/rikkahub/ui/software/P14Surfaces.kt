@@ -36,7 +36,6 @@ import me.rerere.rikkahub.ui.pages.software.universe.UniverseSemanticsLayer
 import me.rerere.rikkahub.ui.pages.software.universe.UniverseToolbar
 import me.rerere.rikkahub.ui.pages.software.universe.layoutLabels
 import me.rerere.rikkahub.ui.pages.software.universe.measureGalaxyLabels
-import me.rerere.rikkahub.ui.pages.software.universe.overviewLabelPresentation
 import me.rerere.rikkahub.ui.pages.software.universe.toUniverseRenderPalette
 import me.rerere.rikkahub.ui.pages.software.universe.universeRenderer
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
@@ -75,10 +74,8 @@ internal fun P14Field(
             val sizes = measureGalaxyLabels(
                 scene,
                 viewport.widthPx.toInt(),
-                overviewLabelPresentation(env.fontScale).showMeta,
                 measurer,
                 style.label.copy(fontSize = 12.sp, lineHeight = 16.sp),
-                style.mono.copy(fontSize = 10.sp, lineHeight = 14.sp),
             )
             layoutLabels(scene, camera.pose(), viewport.widthPx, viewport.heightPx, density.density, sizes, top, bottom, null)
         }
@@ -105,12 +102,7 @@ internal fun P14Field(
                     {}, {}, {}, remember { FocusRequester() }, chrome = {},
                 )
             }
-            ObservationReadout(
-                scene, if (focused == null) scene.galaxyIds.size - labels.size else 0, model.driftingAtoms.size,
-                model.reviewGalaxies.size, model.events.size, null, {}, onRecent, Modifier.align(
-                    Alignment.BottomCenter
-                ),
-            )
+            ObservationReadout(scene, model.events.size, null, onRecent, Modifier.align(Alignment.BottomCenter))
         }
     }
 }

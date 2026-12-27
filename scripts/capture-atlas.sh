@@ -55,6 +55,13 @@ run_suite atlas "$prefix.AtlasMotionTest#skyAndRecord"
 stop_recording
 frames || status=1
 cp "$out/p14-frames/frames.jsonl" "$out/sky.jsonl" || status=1
+record Journey
+run_suite journey "$prefix.MemoryUniverseP8JourneyTest#orbitAndEnterFromSkyAndWave" -e captureSoftwareHome true -e atlasVariant "${ATLAS_VARIANT:-current}"
+stop_recording
+for name in overview focus wave return; do
+    adb pull "/sdcard/Download/InfoSET-native-preview/sky-$name.png" "$out/" || status=1
+done
+test -s "$out/Journey.mp4" || status=1
 record Habitat
 run_suite habitat "$prefix.AtlasMotionTest#walkDownstairs"
 stop_recording

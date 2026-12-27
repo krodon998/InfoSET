@@ -116,6 +116,7 @@ object UniverseProjection {
         targetY: Float,
         targetZ: Float,
         out: ProjectionBuffer,
+        galaxiesOnly: Boolean = false,
     ) {
         out.ensure(scene)
         val minDimension = min(width, height)
@@ -151,6 +152,9 @@ object UniverseProjection {
                 visible(scratch.x, scratch.y, out.galaxyHitRadius[index], width, height)
         }
 
+        // The stationary catalogue has its own optical samples. Avoid projecting and
+        // sorting every archived atom while the camera or the lighting is in motion.
+        if (galaxiesOnly) return
         for (index in 0 until scene.starWorldX.size) {
             projectPoint(
                 x = scene.starWorldX[index] - targetX,
@@ -174,7 +178,9 @@ object UniverseProjection {
             out.starY[index] = scratch.y
             out.starDepth[index] = scratch.depth
             out.starRadius[index] = radius
-            out.starVisible[index] = visible(scratch.x, scratch.y, radius * 5f, width, height)
+            out.starVisible[index] = if (scene.mode == UniverseSceneMode.OVERVIEW &&
+                scene.starFlags[index] and SceneStarFlags.DRIFTING != 0
+            ) 0 else visible(scratch.x, scratch.y, radius * 5f, width, height)
             out.starOrder[index] = index
         }
         sortByDepth(out.starOrder, out.starDepth)

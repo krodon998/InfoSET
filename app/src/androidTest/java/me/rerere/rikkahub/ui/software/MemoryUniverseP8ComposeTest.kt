@@ -89,7 +89,7 @@ class MemoryUniverseP8ComposeTest {
                             UniverseSemanticItem(
                                 kind = UniverseSemanticKind.GALAXY,
                                 id = "g",
-                                description = "星系 测试星系，1 条记忆",
+                                description = "星系 测试星系",
                                 priority = 1L,
                             )
                         )
@@ -116,7 +116,7 @@ class MemoryUniverseP8ComposeTest {
         }
 
         compose
-            .onNodeWithContentDescription("星系 测试星系，1 条记忆")
+            .onNodeWithContentDescription("星系 测试星系")
             .performSemanticsAction(SemanticsActions.OnClick)
         compose.waitUntil(5_000) {
             runCatching {

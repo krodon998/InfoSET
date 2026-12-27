@@ -1,7 +1,10 @@
 package me.rerere.rikkahub.ui.software
 
 import android.content.Intent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -32,7 +35,12 @@ class MemoryUniverseP8JourneyTest {
     val compose = createEmptyComposeRule()
 
     @Test
-    fun u1_u12_overviewGalaxyAtomDetailAndBackUseRealSemanticsTree() {
+    fun u1_u12_overviewGalaxyAtomDetailAndBackUseRealSemanticsTree() = visitSky(false)
+
+    @Test
+    fun orbitAndEnterFromSkyAndWave() = visitSky(true)
+
+    private fun visitSky(touch: Boolean) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val koin = GlobalContext.get()
         val store = koin.get<SettingsStore>()
@@ -79,6 +87,15 @@ class MemoryUniverseP8JourneyTest {
                         topic = "P8 当前关注",
                         importance = .8,
                     )
+                if (touch) {
+                    atoms.create(
+                        memoryId = owner,
+                        statement = "Unassigned archive fixture",
+                        occurredAt = 1_900_000_200_000L,
+                        topic = "档案测试",
+                        importance = .3,
+                    )
+                }
                 targetAtomId = targetAtom.id
                 @Suppress("DEPRECATION")
                 galaxies.addAtomToGalaxy(targetAtom.id, target.id, owner)
@@ -116,6 +133,50 @@ class MemoryUniverseP8JourneyTest {
                 compose.waitForIdle()
 
                 shell("mkdir -p /sdcard/Download/InfoSET-native-preview")
+                if (touch) {
+                    val wave = hasTestTag("memory.record.enter")
+                    val panel = hasTestTag("memory.galaxy.focused.info")
+                    val atom = hasTestTag("memory.universe.semantic.atom/" + targetAtomId)
+                    val current = InstrumentationRegistry.getArguments().getString("atlasVariant") != "baseline"
+                    fun frame(stage: String) {
+                        compose.awaitUniverseFrame()
+                        captureJourneyWindow("sky-$stage.png")
+                    }
+                    fun overview() {
+                        settleCameraFlight()
+                        awaitNode(wave)
+                        awaitNode(targetGalaxy)
+                        compose.onNode(atom).assertDoesNotExist()
+                        if (current) compose.assertGalaxyOverview(6)
+                    }
+                    overview()
+                    frame("overview")
+                    // Inject into the projected position, never call the semantic click handler.
+                    compose.onNode(targetGalaxy).performTouchInput { click() }
+                    settleCameraFlight()
+                    awaitNode(panel)
+                    awaitNode(atom)
+                    frame("focus")
+                    compose.onNodeWithContentDescription("返回全部星系").performTouchInput { click() }
+                    overview()
+                    compose.onNode(wave).performTouchInput { click() }
+                    settleCameraFlight()
+                    awaitNode(panel)
+                    frame("wave")
+                    InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                    overview()
+                    val start = compose.onNode(targetGalaxy).fetchSemanticsNode().boundsInRoot.center
+                    compose.onNode(hasTestTag("memory.galaxy.canvas")).performTouchInput {
+                        down(center)
+                        for (i in 1..10) moveTo(center + Offset(width * .024f * i, -height * .007f * i), 32L)
+                        up()
+                    }
+                    overview()
+                    val end = compose.onNode(targetGalaxy).fetchSemanticsNode().boundsInRoot.center
+                    assertTrue("Orbit must move the selected galaxy", (start - end).getDistance() > 2f)
+                    frame("return")
+                    return@use
+                }
                 screenshot("Memory-P8-overview")
                 compose.onNode(focusGalaxy).performSemanticsAction(SemanticsActions.OnClick)
                 settleCameraFlight()

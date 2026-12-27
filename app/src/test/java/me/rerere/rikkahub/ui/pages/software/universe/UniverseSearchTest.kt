@@ -23,6 +23,15 @@ class UniverseSearchTest {
     }
 
     @Test
+    fun overviewSearchKeepsAliasesAndLeavesAtomsInTheirFolders() {
+        val snapshot = fixture()
+        assertTrue(UniverseSearch.search(snapshot, "memory", galaxiesOnly = true).isEmpty())
+        assertEquals("g-main", UniverseSearch.search(snapshot, "Old Focus", galaxiesOnly = true).single().id)
+        assertEquals("multi", UniverseSearch.search(snapshot, "memory", withinGalaxy = "g-main").single().id)
+        assertTrue(UniverseSearch.search(snapshot, "memory").any { it.id == "drift" })
+    }
+
+    @Test
     fun resultLimitAndOrderingAreStable() {
         val atoms =
             (0 until 30).map { index ->

@@ -25,8 +25,10 @@ jobs:
       - name: Use only the original product sources for the comparison
         if: matrix.variant == 'baseline'
         run: |
-          git restore --source=be27df472eac63a7a37b3c7f300520e90cf8da34 -- app/src/main app/src/test 软件/src/main
-          rm app/src/androidTest/java/me/rerere/rikkahub/ui/software/AtlasShaderTest.kt
+          # Pin the build in which the crowded six-folder sky was captured.
+          ui=app/src/androidTest/java/me/rerere/rikkahub/ui/software
+          git restore --source=003baab1d2dda94c1261ebf29a37ade88f71e941 -- app/src/main app/src/test 软件/src/main \
+            "$ui/P14Surfaces.kt" "$ui/MemoryUniverseP14PhenomenaTest.kt"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -51,6 +53,9 @@ jobs:
             --tests '*BookLiftTest' --tests '*TimelineCompassTest' --tests '*UniverseAnalyzerTest' --tests '*ArmillaryMotionTest' \
             --tests '*PromptBookActivePresetTest' --tests '*GlassLabTest' --tests '*MessageHitActionsTest' \
             --tests '*ModelEffortSliderTest' --tests '*CompressionRecoveryTest' --tests '*TaskPromptTest' \
+            --tests '*UniverseRendererStateTest' --tests '*UniverseRendererAllocationTest' --tests '*LabelLayoutTest' \
+            --tests '*OverviewVolumeTest' --tests '*OverviewSceneP8Test' --tests '*P8LabelAcceptanceTest' \
+            --tests '*HitIndexTest' --tests '*UniverseSearchTest' --tests '*UniverseSemanticsTest' \
             --tests '*CacheLimitTest' --tests '*CacheKeepAliveEvidenceTest' --tests '*CacheUsageTest' \
             --tests '*ChatInputStateTest' --tests '*ToolPresentationTest' --tests '*QuietInteractionHapticsTest' \
             :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest

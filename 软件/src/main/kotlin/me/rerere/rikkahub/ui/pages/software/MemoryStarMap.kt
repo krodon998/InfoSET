@@ -244,7 +244,6 @@ internal fun MemoryStarMap(
                 if (widthPx <= 0 || heightPx <= 0) {
                     emptyList()
                 } else {
-                    val freeAtoms = groups.unassigned
                     buildList {
                         galaxies.forEachIndexed { galaxyIndex, galaxy ->
                             val allMembers = groups.members.getValue(galaxy.id)
@@ -282,20 +281,6 @@ internal fun MemoryStarMap(
                             }
                         }
 
-                        freeAtoms.forEachIndexed { index, atom ->
-                            add(
-                                projectUnassignedAtom(
-                                    atom = atom,
-                                    index = index,
-                                    count = freeAtoms.size,
-                                    width = widthPx.toFloat(),
-                                    height = heightPx.toFloat(),
-                                    yaw = yaw,
-                                    pitch = pitch,
-                                    zoom = zoom,
-                                )
-                            )
-                        }
                     }.sortedBy { it.depth }
                 }
             }
@@ -460,7 +445,7 @@ internal fun MemoryStarMap(
                             }
                             .semantics {
                                 contentDescription = if (focused == null) {
-                                    "记忆之宇多星系总览，共${galaxies.size}个星系、${atoms.size}颗原子星。右拖看左面，左拖看右面；下拖看顶面，上拖看底面；双指缩放；点星系进入单星系观察。"
+                                    "记忆之宇多星系总览。右拖看左面，左拖看右面；下拖看顶面，上拖看底面；双指缩放；点星系进入单星系观察。"
                                 } else {
                                     "记忆之宇单星系观察：${focused.name}，共${projected.size}颗原子星。右拖看左面，左拖看右面；下拖看顶面，上拖看底面；双指缩放；点星查看原文。"
                                 }
@@ -965,29 +950,13 @@ internal fun MemoryStarMap(
                                 }
                             }
                         }
-                        if (galaxies.isEmpty() && atoms.isNotEmpty() && selected == null) {
-                            IText("游离星 · ${atoms.size}", t.label, Modifier.align(Alignment.BottomStart).padding(16.dp))
-                        }
-                        if (galaxies.isNotEmpty() && selected == null) {
-                            Row(
+                        if (focused != null && selected == null) {
+                            IText(
+                                focused.name + " · " + groups.members[focused.id].orEmpty().size + " 颗",
+                                t.label,
                                 Modifier.align(Alignment.BottomStart).padding(12.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (focused != null) {
-                                    IText(
-                                        focused.name + " · " + groups.members[focused.id].orEmpty().size + " 颗",
-                                        t.label,
-                                        Modifier.align(Alignment.CenterVertically),
-                                        color = galaxyColor(focused.colorKey, focused.id),
-                                    )
-                                } else {
-                                    Mono(
-                                        "GLOBAL · ${galaxies.size} GALAXIES · ${groups.unassigned.size} FREE",
-                                        micro = true
-                                    )
-                                }
-                            }
+                                color = galaxyColor(focused.colorKey, focused.id),
+                            )
                         }
                         if (atoms.isEmpty() || (focused != null && projected.isEmpty() && widthPx > 0)) {
                             IText(

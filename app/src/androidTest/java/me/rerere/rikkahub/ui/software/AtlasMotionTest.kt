@@ -62,7 +62,17 @@ class AtlasMotionTest {
         for (night in listOf(false, true)) {
             val camera = UniverseCamera(initialZoom = .84f)
             shots.show(w.copy(night = night)) { P14Field(overview, sky, camera) }
-            shots.frame(if (night) "Night" else "Day")
+            check(sky.galaxyIds.size == 6 && overview.driftingAtoms.size == 58)
+            fun lens() = "atoms=1000 galaxies=6 drift=58 pose=" + camera.pose()
+            shots.frame(if (night) "Night" else "Day", "p14.field", lens())
+            if (night) {
+                compose.runOnIdle {
+                    camera.orbit(110f, -32f, focused = false)
+                    camera.zoomBy(1.13f)
+                }
+                compose.mainClock.advanceTimeBy(180L)
+                shots.frame("Orbit", "p14.field", lens())
+            }
         }
         val model = P14Fixture.snapshot(1369, focused = true)
         val scene = P14Fixture.scene(model, w, focus = true)

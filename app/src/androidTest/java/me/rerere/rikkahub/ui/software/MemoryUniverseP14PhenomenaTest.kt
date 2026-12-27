@@ -31,8 +31,8 @@ class MemoryUniverseP14PhenomenaTest {
         val shots = P14Capture(compose)
         val w = P14Window(width = 390, height = 844)
         val camera = UniverseCamera(initialZoom = .72f)
-        val model = P14Fixture.snapshot(100)
-        val scene = P14Fixture.scene(model, w)
+        val model = P14Fixture.snapshot(100, focused = true)
+        val scene = P14Fixture.scene(model, w, focus = true)
         val clouds = List(4) { i ->
             NebulaVisual(
                 "n$i",
@@ -75,7 +75,6 @@ class MemoryUniverseP14PhenomenaTest {
         }
         shots.checkIdleSurface("nebula-low")
         val log = P14Fixture.snapshot(1000, events = 20)
-        val field = P14Fixture.scene(log, w)
         val all = PhenomenaReadModel.presentAll(log.events, log.atoms.associate { it.id to it.topic.orEmpty() })
         check(all.size == 20 && all.any { it.seen } && all.any { !it.seen })
         var current by mutableStateOf<PhenomenaPresentation?>(null)
@@ -84,7 +83,8 @@ class MemoryUniverseP14PhenomenaTest {
             val event = current
             if (event == null) {
                 Box {
-                    P14Field(log, field, camera, onRecent = { showLog = true })
+                    P14Archive(log)
+                    me.rerere.rikkahub.ui.pages.software.universe.RecentSkyAction({ showLog = true })
                     if (showLog) RecentPhenomenaSheet(all, { showLog = false }, { current = it })
                 }
             } else {

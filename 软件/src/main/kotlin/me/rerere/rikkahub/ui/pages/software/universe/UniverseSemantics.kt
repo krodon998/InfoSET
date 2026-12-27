@@ -58,19 +58,16 @@ object UniverseSemantics {
         focusedGalaxyId: String?,
         selectedGalaxyId: String? = null,
     ): List<UniverseSemanticItem> {
-        val atomById = snapshot.atoms.associateBy(MemoryAtom::id)
         return if (focusedGalaxyId == null) {
-            overviewItems(snapshot, scene, selectedGalaxyId, atomById)
+            overviewItems(scene, selectedGalaxyId)
         } else {
-            focusedItems(snapshot, scene, focusedGalaxyId, atomById)
+            focusedItems(snapshot, scene, focusedGalaxyId, snapshot.atoms.associateBy(MemoryAtom::id))
         }
     }
 
     private fun overviewItems(
-        snapshot: UniverseSnapshot,
         scene: Scene,
         selectedGalaxyId: String?,
-        atomById: Map<String, MemoryAtom>,
     ): List<UniverseSemanticItem> {
         val result = ArrayList<UniverseSemanticItem>(MAX_ITEMS)
         scene.galaxyIds.indices
@@ -88,9 +85,7 @@ object UniverseSemantics {
                 UniverseSemanticItem(
                     kind = UniverseSemanticKind.GALAXY,
                     id = scene.galaxyIds[index],
-                    description =
-                    "星系 ${scene.galaxyNames[index]}，" +
-                        "${scene.galaxyMemberCounts.getOrElse(index) { 0 }} 条记忆",
+                    description = "星系 ${scene.galaxyNames[index]}",
                     priority = priority,
                 )
             }
