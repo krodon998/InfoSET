@@ -4,6 +4,7 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.limitContext
+import me.rerere.ai.ui.withoutPermanentlyDeleted
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
 
@@ -74,6 +75,8 @@ data class ContextItem(
     val depth: Int = 0,
     val cachePolicy: ContextCachePolicy = ContextCachePolicy.FOLLOW_PROVIDER,
     val trimmedFromTokens: Int? = null,
+    /** Internal tail-placement default is not a user's explicit provider cache opt-in. */
+    val implicitNoCache: Boolean = false,
 ) {
     val sourceType get() = provenance.sourceType
     val sourceId get() = provenance.sourceId
@@ -265,7 +268,7 @@ object ContextComposer {
         minimumRecentTurns: Int,
         conversationId: String? = null,
     ): HistoryContextLayers {
-        val limited = messages
+        val limited = messages.withoutPermanentlyDeleted()
         val checkpointIndex = limited.indexOfLast(UIMessage::isContextCheckpoint)
         val checkpointMessage = limited.getOrNull(checkpointIndex)?.takeIf(UIMessage::isContextCheckpoint)
         val tail = if (checkpointIndex >= 0) limited.drop(checkpointIndex + 1) else limited
@@ -488,10 +491,11 @@ object ContextComposer {
         tokenBudget: Int,
         minimumRecentTurns: Int,
     ): List<UIMessage> {
-        if (messages.isEmpty()) return emptyList()
-        val checkpointIndex = messages.indexOfLast(UIMessage::isContextCheckpoint)
-        val checkpoint = messages.getOrNull(checkpointIndex)?.takeIf(UIMessage::isContextCheckpoint)
-        val tail = if (checkpointIndex >= 0) messages.drop(checkpointIndex + 1) else messages
+        val visible = messages.withoutPermanentlyDeleted()
+        if (visible.isEmpty()) return emptyList()
+        val checkpointIndex = visible.indexOfLast(UIMessage::isContextCheckpoint)
+        val checkpoint = visible.getOrNull(checkpointIndex)?.takeIf(UIMessage::isContextCheckpoint)
+        val tail = if (checkpointIndex >= 0) visible.drop(checkpointIndex + 1) else visible
         val chunks = tail.toTurnChunks()
         if (chunks.isEmpty()) return listOfNotNull(checkpoint)
         val checkpointTokens = checkpoint?.let(::estimateTokens) ?: 0

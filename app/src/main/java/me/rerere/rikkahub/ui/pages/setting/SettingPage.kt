@@ -1,6 +1,5 @@
 package me.rerere.rikkahub.ui.pages.setting
 
-import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.repository.memoryId
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -173,9 +172,6 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
         if (destination != SettingDestination.ROOT) {
             val target = when {
                 destination != SettingDestination.MEMORY -> destination.screen(owner)
-                entry.memoryRoute == "recall/inspector" -> {
-                    Screen.MemoryRecallInspector(settings.getCurrentAssistant().memoryId)
-                }
                 else -> Screen.AssistantMemory(owner, management = true, section = entry.memoryRoute)
             }
             navController.navigate(target)

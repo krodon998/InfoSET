@@ -262,7 +262,11 @@ internal class McpOAuthCoordinator(
             old.copy(
                 mcpServers = old.mcpServers.map { server ->
                     if (server.id != configId) server
-                    else server.clone(commonOptions = server.commonOptions.copy(oauth = oauth))
+                    else server.clone(commonOptions = server.commonOptions.copy(oauth = oauth,
+                        // A refreshed/replaced credential invalidates old fixed-read opt-ins.
+                        tools = if (server.commonOptions.oauth != oauth)
+                            server.commonOptions.tools.map { it.copy(fixedReadOptIn = null) }
+                        else server.commonOptions.tools))
                 }
             )
         }

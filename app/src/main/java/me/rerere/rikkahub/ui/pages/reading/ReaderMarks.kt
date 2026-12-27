@@ -87,10 +87,14 @@ private fun DrawScope.strokeMark(
     end: Int,
     mark: ReaderMark,
     ink: Color,
+    partnerMark: Boolean = false,
 ) {
     if (end <= start) return
+    // The partner's annotation is rendered distinctively; its source and tool schema do not change.
+    val partnerInks = listOf(Color(0xffd4b679), Color(0xff92b8d6))
     if (mark.mode == 2) {
-        drawPath(layout.getPathForRange(start, end), ink, alpha = .32f)
+        if (partnerMark) drawPath(layout.getPathForRange(start, end), Brush.horizontalGradient(partnerInks), alpha = .32f)
+        else drawPath(layout.getPathForRange(start, end), ink, alpha = .32f)
         return
     }
     for (i in layout.getLineForOffset(start)..layout.getLineForOffset(end - 1)) {
@@ -101,7 +105,8 @@ private fun DrawScope.strokeMark(
         val right = layout.getBoundingBox(b - 1).right
         val y = layout.getLineBottom(i) - 2.dp.toPx()
         val width = 1.25.dp.toPx()
-        if (mark.mode == 0) drawLine(ink, Offset(x, y), Offset(right, y), width, StrokeCap.Round)
+        val strokeBrush = if (partnerMark && right > x) Brush.horizontalGradient(partnerInks, x, right) else SolidColor(ink)
+        if (mark.mode == 0) drawLine(strokeBrush, Offset(x, y), Offset(right, y), width, StrokeCap.Round)
         else {
             val step = 3.dp.toPx()
             val inkPath =
@@ -116,7 +121,7 @@ private fun DrawScope.strokeMark(
                         cursor = dest
                     }
                 }
-            drawPath(inkPath, ink, style = androidx.compose.ui.graphics.drawscope.Stroke(width))
+            drawPath(inkPath, strokeBrush, style = androidx.compose.ui.graphics.drawscope.Stroke(width))
         }
     }
 }
@@ -133,24 +138,18 @@ internal fun AnnotatableLeaf(
     preview: ReaderMark?,
     c: LeafInk,
     select: (ReaderChoice) -> Unit,
-    show: (ReadingAnnotationEntity) -> Unit,
+    show: (ReadingAnnotationEntity, ReaderChoice) -> Unit,
     tap: (Float) -> Unit,
     modifier: Modifier = Modifier,
+    existingSelection: Boolean = false,
 ) {
     var layout by remember(leaf, styled) { mutableStateOf<TextLayoutResult?>(null) }
     var origin by remember { mutableStateOf(Offset.Zero) }
-    val annotations =
-        remember(notes, leaf) {
-            notes
-                .filter {
-                    it.sectionId == section.id &&
-                        it.endOffset > leaf.start &&
-                        it.startOffset < leaf.end
-                }
-                .map { it to markOf(it.annotationId) }
-        }
+    val annotations = notes
+        .filter { it.sectionId == section.id && it.endOffset > leaf.start && it.startOffset < leaf.end }
+        .map { note -> note to if (note.actorId == INFOSET_USER_ACTOR_ID) markOf(note.annotationId) else ReaderMark() }
     val selected =
-        selection?.range?.takeIf {
+        selection?.range?.takeUnless { existingSelection }?.takeIf {
             it.section == leaf.section && it.start >= leaf.start && it.end <= leaf.end
         }
     val activeRange by rememberUpdatedState(selected)
@@ -178,7 +177,7 @@ internal fun AnnotatableLeaf(
                         for ((note, mark) in annotations) {
                             val a = max(note.startOffset, leaf.start) - leaf.start
                             val b = min(note.endOffset, leaf.end) - leaf.start
-                            strokeMark(measured, a, b, mark, markInks[mark.tint])
+                            strokeMark(measured, a, b, mark, markInks[mark.tint], note.actorId != INFOSET_USER_ACTOR_ID)
                         }
                         if (selected != null) {
                             val a = selected.start - leaf.start
@@ -244,17 +243,23 @@ internal fun AnnotatableLeaf(
                 }
                 .pointerInput(leaf, selection != null) {
                     detectTapGestures { at ->
-                        val idx = layout?.getOffsetForPosition(at)?.plus(leaf.start)
-                        val hit =
-                            if (idx != null && selection == null)
-                                latestNotes
-                                    .lastOrNull { (note, _) ->
-                                        idx in note.startOffset until note.endOffset
-                                    }
-                                    ?.first
-                            else null
-                        if (hit != null) latestShow(hit)
-                        else latestTap(at.x / size.width.coerceAtLeast(1))
+                        val result = layout
+                        // TextLayout returns the nearest insertion position, not necessarily the glyph
+                        // that was touched. Check both sides, especially the final glyph of a leaf.
+                        val hitIndex = result?.let { measured ->
+                            val nearest = measured.getOffsetForPosition(at)
+                            listOf(nearest, nearest - 1, nearest + 1)
+                                .firstOrNull { it in 0 until styled.length && measured.getBoundingBox(it).contains(at) }
+                                ?.plus(leaf.start)
+                        }
+                        val hit = if (hitIndex != null && selection == null) latestNotes
+                            .lastOrNull { (note, _) -> hitIndex in note.startOffset until note.endOffset }?.first else null
+                        if (hit != null && result != null) {
+                            val first = result.getBoundingBox(maxOf(hit.startOffset, leaf.start) - leaf.start)
+                            val last = result.getBoundingBox(minOf(hit.endOffset, leaf.end) - leaf.start - 1)
+                            val range = ReaderRange(leaf.section, hit.startOffset.coerceIn(0, section.text.length), hit.endOffset.coerceIn(0, section.text.length))
+                            latestShow(hit, ReaderChoice(range, origin.y + first.top, origin.y + last.bottom))
+                        } else latestTap(at.x / size.width.coerceAtLeast(1))
                     }
                 }
                 .semantics {
@@ -279,6 +284,7 @@ internal fun ChoiceBar(
     note: () -> Unit,
     share: () -> Unit,
     modifier: Modifier,
+    canStyle: Boolean = true,
 ) {
     Column(modifier.padding(horizontal = 6.dp).testTag("reading.selection")) {
         Row(Modifier.fillMaxWidth()) {
@@ -289,7 +295,7 @@ internal fun ChoiceBar(
                     "段评" to note,
                     "分享" to share,
                 )
-            for ((label, action) in choices) {
+            for ((label, action) in choices.filter { canStyle || it.first != "划线评" }) {
                 Box(
                     Modifier.weight(1f).heightIn(min = 46.dp).clickable(onClick = action),
                     contentAlignment = Alignment.Center,
@@ -303,7 +309,7 @@ internal fun ChoiceBar(
                 }
             }
         }
-        if (preview != null) {
+        if (canStyle && preview != null) {
             HorizontalDivider(color = c.ink.copy(.10f))
             Row(Modifier.fillMaxWidth()) {
                 listOf("直线", "波浪线", "高亮").forEachIndexed { i, name ->

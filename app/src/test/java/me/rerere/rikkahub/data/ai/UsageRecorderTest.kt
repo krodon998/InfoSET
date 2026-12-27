@@ -8,7 +8,10 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import me.rerere.ai.core.TokenUsage
+import me.rerere.ai.core.CacheWriteTtlUsage
+import org.junit.Assert.assertNull
 import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ModelPricing
 import me.rerere.ai.provider.Provider
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
@@ -49,6 +52,10 @@ class UsageRecorderTest {
                 cachedTokens = 4,
                 cacheWriteTokens = 3,
                 reasoningTokens = 1,
+                serviceTier = "flex",
+                cacheWriteTtlUsage = CacheWriteTtlUsage(1, 2),
+                cacheReadReported = true,
+                cacheWriteReported = true,
             )
         )
 
@@ -66,6 +73,14 @@ class UsageRecorderTest {
         assertEquals(listOf(10, 2, 4), listOf(record.promptTokens, record.completionTokens, record.cachedTokens))
         assertEquals(3, record.cacheWriteTokens)
         assertEquals(1, record.reasoningTokens)
+        assertEquals("flex", record.serviceTier)
+        assertEquals(true, record.cacheReadReported)
+        assertEquals(true, record.cacheWriteReported)
+        assertEquals(1, record.cacheWrite30mTokens)
+        assertEquals(2, record.cacheWrite12hTokens)
+        assertEquals(false, record.estimatedCostKnown)
+        assertEquals("FIRST_OR_PROCESS_RESTART", record.prefixRelation)
+        assertNull(record.prefixCommonChars)
         assertEquals(params.reasoningLevel.name, record.reasoningLevel)
     }
 
@@ -104,6 +119,73 @@ class UsageRecorderTest {
     }
 
     @Test
+    fun `unpriced official tier persists unknown instead of standard estimate`() = runTest {
+        val priced = params.copy(model = model.copy(pricing = ModelPricing(inputPerMillion = 2.0, outputPerMillion = 4.0)))
+        recorder().wrap(FakeProvider(result = TokenUsage(promptTokens = 100, completionTokens = 10,
+            serviceTier = "priority")), tag).generateText(setting, emptyList(), priced)
+        testScheduler.advanceUntilIdle()
+        assertEquals("priority", dao.records.single().serviceTier)
+        assertEquals(false, dao.records.single().estimatedCostKnown)
+        assertEquals(0L, dao.records.single().estimatedCostMicros) // legacy storage sentinel, not a known zero
+    }
+
+    @Test
+    fun `receipt estimate requires known official tier and uses the per request long context threshold`() {
+        val priced = params.copy(model = model.copy(pricing = ModelPricing(
+            inputPerMillion = 2.0, cachedInputPerMillion = 1.0, outputPerMillion = 4.0,
+            longContextThreshold = 100, longContextInputMultiplier = 2.0, longContextOutputMultiplier = 1.5,
+        )))
+        val receipt = TokenUsage(promptTokens = 100, completionTokens = 10, serviceTier = "default",
+            cacheReadReported = true, cacheWriteReported = true)
+        assertEquals(240L, usageReceiptEstimateMicros(setting, priced, receipt))
+        assertEquals(464L, usageReceiptEstimateMicros(setting, priced, receipt.copy(promptTokens = 101)))
+        assertEquals(240L, usageReceiptEstimateMicros(setting, priced, receipt.copy(serviceTier = "standard")))
+        for (tier in listOf(null, "auto", "priority", "flex", "unknown"))
+            assertNull(usageReceiptEstimateMicros(setting, priced, receipt.copy(serviceTier = tier)))
+    }
+
+    @Test
+    fun `only eligible official flex is discounted and gateway does not inherit promotion`() {
+        val priced = params.copy(model = model.copy(modelId = "gpt-5.6-sol",
+            pricing = ModelPricing(inputPerMillion = 1.0, outputPerMillion = 2.0)))
+        val receipt = TokenUsage(promptTokens = 1, completionTokens = 1, serviceTier = "flex",
+            cacheReadReported = true, cacheWriteReported = true)
+        assertEquals(2L, usageReceiptEstimateMicros(setting, priced, receipt))
+        val compatible = setting.copy(baseUrl = "https://example.net/v1")
+        assertNull(usageReceiptEstimateMicros(compatible, priced, receipt))
+        val promoOnly = priced.copy(model = priced.model.copy(pricing = ModelPricing()))
+        assertNull(usageReceiptEstimateMicros(compatible, promoOnly, receipt.copy(serviceTier = null), 1_796_111_999_999L))
+    }
+
+    @Test
+    fun `reported different model preserves configured group and prevents mispricing`() = runTest {
+        val priced = params.copy(model = model.copy(pricing = ModelPricing(inputPerMillion = 2.0, outputPerMillion = 4.0)))
+        val usage = TokenUsage(promptTokens = 100, completionTokens = 10, serviceTier = "default",
+            cacheReadReported = true, cacheWriteReported = true)
+        recorder().wrap(FakeProvider(result = usage, reportedModel = "gpt-actual", evidence = "response.model"), tag)
+            .generateText(setting, emptyList(), priced)
+        recorder().wrap(FakeProvider(chunks = flow {
+            emit(StreamChunk.Usage(usage))
+            emit(StreamChunk.Finish("stop", model = "gpt-actual", modelEvidenceSource = "response.model"))
+        }), tag).streamText(setting, emptyList(), priced).toList()
+        recorder().wrap(FakeProvider(result = usage, reportedModel = "gpt-actual", evidence = null), tag)
+            .generateText(setting, emptyList(), priced)
+        testScheduler.advanceUntilIdle()
+        assertEquals(3, dao.records.size)
+        dao.records.take(2).forEach { receipt ->
+            assertEquals(model.id.toString(), receipt.modelId)
+            assertEquals("gpt-test", receipt.modelName)
+            assertEquals("gpt-actual", receipt.actualModelName)
+            assertEquals("response.model", receipt.actualModelEvidenceSource)
+            assertEquals(false, receipt.estimatedCostKnown)
+        }
+        assertNull(dao.records.last().actualModelName)
+        assertEquals(true, dao.records.last().estimatedCostKnown)
+        assertNull(providerReportedModel("sk-fixture-secret", "response.model"))
+        assertNull(providerReportedModel("gpt-actual", "requested"))
+    }
+
+    @Test
     fun `requests without usage are not recorded`() = runTest {
         val recorder = recorder()
         recorder.wrap(FakeProvider(result = null), tag).generateText(setting, emptyList(), params)
@@ -135,6 +217,7 @@ private class FakeUsageRecordDAO : UsageRecordDAO {
     override suspend fun getTotalsByBucket(format: String, since: Long) = emptyList<UsageBucket>()
 
     override suspend fun getTotalsByModel(since: Long) = emptyList<ModelUsage>()
+    override suspend fun getTotalsByReportedModel(since: Long) = emptyList<me.rerere.rikkahub.data.db.dao.ReportedModelUsage>()
 
     override suspend fun getRequestCountPerDay(source: String, since: Long) = emptyList<DayCount>()
 
@@ -144,6 +227,8 @@ private class FakeUsageRecordDAO : UsageRecordDAO {
 private class FakeProvider(
     private val result: TokenUsage? = null,
     private val chunks: Flow<StreamChunk> = flow {},
+    private val reportedModel: String? = null,
+    private val evidence: String? = null,
 ) : Provider<ProviderSetting.OpenAI> {
     override suspend fun listModels(providerSetting: ProviderSetting.OpenAI): List<Model> = emptyList()
 
@@ -153,9 +238,10 @@ private class FakeProvider(
         params: TextGenerationParams,
     ) = TextGenerationResult(
         id = "result",
-        model = params.model.modelId,
+        model = reportedModel ?: params.model.modelId,
         message = UIMessage.assistant(""),
-        usage = result
+        usage = result,
+        modelEvidenceSource = evidence
     )
 
     override suspend fun streamText(

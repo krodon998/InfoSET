@@ -134,6 +134,7 @@ val appModule = module {
             database = get(),
             lazyChatService = lazy { get() },
             runtimeModels = get(),
+            memoryMeter = get(),
             github = get(),
             daddyHome = get(),
             context = get(),
@@ -191,6 +192,9 @@ val appModule = module {
             templateTransformer = get(),
             workspaceRepository = get(),
             dynamicPostRepository = get(),
+            memoryMeter = get(),
+            objectReferences = get(),
+            readingRepository = get(),
         )
     }
 
@@ -212,6 +216,8 @@ val appModule = module {
             runtimeModelExecutor = get(),
             diagnosticCenter = get(),
             atomicMemoryRepository = get(),
+            cacheUsageRecorder = get(),
+            cacheHttpClient = get(),
         )
     }
 

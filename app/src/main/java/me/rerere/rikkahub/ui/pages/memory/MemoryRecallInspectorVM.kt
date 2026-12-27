@@ -113,7 +113,7 @@ private fun MemoryRecallResult.toInspection() = RecallInspection(
     candidates = candidates.map(MemoryRecallCandidate::toInspectionCandidate),
 )
 
-private fun MemoryRecallTraceEntity.toInspection(
+internal fun MemoryRecallTraceEntity.toInspection(
     candidates: List<MemoryRecallCandidateEntity>,
 ) = RecallInspection(
     traceId = id,

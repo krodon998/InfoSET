@@ -261,7 +261,7 @@ internal fun WindowArchive(
             if (expanded) {
                 SearchTopBar {
                     SearchCapsule(query, { query = it }, "搜索档案", ::back, active = searching,
-                        submit = { nav.navigate(Screen.MessageSearch) })
+                        submit = { nav.navigate(Screen.MessageSearch(initialQuery = query)) })
                 }
             } else {
                 TopAppBar(

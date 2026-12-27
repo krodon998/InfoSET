@@ -90,6 +90,7 @@ data class MemoryRecallCandidate(
     val injected: Boolean = false,
     val tokenCost: Int = 0,
     val galaxyLedger: String? = null,
+    val semanticScore: Double? = null,
 )
 
 data class MemoryRecallResult(

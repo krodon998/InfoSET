@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.data.ai.tools
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import me.rerere.ai.core.ExecutionApproval
 import kotlinx.serialization.json.*
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.MessageRole
@@ -11,6 +13,8 @@ import me.rerere.ai.core.ToolUnavailableException
 import me.rerere.ai.core.isPrivateVaultTool
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.isHiddenFromTimeline
+import me.rerere.ai.ui.isPermanentlyDeleted
 
 internal data class ToolDirectoryEntry(
     val name: String,
@@ -50,27 +54,71 @@ internal fun toolDirectoryCategory(name: String): String = when {
 
 private const val GITHUB_HISTORY = "historical_import_github"
 
-/** Deterministic local secretary: no secondary model, no write, no private-vault delegation. */
-internal val secretaryLocalTools = setOf("infoset_tasks", "infoset_reading", "infoset_event_inbox", "infoset_app_local_search", "activity_journal")
+/** Local work capabilities, never private-vault, archive mutation or personal authorship. */
+internal val secretaryLocalTools = setOf("infoset_tasks", "infoset_reading", "infoset_event_inbox", "infoset_app_local_search", "activity_journal", "infoset_now_manage")
 internal fun secretaryMayRead(name: String, arguments: JsonObject): Boolean {
     val action = (arguments["action"] as? JsonPrimitive)?.contentOrNull
     return when (name) {
-        "infoset_tasks" -> action in setOf("list", "read")
-        "infoset_reading" -> action in setOf("list_items", "list_groups", "list_sections", "search", "shared_progress", "shared_annotations")
+        "infoset_tasks" -> action in setOf("list", "read") &&
+            (arguments["scope"] == null || arguments["scope"] == JsonPrimitive("self"))
+        "infoset_reading" -> action in setOf("list_items", "list_groups", "list_sections", "search", "shared_progress")
+        "infoset_now_manage" -> action == "list" && arguments["status"] == JsonPrimitive("PUBLISHED") &&
+            arguments["include_deleted"] != JsonPrimitive(true) && arguments["include_body"] != JsonPrimitive(true)
         "infoset_event_inbox" -> action in setOf("list", "read")
-        "infoset_app_local_search" -> action in setOf("capabilities", "search")
+        "infoset_app_local_search" -> action == "capabilities" || action == "search" &&
+            arguments["app_id"] in setOf(JsonPrimitive("infoset.settings"), JsonPrimitive("infoset.app-drawer"))
         "activity_journal" -> action in setOf("list", "policy")
         else -> false
     }
 }
 
 /** The caller still owns the real tool registry; a secretary only receives scoped receipts. */
-internal data class SecretaryProfile(val id: String, val name: String, val reads: Set<String>)
+internal data class SecretaryProfile(val id: String, val name: String, val reads: Set<String>, val external: Set<String> = emptySet())
 internal class SecretaryDelegation(
     val profiles: List<SecretaryProfile>,
     val canRead: suspend (String, String) -> Boolean,
     val summarize: suspend (String, String, String) -> String?,
-)
+    val canExecute: suspend (String, String, JsonObject) -> Boolean = { _, _, _ -> false },
+    val canReadScope: suspend (String, String, JsonObject) -> Boolean = { _, _, _ -> true },
+) {
+    // Registry lifetime only, no copied history, private content or background queue.
+    private data class Turn(val ref: String, var rounds: Int = 0, var calls: Int = 0)
+    private val turns = mutableMapOf<String, Turn>()
+    @Synchronized fun reserve(id: String, ref: String?, calls: Int): Pair<String, Int>? {
+        val old = turns[id]
+        if (ref != null && old?.ref != ref) return null
+        if (old == null && turns.size >= 2) return null
+        val turn = old ?: Turn(java.util.UUID.randomUUID().toString()).also { turns[id] = it }
+        if (calls !in 1..3 || turn.rounds >= 3 || turn.calls + calls > 6) return null
+        turn.rounds++
+        turn.calls += calls
+        return turn.ref to turn.rounds
+    }
+}
+
+// MCP actions are not inferred safe from their names/descriptions. Every action
+// is explicit, one-shot approved, bound to both Agents, and never auto-retried.
+internal fun secretaryMcpCandidate(name: String): Boolean =
+    name.startsWith("mcp__") && !isPrivateVaultTool(name) &&
+        listOf("vault", "private", "secret", "credential", "password", "diary").none { it in name.lowercase() }
+
+internal fun secretaryMayExecuteApproved(profile: SecretaryProfile, name: String, arguments: JsonObject): Boolean {
+    if (name in profile.external && secretaryMcpCandidate(name)) return true
+    if (name !in profile.reads) return false
+    val action = (arguments["action"] as? JsonPrimitive)?.contentOrNull
+    return when (name) {
+        // Exact shared document/version; no private annotation aggregation without explicit approval.
+        "infoset_reading" -> action in setOf("shared_annotations", "read_section", "read_original") &&
+            (arguments["item_id"] as? JsonPrimitive)?.contentOrNull?.isNotBlank() == true &&
+            (arguments["document_version"] as? JsonPrimitive)?.intOrNull != null
+        "infoset_tasks" -> action == "read" && arguments["scope"] == JsonPrimitive("user") &&
+            (arguments["taskId"] as? JsonPrimitive)?.contentOrNull?.isNotBlank() == true
+        "infoset_now_manage" -> action == "read" &&
+            arguments["include_deleted"] != JsonPrimitive(true) &&
+            (arguments["post_id"] as? JsonPrimitive)?.contentOrNull?.isNotBlank() == true
+        else -> false
+    }
+}
 
 private fun duplicateLetterRequest(text: String): Boolean {
     val lower = text.lowercase()
@@ -195,7 +243,8 @@ internal fun toolDirectoryTool(
     val byName = grouped.filterValues { it.size == 1 }.mapValues { (_, tools) -> tools.single() }
     require("infoset_tool_directory" !in grouped)
     val profiles = secretary?.profiles.orEmpty().filter { profile ->
-        profile.reads.any { it in byName && it in secretaryLocalTools }
+        profile.reads.any { it in byName && it in secretaryLocalTools } ||
+            profile.external.any { it in byName && secretaryMcpCandidate(it) }
     }
     val hasSecretaryReads = profiles.isNotEmpty()
 
@@ -243,6 +292,7 @@ internal fun toolDirectoryTool(
                     put("name", profile.name)
                     put("read_tools", JsonArray(profile.reads.filter { it in byName && it in secretaryLocalTools }
                         .sorted().map(::JsonPrimitive)))
+                    put("approved_external_tools", JsonArray(profile.external.filter { it in byName && secretaryMcpCandidate(it) }.sorted().map(::JsonPrimitive)))
                 }) }
             })
             if (ambiguousNames.isNotEmpty()) {
@@ -306,30 +356,26 @@ internal fun toolDirectoryTool(
         name = "infoset_tool_directory",
         description = "Search InfoSET by query/category or catalog. Describe tool_name once if needed. " +
             "Execute with arguments and schema_version. Reuse version for unchanged schemas. On SCHEMA_CHANGED describe again. " +
-            (if (hasSecretaryReads) "delegate_read: explicitly delegate up to 3 authorized local reads. Select secretary_id (optional when exactly one); question optionally asks its own configured model for one brief evidence-only synthesis. No writes or private access." else ""),
-        systemPrompt = { _, messages ->
-            val latest = messages.lastOrNull { it.role == MessageRole.USER && !it.isSynthetic && !it.isContextCheckpoint }
-            val privatePlan = "infoset_vault_intent" in byName && (preferred == "infoset_vault_intent" ||
-                latest?.parts?.any { part ->
-                    part is UIMessagePart.Text && directoryTerms.getValue("infoset_vault_intent").any { it in part.text }
-                } == true)
-            val monthly = GITHUB_HISTORY in byName && latest?.parts?.any { part ->
-                part is UIMessagePart.Text && isLifeLetterMigration(part.text)
-            } == true
-            if (monthly) {
-                """
-                For authorized GitHub life letter migration use infoset_tool_directory action=execute,
-                tool_name=historical_import_github, arguments={"action":"discover","source":"monthly_life_letters"}.
-                Add repository or bindingId if known. Follow nextAction. For scan pass bindingId, repository,
-                branch, revision, path, blob unchanged. Only for a requested import, pass these plus scanHash.
-                verified=12 and operationId are the receipt. Never open sealed letters or send drafts.
-                """.trimIndent().replace("\n", " ")
-            } else {
-                "Check infoset_tool_directory before reporting unavailability. Verify receipts." +
-                    (if (privatePlan) " 自己的待办与交接用 infoset_vault_intent 的 review、handoff_review 私读，work、handoff_work 私下处理，只核对回执。" else "") +
-                    (wakePrompt?.takeIf { it.isNotBlank() }?.let { " 本轮可选行动包括 $it。" } ?: "") +
-                    (preferred?.takeIf { it in byName }?.let { " Suggested tool_name: $it." } ?: "")
-            }
+            (if (hasSecretaryReads) "delegate_read: explicitly delegate up to 3 authorized local reads; up to 3 rounds/6 calls per task in this turn. Follow up using task_ref. Select secretary_id (optional when exactly one); question optionally asks its configured model for one brief evidence-only synthesis. delegate_execute: one exact approved shared original read or configured external MCP action, singular tool_name/arguments, no automatic retry or private access. Do not personalize routine delegated work as your own experience." else ""),
+        systemPrompt = { _, _ ->
+            val discoverable = listOf(GITHUB_HISTORY, "infoset_vault_intent").filter { it in byName }
+            "Check infoset_tool_directory before reporting unavailability. Verify receipts." +
+                discoverable.takeIf { it.isNotEmpty() }?.joinToString(
+                    prefix = " Discoverable when relevant and authorized: ", postfix = "."
+                ).orEmpty()
+        },
+        requestWorkflowPrompt = { messages ->
+            // Only the latest real user turn may request an interactive workflow.
+            // Never look past a synthetic/private notice to resurrect an older request.
+            val latestUserRequest = messages.takeIf { wakePrompt.isNullOrBlank() }?.lastOrNull { it.role == MessageRole.USER }
+                ?.takeUnless { it.isSynthetic || it.developerInstruction || it.isContextCheckpoint ||
+                    it.isNoticeOnly || it.isHiddenFromTimeline || it.isPermanentlyDeleted }?.toText().orEmpty()
+            val firstPersonPlan = directoryTerms["infoset_vault_intent"].orEmpty().any { it in latestUserRequest } ||
+                "短期交接" in latestUserRequest
+            (if (GITHUB_HISTORY in byName && isLifeLetterMigration(latestUserRequest)) " For authorized requested GitHub life letter migration use infoset_tool_directory action=execute, tool_name=historical_import_github, arguments={\"action\":\"discover\",\"source\":\"monthly_life_letters\"}. Add repository or bindingId if known. Follow nextAction. For scan pass bindingId, repository, branch, revision, path, blob unchanged. Only for a requested import pass these plus scanHash. verified=12 and operationId are the receipt. Never open sealed letters or send drafts." else "") +
+                (if ("infoset_vault_intent" in byName && (firstPersonPlan || (preferred == "infoset_vault_intent" && !wakePrompt.isNullOrBlank()))) " 只有确有必要且获授权时，自己的待办与交接用 infoset_vault_intent 的 review、handoff_review 私读，work、handoff_work 私下处理，只核对回执。" else "") +
+                (wakePrompt?.takeIf { it.isNotBlank() }?.let { " 本轮可选行动包括 $it。" } ?: "") +
+                (preferred?.takeIf { it in byName }?.let { " Suggested tool_name: $it." } ?: "")
         },
         parameters = {
             InputSchema.Obj(
@@ -337,7 +383,7 @@ internal fun toolDirectoryTool(
                     put("action", buildJsonObject {
                         put("type", "string")
                         put("enum", JsonArray((listOf("catalog", "search", "describe", "execute") +
-                            if (hasSecretaryReads) listOf("delegate_read") else emptyList()).map(::JsonPrimitive)))
+                            if (hasSecretaryReads) listOf("delegate_read", "delegate_execute") else emptyList()).map(::JsonPrimitive)))
                     })
                     put("query", buildJsonObject {
                         put("type", "string")
@@ -361,6 +407,7 @@ internal fun toolDirectoryTool(
                     })
                     if (hasSecretaryReads) {
                         put("secretary_id", buildJsonObject { put("type", "string") })
+                        put("task_ref", buildJsonObject { put("type", "string") })
                         put("question", buildJsonObject { put("type", "string"); put("maxLength", 512) })
                     }
                     if (hasSecretaryReads) put("calls", buildJsonObject {
@@ -383,6 +430,15 @@ internal fun toolDirectoryTool(
             runCatching {
                 when (raw.jsonObject["action"]?.jsonPrimitive?.contentOrNull) {
                     "catalog", "search", "describe", "delegate_read" -> false
+                    "delegate_execute" -> {
+                        val obj = raw.jsonObject
+                        val id = (obj["secretary_id"] as? JsonPrimitive)?.contentOrNull
+                        val profile = if (id == null) profiles.singleOrNull() else profiles.singleOrNull { it.id == id }
+                        val args = obj["arguments"] as? JsonObject
+                        val name = (obj["tool_name"] as? JsonPrimitive)?.contentOrNull
+                        profile != null && args != null && name != null && name in byName &&
+                            secretaryMayExecuteApproved(profile, name, args) && invalid(raw) == null
+                    }
                     "execute" -> {
                         if (invalid(raw) != null) {
                             false
@@ -398,7 +454,7 @@ internal fun toolDirectoryTool(
         executionPolicy = { raw ->
             when (raw.jsonObject["action"]?.jsonPrimitive?.contentOrNull) {
                 "catalog", "search", "describe" -> ToolExecutionPolicy("infoset_tool_directory", true)
-                "delegate_read" -> ToolExecutionPolicy("infoset_tool_directory", false)
+                "delegate_read", "delegate_execute" -> ToolExecutionPolicy("infoset_tool_directory", false)
                 "execute" -> {
                     if (invalid(raw) != null) {
                         ToolExecutionPolicy("infoset_tool_directory", false)
@@ -513,6 +569,9 @@ internal fun toolDirectoryTool(
                     require(question == null || question.length <= 512)
                     val calls = obj["calls"] as? JsonArray ?: error("calls must be an array")
                     require(calls.size in 1..3)
+                    val continuation = (obj["task_ref"] as? JsonPrimitive)?.contentOrNull
+                    val ticket = delegation.reserve(profile.id, continuation, calls.size)
+                        ?: return@Tool listOf(UIMessagePart.Text("""{"actor":"secretary","status":"task_limit_or_expired"}"""))
                     val receipts = mutableListOf<JsonObject>()
                     for (call in calls) {
                         val args = call as? JsonObject ?: error("call must be an object")
@@ -522,7 +581,7 @@ internal fun toolDirectoryTool(
                         var preview = ""
                         var truncated = false
                         val target = byName[name]
-                        if (target != null && name in profile.reads && secretaryMayRead(name, input) && delegation.canRead(profile.id, name)) {
+                        if (target != null && name in profile.reads && secretaryMayRead(name, input) && delegation.canRead(profile.id, name) && delegation.canReadScope(profile.id, name, input)) {
                             try {
                                 when {
                                     invalid(args) != null -> code = "schema_invalid"
@@ -531,7 +590,7 @@ internal fun toolDirectoryTool(
                                         val parts = target.execute(input)
                                         val value = parts.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }
                                         // Never return data after permission is withdrawn in flight.
-                                        if (!delegation.canRead(profile.id, name)) {
+                                        if (!delegation.canRead(profile.id, name) || !delegation.canReadScope(profile.id, name, input)) {
                                             code = "permission_withdrawn"
                                         } else {
                                             preview = value.take(1400)
@@ -557,27 +616,31 @@ internal fun toolDirectoryTool(
                             put("truncated", truncated)
                         }
                     }
-                    val visibleReceipts = receipts.map { item ->
+                    val visibleReceipts = receipts.mapIndexed { index, item ->
                         val name = item["tool_name"]!!.jsonPrimitive.content
-                        if (item["preview"] == JsonPrimitive("") || delegation.canRead(profile.id, name)) item
+                        val input = calls[index].jsonObject["arguments"]?.jsonObject ?: JsonObject(emptyMap())
+                        if (item["preview"] == JsonPrimitive("") || (delegation.canRead(profile.id, name) &&
+                                delegation.canReadScope(profile.id, name, input))) item
                         else buildJsonObject { put("tool_name", name); put("status", "permission_withdrawn") }
                     }
-                    val allPermitted = visibleReceipts.all { item ->
+                    suspend fun permitted(): Boolean = visibleReceipts.withIndex().all { (index, item) ->
                         item["preview"] == null || item["preview"] == JsonPrimitive("") ||
-                            delegation.canRead(profile.id, item["tool_name"]!!.jsonPrimitive.content)
+                            (delegation.canRead(profile.id, item["tool_name"]!!.jsonPrimitive.content) &&
+                                delegation.canReadScope(profile.id, item["tool_name"]!!.jsonPrimitive.content,
+                                    calls[index].jsonObject["arguments"]?.jsonObject ?: JsonObject(emptyMap())))
                     }
+                    val allPermitted = permitted()
                     val summary = if (question != null && allPermitted &&
                         visibleReceipts.any { it["status"] == JsonPrimitive("returned") }) {
                         delegation.summarize(profile.id, question, JsonArray(visibleReceipts).toString())
                     } else null
-                    val canReturn = visibleReceipts.all { item ->
-                        item["preview"] == null || item["preview"] == JsonPrimitive("") ||
-                            delegation.canRead(profile.id, item["tool_name"]!!.jsonPrimitive.content)
-                    }
+                    val canReturn = permitted()
                     listOf(UIMessagePart.Text(buildJsonObject {
                         put("actor", "secretary")
                         put("secretary_id", profile.id)
                         put("secretary_name", profile.name)
+                        put("task_ref", ticket.first)
+                        put("round", ticket.second)
                         put("mode", if (summary != null && canReturn) "local_read_and_model" else "local_read_only")
                         put("results", JsonArray(if (canReturn) visibleReceipts else visibleReceipts.map { item ->
                             buildJsonObject { put("tool_name", item["tool_name"]!!); put("status", "permission_withdrawn") }
@@ -586,6 +649,50 @@ internal fun toolDirectoryTool(
                         if (canReturn && summary != null) put("summary", summary)
                         put("notice", "实际工具回执的有限预览；需要完整原文或授权操作时直接调用对应工具，不代表业务写入成功。")
                     }.toString()))
+                }
+
+                "delegate_execute" -> {
+                    val delegation = checkNotNull(secretary)
+                    val obj = raw.jsonObject
+                    val id = (obj["secretary_id"] as? JsonPrimitive)?.contentOrNull
+                    val profile = if (id == null) profiles.singleOrNull() else profiles.singleOrNull { it.id == id }
+                    val name = (obj["tool_name"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                    val args = obj["arguments"] as? JsonObject ?: JsonObject(emptyMap())
+                    fun receipt(status: String, preview: String? = null, ticket: Pair<String, Int>? = null, truncated: Boolean = false) =
+                        listOf(UIMessagePart.Text(buildJsonObject {
+                            put("actor", "secretary")
+                            profile?.let { put("secretary_id", it.id); put("secretary_name", it.name) }
+                            put("tool_name", name); put("status", status)
+                            ticket?.let { put("task_ref", it.first); put("round", it.second) }
+                            if (preview != null) put("preview", preview)
+                            put("truncated", truncated)
+                            put("notice", "实际委托回执；仅表示该工具返回，不代表委托者亲历。")
+                        }.toString()))
+                    if (profile == null || name !in byName || !secretaryMayExecuteApproved(profile, name, args) ||
+                        invalid(raw) != null || !delegation.canExecute(profile.id, name, args)) {
+                        return@Tool receipt("not_permitted")
+                    }
+                    // Never use one approval to authorize multiple dispatches; unknown external
+                    // effects always require the explicit outer approval, even with existing grants.
+                    if (currentCoroutineContext()[ExecutionApproval]?.approved != true) throw ToolApprovalRequiredException()
+                    val continuation = (obj["task_ref"] as? JsonPrimitive)?.contentOrNull
+                    val ticket = delegation.reserve(profile.id, continuation, 1)
+                        // A resumed one-shot approval may have rebuilt the tool registry.
+                        // It authorizes exactly this one action, not the former read batch.
+                        ?: (if (continuation != null) delegation.reserve(profile.id, null, 1) else null)
+                        ?: return@Tool receipt("task_limit_or_expired")
+                    if (!delegation.canExecute(profile.id, name, args)) return@Tool receipt("permission_withdrawn", ticket = ticket)
+                    val target = byName.getValue(name)
+                    val parts = try {
+                        target.execute(args)
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: ToolApprovalRequiredException) { throw e }
+                    catch (_: Exception) { return@Tool receipt("unavailable_verify_before_retry", ticket = ticket) }
+                    if (!delegation.canExecute(profile.id, name, args)) return@Tool receipt("permission_withdrawn_after_dispatch", ticket = ticket)
+                    val returned = parts.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }
+                    val toolError = runCatching { (Json.parseToJsonElement(returned) as? JsonObject)?.get("ok") == JsonPrimitive(false) }.getOrDefault(false)
+                    receipt(if (parts.isEmpty()) "empty_result" else if (toolError) "tool_error" else "returned",
+                        returned.take(1400), ticket, returned.length > 1400 || parts.any { it !is UIMessagePart.Text })
                 }
 
                 "execute" -> {

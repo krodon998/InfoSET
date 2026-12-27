@@ -67,12 +67,21 @@ internal data class ReviewProgress(
     val reused: Int = 0,
     // Accepted notes may invalidate the evidence while a decision is returning.
     val editGeneration: Int = 0,
+    val pauseRequested: Boolean = false,
+    val followNewMembers: Boolean = false,
+    val processedCursor: Int? = null,
+    val observedStamps: Map<String, String> = emptyMap(),
+    val tailAttempts: Map<String, Int> = emptyMap(),
+    // null = a legacy in-flight review without a recorded scope; never guess its receipts.
+    val affectedGalaxyIds: Set<String>? = null,
+    val globalDecisionDeferred: Boolean = false,
+    val ledgerVerifiedCount: Int = 0,
 ) {
     fun accepts(runId: String?, batch: Int, cursor: Int, step: Int, epoch: Int) =
         !done && !paused && runId == run && batch == completed && cursor == ledgerCursor &&
             step == decisionSteps && epoch == generation
 
-    fun pauseWith(reason: String = "") = copy(paused = true, failure = reason, generation = generation + 1)
+    fun pauseWith(reason: String = "") = copy(paused = true, pauseRequested = false, failure = reason, generation = generation + 1)
 
     fun requiresDeleteApproval(note: ReviewNote) = note.retireReason != null && !allowDelete
 
@@ -83,17 +92,18 @@ internal data class ReviewProgress(
             ledgerIds = ledgerIds.take(ledgerCursor) + ledgerIds.drop(ledgerCursor).filterNot { it in ids })
     }
 
-    val total: Int get() = (ids.size + 15) / 16
+    val processedStart: Int get() = (processedCursor ?: completed * 16).coerceAtMost(ids.size)
+    val total: Int get() = completed + (ids.size - processedStart + 15) / 16
     val readyForDecision: Boolean get() = completed >= total && ledgerCursor >= ledgerIds.size && pendingDecision
     val done: Boolean get() = completed >= total && ledgerCursor >= ledgerIds.size && !pendingDecision
     val bindingLedger: Boolean get() = completed >= total && ledgerCursor < ledgerIds.size
     val ledgerBatch: List<String> get() = ledgerIds.drop(ledgerCursor).take(16)
-    val batch: List<String> get() = ids.drop(completed * 16).take(16)
+    val batch: List<String> get() = ids.drop(processedStart).take(16)
     val summary: String get() = "合并 $merged · 归类 $placed · 补标签 $tagged" +
         (if (reused > 0) " · 复用 $reused" else "") +
         (if (rewritten + retired == 0) "" else " · 改写 $rewritten · 移除 $retired") +
         " · 待确认 ${notes.size}" +
-        (if (ledgerIds.isNotEmpty()) " · 账本更新 $ledgerWrites" else "") +
+        (if (ledgerIds.isNotEmpty()) if (affectedGalaxyIds != null) " · 已核验 $ledgerVerifiedCount 颗" else " · 账本更新 $ledgerWrites" else "") +
         if (skipped == 0) "" else " · 跳过 $skipped"
     val stageIndex: Int get() = when {
         done -> 3
@@ -102,20 +112,24 @@ internal data class ReviewProgress(
         else -> 0
     }
     val label: String get() = when {
-        done -> "复核完成 · $total 批"
+        done -> if (globalDecisionDeferred) "星系账本已更新 · 总决策待其他星系整理" else "复核完成 · $total 批"
         readyForDecision -> (if (paused) "已暂停 · " else "") + "汇总星系账本 · 已处理 $decisionSteps 批"
         bindingLedger -> (if (paused) "已暂停 · " else "") + "核对原子 $ledgerCursor / ${ledgerIds.size} 颗"
+        pauseRequested -> "本批完成后暂停 · $completed / $total 批"
         paused -> "已暂停 · 完成 $completed / $total 批"
         else -> "已完成 $completed / $total 批 · 第 ${completed + 1} 批"
     }
-    fun advanceLedger(cursor: Int, writes: Int): ReviewProgress {
-        check(!paused && bindingLedger && ledgerCursor == cursor && writes >= 0)
-        return copy(ledgerCursor = ledgerCursor + ledgerBatch.size, ledgerWrites = ledgerWrites + writes)
+    fun affectedBy(ids: Collection<String>) = copy(affectedGalaxyIds = affectedGalaxyIds?.plus(ids))
+
+    fun advanceLedger(cursor: Int, writes: Int, verified: Int = 0): ReviewProgress {
+        check(!paused && bindingLedger && ledgerCursor == cursor && writes >= 0 && verified in 0..ledgerBatch.size)
+        return copy(ledgerCursor = ledgerCursor + ledgerBatch.size, ledgerWrites = ledgerWrites + writes,
+            ledgerVerifiedCount = ledgerVerifiedCount + verified)
     }
 
-    fun advanceDecision(expected: Int, finished: Boolean): ReviewProgress {
+    fun advanceDecision(expected: Int, finished: Boolean, deferred: Boolean = false): ReviewProgress {
         check(!paused && readyForDecision && expected == decisionSteps)
-        return copy(decisionSteps = decisionSteps + 1, pendingDecision = !finished)
+        return copy(decisionSteps = decisionSteps + 1, pendingDecision = !finished, globalDecisionDeferred = finished && deferred)
     }
 
     fun withUndo(item: ReviewChange, receipt: String): ReviewProgress {
@@ -135,8 +149,38 @@ internal data class ReviewProgress(
         val current = batch
         val touched = additions.flatMap { listOfNotNull(it.id, it.merge) }
         require(missed in 0..current.size && touched.all { it in current } && touched.distinct().size == touched.size)
-        return copy(completed = completed + 1, prepared = null, notes = notes + additions, skipped = skipped + missed)
+        return copy(completed = completed + 1, processedCursor = processedStart + current.size,
+            prepared = null, notes = notes + additions, skipped = skipped + missed)
     }
+}
+
+/** Only whole-galaxy runs follow new membership. Keep the processed prefix immutable.
+ * A changed member that has not been processed just replaces its version; a previously
+ * attempted member rejoins the tail at most twice, preventing ping-pong. */
+internal fun ReviewProgress.followTail(
+    rows: List<MemoryAtom>, keys: List<ReviewIdentity>, committed: Set<String>,
+): ReviewProgress {
+    if (!followNewMembers) return this
+    val byId = rows.associateBy { it.id }
+    val current = keys.associate { it.id to it.stamp }
+    val observed = observedStamps.ifEmpty { stamps }
+    val unprocessed = ids.drop(processedStart).toSet()
+    val dirty = keys.filter { it.id !in committed && observed[it.id] != it.stamp }
+    val pending = dirty.filter { it.id in unprocessed }
+    val additions = dirty.filter { it.id !in unprocessed && (tailAttempts[it.id] ?: 0) < 2 }
+    val attempts = tailAttempts.toMutableMap()
+    additions.forEach { attempts[it.id] = (attempts[it.id] ?: 0) + 1 }
+    val selected = pending + additions
+    return copy(
+        ids = ids + additions.map { it.id },
+        processedCursor = processedStart,
+        observedStamps = current,
+        tailAttempts = attempts,
+        versions = versions + selected.associate { it.id to requireNotNull(byId[it.id]).updatedAt },
+        stamps = stamps + selected.associate { it.id to it.stamp },
+        verified = verified - selected.map { it.id }.toSet(),
+        pendingDecision = pendingDecision || selected.isNotEmpty(),
+    )
 }
 
 /** Rank locally, then disclose at most eight short references. Caller supplies only the active library. */
@@ -187,7 +231,7 @@ internal fun reviewIdentity(
 ): ReviewIdentity {
     val legacy = me.rerere.rikkahub.data.ai.memoryStamp(listOf(
         atom.id, atom.updatedAt, atom.statement, atom.sourceKind, atom.sourceRef, atom.sourceExcerpt,
-        atom.occurredAt, atom.topic, atom.tags, atom.state, atom.pinned, atom.relations, atom.negativeFeedbackCount
+        atom.occurredAt, atom.topic, atom.tags, MemoryAtomState.ACTIVE, atom.pinned, atom.relations, atom.negativeFeedbackCount
     ).joinToString("\u0000"))
     val primary = atom.sourceKind?.trim()?.takeIf(String::isNotEmpty)?.let { kind ->
         atom.sourceRef?.trim()?.takeIf(String::isNotEmpty)?.let { kind to it }

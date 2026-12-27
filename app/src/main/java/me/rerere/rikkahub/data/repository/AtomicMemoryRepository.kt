@@ -420,7 +420,12 @@ class AtomicMemoryRepository(
         if (me.rerere.rikkahub.data.ai.isMemoryProjection(file.path)) return 0
         val existing = dao.getAtomsBySource(memoryId, MARKDOWN_SOURCE, file.path).associateBy { it.id }
         val ledger = if (file.ledgerRevision() != null) {
-            parseLedger(file.content.substringAfter("\n---\n")).associateBy { it.text }
+            val raw = file.content.substringAfter("\n---\n")
+            val local = file.localCanonicalHashes()
+            val managed = managedCanonicalEntries(raw).mapTo(hashSetOf()) { it.text }
+            parseLedger(raw).filterNot { entry ->
+                entry.section == "InfoSET 整理结果" && entry.text in managed && canonicalFactHash(entry.text) in local
+            }.associateBy { it.text }
         } else null
         val statements = ledger?.keys?.toList() ?: MarkdownMemoryImporter.extract(file)
         val identityPath = file.ledgerIdentityPath()
@@ -506,7 +511,7 @@ class AtomicMemoryRepository(
             ?.createdAt
             ?: fallback
 
-    suspend fun passiveSurface(
+    internal suspend fun passiveSurface(
         memoryId: String,
         query: String,
         tokenBudget: Int,
@@ -521,13 +526,15 @@ class AtomicMemoryRepository(
         ledgerFiles: List<MemoryFile> = emptyList(),
         galaxies: List<MemoryGalaxy> = emptyList(),
         standingDecision: String = "",
+        semanticHits: Map<String, SemanticRecallHit> = emptyMap(),
+        semanticThreshold: Double = 0.78,
     ): MemoryRecallResult = access(
         memoryId = memoryId,
         query = query,
         tokenBudget = tokenBudget,
         conversationId = conversationId,
-        destination = "PASSIVE_SURFACE",
-        standingDecision = standingDecision,
+        destination = if (intent != null) "PASSIVE_SURFACE_PENDING" else "PASSIVE_SURFACE",
+        standingDecision = standingDecision, semanticHits = semanticHits, semanticThreshold = semanticThreshold,
         includeAtoms = includeAtoms,
         ledgers = if (intent != null && ledgerFiles.isNotEmpty() && galaxies.isNotEmpty())
             GalaxyLedgerRecall(memoryId, galaxies, ledgerFiles, intent) else null,
@@ -536,6 +543,9 @@ class AtomicMemoryRepository(
         weights = weights,
         topK = topK, threshold = threshold,
     )
+
+    internal suspend fun confirmPassiveUse(traceId: String, actual: Map<String, Int>) =
+        dao.confirmPassiveUse(traceId, actual, clock())
 
     suspend fun activeRecall(
         memoryId: String,
@@ -655,9 +665,11 @@ class AtomicMemoryRepository(
         intent: RecallIntent? = null,
         ledgers: GalaxyLedgerRecall? = null,
         standingDecision: String = "",
+        semanticHits: Map<String, SemanticRecallHit> = emptyMap(),
+        semanticThreshold: Double = 0.78,
     ): MemoryRecallResult {
         val now = clock()
-        if (includeAtoms) refreshDormancy(memoryId, now)
+        if (includeAtoms || ledgers != null) refreshDormancy(memoryId, now)
         val scopes = recallScopes(memoryId)
         val effectiveKeys = scopeKeys + listOfNotNull(conversationId?.let { "conversation:$it" })
         val scopeStamp = if (scopes.isEmpty()) {
@@ -672,9 +684,14 @@ class AtomicMemoryRepository(
             return if (blocked.isEmpty()) rows else rows.filterNot { it.id in blocked }
         }
         // Both sources share one ranking, trace and feedback row per real atom.
-        val live = if (ledgers == null) null else eligibleRows()
-        val sources = ledgers?.sources(live.orEmpty(), scopes.keys,
-            ledgerSourceEdges(memoryId)).orEmpty()
+        val live = if (ledgers == null && semanticHits.isEmpty()) null else eligibleRows()
+        val edges = if (ledgers == null && semanticHits.isEmpty()) emptyMap() else ledgerSourceEdges(memoryId)
+        val semantic = live.orEmpty().mapNotNull { atom ->
+            val hit = semanticHits[atom.id]?.takeIf { it.similarity >= semanticThreshold &&
+                it.evidence == semanticEvidence(atom, edges[atom.id].orEmpty(), scopes[atom.id]) } ?: return@mapNotNull null
+            atom.id to hit.similarity
+        }.toMap()
+        val sources = ledgers?.sources(live.orEmpty(), scopes.keys, edges, semantic.keys).orEmpty()
         val traceId = traceKey?.let {
             val policyStamp = if (intent == null) "" else digest("intent-v3|" + query + "|" + tokenBudget +
                 "|" + intent.excludedWindows.sorted().joinToString())
@@ -694,6 +711,7 @@ class AtomicMemoryRepository(
         }
         val ranked = AtomicMemoryRecallEngine.recall(
             intent = intent,
+            semanticScores = semantic, semanticThreshold = semanticThreshold,
             atoms = pool,
             query = query,
             tokenBudget = tokenBudget,

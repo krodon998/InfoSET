@@ -5,6 +5,13 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
@@ -15,9 +22,11 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -61,13 +70,13 @@ internal fun ShelfScene(
     actor: String,
     notice: SnackbarHostState,
     onOpenBook: (String, Int, String?, Int?) -> Unit,
-    onOpenSettings: () -> Unit,
     pickFile: () -> Unit,
     back: @Composable () -> Unit,
     source: Modifier,
     lens: Modifier,
     rail: @Composable (Modifier) -> Unit,
     initialView: BindingView = BindingView.Flat,
+    dockBackdrop: dev.chrisbanes.haze.HazeState? = null,
 ) {
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
@@ -86,7 +95,11 @@ internal fun ShelfScene(
     val trashSnapshot by remember(repository) { repository.observeRemovedIds(owner) }.collectAsState(null)
     val all = itemsSnapshot.orEmpty()
     val removed = trashSnapshot.orEmpty()
-    val grouped by remember(repository) { repository.observeGroupedIds() }.collectAsState(emptySet())
+    val ownMemberships by remember(repository) { repository.observeOwnedGroupMemberships(owner) }.collectAsState(emptyList())
+    val grouped = remember(ownMemberships) { ownMemberships.mapTo(hashSetOf()) { it.readingItemId } }
+    val ownMembershipByGroup = remember(ownMemberships) {
+        ownMemberships.groupBy { it.groupId }.mapValues { (_, rows) -> rows.mapTo(hashSetOf()) { it.readingItemId } }
+    }
     var showGroups by rememberSaveable { mutableStateOf(false) }
     val groups by remember(repository) { repository.observeGroups() }.collectAsState(emptyList())
     val series by remember(repository) { repository.observeSeries() }.collectAsState(emptyList())
@@ -103,7 +116,8 @@ internal fun ShelfScene(
     val byBook = remember(marks) { marks.groupBy { it.readingItemId } }
     var view by rememberSaveable { mutableStateOf(initialView) }
     var tab by rememberSaveable { mutableStateOf("all") }
-    var notes by rememberSaveable { mutableStateOf(false) }
+    var surfaceTab by rememberSaveable { mutableIntStateOf(0) }
+    val settingsState = rememberSaveableStateHolder()
     var sort by rememberSaveable { mutableIntStateOf(0) }
     var query by rememberSaveable { mutableStateOf("") }
     var edit by rememberSaveable { mutableStateOf(false) }
@@ -115,6 +129,54 @@ internal fun ShelfScene(
     val position = rememberLazyListState()
     val group = groups.find { it.groupId == tab }
     var category by remember { mutableStateOf<ReadingGroupEntity?>(null) }
+    var partnerUnlink by remember(actor) { mutableStateOf<Pair<ReadingGroupEntity, List<String>>?>(null) }
+    var sourceBrowser by rememberSaveable { mutableStateOf(false) }
+    // Same immutable origin keys and directory membership used by infoset_reading.
+    var sourceFolderId by rememberSaveable { mutableStateOf<String?>(null) }
+    val visibleSources by produceState(emptyMap<String, ReadingSourceLocation>(), repository, all, removed, sourceBrowser) {
+        value = if (sourceBrowser) repository.sourceLocations(all.filterNot { it.readingItemId in removed }) else emptyMap()
+    }
+    val sourceFolders = remember(visibleSources) { readingSourceFolders(visibleSources.values) }
+    if (sourceBrowser) {
+        val folder = sourceFolders.keys.firstOrNull { it.id == sourceFolderId }
+        val children = sourceFolders.entries.filter { it.key.parent() == folder }
+            .sortedWith(compareBy({ it.key.repository }, { it.key.path }, { it.key.bindingId }))
+        val direct = if (folder == null) emptyList() else all.filter {
+            visibleSources[it.readingItemId]?.parentFolder() == folder && it.readingItemId !in removed
+        }.sortedBy { it.sourcePath }
+        me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
+            onDismissRequest = { sourceBrowser = false; sourceFolderId = null },
+            title = { Text(folder?.name ?: "来源文件夹") },
+            text = {
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
+                    item {
+                        Text(if (folder == null) "已迁入书籍的原始目录 · 只读" else folder.repository + "/" + folder.path,
+                            style = MaterialTheme.typography.bodySmall, color = p.ink2)
+                    }
+                    if (folder != null) item {
+                        TextButton(onClick = { sourceFolderId = folder.parent()?.id }) { Text("上一级") }
+                    }
+                    items(children, key = { it.key.id }) { entry ->
+                        Row(Modifier.fillMaxWidth().testTag("reading.source.${entry.key.id}")
+                            .clickable { sourceFolderId = entry.key.id }.padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(entry.key.name, Modifier.weight(1f), color = p.ink)
+                            Text("${entry.value} 项", color = p.ink2, fontSize = 12.sp)
+                        }
+                    }
+                    items(direct, key = { it.readingItemId }) { item ->
+                        Text(item.title, Modifier.fillMaxWidth().testTag("reading.source.item.${item.readingItemId}")
+                            .clickable {
+                                sourceBrowser = false; sourceFolderId = null
+                                onOpenBook(item.readingItemId, item.documentVersion, null, null)
+                            }.padding(vertical = 12.dp), color = p.ink)
+                    }
+                }
+            },
+            confirmButton = { TextButton({ sourceBrowser = false; sourceFolderId = null }) { Text("关闭") } },
+        )
+    }
+
     val mine = groups.filter { it.ownerActorId == owner }
     val inside by
         remember(repository, group) {
@@ -212,6 +274,65 @@ internal fun ShelfScene(
         }
     }
     category?.let { selectedGroup ->
+        if (selectedGroup.ownerActorId != owner) {
+            val currentPartner = selectedGroup.ownerActorId == actor && actor != owner
+            var copyName by remember(selectedGroup) { mutableStateOf(selectedGroup.name + "（我的副本）") }
+            var deletingPartner by remember(selectedGroup, actor) { mutableStateOf(false) }
+            if (deletingPartner && currentPartner) {
+                me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
+                    onDismissRequest = { deletingPartner = false },
+                    title = { Text("删除 Aire 的分类「" + selectedGroup.name + "」？") },
+                    text = { Text("仅删除这一分类及其书籍归属关系。所有书本、原文、双方阅读位置、批注及其他分类全部保留。") },
+                    confirmButton = { TextButton(onClick = {
+                        category = null
+                        update {
+                            repository.humanRemovePartnerGroup(owner, actor, selectedGroup.groupId)
+                            if (tab == selectedGroup.groupId) select("all")
+                            notice.showSnackbar("分类已删除，全部书籍和阅读记录保留")
+                        }
+                    }) { Text("确认删除分类（保留书籍）", color = p.signal) } },
+                    dismissButton = { TextButton({ deletingPartner = false }) { Text("取消") } },
+                )
+                return@let
+            }
+            me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
+                onDismissRequest = { category = null },
+                title = { Text(if (currentPartner) "Aire 的分类" else "其他读者的分类") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(selectedGroup.name, color = p.ink)
+                        Text(if (currentPartner) "由 Aire 创建。你可以查看、复制或明确删除这个分类；书籍和阅读记录不受影响。" else "由另一位读者管理。可查看原分类，不能改动对方的归属或阅读记录。",
+                            style = MaterialTheme.typography.bodySmall, color = p.ink2)
+                        if (currentPartner) {
+                            OutlinedTextField(copyName, { copyName = it }, singleLine = true,
+                                label = { Text("我的分类名称") })
+                            Text("复制书籍归属到自己的独立分类，不复制原书、批注或进度，也不会恢复已移除的书。",
+                                style = MaterialTheme.typography.bodySmall, color = p.ink2)
+                        }
+                    }
+                },
+                confirmButton = {
+                    if (currentPartner) TextButton(enabled = copyName.isNotBlank(), onClick = {
+                        category = null
+                        update {
+                            val copied = repository.copyPartnerGroupToMyShelf(owner, actor,
+                                selectedGroup.groupId, copyName)
+                            select(copied.groupId)
+                            notice.showSnackbar("已复制为我的分类，原分类未改动")
+                        }
+                    }) { Text("复制为我的分类") }
+                    else TextButton({ category = null; select(selectedGroup.groupId) }) { Text("查看分类") }
+                },
+                dismissButton = { Row {
+                    if (currentPartner) {
+                        TextButton({ deletingPartner = true }) { Text("删除分类", color = p.signal) }
+                        TextButton({ category = null; select(selectedGroup.groupId) }) { Text("查看分类") }
+                    }
+                    TextButton({ category = null }) { Text("取消") }
+                } },
+            )
+            return@let
+        }
         var draft by remember(selectedGroup) { mutableStateOf(selectedGroup.name) }
         var deleting by remember(selectedGroup) { mutableStateOf(false) }
         var withBooks by remember(selectedGroup) { mutableStateOf(false) }
@@ -245,6 +366,22 @@ internal fun ShelfScene(
             } },
         )
     }
+    partnerUnlink?.let { (sourceGroup, items) ->
+        me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
+            onDismissRequest = { partnerUnlink = null },
+            title = { Text("从 Aire 的分类移出？") },
+            text = { Text("仅解除选中书籍在「" + sourceGroup.name + "」中的归属关系，保留原书、其他分类、双方阅读进度和批注。") },
+            confirmButton = { TextButton(onClick = {
+                partnerUnlink = null
+                update {
+                    repository.humanUnlinkPartnerGroupBooks(owner, actor, sourceGroup.groupId, items)
+                    finish()
+                    notice.showSnackbar("已移出此分类，书籍与阅读记录保留")
+                }
+            }) { Text("确认移出", color = p.signal) } },
+            dismissButton = { TextButton({ partnerUnlink = null }) { Text("取消") } },
+        )
+    }
     val current = if (!shelfReady) null else lift.id?.let { id ->
         resolveShelfDetail(id, lift.seriesId, books, all, removed, series)
     }
@@ -258,13 +395,13 @@ internal fun ShelfScene(
         }
     }
     BackHandler(
-        panel.isNotEmpty() || lift.id != null || edit || notes || tab != "all" || query.isNotEmpty()
+        panel.isNotEmpty() || lift.id != null || edit || surfaceTab != 0 || tab != "all" || query.isNotEmpty()
     ) {
         when {
             lift.id != null -> lift.settle(false)
             panel.isNotEmpty() -> panel = ""
             edit -> finish()
-            notes -> notes = false
+            surfaceTab != 0 -> surfaceTab = 0
             query.isNotEmpty() -> {
                 query = ""
                 focus.clearFocus()
@@ -291,14 +428,9 @@ internal fun ShelfScene(
             Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()
         ) {
             val zoom = LocalDensity.current.fontScale
-            val narrow = maxWidth.value < 264 + 72 * zoom
+            val availableWidth = maxWidth.value
+            val narrow = availableWidth < 264 + 72 * zoom
             val compactSpine = spine && (narrow || tray)
-            val title = if (notes) "见闻" else if (tray) "共享已移除" else group?.name ?: (if (tab == "recent") "最近阅读" else series.find { it.seriesId == tab }?.title ?: "书架")
-            val heading = if (notes) title else "$title · " + books.size
-            val room =
-                maxWidth.value - 74 - (if (notes) 0 else if (spine && !compactSpine) 2 else 1) * 46
-            val em = min(26f, room / (zoom * heading.length * 1.12f)).coerceAtLeast(14f)
-
             val behind = if (lift.id != null) Modifier.clearAndSetSemantics {} else Modifier
             Box(
                 Modifier.fillMaxSize().then(behind).graphicsLayer {
@@ -306,14 +438,36 @@ internal fun ShelfScene(
                     alpha = 1f - a
                 }
             ) {
-                Column(Modifier.fillMaxSize().then(source)) {
+                Box(Modifier.fillMaxSize().then(source)) {
+                    AnimatedContent(
+                        targetState = surfaceTab,
+                        modifier = Modifier.fillMaxSize().clipToBounds(),
+                        transitionSpec = {
+                            if (quiet) EnterTransition.None togetherWith ExitTransition.None
+                            else {
+                                val direction = if (targetState > initialState) 1 else -1
+                                slideInHorizontally(animationSpec = tween(250)) { it * direction } togetherWith
+                                    slideOutHorizontally(animationSpec = tween(250)) { -it * direction }
+                            }
+                        },
+                        label = "书架同级平移",
+                    ) { page ->
+                        val notes = page == 1
+                        val settings = page == 2
+                        val secondary = page != 0
+                        val title = if (settings) "设置" else if (notes) "见闻" else if (tray) "共享已移除" else group?.name ?: (if (tab == "recent") "最近阅读" else series.find { it.seriesId == tab }?.title ?: "书架")
+                        val heading = if (secondary) title else "$title · " + books.size
+                        val room =
+                            availableWidth - 74 - (if (secondary) 0 else if (spine && !compactSpine) 2 else 1) * 46
+                        val em = min(26f, room / (zoom * heading.length * 1.12f)).coerceAtLeast(14f)
+                        Column(Modifier.fillMaxSize()) {
                     Row(
                         Modifier.fillMaxWidth()
                             .padding(start = 4.dp, end = 14.dp, top = 6.dp)
                             .heightIn(min = 54.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        back()
+                        if (!secondary) back() else Spacer(Modifier.width(14.dp))
                         Text(
                             heading,
                             Modifier.weight(1f),
@@ -322,7 +476,7 @@ internal fun ShelfScene(
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                         )
-                        if (!notes) {
+                        if (!secondary) {
                             if (spine && !compactSpine) {
                                 ShelfButton(
                                     ShelfTool.Search,
@@ -349,7 +503,11 @@ internal fun ShelfScene(
                             if (edit) ShelfButton(ShelfTool.Done, Modifier.testTag("reading.edit")) { finish() }
                         }
                     }
-                    if (notes) {
+                    if (settings) {
+                        settingsState.SaveableStateProvider("shelf-settings") {
+                            ShelfSettings(repository, embedded = true, modifier = Modifier.weight(1f).fillMaxWidth())
+                        }
+                    } else if (notes) {
                         ShelfNotes(repository, actor, all, onOpenBook)
                     } else {
                         androidx.compose.animation.AnimatedVisibility(panel == "view") {
@@ -421,16 +579,18 @@ internal fun ShelfScene(
                     @Composable
                     fun choice(key: String, label: String, cell: Modifier = Modifier) {
                         val active = tab == key
-                        val owned = mine.firstOrNull { it.groupId == key }
+                        val classification = groups.firstOrNull { it.groupId == key }
                         val touch = remember(key) { MutableInteractionSource() }
                         val down by touch.collectIsPressedAsState()
                         val halo by animateFloatAsState(if (down) .18f else if (active) .09f else 0f, label = "分组")
                         Box(cell.height(44.dp).clip(CircleShape)
                             .background(p.accent.copy(alpha = halo))
+                            .then(if (classification != null) Modifier.testTag("reading.group.$key") else Modifier)
                             .semantics { selected = active }
                             .combinedClickable(enabled = !edit, interactionSource = touch, indication = null,
                                 onClick = { select(key) },
-                                onLongClick = if (owned == null) null else ({ category = owned })),
+                                onLongClickLabel = classification?.let { "管理分类" },
+                                onLongClick = classification?.let { target -> { category = target } }),
                             contentAlignment = Alignment.Center) {
                             Text(label, Modifier.padding(horizontal = 7.dp),
                                 color = if (active) accent else p.ink2, fontSize = 14.sp,
@@ -450,7 +610,7 @@ internal fun ShelfScene(
                             }
                             choice("all", "全部 · $total", Modifier.weight(1.22f))
                             choice("star", "收藏", Modifier.weight(.82f))
-                            choice("loose", "未分组", Modifier.weight(1f))
+                            choice("loose", "我的未分组", Modifier.weight(1f))
                             ShelfButton(if (showGroups) ShelfTool.Fold else ShelfTool.Unfold, enabled = !edit) {
                                 showGroups = !showGroups
                             }
@@ -461,6 +621,8 @@ internal fun ShelfScene(
                             .verticalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             choice("recent", "最近阅读")
                             groups.forEach { choice(it.groupId, it.name) }
+                            TextButton(enabled = !edit, onClick = { sourceFolderId = null; sourceBrowser = true },
+                                modifier = Modifier.testTag("reading.source.directory")) { Text("来源文件夹") }
                             ShelfButton(ShelfTool.Group, enabled = !edit, name = "新建分组") {
                                 name = ""
                                 panel = "new"
@@ -524,19 +686,29 @@ internal fun ShelfScene(
                                             Modifier.weight(1f)
                                                 .horizontalScroll(rememberScrollState())
                                         ) {
+                                            group?.takeIf { it.ownerActorId == actor && actor != owner }?.let { sourceGroup ->
+                                                ShelfAction("移出 Aire 的分类", enabled = expandedChoices.isNotEmpty()) {
+                                                    partnerUnlink = sourceGroup to expandedChoices.toList()
+                                                }
+                                            }
+                                            Text("我的分类", Modifier.padding(horizontal = 6.dp), color = p.ink2)
                                             mine.forEach { g ->
-                                                val include = g.groupId != tab
-                                                ShelfAction(
-                                                    (if (include) "加入 " else "移出 ") + g.name
-                                                ) {
+                                                val members = ownMembershipByGroup[g.groupId].orEmpty()
+                                                val any = expandedChoices.any { it in members }
+                                                val all = expandedChoices.isNotEmpty() && expandedChoices.all { it in members }
+                                                if (!all) ShelfAction("加入 " + g.name, enabled = expandedChoices.isNotEmpty()) {
                                                     update {
-                                                        repository.setGroupMembers(
-                                                            owner,
-                                                            g.groupId,
-                                                            expandedChoices,
-                                                            include,
-                                                        )
+                                                        repository.setGroupMembers(owner, g.groupId, expandedChoices, true)
+                                                        // Always show the actual user-owned destination after adding.
+                                                        select(g.groupId)
+                                                        notice.showSnackbar("已加入我的分类「" + g.name + "」，对方分类保留")
+                                                    }
+                                                }
+                                                if (any) ShelfAction("移出 " + g.name) {
+                                                    update {
+                                                        repository.setGroupMembers(owner, g.groupId, expandedChoices, false)
                                                         finish()
+                                                        notice.showSnackbar("已从我的分类「" + g.name + "」移出，对方分类保留")
                                                     }
                                                 }
                                             }
@@ -653,21 +825,25 @@ internal fun ShelfScene(
                                 }
                             }
                     }
+                        }
+                    }
                 }
                 ShelfDock(
                     Modifier.align(Alignment.BottomCenter),
                     lens,
-                    notes,
+                    surfaceTab == 1,
                     edit,
                     choices.size,
                     tray,
                     quiet,
-                    home = { notes = false },
-                    journal = { notes = true },
-                    settings = onOpenSettings,
+                    home = { surfaceTab = 0; focus.clearFocus() },
+                    journal = { surfaceTab = 1; panel = ""; focus.clearFocus() },
+                    settings = { surfaceTab = 2; panel = ""; focus.clearFocus() },
                     group = { panel = "group" },
                     remove = { panel = "remove" },
                     purge = { panel = "purge" },
+                    backdrop = dockBackdrop,
+                    settingsSelected = surfaceTab == 2,
                 )
             }
             if (current != null) {

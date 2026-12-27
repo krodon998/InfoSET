@@ -24,9 +24,9 @@ internal fun memoryTextGenerationParams(
 
 /** A zero with no reported cache activity is also the default for a missing field.
  * Validate before subtraction, including large accumulated totals from the usage ledger. */
-internal fun reportedCacheRate(total: Long, cached: Long, writes: Long): String? {
+internal fun reportedCacheRate(total: Long, cached: Long, writes: Long, readReported: Boolean? = null): String? {
     if (total <= 0 || cached !in 0..total || writes !in 0..(total - cached) ||
-        (cached == 0L && writes == 0L)) return null
+        (readReported == false || (readReported != true && cached == 0L && writes == 0L))) return null
     return String.format(Locale.US, "%.1f", cached.toDouble() / total * 100).removeSuffix(".0") + "%"
 }
 

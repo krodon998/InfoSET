@@ -107,6 +107,9 @@ import me.rerere.rikkahub.service.MediaCreationForegroundService
 import me.rerere.rikkahub.ui.activity.SafeModeActivity
 import me.rerere.rikkahub.ui.components.message.LocalOpenChatMoment
 import me.rerere.rikkahub.ui.components.message.LocalOpenChatLetter
+import me.rerere.rikkahub.ui.components.message.LocalOpenChatObject
+import me.rerere.ai.ui.UIMessageAnnotation.ChatObjectReference
+import me.rerere.rikkahub.data.repository.sourceRefOrNull
 import me.rerere.rikkahub.ui.components.ui.ErrorCardsDisplay
 import me.rerere.rikkahub.ui.components.ui.TTSController
 import me.rerere.rikkahub.ui.context.LocalASRState
@@ -549,7 +552,14 @@ class RouteActivity : ComponentActivity() {
         var pendingLetters by remember(inSet, settings.assistantId) {
             mutableStateOf(emptyMap<String, String>())
         }
-        fun returnToNarration(postId: String? = null, letter: Pair<String, String>? = null) {
+        var pendingObjects by remember(inSet, settings.assistantId) {
+            mutableStateOf(emptyList<ChatObjectReference>())
+        }
+        fun returnToNarration(
+            postId: String? = null,
+            letter: Pair<String, String>? = null,
+            objectShare: ChatObjectReference? = null,
+        ) {
             if (!inSet || backStack !== stacks[axis] ||
                 settingsStore.settingsFlow.value.assistantId != settings.assistantId
             ) return
@@ -560,6 +570,15 @@ class RouteActivity : ComponentActivity() {
             } else if (letter != null) {
                 if (source !is Screen.MailboxLetter && source !is Screen.MailboxSettings) return
                 pendingLetters = pendingLetters + letter
+            } else if (objectShare != null) {
+                if (objectShare.sourceRefOrNull() == null) return
+                val correctSource = when (objectShare.kind) {
+                    "reading_item" -> source is Screen.ReadingBook && !source.chatReference
+                    "shared_diary" -> source == Screen.Diary
+                    else -> false
+                }
+                if (!correctSource) return
+                if (objectShare !in pendingObjects) pendingObjects = pendingObjects + objectShare
             } else if (source != Screen.SetMoments) return
             val chatStack = stacks.getValue(SetAxis.CHAT)
             val previous = chatStack.lastOrNull { it is Screen.Chat } as? Screen.Chat
@@ -980,7 +999,14 @@ class RouteActivity : ComponentActivity() {
                                     if (backStack.lastOrNull() == key) backStack.removeLastOrNull()
                                 }
                             }
-                            entry<Screen.Diary> { me.rerere.rikkahub.ui.pages.software.DiaryPage() }
+                            entry<Screen.Diary> {
+                                me.rerere.rikkahub.ui.pages.software.DiaryPage(onShareDiary = if (inSet) ({ id ->
+                                    returnToNarration(objectShare = ChatObjectReference("shared_diary", id))
+                                }) else null)
+                            }
+                            entry<Screen.DiaryReference> { key ->
+                                me.rerere.rikkahub.ui.pages.software.DiaryPage(initialSharedReference = key.id)
+                            }
                             entry<Screen.AireTasks> { me.rerere.rikkahub.ui.pages.software.AgendaPage(initialTasks=true) }
                             entry<Screen.Agenda> { me.rerere.rikkahub.ui.pages.software.AgendaPage() }
                             entry<Screen.Todo> { me.rerere.rikkahub.ui.pages.software.AgendaPage(standalone=true) }
@@ -1112,7 +1138,22 @@ class RouteActivity : ComponentActivity() {
                                     axis == SetAxis.CHAT && key.unifiedTimeline &&
                                         backStack.size == 2 && backStack.lastOrNull() == key
                                 }.orEmpty()
-                                CompositionLocalProvider(LocalOpenChatMoment provides openMoment, LocalOpenChatLetter provides openLetter) {
+                                val openObject: ((ChatObjectReference, String) -> Unit)? = if (Screen.SoftwareHome in backStack) {
+                                    ({ ref, message ->
+                                        if (backStack.lastOrNull() == key && ref.sourceRefOrNull() != null) {
+                                            returnedFromMoment = true
+                                            originMessage = message
+                                            when (ref.kind) {
+                                                "reading_item" -> backStack.add(Screen.ReadingBook(ref.objectId,
+                                                    ref.documentVersion, chatReference = true))
+                                                "shared_diary" -> backStack.add(Screen.DiaryReference(ref.objectId))
+                                                else -> Unit
+                                            }
+                                        }
+                                    })
+                                } else null
+                                CompositionLocalProvider(LocalOpenChatMoment provides openMoment,
+                                    LocalOpenChatLetter provides openLetter, LocalOpenChatObject provides openObject) {
                                     ChatPage(
                                         id = Uuid.parse(key.id),
                                         viewportRouteActive = foregroundScreen == key,
@@ -1140,6 +1181,10 @@ class RouteActivity : ComponentActivity() {
                                             backStack.size == 2 && backStack.lastOrNull() == key
                                         ) pendingLetters else emptyMap(),
                                         onLettersAttached = { pendingLetters = emptyMap() },
+                                        pendingObjects = if (axis == SetAxis.CHAT && key.unifiedTimeline &&
+                                            backStack.size == 2 && backStack.lastOrNull() == key
+                                        ) pendingObjects else emptyList(),
+                                        onObjectsAttached = { pendingObjects = emptyList() },
                                         pendingMomentIds = shares,
                                         onMomentsAttached = {
                                             originMessage = null
@@ -1327,7 +1372,6 @@ class RouteActivity : ComponentActivity() {
                                         // Normal reading follows edits. A note points at the exact version it quotes.
                                         backStack.add(Screen.ReadingBook(itemId, version.takeIf { section != null }, section, offset))
                                     },
-                                    onOpenSettings = { backStack.add(Screen.ReadingSettings) },
                                 )
                             }
 
@@ -1338,6 +1382,10 @@ class RouteActivity : ComponentActivity() {
                                     initialSectionId = key.sectionId,
                                     initialOffset = key.offset,
                                     onOpenSettings = { backStack.add(Screen.ReadingSettings) },
+                                    referenceOnly = key.chatReference,
+                                    onShareBook = if (inSet && !key.chatReference) ({ id, version ->
+                                        returnToNarration(objectShare = ChatObjectReference("reading_item", id, version))
+                                    }) else null,
                                 )
                             }
 
@@ -1538,8 +1586,8 @@ class RouteActivity : ComponentActivity() {
                                 SkillDetailPage(skillName = key.skillName)
                             }
 
-                            entry<Screen.MessageSearch> {
-                                SearchPage()
+                            entry<Screen.MessageSearch> { key ->
+                                SearchPage(initialQuery = key.initialQuery)
                             }
 
                             entry<Screen.Stats> {
@@ -1729,6 +1777,7 @@ sealed interface Screen : NavKey {
     @Serializable data class TaskSource(val postId: String, val taskId: String) : Screen
 
     @Serializable data object Diary : Screen
+    @Serializable data class DiaryReference(val id: String) : Screen
     @Serializable data object AireTasks : Screen
     @Serializable data object Agenda : Screen
     @Serializable data object Todo : Screen
@@ -1897,6 +1946,7 @@ sealed interface Screen : NavKey {
         val documentVersion: Int? = null,
         val sectionId: String? = null,
         val offset: Int? = null,
+        val chatReference: Boolean = false,
     ) : Screen
 
     @Serializable
@@ -2039,7 +2089,7 @@ sealed interface Screen : NavKey {
     data class SkillDetail(val skillName: String) : Screen
 
     @Serializable
-    data object MessageSearch : Screen
+    data class MessageSearch(val initialQuery: String? = null) : Screen
 
     @Serializable
     data object Stats : Screen

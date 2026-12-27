@@ -155,11 +155,33 @@ interface MemoryAtomDAO {
         if (candidates.isNotEmpty()) insertCandidates(candidates)
         if (injectedAtomIds.isNotEmpty()) {
             if (trace.mode == MemoryAccessMode.PASSIVE_SURFACE.name) {
-                markSurfaced(injectedAtomIds, trace.createdAt)
+                if (trace.destination != "PASSIVE_SURFACE_PENDING") markSurfaced(injectedAtomIds, trace.createdAt)
             } else {
                 markRecalled(injectedAtomIds, trace.createdAt)
             }
         }
+        return true
+    }
+
+    @Query("UPDATE memory_recall_trace SET destination = 'PASSIVE_SURFACE', injected_tokens = :tokens, " +
+        "injected_content = :content WHERE id = :traceId AND destination = 'PASSIVE_SURFACE_PENDING'")
+    suspend fun confirmSurfaceTrace(traceId: String, tokens: Int, content: String): Int
+
+    @Query("UPDATE memory_recall_candidate SET injected = 0, token_cost = 0 " +
+        "WHERE trace_id = :traceId AND atom_id NOT IN (:actual)")
+    suspend fun clearUnusedSurfaceCandidates(traceId: String, actual: List<String>)
+
+    /** One durable compare-and-set per actual turn, not per preview or fallback. */
+    @Transaction
+    suspend fun confirmPassiveUse(traceId: String, actual: Map<String, Int>, at: Long): Boolean {
+        if (actual.isEmpty()) return false
+        val candidates = getCandidates(traceId).filter { it.injected && it.atomId in actual && it.statement.isNotBlank() }
+        if (candidates.isEmpty()) return false
+        val ids = candidates.map { it.atomId }
+        if (confirmSurfaceTrace(traceId, ids.sumOf { actual.getValue(it).coerceAtLeast(0) },
+                candidates.joinToString("\n") { it.statement }) != 1) return false
+        clearUnusedSurfaceCandidates(traceId, ids)
+        markSurfaced(ids, at)
         return true
     }
 

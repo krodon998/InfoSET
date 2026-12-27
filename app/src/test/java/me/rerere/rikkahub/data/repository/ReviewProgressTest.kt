@@ -5,6 +5,41 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReviewProgressTest {
+    @Test fun affectedGalaxyScopePersistsAndCanReportDeferredGlobalDecision() {
+        val scoped = ReviewProgress("run", "source", 1, emptyList(), 0, Int.MAX_VALUE,
+            pendingDecision = true, affectedGalaxyIds = setOf("source"))
+            .affectedBy(setOf("destination"))
+        val completed = scoped.advanceDecision(0, true, deferred = true)
+        assertEquals(setOf("source", "destination"), completed.affectedGalaxyIds)
+        assertTrue(completed.done)
+        assertTrue(completed.globalDecisionDeferred)
+        assertTrue(completed.label.contains("待其他星系整理"))
+        val verified = scoped.copy(ledgerIds = listOf("fact")).advanceLedger(0, writes = 0, verified = 1)
+        assertEquals(1, verified.ledgerVerifiedCount)
+        assertEquals(0, verified.ledgerWrites)
+        assertTrue(verified.readyForDecision)
+        val legacy = scoped.copy(affectedGalaxyIds = null)
+        assertNull(legacy.affectedBy(setOf("destination")).affectedGalaxyIds)
+    }
+
+    @Test fun arrivingMemberStartsAfterPartialBatchAndPauseCommitsFirst() {
+        val first = ReviewProgress("r", "g", 1, listOf("a"), 0, Int.MAX_VALUE,
+            pendingDecision = true, followNewMembers = true, observedStamps = mapOf("a" to "v1"))
+        val requested = first.copy(pauseRequested = true)
+        assertTrue(requested.accepts("r", 0, 0, 0, 0))
+        val next = requested.advance(0, emptyList(), 0)
+        val atoms = listOf("a", "b").map {
+            me.rerere.rikkahub.data.model.MemoryAtom(it, "m", it, createdAt = 1, updatedAt = 1)
+        }
+        val tail = next.followTail(atoms, listOf(ReviewIdentity("a", "v1", emptyList()),
+            ReviewIdentity("b", "v1", emptyList())), setOf("a"))
+        assertEquals(listOf("b"), tail.batch)
+        assertEquals(2, tail.total)
+        assertEquals(1, tail.completed)
+        assertTrue(tail.pauseWith().paused)
+        assertFalse(tail.pauseWith().pauseRequested)
+    }
+
     @Test fun progressExplainsWhichUnitIsBeingProcessedIncludingRestoredReviews() {
         val first = ReviewProgress("r", "g", 1, listOf("a", "b"), 0, 16, pendingDecision = true)
         assertEquals(0, first.stageIndex)

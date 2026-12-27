@@ -2,8 +2,6 @@ package me.rerere.rikkahub.ui.pages.reading
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.ui.input.pointer.pointerInput
 import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -22,6 +20,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.*
 import me.rerere.rikkahub.ui.pages.software.visual.*
+import me.rerere.rikkahub.ui.pages.software.GlassTabTrack
+import me.rerere.rikkahub.ui.pages.software.rememberLensTravel
+import dev.chrisbanes.haze.HazeState
 
 internal enum class ShelfTool(val label: String, val geometry: String) {
     Fold("收起分组", "M6 15l6-6 6 6"),
@@ -138,15 +139,49 @@ internal fun ShelfDock(
     group: () -> Unit,
     remove: () -> Unit,
     purge: () -> Unit,
+    backdrop: HazeState? = null,
+    settingsSelected: Boolean = false,
 ) {
     val p = Infoset.palette
     val shape = CircleShape
-    var drag by remember { mutableStateOf<Float?>(null) }
     val actions by rememberUpdatedState(listOf(home, journal, settings))
+    if (!edit) {
+        // The moving lens must sample the actual rail and its single icon row.
+        // An ordinary translucent fill cannot refract the content under its rim.
+        val travel = rememberLensTravel(if (settingsSelected) 2 else if (notes) 1 else 0, quiet)
+        GlassTabTrack(
+            count = 3,
+            travel = travel,
+            palette = p,
+            backdrop = if (quiet) null else backdrop,
+            modifier = modifier.padding(bottom = 15.dp).widthIn(max = 224.dp)
+                .fillMaxWidth(.92f).height(58.dp),
+            tag = "reading.dock.lens",
+            onRelease = { actions[it]() },
+        ) {
+            listOf(ShelfTool.Library, ShelfTool.Journal, ShelfTool.Settings).forEachIndexed { i, tool ->
+                val active = travel.position.value.roundToInt() == i
+                val size by animateFloatAsState(
+                    if (active && travel.scrubbing.value && !quiet) 1.18f else 1f,
+                    InfosetMotion.release(), label = "书架滑选",
+                )
+                Box(
+                    Modifier.weight(1f).fillMaxHeight().clip(shape)
+                        .clickable(role = Role.Tab, onClick = { actions[i]() })
+                        .testTag("reading.dock." + tool.name)
+                        .semantics { contentDescription = tool.label; selected = active },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    DrawTool(tool, if (active) p.ink else p.ink2, 23.dp * size)
+                }
+            }
+        }
+        return
+    }
     BoxWithConstraints(
         modifier
             .padding(bottom = 15.dp)
-            .widthIn(max = if (edit) 306.dp else 224.dp)
+            .widthIn(max = 306.dp)
             .fillMaxWidth(.92f)
             .height(58.dp)
             .shadow(9.dp, shape, ambientColor = p.ink, spotColor = p.ink.copy(.34f))
@@ -154,77 +189,25 @@ internal fun ShelfDock(
             .then(lens)
             .background(p.sheet.copy(if (p.night) .26f else .31f))
             .wetEdge(p.night)
-            .pointerInput(edit) {
-                if (!edit) detectHorizontalDragGestures(
-                    onDragStart = { drag = (it.x * 3 / size.width - .5f).coerceIn(0f, 2f) },
-                    onDragCancel = { drag = null },
-                    onDragEnd = { val end = drag; drag = null; if (end != null) actions[end.roundToInt()]() },
-                ) { change, _ ->
-                    change.consume()
-                    drag = (change.position.x * 3 / size.width - .5f).coerceIn(0f, 2f)
-                }
-            }
             .padding(5.dp)
     ) {
-        val third = maxWidth / 3
-        val target = drag ?: if (notes) 1f else 0f
-        val x by animateFloatAsState(target, InfosetMotion.release(), label = "moving glass")
-        if (!edit)
-            Box(
-                Modifier.offset(x = third * if (quiet) target else x)
-                    .width(third)
-                    .fillMaxHeight()
-                    .clip(shape)
-                    .background(Brush.linearGradient(listOf(p.ink.copy(.1f), p.ink.copy(.045f))))
-                    .wetEdge(p.night)
-            )
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-            if (edit) {
-                androidx.compose.material3.Text(
-                    "已选 " + count,
-                    Modifier.weight(1f).padding(start = 18.dp),
-                    maxLines = 1,
-                    color = p.ink,
-                    fontSize = 14.sp,
-                )
-                if (tray) ShelfButton(ShelfTool.Trash, name = "彻底删除", tone = p.signal, enabled = count > 0, action = purge)
-                if (!tray) ShelfButton(ShelfTool.Group, enabled = count > 0, action = group)
-                ShelfButton(
-                    if (tray) ShelfTool.Restore else ShelfTool.Trash,
-                    enabled = count > 0,
-                    tone = if (tray) p.ink else p.signal,
-                    action = remove,
-                )
-            } else {
-                listOf(ShelfTool.Library, ShelfTool.Journal, ShelfTool.Settings).forEachIndexed {
-                    i,
-                    tool ->
-                    val active = target.roundToInt() == i
-                    val size by animateFloatAsState(if (active && drag != null && !quiet) 1.18f else 1f, InfosetMotion.release(), label = "书架滑选")
-                    Box(
-                        Modifier.weight(1f)
-                            .fillMaxHeight()
-                            .clip(shape)
-                            .clickable(
-                                role = Role.Tab,
-                                onClick =
-                                    when (i) {
-                                        0 -> home
-                                        1 -> journal
-                                        else -> settings
-                                    },
-                            )
-                            .testTag("reading.dock." + tool.name)
-                            .semantics {
-                                contentDescription = tool.label
-                                selected = active
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        DrawTool(tool, if (active) p.ink else p.ink2, 23.dp * size)
-                    }
-                }
-            }
+            androidx.compose.material3.Text(
+                "已选 " + count,
+                Modifier.weight(1f).padding(start = 18.dp),
+                maxLines = 1,
+                color = p.ink,
+                fontSize = 14.sp,
+            )
+            if (tray) ShelfButton(ShelfTool.Trash, name = "彻底删除", tone = p.signal, enabled = count > 0, action = purge)
+            if (!tray) ShelfButton(ShelfTool.Group, enabled = count > 0, action = group)
+            ShelfButton(
+                if (tray) ShelfTool.Restore else ShelfTool.Trash,
+                enabled = count > 0,
+                tone = if (tray) p.ink else p.signal,
+                action = remove,
+            )
+
         }
     }
 }

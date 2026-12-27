@@ -47,6 +47,21 @@ class UsageRecordDAOTest {
         assertEquals(mapOf("2026-08-12" to 2, "2026-08-13" to 1), counts.associate { it.day to it.count })
     }
 
+    @Test
+    fun configuredAndReportedModelGroupsKeepTheSameMeasuredReceipts() = runBlocking<Unit> {
+        val timestamp = epochMillis("2026-08-12T00:30:00")
+        fun receipt(actual: String?) = UsageRecordEntity(createdAt = timestamp, source = "CHAT",
+            providerId = "provider", modelId = "configured-id", modelName = "configured",
+            assistantId = null, conversationId = null, promptTokens = 10, completionTokens = 1, cachedTokens = 0,
+            actualModelName = actual, actualModelEvidenceSource = actual?.let { "response.model" })
+        dao.insert(receipt("actual"))
+        dao.insert(receipt(null))
+        assertEquals(22L, dao.getTotalsByModel(0).single().promptTokens + dao.getTotalsByModel(0).single().completionTokens)
+        assertEquals(mapOf("actual" to 11L, null to 11L),
+            dao.getTotalsByReportedModel(0).associate { it.actualModelName to it.totalTokens })
+        assertEquals(null, dao.getRuntimeModelMetrics(0).single().averageEstimatedCostMicros)
+    }
+
     private suspend fun insert(localDateTime: String, source: String) {
         dao.insert(
             UsageRecordEntity(

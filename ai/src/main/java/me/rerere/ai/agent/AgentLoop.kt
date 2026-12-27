@@ -33,6 +33,7 @@ import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.effectivePricing
 import me.rerere.ai.ui.ModelCallEvidence
+import me.rerere.ai.ui.passiveRecallUses
 import me.rerere.ai.ui.StreamChunk
 import me.rerere.ai.ui.StreamChunkHandler
 import me.rerere.ai.ui.ToolApprovalState
@@ -82,6 +83,7 @@ internal class AgentLoop(
     }
 
     private var repeatedAppend = false
+    private val repeatedReadProgress = RepeatedReadProgress()
 
     suspend fun run() {
         var steps = 0
@@ -93,9 +95,19 @@ internal class AgentLoop(
             if (current != null && current.getTools().any { !it.isExecuted }) {
                 val pending = requestApprovals(current)
                 if (pending.isNotEmpty()) return finish(AgentFinishReason.AwaitingApproval(pending))
+                val batchIds = current.getTools().filter { !it.isExecuted }.mapTo(HashSet()) { it.toolCallId }
                 val revoked = executeTools()
                 if (revoked != null) return finish(AgentFinishReason.AwaitingApproval(setOf(revoked)))
                 if (repeatedAppend) return finish(AgentFinishReason.Completed)
+                val actual = checkNotNull(message).getTools().filter { it.toolCallId in batchIds }
+                if (actual.size == batchIds.size && repeatedReadProgress.observe(actual)) {
+                    val latest = checkNotNull(message)
+                    update(latest.copy(parts = latest.parts + UIMessagePart.Notice(
+                        title = "重复读取已暂停",
+                        text = "连续三批查询已实际重新检查，但与此前完全相同，没有新证据。已暂停本轮以避免继续消耗额度；此前读取和操作回执仍保留。可以主动继续，或指定其他查询、范围及下一步操作。",
+                    )))
+                    return finish(AgentFinishReason.StepLimitReached)
+                }
                 toolsExecuted = true
             } else if (current != null && steps > 0) {
                 return finish(AgentFinishReason.Completed)
@@ -219,7 +231,18 @@ internal class AgentLoop(
                 hooks.finishStep(
                     generated.discardUnfinishedTools().protectVaultToolProtocol().discardUnfinishedTools(),
                     newPartsFrom = base.parts.size,
-                ).copy(finishedAt = now())
+                ).copy(
+                    finishedAt = now(),
+                    passiveRecallUses = if (generated.interruption == null) {
+                        val prior = base.passiveRecallUses
+                        val used = passiveRecallUses(params.contextBlocks, base.parts.size)
+                        prior + used.mapNotNull { use ->
+                            val seen = prior.filter { it.traceId == use.traceId }.flatMap { it.atomIds }.toSet()
+                            val novel = use.atomIds.filterNot { it in seen }
+                            use.copy(atomIds = novel).takeIf { novel.isNotEmpty() }
+                        }
+                    } else base.passiveRecallUses,
+                )
             )
             hooks.onStepCommitted(checkNotNull(message))
             return

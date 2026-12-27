@@ -3,6 +3,7 @@ package me.rerere.ai.provider.providers.openai
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
@@ -258,13 +259,17 @@ internal class ResponseApiStreamDecoder : StreamChunkDecoder {
 
     private fun parseUsage(usage: JsonObject?): TokenUsage? {
         if (usage == null) return null
+        val cachedReceipt = (usage["input_tokens_details"] as? JsonObject)?.get("cached_tokens")
+            ?.let { it as? JsonPrimitive }?.intOrNull?.takeIf { it >= 0 }
+        val writeReceipt = responseCacheWrittenTokensOrNull(usage)
         return TokenUsage(
             promptTokens = usage["input_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
             completionTokens = usage["output_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
             totalTokens = usage["total_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
-            cachedTokens = usage["input_tokens_details"]?.jsonObjectOrNull
-                ?.get("cached_tokens")?.jsonPrimitive?.intOrNull ?: 0,
-            cacheWriteTokens = responseCacheWrittenTokens(usage),
+            cachedTokens = cachedReceipt ?: 0,
+            cacheReadReported = cachedReceipt != null,
+            cacheWriteReported = writeReceipt != null,
+            cacheWriteTokens = writeReceipt ?: 0,
             cacheWriteTtlUsage = responseCacheWriteBreakdown(usage),
             reasoningTokens = usage["output_tokens_details"]?.jsonObjectOrNull
                 ?.get("reasoning_tokens")?.jsonPrimitive?.intOrNull ?: 0,

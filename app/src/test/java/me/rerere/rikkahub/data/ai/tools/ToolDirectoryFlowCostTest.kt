@@ -99,7 +99,11 @@ class ToolDirectoryFlowCostTest {
         builds = 0
         val start = System.nanoTime()
         val directory = toolDirectoryTool(registry, model)
-        val hint = directory.systemPrompt(model, user)
+        // Count both components of the real request: stable discovery contract and
+        // the current-request workflow guidance, now emitted after raw history.
+        val stableContract = directory.systemPrompt(model, user)
+        val hint = directory.requestWorkflowPrompt(user)
+        chunks += stableContract
         chunks += hint
         chunks += directory.description
         chunks +=

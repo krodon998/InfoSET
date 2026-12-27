@@ -207,6 +207,27 @@ class McpManager(
         }
     }
 
+    internal fun fixedReadCandidates(assistant: Assistant): List<Pair<McpServerConfig, McpTool>> {
+        val all = getAllAvailableTools(assistant)
+        return settingsStore.settingsFlow.value.mcpServers.flatMap { cfg ->
+            all.filter { it.first == cfg.id }.mapNotNull { (_, _, tool) ->
+                (cfg to tool).takeIf { fixedMcpReadEligible(cfg, tool) &&
+                    cfg.commonOptions.tools.count { stored -> stored.name == tool.name } == 1 }
+            }
+        }
+    }
+
+    internal suspend fun callFixedRead(grant: FixedMcpReadGrant, occurrenceId: String, occurrence: Long,
+        authorized: suspend () -> Boolean): FixedMcpReadReceipt? {
+        val result = sessionRegistry.callFixedRead(grant, authorized) ?: return null
+        if (!authorized()) return null
+        val text = result.content.filterIsInstance<TextContent>().map { it.text }.let { blocks ->
+            if (blocks.any(String::isNotBlank)) blocks else result.structuredContent?.let { listOf(it.toString()) } ?: blocks
+        }
+        return fixedMcpResult(occurrenceId, occurrence, System.currentTimeMillis(),
+            result.isError == true, text, result.content.any { it !is TextContent })
+    }
+
     suspend fun addClient(config: McpServerConfig) = sessionRegistry.addClient(config)
 
     suspend fun removeClient(config: McpServerConfig) = sessionRegistry.removeClient(config)

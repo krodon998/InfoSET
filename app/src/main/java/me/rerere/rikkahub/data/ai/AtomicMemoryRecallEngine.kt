@@ -7,6 +7,14 @@ import me.rerere.rikkahub.data.model.MemoryRecallFilterReason
 import me.rerere.rikkahub.data.model.RecallWeights
 import kotlin.math.max
 
+/** Cosine is an actual optional score, not a fabricated result for lexical-only data.
+ * Short/quiet turns never receive a semantic expansion. A semantic-only hit needs
+ * a high confidence threshold; lexical matches retain their own independent score. */
+internal fun hybridRelevance(lexical: Double, semantic: Double?, threshold: Double, intent: RecallIntent?): Double =
+    if (intent == null || intent.quiet || intent.short || semantic == null || !semantic.isFinite() ||
+        semantic < threshold) lexical
+    else maxOf(lexical, 0.70 * semantic.coerceIn(0.0, 1.0) + 0.30 * lexical)
+
 object AtomicMemoryRecallEngine {
     private const val DORMANT_WAKE_THRESHOLD = 0.75
     private const val MAX_PER_TOPIC = 2
@@ -21,6 +29,8 @@ object AtomicMemoryRecallEngine {
         weights: RecallWeights = RecallWeights(),
         now: Long = System.currentTimeMillis(),
         intent: RecallIntent? = null,
+        semanticScores: Map<String, Double> = emptyMap(),
+        semanticThreshold: Double = 0.78,
     ): RecallSelection {
         require(topK >= 0 && threshold.isFinite() && threshold >= 0.0)
         val queryTerms = termsOf(query)
@@ -34,7 +44,10 @@ object AtomicMemoryRecallEngine {
                 (overlap.toDouble() / queryTerms.size * 0.65 + overlap.toDouble() / atomTerms.size * 0.35)
                     .coerceIn(0.0, 1.0)
             }
-            if (intent != null && lexical <= 0) return@mapNotNull null
+            val semantic = semanticScores[atom.id]?.takeIf { intent != null && !intent.short && !intent.quiet &&
+                it >= semanticThreshold && it.isFinite() }
+            val relevance = hybridRelevance(lexical, semantic, semanticThreshold, intent)
+            if (intent != null && relevance <= 0) return@mapNotNull null
             val activation = atom.activation.coerceIn(0.0, 1.0)
             val importance = atom.importance?.coerceIn(0.0, 1.0) ?: 0.5
             val stability = atom.stability?.coerceIn(0.0, 1.0) ?: 0.5
@@ -45,9 +58,9 @@ object AtomicMemoryRecallEngine {
                 stability * weights.stability + confidence * weights.confidence + feedback * weights.feedback +
                 weights.dateScore(atom.occurredAt, now) + (if (atom.pinned) weights.pinned else 0.0)
             val total = if (intent == null) original else
-                .54 * lexical + .14 * atom.authorityScore() + .12 * intent.recency(atom.occurredAt, now) +
+                .54 * relevance + .14 * atom.authorityScore() + .12 * intent.recency(atom.occurredAt, now) +
                     .14 * original.coerceIn(0.0, 1.0) + .06 * feedback
-            Scored(atom, total, lexical, activation, importance, relation = 0.0)
+            Scored(atom, total, lexical, activation, importance, relation = 0.0, semantic = semantic)
         }
         val anchorIds = base.asSequence()
             .filter { it.lexical > 0.0 && it.atom.state != MemoryAtomState.TOMBSTONED }
@@ -89,10 +102,10 @@ object AtomicMemoryRecallEngine {
             val reason = when {
                 scored.atom.state == MemoryAtomState.TOMBSTONED ->
                     MemoryRecallFilterReason.SOURCE_DELETED
-                scored.lexical <= 0.0 && scored.relation <= 0.0 && !scored.atom.pinned && !allowNonLexicalMatch ->
+                scored.lexical <= 0.0 && scored.semantic == null && scored.relation <= 0.0 && !scored.atom.pinned && !allowNonLexicalMatch ->
                     MemoryRecallFilterReason.NO_LEXICAL_MATCH
                 scored.atom.state == MemoryAtomState.DORMANT && !scored.atom.pinned &&
-                    !allowNonLexicalMatch && scored.lexical < DORMANT_WAKE_THRESHOLD ->
+                    !allowNonLexicalMatch && scored.lexical < DORMANT_WAKE_THRESHOLD && (scored.semantic ?: 0.0) < semanticThreshold ->
                     MemoryRecallFilterReason.DORMANT_WEAK_CUE
                 selectedCount >= maxItems -> MemoryRecallFilterReason.TOP_K_LIMIT
                 intent != null && (sources.getOrDefault(source, 0) >= intent.sourceLimit ||
@@ -123,6 +136,7 @@ object AtomicMemoryRecallEngine {
                 rank = index + 1,
                 totalScore = scored.total,
                 lexicalScore = scored.lexical,
+                semanticScore = scored.semantic,
                 activationScore = scored.activation,
                 importanceScore = scored.importance,
                 relationScore = scored.relation,
@@ -156,6 +170,7 @@ object AtomicMemoryRecallEngine {
         val activation: Double,
         val importance: Double,
         val relation: Double,
+        val semantic: Double? = null,
     )
 
     data class RecallSelection(

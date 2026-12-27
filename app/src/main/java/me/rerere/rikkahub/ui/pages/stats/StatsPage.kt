@@ -112,6 +112,12 @@ fun StatsPage(vm: StatsVM = koinViewModel()) {
         value = runtimeFacts.recentTaskCostSummaries(since)
     }
 
+    val unmeteredAttempts by produceState(initialValue = 0L, key1 = range, key2 = usage) {
+        val today = LocalDate.now()
+        val since = range.days?.let { today.minusDays(it - 1L).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() } ?: 0L
+        value = runtimeFacts.finishedAttemptsWithoutUsage(since)
+    }
+
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     Scaffold(
@@ -160,6 +166,11 @@ fun StatsPage(vm: StatsVM = koinViewModel()) {
                         modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 16.dp),
                     )
                 }
+                if (unmeteredAttempts > 0) item {
+                    Text("另有 $unmeteredAttempts 次已结束的路由尝试没有关联用量（可能未发送或回执缺失）；未知费用不计为免费。",
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 usage?.let { usage ->
                     if (usage.totals.promptTokens + usage.totals.completionTokens == 0L) {
                         item {
@@ -174,11 +185,18 @@ fun StatsPage(vm: StatsVM = koinViewModel()) {
                         }
                         item {
                             RankingCard(
-                                title = stringResource(R.string.stats_page_by_model),
+                                title = "配置模型（按原配置归属）",
                                 items = usage.models.map { model ->
                                     (model.name ?: stringResource(R.string.stats_page_unknown_model)) to
                                         model.totalTokens
                                 },
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                            )
+                        }
+                        if (usage.reportedModels.isNotEmpty()) item {
+                            RankingCard(
+                                title = "服务商回执模型（同一用量，按回执查看）",
+                                items = usage.reportedModels.map { it.actualModelName.orEmpty().ifBlank { "未报告／历史未知" } to it.totalTokens },
                                 modifier = Modifier.padding(horizontal = 8.dp),
                             )
                         }
@@ -189,16 +207,13 @@ fun StatsPage(vm: StatsVM = koinViewModel()) {
                                 modifier = Modifier.padding(horizontal = 8.dp),
                             )
                         }
-                        if (taskCosts.isNotEmpty()) {
-                            item {
-                                RuntimeTaskCostCard(
-                                    tasks = taskCosts,
-                                    onOpen = { navController.navigate(Screen.RuntimeTaskCost(it)) },
-                                    modifier = Modifier.padding(horizontal = 8.dp),
-                                )
-                            }
-                        }
+
                     }
+                }
+                if (taskCosts.isNotEmpty()) item {
+                    RuntimeTaskCostCard(tasks = taskCosts,
+                        onOpen = { navController.navigate(Screen.RuntimeTaskCost(it)) },
+                        modifier = Modifier.padding(horizontal = 8.dp))
                 }
             }
         }
@@ -541,9 +556,22 @@ private fun UsageTotalsGrid(usage: UsageStats, modifier: Modifier = Modifier) {
                 modifier = Modifier.weight(1f),
                 icon = HugeIcons.PercentCircle,
                 label = stringResource(R.string.stats_page_cache_hit_rate),
-                value = cachePercentage(totals.promptTokens, totals.cachedTokens, totals.cacheWriteTokens),
+                value = reportedCacheRate(totals.promptTokens, totals.cachedTokens, totals.cacheWriteTokens,
+                    readReported = totals.unknownReadRequests == 0L) ?: "未知",
             )
         }
+        if (totals.unknownReadRequests > 0 || totals.unknownWriteRequests > 0) {
+            Text("读取未完整报告 " + totals.unknownReadRequests + " 次 · 写入未完整报告 " + totals.unknownWriteRequests + " 次",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (totals.cacheWriteTokens > 0) {
+            Text("缓存写入（已报告拆分）：30 分钟 " + formatTokens(totals.cacheWrite30mTokens) +
+                " · 12 小时 " + formatTokens(totals.cacheWrite12hTokens) +
+                (if (totals.unknownWriteSplitRequests > 0) " · " + totals.unknownWriteSplitRequests + " 次拆分未知" else ""),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (totals.unknownCostRequests > 0) Text("有 " + totals.unknownCostRequests + " 次调用价格未知（不能计为免费）",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("其中推理 token（供应商报告）：" + if (totals.reasoningTokens > 0) formatTokens(totals.reasoningTokens) else "0 或未报告",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -585,6 +613,8 @@ private fun UsageTrendCard(usage: UsageStats, modifier: Modifier = Modifier) {
                 cacheWriteTokens = selected?.cacheWriteTokens ?: usage.totals.cacheWriteTokens,
                 completionTokens = selected?.completionTokens ?: usage.totals.completionTokens,
                 reasoningTokens = selected?.reasoningTokens ?: usage.totals.reasoningTokens,
+                unknownReadRequests = selected?.unknownReadRequests ?: usage.totals.unknownReadRequests,
+                unknownWriteRequests = selected?.unknownWriteRequests ?: usage.totals.unknownWriteRequests,
             )
             UsageColumnChart(
                 points = usage.points,
@@ -604,6 +634,8 @@ private fun UsageReadout(
     cacheWriteTokens: Long,
     completionTokens: Long,
     reasoningTokens: Long,
+    unknownReadRequests: Long,
+    unknownWriteRequests: Long,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
@@ -627,9 +659,9 @@ private fun UsageReadout(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            reportedCacheRate(promptTokens, cachedTokens, cacheWriteTokens)?.let { rate ->
+            reportedCacheRate(promptTokens, cachedTokens, cacheWriteTokens, readReported = unknownReadRequests == 0L)?.let { rate ->
                 Text(
-                    text = "写入 ${formatTokens(cacheWriteTokens)} · 普通输入 ${formatTokens(promptTokens - cachedTokens - cacheWriteTokens)} · 命中 $rate",
+                    text = "写入 ${formatTokens(cacheWriteTokens)}" + (if (unknownWriteRequests == 0L) " · 普通输入 ${formatTokens(promptTokens - cachedTokens - cacheWriteTokens)}" else "（写入不完整）") + " · 命中 $rate",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -835,6 +867,7 @@ private fun sourceLabel(source: SourceUsage): String {
             UsageSource.OCR -> R.string.stats_page_source_ocr
             UsageSource.BACKGROUND -> R.string.infoos_settings_autonomous_activity
             UsageSource.SECRETARY -> return if (java.util.Locale.getDefault().language == "zh") "秘书" else "Secretary"
+            UsageSource.CACHE_KEEPALIVE -> return if (java.util.Locale.getDefault().language == "zh") "缓存保活" else "Cache keepalive"
         }
     )
 }

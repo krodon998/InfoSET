@@ -796,10 +796,6 @@ private fun ModelSettingsForm(
                                     "Flex 可能较慢；容量不足只按服务端延时有限重试，不自动换标准价。"
                                     else "此模型的 Flex 未确认或不支持，不发送 Flex 参数。",
                                     style = MaterialTheme.typography.bodySmall)
-                                Text(if (model.supportsOfficialDiscountedBackground())
-                                    "2h / 8h 官方后台窗口：模型支持，但本应用尚无可靠断线恢复队列，暂不可用。"
-                                    else "2h / 8h：此模型不在官方折扣后台窗口名单。",
-                                    style = MaterialTheme.typography.bodySmall)
                                 Text("服务档位以响应 service_tier 为准；价格栏填写标准价，不代表实际账单。",
                                     style = MaterialTheme.typography.bodySmall)
                             }
@@ -808,6 +804,11 @@ private fun ModelSettingsForm(
                         if (!(model.providerOverwrite ?: parentProvider).isOfficialOpenAI() && model.officialTier() != null) {
                             Text("当前端点不支持已选官方处理档位；请求会暂停。")
                             TextButton(onClick = { onModelChange(model.withOfficialTier(null)) }) { Text("清除官方处理档位") }
+                        }
+
+                        if (model.supportsOfficialDiscountedBackground() && parentProvider is ProviderSetting.OpenAI ||
+                            model.backgroundReviewWindow != null) {
+                            DiscountReviewChoice(parentProvider, model, onModelChange)
                         }
 
                         ModelPricingEditor(

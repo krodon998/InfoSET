@@ -75,6 +75,14 @@ if [[ "$shard" == all || "$shard" == 1 ]]; then
     run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#readingToolsCommitRealMembershipAndRejectEmptyOrPartialSeries' both
     run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#newBookAndEditsAreSearchableWithoutOpeningOrSyncing' both
     run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#readingAnOpenSeriesSeesEveryCommittedChapterChange' both
+    # P30 additions; retain the R16 stateful sequences above.
+    run_case me.rerere.rikkahub.ui.software.DiscountReviewChoiceTest both
+    run_case me.rerere.rikkahub.data.repository.AtomWorkHandoffRoomTest both
+    run_case 'me.rerere.rikkahub.data.repository.HomeLifeRoomTest#agendaToolBrowsesOwnedMonthsAndExactDetails' both
+    run_case 'me.rerere.rikkahub.data.repository.HomeLifeRoomTest#fixedTaskReviewNeedsExplicitApprovalAndExactScheduleAndTarget' both
+    run_case 'me.rerere.rikkahub.data.repository.HomeLifeRoomTest#fixedMcpToolRejectsUnapprovedChangedOrExpiredPlans' both
+    run_case me.rerere.rikkahub.data.memory.MemoryAtomEditServiceTest both
+    run_case me.rerere.rikkahub.data.db.dao.MemoryAtomDAOTest both
 fi
 if [[ "$shard" == all || "$shard" == 2 ]]; then
     run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#authoredLongTextStaysExactAcrossRetriesEditsAndPinnedPages' both
@@ -99,6 +107,14 @@ if [[ "$shard" == all || "$shard" == 2 ]]; then
     run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#projectSurvivesProcessRestart' write
     timeout 30s adb shell am force-stop com.infoset.app.debug
     run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#projectSurvivesProcessRestart' read
+    # P30 additions; retain the R16 stateful sequences above.
+    run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#humanVisiblePartnerAdministrationRemovesLinksOnlyAndRejectsAgentOrForeignGroup' both
+    run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#wholeBookClassificationEditMovesOnlyMyLinksEvenWhenAnotherChapterCarriesMembership' both
+    run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#readingToolSourcesUseSameMaterializedPathsAsShelfAndNeverConfusePersonalGroups' both
+    run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#copyingPartnerClassificationKeepsSourceMembershipAndBothReadingPositions' both
+    run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#chatBookReferenceRevalidatesEditionAndBothRemovedScopes' both
+    run_case me.rerere.rikkahub.ui.pages.reading.ReaderMarkInteractionTest both
+    run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#archiveSearchOpensOlderUnselectedMessage' both
 fi
 if [[ "$shard" == all || "$shard" == 3 ]]; then
     run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#removingJoinedBranchKeepsMainAndRestoresRecordExactlyOnce' both
@@ -124,6 +140,10 @@ if [[ "$shard" == all || "$shard" == 3 ]]; then
     run_case 'me.rerere.rikkahub.data.runtime.ModelRoutingEngineAcceptanceTest#compressionWaitingNoCandidateRefreshesCurrentExplicitPoolWithoutFallback' both
     run_case me.rerere.rikkahub.ui.software.MemoryOrganizationJourneyTest both
     run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#resumeKeepsTheTailOrTheMessageBeingRead' both
+    # P30 additions; retain the R16 stateful sequences above.
+    run_case 'me.rerere.rikkahub.data.db.fts.MessageFtsManagerTest#favoriteToolKeepsAssistantOwnershipAndRollsBackBulkChanges' both
+    run_case me.rerere.rikkahub.data.db.migrations.Migration_61_62_Test both
+    run_case me.rerere.rikkahub.data.db.dao.UsageRecordDAOTest both
 fi
 if [[ "$shard" == all || "$shard" == 4 ]]; then
     run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#returningFromMemorySettingsAndRecreatingKeepsNarrationViewport' both

@@ -15,6 +15,68 @@ import org.junit.Test
 class MemoryDecisionPolicyTest {
     private fun atom(id: Int = 0) = MemoryAtom("a$id", "local", "隐喜欢蓝色 $id", createdAt = 1, updatedAt = 2)
 
+    @Test fun editableCapacityLimitsWholeFactsAndActualInjection() {
+        val capacity = me.rerere.rikkahub.data.model.MemoryLedgerCapacity(599, 2000, 300).normalized()
+        val facts = List(12) { i -> LedgerFact(i.toString(16).padStart(32, '0'), "fact $i " + "甲".repeat(190), "") }
+        // The bullet prefix and newline count towards the text capacity. The first
+        // three facts cost exactly 200 each; verify both sides of that boundary.
+        assertEquals(listOf(200, 200, 200), facts.take(3).map { it.cost })
+        val chosen = fitLedgerFile("title", "basis", facts, capacity.galaxyChars)
+        assertEquals(2, chosen.size)
+        assertEquals(facts.take(2), chosen)
+        val exactFit = fitLedgerFile("title", "basis", facts, 600)
+        assertEquals(facts.take(3), exactFit)
+        assertEquals(600, exactFit.sumOf { it.cost })
+        val page = LedgerPage("basis", facts.map { it.ref })
+        val live = facts.associateBy { it.ref }
+        assertEquals("- " + facts.first().text, page.injection(live, capacity.injectionChars))
+        assertEquals(12000, capacity.copy(totalChars = Int.MAX_VALUE).normalized().totalChars)
+        assertEquals(200, capacity.copy(galaxyChars = -2).normalized().galaxyChars)
+        val large = List(500) { i -> LedgerFact(i.toString(16).padStart(32, '0'), "记录$i" + "🪐".repeat(240), "") }
+        val fitted = fitLedgerFile("title", "basis", large, 12000)
+        assertTrue(ledgerDocument("title", "basis", fitted).toByteArray().size <= me.rerere.rikkahub.data.model.MemoryFile.MAX_BYTES)
+    }
+
+    @Test fun currentTotalAndLiveEvidenceGateOldDecisionAndPresentation() {
+        val a = atom(1).ledgerFact()!!
+        val b = atom(2).ledgerFact()!!
+        val old = ledgerDocument("decision", "old", listOf(a, b))
+        val total = ledgerDocument("total", "new", listOf(b))
+        assertEquals(listOf(b.ref), verifiedDecisionPage(old, total)?.refs)
+        assertNull(verifiedDecisionPage(old, "not a valid selection"))
+        assertEquals(listOf(a.ref, b.ref), verifiedDecisionPage(old, null)?.refs)
+        val body = verifiedLedgerBody(parseLedger(old)!!, listOf(b))
+        assertFalse(body.contains(a.text))
+        assertTrue(body.contains(b.text))
+        assertTrue(body.contains("已失效"))
+    }
+
+    @Test fun canonicalCoverageRefusesStaleUnselectedInputEvenWhenAllSelectedFactsStillExist() {
+        val a = atom(1).ledgerFact()!!
+        val b = atom(2).ledgerFact()!!
+        val row = LedgerCoverageGalaxy("g", "galaxy", listOf(a), listOf(a.ref))
+        val coverage = ledgerCoverage(listOf(row), emptyList())
+        val oldTotal = parseLedger(ledgerDocument("total", "basis", listOf(a), coverage))!!
+        val oldDecision = parseLedger(ledgerDocument("decision", "basis", listOf(a), coverage))!!
+        assertTrue(hasCanonicalCoverage(oldTotal, oldDecision, coverage))
+        val changed = ledgerCoverage(listOf(row.copy(eligible = listOf(a, b))), emptyList())
+        assertFalse(hasCanonicalCoverage(oldTotal, oldDecision, changed))
+        assertFalse(hasCanonicalCoverage(oldTotal.copy(coverage = null), oldDecision, coverage))
+        assertFalse(hasCanonicalCoverage(oldTotal, oldDecision.copy(coverage = null), coverage))
+        assertEquals(changed, ledgerCoverage(listOf(row.copy(eligible = listOf(b, a))), emptyList()))
+    }
+
+    @Test fun scopedReviewNeverBlessesOrRegeneratesUnrelatedDirtySibling() {
+        val a = atom(1).ledgerFact()!!
+        val b = atom(2).ledgerFact()!!
+        val existing = ledgerDocument("sibling", "old-basis", listOf(a))
+        assertEquals(listOf(a), scopedSiblingReport(existing, "old-basis", listOf(a)))
+        assertNull(scopedSiblingReport(existing, "changed-basis", listOf(a, b)))
+        assertNull(scopedSiblingReport(existing, "old-basis", listOf(b)))
+        assertNull(scopedSiblingReport(null, "new", listOf(b)))
+        assertEquals(emptyList<LedgerFact>(), scopedSiblingReport(null, "new", emptyList()))
+    }
+
     @Test fun explicitRequesterWinsAndLossOfAccessNeverFallsThroughToAnotherOwner() {
         val a = Assistant(enableMemory = true, useGlobalMemory = true)
         val b = Assistant(enableMemory = true, useGlobalMemory = true)

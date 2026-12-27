@@ -19,6 +19,8 @@ import me.rerere.rikkahub.data.ai.ContextComposer
 import me.rerere.rikkahub.data.ai.NARRATION_PERSPECTIVE
 import me.rerere.rikkahub.data.ai.prompts.*
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.TaskModelKey
+import me.rerere.rikkahub.ui.pages.setting.TaskProfileContextEditor
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.PromptBook
 import me.rerere.rikkahub.ui.pages.setting.ContextWorkbenchPage
@@ -34,6 +36,7 @@ internal fun AssistantPromptStudio(
     val pager = rememberPagerState { tabs.size }
     val scope = rememberCoroutineScope()
     val nav = LocalNavController.current
+    var secretaryContext by remember(actor.id) { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -47,7 +50,14 @@ internal fun AssistantPromptStudio(
             userScrollEnabled = false) { tab ->
             when (tab) {
                 0 -> narration()
-                1 -> ContextWorkbenchPage(forAssistant = actor.id)
+                1 -> if (actor.isSecretary) {
+                    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("只给秘书的受托工作配置说明，不读取叙说或私人记忆。")
+                        Button({ secretaryContext = true }) { Text("编辑秘书上下文编排") }
+                    }
+                    if (secretaryContext) TaskProfileContextEditor(settings, actor.id, TaskModelKey.SECRETARY,
+                        update = { edit -> vm.updateSettings(edit) }, close = { secretaryContext = false })
+                } else ContextWorkbenchPage(forAssistant = actor.id)
                 else -> TaskPrompts(actor, settings, vm, TaskPrompt.entries.filterNot { it.group == "记忆" || it == TaskPrompt.COMPRESSION }.toSet())
             }
         }
@@ -66,6 +76,7 @@ internal fun CompressionTaskPromptEditor(actor: Assistant, settings: Settings, v
 @OptIn(ExperimentalFoundationApi::class)
 private fun TaskPrompts(actor: Assistant, settings: Settings, vm: AssistantDetailVM, tasks: Set<TaskPrompt>, standalone: Boolean = true) {
     var editing by remember { mutableStateOf<TaskPrompt?>(null) }
+    var contextTask by remember { mutableStateOf<TaskModelKey?>(null) }
     var saving by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
     var remove by remember { mutableStateOf<String?>(null) }
@@ -163,6 +174,9 @@ private fun TaskPrompts(actor: Assistant, settings: Settings, vm: AssistantDetai
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(task.title, style = MaterialTheme.typography.titleLarge)
                     Text(task.help(), style = MaterialTheme.typography.bodySmall)
+                    task.profileKey()?.let { taskKey ->
+                        TextButton({ contextTask = taskKey }) { Text("本任务上下文编排") }
+                    }
                     if (task == TaskPrompt.COMPRESSION) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilterChip(preview, { preview = !preview }, label = { Text("系统指令预览") })
@@ -192,6 +206,28 @@ private fun TaskPrompts(actor: Assistant, settings: Settings, vm: AssistantDetai
             }
         }
     } }
+    contextTask?.let { task -> TaskProfileContextEditor(settings, actor.id, task,
+        update = { edit -> vm.updateSettings(edit) }, close = { contextTask = null }) }
+}
+
+private fun TaskPrompt.profileKey(): TaskModelKey? = when (this) {
+    TaskPrompt.COMPRESSION -> TaskModelKey.COMPRESSION
+    TaskPrompt.TITLE -> TaskModelKey.TITLE
+    TaskPrompt.SUGGEST -> TaskModelKey.SUGGESTION
+    TaskPrompt.TRANSLATE -> TaskModelKey.TRANSLATION
+    TaskPrompt.OCR -> TaskModelKey.OCR
+    TaskPrompt.NUDGE -> TaskModelKey.BACKGROUND
+    TaskPrompt.WINDOW -> TaskModelKey.ATOM_EXTRACT
+    TaskPrompt.EXTRACT -> TaskModelKey.MEMORY_BATCH_EXTRACT
+    TaskPrompt.ORGANIZE, TaskPrompt.FULL -> TaskModelKey.MEMORY_ORGANIZE
+    TaskPrompt.DREAM -> TaskModelKey.DREAM
+    TaskPrompt.ASSIGN -> TaskModelKey.GALAXY_ASSIGN
+    TaskPrompt.NAMING -> TaskModelKey.GALAXY_NAME
+    TaskPrompt.AUDIT, TaskPrompt.REVIEW -> TaskModelKey.GALAXY_REVIEW
+    TaskPrompt.LEDGER -> TaskModelKey.GALAXY_LEDGER
+    TaskPrompt.DECISION -> TaskModelKey.MEMORY_DECISION
+    TaskPrompt.SEGMENT -> TaskModelKey.SEGMENT_REWRITE
+    else -> null // private tasks retain their isolated pinned route and prompt text.
 }
 
 private fun TaskPrompt.help() = when (this) {

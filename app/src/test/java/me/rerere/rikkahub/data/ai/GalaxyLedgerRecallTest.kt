@@ -59,10 +59,11 @@ class GalaxyLedgerRecallTest {
     @Test fun rechecksMembersAndFingerprintsIndividually() {
         for (changed in listOf(
             a.copy(statement = "待办提醒时间改到九点"), a.copy(sourceExcerpt = null),
-            a.copy(state = MemoryAtomState.DORMANT), a.copy(state = MemoryAtomState.TOMBSTONED),
-            a.copy(state = MemoryAtomState.COOLING), a.copy(memoryId = "away"),
+            a.copy(state = MemoryAtomState.TOMBSTONED), a.copy(memoryId = "away"),
             a.copy(negativeFeedbackCount = 1), a.copy(sourceRef = "new#source"),
         )) assertEquals(setOf(b.id), matches(rows = listOf(changed, b)).keys)
+        assertEquals(setOf(a.id, b.id), matches(rows = listOf(a.copy(state = MemoryAtomState.DORMANT), b)).keys)
+        assertEquals(setOf(a.id, b.id), matches(rows = listOf(a.copy(state = MemoryAtomState.COOLING), b)).keys)
         assertEquals(setOf(b.id), matches(rows = listOf(b)).keys)
         val moved = listOf(galaxy.copy(atomIds = setOf(b.id)), galaxy.copy(id = "new", atomIds = setOf(a.id)))
         assertEquals(setOf(b.id), matches(owners = moved).keys)

@@ -143,10 +143,17 @@ internal fun OrbitChip(text: String, active: Boolean = false, click: () -> Unit)
 }
 
 @Composable
-internal fun DiaryPage(db: AppDatabase = koinInject()) = SoftwareVisualHost {
+internal fun DiaryPage(
+    db: AppDatabase = koinInject(),
+    initialSharedReference: String? = null,
+    onShareDiary: ((String) -> Unit)? = null,
+) = SoftwareVisualHost {
     val actor = LocalSettings.current.assistantId
     val context = LocalContext.current
-    key(actor) { DiaryTimeline(remember(actor, db) { DiaryStore(context, actor, db.lifeDao()) }) }
+    key(actor, initialSharedReference) {
+        DiaryTimeline(remember(actor, db) { DiaryStore(context, actor, db.lifeDao()) },
+            initialSharedReference, onShareDiary)
+    }
 }
 
 private class Writing(val previous: DiaryPageView? = null)
@@ -168,7 +175,7 @@ internal fun diaryDestination(side: DiaryOwner?, position: Float, velocity: Floa
 }
 
 @Composable
-private fun DiaryTimeline(book: DiaryStore) {
+private fun DiaryTimeline(book: DiaryStore, sharedReference: String?, onShareDiary: ((String) -> Unit)?) {
     val p = Infoset.palette
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("ordinary-diary", android.content.Context.MODE_PRIVATE) }
@@ -334,11 +341,38 @@ private fun DiaryTimeline(book: DiaryStore) {
             } finally { busy = false }
         }
     }
-    val selected = visible.firstOrNull { it.id == expanded }
+    // A reference opens only the actual shared page. Do not fall through to a different page
+    // or expose a formerly shared entry after it becomes private.
+    val selected = if (sharedReference != null) visible.firstOrNull {
+        it.id.toString() == sharedReference && it.visibility == DiaryVisibility.SHARED &&
+            it.content != null && !refreshing
+    } else visible.firstOrNull { it.id == expanded }
     val reading = selected != null
+    if (sharedReference != null && selected == null) {
+        Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.Center) {
+            if (error.isBlank() && (!loaded || refreshing)) CircularProgressIndicator()
+            else TextButton(onClick = { nav.popBackStack() }) { Text("日记引用暂不可用，返回") }
+            Box(Modifier.align(Alignment.TopStart).padding(16.dp)) { LifeBack { nav.popBackStack() } }
+        }
+        return
+    }
+    fun shareCurrent(row: DiaryPageView) {
+        val callback = onShareDiary ?: return
+        if (busy || refreshing || row.visibility != DiaryVisibility.SHARED || row.content == null) return
+        scope.launch {
+            try {
+                val fresh = book.page(row.id, DiaryOwner.YIN)
+                if (fresh.visibility == DiaryVisibility.SHARED && fresh.content != null) {
+                    callback(fresh.id.toString())
+                } else toaster.show("日记已不可共享")
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { toaster.show("日记引用暂不可用"); reload++ }
+        }
+    }
     val scroll = rememberScrollState()
     fun back() {
         when {
+            sharedReference != null -> nav.popBackStack()
             bin -> if (!busy) bin = false
             menu -> menu = false
             searching -> { query = ""; searching = false; expanded = null }
@@ -490,8 +524,11 @@ private fun DiaryTimeline(book: DiaryStore) {
                 verticalAlignment = Alignment.CenterVertically) {
                         LifeBack { back() }
                         Spacer(Modifier.weight(1f))
-                        if (selected.owner == DiaryOwner.YIN && !selected.imported) {
-                            DiaryActions(selected, now, busy, still, floating = true, edit = {
+                        if (sharedReference == null && selected.owner == DiaryOwner.YIN && !selected.imported) {
+                            DiaryActions(selected, now, busy || refreshing, still, floating = true,
+                                shareToChat = if (onShareDiary != null && selected.visibility == DiaryVisibility.SHARED) {
+                                    { shareCurrent(selected) }
+                                } else null, edit = {
                                 scope.launch {
                                     try { edit = Writing(book.page(selected.id, DiaryOwner.YIN)) }
                                     catch (e: CancellationException) { throw e }
@@ -512,6 +549,9 @@ private fun DiaryTimeline(book: DiaryStore) {
                                     }
                                 }
                             })
+                        } else if (sharedReference == null && onShareDiary != null &&
+                            selected.visibility == DiaryVisibility.SHARED && selected.content != null) {
+                            LifeAction(HugeIcons.Share03, "分享日记到叙说") { shareCurrent(selected) }
                         }
             }
         } else Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
@@ -595,7 +635,8 @@ private fun DiaryTimeline(book: DiaryStore) {
 }
 
 @Composable
-private fun DiaryActions(row: DiaryPageView, now: Long, busy: Boolean, still: Boolean, floating: Boolean = false, edit: () -> Unit, remove: () -> Unit) {
+private fun DiaryActions(row: DiaryPageView, now: Long, busy: Boolean, still: Boolean, floating: Boolean = false,
+    shareToChat: (() -> Unit)? = null, edit: () -> Unit, remove: () -> Unit) {
     val context = LocalContext.current
     val p = Infoset.palette
     var open by remember(row.id) { mutableStateOf(false) }
@@ -618,7 +659,8 @@ private fun DiaryActions(row: DiaryPageView, now: Long, busy: Boolean, still: Bo
         val shape = RoundedCornerShape(24.dp)
         DropdownMenu(open, { open = false }, modifier = Modifier.mailGlass(shape).padding(horizontal = 6.dp),
             shape = shape, containerColor = Color.Transparent, shadowElevation = 0.dp) {
-            val actions = listOfNotNull(if (row.day == diaryDay(now)) "编辑" else null, "分享", "删除")
+            val actions = listOfNotNull(if (row.day == diaryDay(now)) "编辑" else null,
+                "分享", if (shared && shareToChat != null) "分享至叙说" else null, "删除")
             actions.forEach { label ->
                 val ink = if (label == "删除") p.signal else p.ink
                 Row(Modifier.width(120.dp).height(48.dp).clip(RoundedCornerShape(19.dp))
@@ -627,6 +669,7 @@ private fun DiaryActions(row: DiaryPageView, now: Long, busy: Boolean, still: Bo
                         when (label) {
                             "编辑" -> edit()
                             "删除" -> confirm = true
+                            "分享至叙说" -> shareToChat?.invoke()
                             else -> {
                                 val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                                     type = "text/plain"
@@ -639,7 +682,7 @@ private fun DiaryActions(row: DiaryPageView, now: Long, busy: Boolean, still: Bo
                     verticalAlignment = Alignment.CenterVertically) {
                     Icon(when (label) {
                         "编辑" -> HugeIcons.Edit01
-                        "分享" -> HugeIcons.Share03
+                        "分享", "分享至叙说" -> HugeIcons.Share03
                         else -> HugeIcons.Delete01
                     }, null, Modifier.size(18.dp), tint = ink)
                     Text(label, color = ink)

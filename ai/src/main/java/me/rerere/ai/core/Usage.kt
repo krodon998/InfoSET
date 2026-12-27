@@ -19,6 +19,9 @@ data class TokenUsage(
     val serviceTier: String? = null,
     // Null means no matching provider receipt, not zero writes at these lifetimes.
     val cacheWriteTtlUsage: CacheWriteTtlUsage? = null,
+    /** True: explicit complete receipt; false: omitted/incomplete; null: legacy. */
+    val cacheReadReported: Boolean? = null,
+    val cacheWriteReported: Boolean? = null,
 )
 
 /**
@@ -37,12 +40,12 @@ fun TokenUsage?.merge(other: TokenUsage): TokenUsage {
         this?.completionTokens ?: 0
     }
     val totalTokens = promptTokens + completionTokens
-    val cachedTokens = if (other.cachedTokens > 0) {
+    val cachedTokens = if (other.cacheReadReported == true || other.cachedTokens > 0) {
         other.cachedTokens
     } else {
         this?.cachedTokens ?: 0
     }
-    val cacheWriteTokens = if (other.cacheWriteTokens > 0) {
+    val cacheWriteTokens = if (other.cacheWriteReported == true || other.cacheWriteTokens > 0) {
         other.cacheWriteTokens
     } else {
         this?.cacheWriteTokens ?: 0
@@ -61,7 +64,9 @@ fun TokenUsage?.merge(other: TokenUsage): TokenUsage {
         reasoningTokens = reasoningTokens,
         serviceTier = other.serviceTier ?: this?.serviceTier,
         cacheWriteTtlUsage = other.cacheWriteTtlUsage?.takeIf { it.total == cacheWriteTokens }
-            ?: this?.cacheWriteTtlUsage?.takeIf { other.cacheWriteTokens == 0 && it.total == cacheWriteTokens },
+            ?: this?.cacheWriteTtlUsage?.takeIf { other.cacheWriteReported != true && other.cacheWriteTokens == 0 && it.total == cacheWriteTokens },
+        cacheReadReported = mergedReceipt(this?.cacheReadReported, other.cacheReadReported),
+        cacheWriteReported = mergedReceipt(this?.cacheWriteReported, other.cacheWriteReported),
     )
 }
 
@@ -80,12 +85,14 @@ fun TokenUsage?.sum(other: TokenUsage?): TokenUsage? {
         totalTokens = totalTokens + other.totalTokens,
         serviceTier = serviceTier?.takeIf { it == other.serviceTier },
         cacheWriteTtlUsage = sumCacheWriteTtl(this, other),
+        cacheReadReported = summedReceipt(cacheReadReported, other.cacheReadReported),
+        cacheWriteReported = summedReceipt(cacheWriteReported, other.cacheWriteReported),
     )
 }
 
 private fun sumCacheWriteTtl(left: TokenUsage, right: TokenUsage): CacheWriteTtlUsage? {
     fun split(usage: TokenUsage) = usage.cacheWriteTtlUsage?.takeIf { it.total == usage.cacheWriteTokens }
-        ?: if (usage.cacheWriteTokens == 0) CacheWriteTtlUsage(0, 0) else null
+        ?: if (usage.cacheWriteReported == true && usage.cacheWriteTokens == 0) CacheWriteTtlUsage(0, 0) else null
     if (left.cacheWriteTtlUsage == null && right.cacheWriteTtlUsage == null) return null
     val a = split(left) ?: return null
     val b = split(right) ?: return null
@@ -93,4 +100,17 @@ private fun sumCacheWriteTtl(left: TokenUsage, right: TokenUsage): CacheWriteTtl
     val long = a.ttl12hTokens.toLong() + b.ttl12hTokens
     if (short + long > Int.MAX_VALUE) return null
     return CacheWriteTtlUsage(short.toInt(), long.toInt())
+}
+
+// Within one request an omitted later incremental snapshot never erases a receipt.
+// Independent requests require every receipt for a complete aggregate.
+private fun mergedReceipt(old: Boolean?, next: Boolean?): Boolean? = when {
+    old == true || next == true -> true
+    old == false || next == false -> false
+    else -> null
+}
+private fun summedReceipt(left: Boolean?, right: Boolean?): Boolean? = when {
+    left == true && right == true -> true
+    left == null && right == null -> null
+    else -> false
 }

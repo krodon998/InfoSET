@@ -80,7 +80,34 @@ data class Assistant(
     val secretaryEnabled: Boolean = true,
     /** Explicit read-only home capabilities; the delegator's live authorization still applies. */
     val secretaryLocalReads: Set<String> = emptySet(),
+    /** Per-owner document capacities, distinct from task model input/output limits. */
+    val memoryLedgerCapacity: MemoryLedgerCapacity = MemoryLedgerCapacity(),
+    val atomAutoTrigger: MemoryAutoTrigger = MemoryAutoTrigger(),
+    val galaxyAutoTrigger: MemoryAutoTrigger = MemoryAutoTrigger(),
+    val decisionAutoTrigger: MemoryAutoTrigger = MemoryAutoTrigger(),
 )
+
+/** Blank disables that OR condition. All blank runs on a genuine change as before. */
+@Serializable
+data class MemoryAutoTrigger(
+    val minimumChanges: Int? = null,
+    val cooldownMinutes: Int? = null,
+    val maxWaitMinutes: Int? = null,
+)
+
+/** Optional settings deserialize safely from old installations; a blank editor restores its default. */
+@Serializable
+data class MemoryLedgerCapacity(
+    val galaxyChars: Int = 3700,
+    val totalChars: Int = 8000,
+    val injectionChars: Int = 1320,
+) {
+    fun normalized() = copy(
+        galaxyChars = galaxyChars.coerceIn(200, 12000),
+        totalChars = totalChars.coerceIn(200, 12000),
+        injectionChars = injectionChars.coerceIn(200, 6000),
+    )
+}
 
 const val AUTO_CONTEXT_TOKEN_BUDGET = 48_000
 val SUPPORTED_CONTEXT_TOKEN_BUDGET_OVERRIDES = listOf(32_000, 48_000, 64_000)

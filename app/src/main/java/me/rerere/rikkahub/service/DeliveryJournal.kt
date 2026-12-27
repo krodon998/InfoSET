@@ -9,6 +9,7 @@ import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.isEmptyInputMessage
 import me.rerere.rikkahub.data.sync.EncryptedSnapshotStore
+import me.rerere.rikkahub.data.repository.sourceRefOrNull
 
 /** 只接纳输入栏内容。不持久化运行通知、工具参数、后台回调或执行权限。 */
 @Serializable
@@ -24,7 +25,8 @@ internal data class PendingInput(
             annotations.all {
                 it is UIMessageAnnotation.ReplyReference ||
                     it is UIMessageAnnotation.MomentReference ||
-                    it is UIMessageAnnotation.LetterReference
+                    it is UIMessageAnnotation.LetterReference ||
+                    (it is UIMessageAnnotation.ChatObjectReference && it.sourceRefOrNull() != null)
             } &&
                 !parts.isEmptyInputMessage() &&
                 parts.all {

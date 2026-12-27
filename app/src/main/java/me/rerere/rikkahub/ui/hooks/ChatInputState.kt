@@ -12,6 +12,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.launch
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.UIMessageAnnotation
+import me.rerere.rikkahub.data.repository.sourceRefOrNull
 import kotlin.uuid.Uuid
 
 /**
@@ -62,6 +63,19 @@ class ChatInputState {
     var letterShares by mutableStateOf(emptyMap<String, String>())
         private set
 
+    var objectShares by mutableStateOf(emptyList<UIMessageAnnotation.ChatObjectReference>())
+        private set
+
+    fun attachObject(reference: UIMessageAnnotation.ChatObjectReference) {
+        if (reference.sourceRefOrNull() != null && reference !in objectShares) {
+            objectShares = objectShares + reference
+        }
+    }
+
+    fun removeObject(reference: UIMessageAnnotation.ChatObjectReference) {
+        objectShares = objectShares - reference
+    }
+
     fun attachLetter(id: String, text: String) {
         if (id.isNotBlank() && text.isNotBlank()) letterShares = letterShares + (id to "信件")
     }
@@ -83,6 +97,7 @@ class ChatInputState {
         if (!isEditing()) {
             momentIds.forEach { add(UIMessageAnnotation.MomentReference(it)) }
             letterShares.keys.forEach { add(UIMessageAnnotation.LetterReference(it)) }
+            addAll(objectShares)
         }
     }
 
@@ -98,6 +113,7 @@ class ChatInputState {
         if (!isEditing()) {
             momentIds = emptyList()
             letterShares = emptyMap()
+            objectShares = emptyList()
         }
         textContent.setTextAndPlaceCursorAtEnd("")
         messageContent = emptyList()
@@ -188,10 +204,14 @@ class ChatInputState {
             }
             return if (text.isBlank()) messageContent else listOf(UIMessagePart.Text(text)) + messageContent
         }
-        if ((momentIds.isNotEmpty() || letterShares.isNotEmpty()) && text.replace(INLINE_PART_MARKER, "").isBlank() && messageContent.isEmpty()) {
+        if ((momentIds.isNotEmpty() || letterShares.isNotEmpty() || objectShares.isNotEmpty()) && text.replace(INLINE_PART_MARKER, "").isBlank() && messageContent.isEmpty()) {
             // The inbox rejects empty turns. A short caption keeps a reference-only turn valid
             // without persisting a second copy of the source post.
-            return listOf(UIMessagePart.Text(if (letterShares.isNotEmpty()) "分享信件" else "分享此刻"))
+            return listOf(UIMessagePart.Text(when {
+                objectShares.isNotEmpty() -> "分享引用"
+                letterShares.isNotEmpty() -> "分享信件"
+                else -> "分享此刻"
+            }))
         }
         if (inlineParts.isNotEmpty()) {
             val availableInlineParts = inlineParts.filter { it in messageContent }
@@ -213,7 +233,7 @@ class ChatInputState {
         (splitBubbleText(textContent.text.toString()).map { UIMessagePart.Text(it) } + messageContent).ifEmpty { getContents() }
 
     fun isEmpty(): Boolean {
-        return (isEditing() || (momentIds.isEmpty() && letterShares.isEmpty())) &&
+        return (isEditing() || (momentIds.isEmpty() && letterShares.isEmpty() && objectShares.isEmpty())) &&
             textContent.text.toString().replace(INLINE_PART_MARKER, "").isBlank() && messageContent.isEmpty()
     }
 

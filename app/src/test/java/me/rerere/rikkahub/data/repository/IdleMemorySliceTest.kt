@@ -6,6 +6,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class IdleMemorySliceTest {
+    @Test fun approvingPendingCandidatesDoesNotInvalidateAlreadyPaidExtraction() {
+        val cursor = AtomCursor(position = 20, anchor = "last", digest = "summary", inputEpoch = "one")
+        assertTrue(cursor.sameExtractionInput(cursor.copy(receipts = listOf("new"), reviewCount = 1, pauseRequested = true)))
+        assertFalse(cursor.sameExtractionInput(cursor.copy(inputEpoch = "reset")))
+        assertFalse(cursor.sameExtractionInput(cursor.copy(position = 21)))
+    }
+
     @Test fun afterFailedOrganizationResumeTheSavedBatchEvenAtEndOfWindow() {
         val batch = IdleReviewBatch("attempt", setOf("w#7"), setOf("one", "two", "three"))
         val cursor = AtomCursor(position = 7, anchor = "7", receipts = listOf("commit"), orbit = 4, idleBatch = batch)
@@ -41,19 +48,23 @@ class IdleMemorySliceTest {
         assertEquals(0, done.orbit)
     }
 
-    @Test fun reviewRotatesAndNeverIncludesFixedOrDeleted() {
-        val stars = (1..4000).map { i -> MemoryAtom("s$i", "book", "text", sourceRef = "w#$i", createdAt = 1, updatedAt = 1) }
-        val assigned = stars.take(2000).mapTo(hashSetOf()) { it.id }
-        val scope = stars + stars.first().copy(id = "deleted", state = MemoryAtomState.TOMBSTONED)
-        val seen = hashSetOf<String>()
-        repeat(250) {
-            val batch = idleMemorySlice(scope, assigned, setOf("s1"), setOf("w#4000"), it)
-            assertTrue("s4000" in batch)
-            assertTrue(batch.size <= 32)
-            seen.addAll(batch)
-        }
-        assertEquals(stars.map { it.id }.toSet() - "s1", seen)
-        assertTrue(idleMemorySlice(emptyList(), emptySet(), emptySet(), emptySet(), 1).isEmpty())
+    @Test fun unchangedHistoricalAtomsAreNotSampledEveryBatch() {
+        val stars = (1..1000).map { i -> MemoryAtom("s$i", "book", "text$i", sourceRef = "w#$i", createdAt = 1, updatedAt = 1) }
+        val assigned = stars.mapTo(hashSetOf()) { it.id }
+        val keys = stars.map { ReviewIdentity(it.id, "v1", listOf(it.id)) }
+        val first = idleMemoryDelta(stars, assigned, setOf("s1"), setOf("w#1000"), keys, null)
+        assertEquals(setOf("s1000"), first.selected)
+        val saved = first.baseline + ("s1000" to "v1")
+        val next = idleMemoryDelta(stars, assigned, setOf("s1"), emptySet(), keys, saved)
+        assertTrue(next.selected.isEmpty())
+        assertEquals(0, next.dirtyCount)
+        val sameSourceAgain = idleMemoryDelta(stars, assigned, setOf("s1"), setOf("w#1000"), keys, saved)
+        assertEquals(0, sameSourceAgain.dirtyCount)
+        assertTrue(sameSourceAgain.selected.isEmpty())
+        val edited = keys.map { if (it.id == "s50") it.copy(stamp = "v2") else it }
+        val delta = idleMemoryDelta(stars, assigned, setOf("s1"), emptySet(), edited, saved)
+        assertEquals(setOf("s50"), delta.selected)
+        assertEquals(1, delta.dirtyCount)
     }
 
     @Test fun everyFreshAtomGetsOneCheckpointBeforeLaterMessages() {

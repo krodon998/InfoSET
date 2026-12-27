@@ -5,6 +5,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +41,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
+import me.rerere.rikkahub.R
+import me.rerere.rikkahub.ui.pages.search.SearchIndexMaintenanceVM
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import kotlin.uuid.Uuid
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowRight01
@@ -129,6 +135,9 @@ fun ChatSettingsPage(assistantId: String, currentId: String? = null) {
                 }
             }
 
+            currentId?.let { id -> runCatching { Uuid.parse(id) }.getOrNull() }?.let { window ->
+                item { CacheKeepAliveCard(window) }
+            }
             item {
                 CardGroup {
                     item(
@@ -177,8 +186,18 @@ private fun ChatSettingsScaffold(title: String, children: @Composable () -> Unit
 }
 
 @Composable
-fun ChatSettingsFolderPage(id: String) {
+fun ChatSettingsFolderPage(id: String, maintenance: SearchIndexMaintenanceVM = koinViewModel()) {
     val nav = LocalNavController.current
+    var confirmRebuild by remember { mutableStateOf(false) }
+    if (confirmRebuild) {
+        SoftwareAlertDialog(
+            onDismissRequest = { confirmRebuild = false },
+            title = { Text(stringResource(R.string.search_page_rebuild_index)) },
+            text = { Text(stringResource(R.string.search_page_rebuild_index_desc)) },
+            confirmButton = { TextButton(onClick = { confirmRebuild = false; maintenance.rebuild() }) { Text(stringResource(R.string.confirm)) } },
+            dismissButton = { TextButton(onClick = { confirmRebuild = false }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
     ChatSettingsScaffold("设置") {
         CardGroup {
             item(onClick = { nav.navigate(Screen.ChatCompressionSettings(id)) },
@@ -193,6 +212,23 @@ fun ChatSettingsFolderPage(id: String) {
                 headlineContent = { Text("主题") }, trailingContent = { TrailingArrow() })
             item(onClick = { nav.navigate(Screen.SettingPreferencesUI) },
                 headlineContent = { Text("界面偏好设置") }, trailingContent = { TrailingArrow() })
+            item(onClick = { if (!maintenance.running) confirmRebuild = true },
+                headlineContent = { Text("搜索维护") },
+                supportingContent = {
+                    val (current, total) = maintenance.progress
+                    Column {
+                        Text(when {
+                            maintenance.running && total > 0 -> stringResource(R.string.search_page_rebuilding, current, total)
+                            maintenance.running -> stringResource(R.string.search_page_rebuilding_simple)
+                            maintenance.result == true -> "搜索索引已重建"
+                            maintenance.result == false -> "重建失败，可重试"
+                            else -> stringResource(R.string.search_page_rebuild_index)
+                        })
+                        if (maintenance.running) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                },
+                trailingContent = { TrailingArrow() })
+
         }
     }
 }

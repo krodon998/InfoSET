@@ -17,6 +17,7 @@ import me.rerere.ai.provider.supportedReasoningLevels
 import me.rerere.rikkahub.data.datastore.resolveModelCandidates
 import me.rerere.rikkahub.data.datastore.routingForAssistant
 import me.rerere.rikkahub.data.datastore.routingForMemoryStage
+import me.rerere.rikkahub.data.datastore.routingForTaskProfile
 import me.rerere.rikkahub.data.datastore.supportsOperation
 import me.rerere.rikkahub.data.db.dao.RuntimeModelMetric
 import me.rerere.rikkahub.data.db.dao.UsageRecordDAO
@@ -80,8 +81,9 @@ class ModelRoutingEngine(
         params: me.rerere.ai.provider.TextGenerationParams,
         assistantId: kotlin.uuid.Uuid? = null,
         memoryStage: String? = null,
+        taskId: String = "",
     ): me.rerere.ai.provider.TextGenerationParams {
-        val limits = settingsStore.settingsFlow.value.routingForAssistant(assistantId, operation).routingForMemoryStage(operation, memoryStage).modelRoutingPolicy.effort
+        val limits = settingsStore.settingsFlow.value.routingForTaskProfile(assistantId, operation, memoryStage, taskId).modelRoutingPolicy.effort
         val range = limits[operation] ?: when (operation) {
             ModelOperation.MEMORY_ORGANIZE, ModelOperation.MEMORY_EXTRACT -> limits[ModelOperation.MEMORY]
             else -> null
@@ -141,6 +143,7 @@ class ModelRoutingEngine(
         initialProfile: TaskRequestProfile? = null,
         assistantId: kotlin.uuid.Uuid? = null,
         memoryStage: String? = null,
+        configurationOperation: ModelOperation = operation,
     ): RuntimeTaskExecution {
         val previousTask = runtimeStore.task(taskId)
         // A manual summary retry reuses the same boundary ID. Refresh a stalled
@@ -149,12 +152,12 @@ class ModelRoutingEngine(
             !previousTask.refreshCompressionRoute(operation, checkpointRef)
         ) return previousTask
         settingsStore.awaitLoaded()
-        val settings = settingsStore.settingsFlow.value.routingForAssistant(assistantId, operation).routingForMemoryStage(operation, memoryStage)
-        val explicitPool = settings.effectiveModelPool(operation)
+        val settings = settingsStore.settingsFlow.value.routingForTaskProfile(assistantId, configurationOperation, memoryStage, taskId)
+        val explicitPool = settings.effectiveModelPool(configurationOperation)
         val now = System.currentTimeMillis()
-        val preference = operation.routingPreference(preferredCandidate)
+        val preference = configurationOperation.routingPreference(preferredCandidate)
         val candidates = buildList {
-            addAll(settings.resolveModelCandidates(operation).map { it.ref })
+            addAll(settings.resolveModelCandidates(configurationOperation).map { it.ref })
             if (explicitPool == null && preference != null) add(preference)
         }.distinct()
         val task = RuntimeTaskExecution(
@@ -167,7 +170,7 @@ class ModelRoutingEngine(
                 policyVersion = settings.modelRoutingPolicy.version,
                 candidatePoolVersion = explicitPool?.version ?: 0L,
                 candidates = candidates,
-                priority = taskPriority(operation, candidates, explicitPool?.priority.orEmpty(), preference),
+                priority = taskPriority(configurationOperation, candidates, explicitPool?.priority.orEmpty(), preference),
                 createdAt = now,
                 preferredCandidate = preference?.takeIf { it in candidates },
                 requiredAbilities = requiredAbilities.toList(),

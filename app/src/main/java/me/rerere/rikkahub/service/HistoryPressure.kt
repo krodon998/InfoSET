@@ -2,6 +2,7 @@ package me.rerere.rikkahub.service
 
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.rikkahub.data.model.Conversation
 
 // A queued user message has priority at either automatic compression boundary.
@@ -30,6 +31,17 @@ internal fun shouldCompressHistory(
     return used >= threshold && hot >= threshold / 4
 }
 
+/** Same hard window/output reservation and task cap as the actual chat composer. */
+internal fun compressionContextLimit(
+    requestedBudget: Int,
+    modelContext: Int,
+    outputLimit: Int?,
+    taskInputLimit: Int?,
+): Int {
+    val hard = me.rerere.rikkahub.data.model.availableContextTokens(requestedBudget, modelContext, outputLimit)
+    return minOf(hard, taskInputLimit ?: hard)
+}
+
 /** Start a manual-window checkpoint with room for the next live turns. */
 internal fun proactiveCompressionThreshold(limit: Int, headroomTokens: Int? = null): Int =
     if (headroomTokens == null) (limit.toLong() * 3L / 4L).toInt()
@@ -37,9 +49,9 @@ internal fun proactiveCompressionThreshold(limit: Int, headroomTokens: Int? = nu
 
 /** Keep at least six messages, extending back to a complete user turn. */
 internal fun proactiveCompressionKeepRecent(messages: List<UIMessage>, requested: Int = 6): Int? {
-    val checkpoint = messages.indexOfLast { it.isContextCheckpoint }
+    val checkpoint = messages.indexOfLast { it.isContextCheckpoint && !it.isPermanentlyDeleted }
     val boundary = (messages.size - requested.coerceAtLeast(2) downTo checkpoint + 2)
-        .firstOrNull { messages.getOrNull(it)?.role == MessageRole.USER } ?: return null
+        .firstOrNull { messages.getOrNull(it)?.let { message -> message.role == MessageRole.USER && !message.isContextCheckpoint && !message.isPermanentlyDeleted } == true } ?: return null
     return messages.size - boundary
 }
 

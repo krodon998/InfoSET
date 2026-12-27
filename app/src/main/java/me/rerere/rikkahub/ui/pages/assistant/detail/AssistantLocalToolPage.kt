@@ -112,7 +112,7 @@ private fun AssistantLocalToolContent(
         val tools = listOf(
             "infoset_tasks" to "待办", "infoset_reading" to "阅读",
             "infoset_event_inbox" to "事件", "infoset_app_local_search" to "应用内搜索",
-            "activity_journal" to "工作记录")
+            "activity_journal" to "工作记录", "infoset_now_manage" to "此刻（已公开内容）")
         Column(Modifier.fillMaxSize().padding(innerPadding).padding(horizontal = 16.dp)
             .verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             CardGroup {

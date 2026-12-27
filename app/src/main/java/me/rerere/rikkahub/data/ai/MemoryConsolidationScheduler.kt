@@ -84,10 +84,16 @@ data class MemoryConsolidationStatus(
     val lastRun: MemoryConsolidationRun? = null,
 )
 
+/** A source galaxy can finish while the distinct global decision waits for unrelated stale pages. */
+data class ReviewLedgerOutcome(val complete: Boolean, val globalDeferred: Boolean = false)
+
 /** 调度器依赖的整理能力，由 [MemoryConsolidator] 实现 */
 interface MemoryConsolidationWorker {
     suspend fun publishReviewStep(memoryId: String, actor: Uuid, galaxyId: String): Boolean =
         error("未配置星系上交")
+
+    suspend fun publishScopedReviewStep(memoryId: String, actor: Uuid, galaxyId: String,
+        affectedGalaxies: Set<String>?): ReviewLedgerOutcome = ReviewLedgerOutcome(publishReviewStep(memoryId, actor, galaxyId))
 
     suspend fun publishLedger(memoryId: String, actor: Uuid, galaxyId: String?, decide: Boolean): Int =
         error("未配置记忆决策")
@@ -100,6 +106,8 @@ interface MemoryConsolidationWorker {
 
     suspend fun organizeSelection(memoryId: String, selected: Set<String>, requestedBy: Uuid? = null): MemoryConsolidationRun? =
         error("未配置选择整理")
+    suspend fun organizeLedgerDelta(memoryId: String, selected: Set<String>, owner: Uuid): MemoryConsolidationRun? =
+        organizeSelection(memoryId, selected, owner)
     suspend fun organizeDrifters(memoryId: String, requestedBy: Uuid? = null): MemoryConsolidationRun? = error("未配置星系整理")
 
     /** [conversation] 里还没整理的轮次；助手没开记忆或没有新的轮次时返回 null，没开自动整理也照样返回 */
@@ -186,6 +194,22 @@ class MemoryConsolidationScheduler(
         return run(memoryId, manual = false, selection = selection, owner = owner)
     }
 
+    /** A manual canonical pull authorizes only its delta, not a whole-library review.
+     * Imported entries already placed by the canonical importer only need new ledger pages. */
+    internal suspend fun afterLedgerPull(memoryId: String, selection: Set<String>, owner: Uuid): Unit =
+        synchronized(lock) { runLocks.getOrPut(memoryId) { Mutex() } }.withLock {
+            updateStatus(memoryId) { it.copy(running = true) }
+            try {
+                keepAlive.acquire().use {
+                    for (batch in selection.chunked(16)) {
+                        val result = requireNotNull(worker.organizeLedgerDelta(memoryId, batch.toSet(), owner))
+                        check(result.error == null) { "白日梦整理未完成" }
+                    }
+                    worker.publishLedger(memoryId, owner, null, true)
+                }
+            } finally { updateStatus(memoryId) { it.copy(running = false) } }
+        }
+
     // A queue timeout has made no model call and is safe to reschedule. A timed-out
     // model call must be surfaced to the owner, never blindly replayed.
     internal class ReviewQueueBusy : Exception()
@@ -211,20 +235,38 @@ class MemoryConsolidationScheduler(
 
     internal suspend fun afterGalaxyReview(
         memoryId: String, owner: Uuid, selectLive: suspend () -> Set<String>,
-    ): Int = reviewTurn(memoryId) {
+    ): Int = afterGalaxyReviewRun(memoryId, owner, selectLive)?.changedPaths?.size ?: 0
+
+    internal suspend fun afterGalaxyReviewRun(
+        memoryId: String, owner: Uuid, selectLive: suspend () -> Set<String>,
+    ): MemoryConsolidationRun? = reviewTurn(memoryId) {
         val selection = selectLive()
-        if (selection.isEmpty()) return@reviewTurn 0
+        if (selection.isEmpty()) return@reviewTurn null
         val result = requireNotNull(worker.organizeReviewed(memoryId, selection, owner))
         updateStatus(memoryId) { it.copy(lastRun = result) }
         check(result.error == null)
-        result.changedPaths.size
+        result
     }
+
+    /** New scoped review already performed model audit. Verify current evidence
+     * under the same work lane without another generic Markdown model pass. */
+    internal suspend fun verifyReviewLedgerSelection(
+        memoryId: String, selectLive: suspend () -> Set<String>,
+    ): Int = reviewTurn(memoryId) { selectLive().size }
 
     internal suspend fun publishReviewStep(
         memoryId: String, actor: Uuid, galaxyId: String, checkLive: suspend () -> Unit,
     ): Boolean = reviewTurn(memoryId) {
         checkLive()
         worker.publishReviewStep(memoryId, actor, galaxyId)
+    }
+
+    internal suspend fun publishScopedReviewStep(
+        memoryId: String, actor: Uuid, galaxyId: String, affectedGalaxies: Set<String>?,
+        checkLive: suspend () -> Unit,
+    ): ReviewLedgerOutcome = reviewTurn(memoryId) {
+        checkLive()
+        worker.publishScopedReviewStep(memoryId, actor, galaxyId, affectedGalaxies)
     }
 
     fun statusOf(memoryId: String): Flow<MemoryConsolidationStatus> =

@@ -81,4 +81,14 @@ class ChatCompletionsUsageParsingTest {
         assertEquals(10, usage?.cacheWriteTokens)
         assertEquals(20, usage?.reasoningTokens)
     }
+    @Test fun distinguishesExplicitZeroFromOmittedCacheReceipt() {
+        val zero = parseTokenUsage(Json.parseToJsonElement("""{"prompt_tokens":100,"prompt_tokens_details":{"cached_tokens":0,"cache_write_tokens":0}}""").jsonObject)
+        val absent = parseTokenUsage(Json.parseToJsonElement("""{"prompt_tokens":100}""").jsonObject)
+        assertEquals(true, zero?.cacheReadReported)
+        assertEquals(true, zero?.cacheWriteReported)
+        assertEquals(0, zero?.cachedTokens)
+        assertEquals(false, absent?.cacheReadReported)
+        assertEquals(false, absent?.cacheWriteReported)
+    }
+
 }

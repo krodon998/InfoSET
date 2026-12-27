@@ -51,3 +51,17 @@ internal fun addedLedgerInputs(
     if (currentSet.size != current.size || !currentSet.containsAll(old)) return null
     return current.indices.filter { current[it] in kept || current[it] !in old }
 }
+
+
+/** Only new/changed evidence plus valid prior winners is re-read. A removed winner
+ * requires bounded replacement candidates, not an unbounded replay of its whole galaxy. */
+internal fun changedLedgerInputs(
+    old: Set<String>, current: List<String>, kept: Set<String>, removedWinners: Int,
+): List<Int>? {
+    if (current.distinct().size != current.size || !old.containsAll(kept) || removedWinners < 0) return null
+    val delta = current.indices.filter { current[it] in kept || current[it] !in old }
+    if (removedWinners == 0) return delta
+    val backfill = current.indices.asSequence().filter { current[it] in old && current[it] !in kept }
+        .take((removedWinners * 4).coerceAtMost(24)).toList()
+    return (delta + backfill).distinct()
+}

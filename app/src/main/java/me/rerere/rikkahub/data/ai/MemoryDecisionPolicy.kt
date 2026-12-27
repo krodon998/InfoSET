@@ -11,9 +11,10 @@ import me.rerere.rikkahub.data.repository.segmentEvidenceVersion
 internal const val NARRATION_PERSPECTIVE = "保留要求的七个英文标题。正文沿用原对话助手的第一人称，对方称隐；忆脉是上下文模式名称，绝非助手身份。不要重复身份宣言。用“我、隐、我们”准确区分谁说了什么、谁做了什么，不用“用户”代称隐。用“隐要我……”“我已……”写目标和进展，不用旁观者口吻转述。工具做过的事和隐亲自做过的事要分开。保留重要直接引语；只在未完任务确需定位时留最少代码、文件路径和技术标识。不抄流水回执，延续旧摘要时也按此视角叙述。"
 
 internal const val MEMORY_DECISION_PATH = "/memory-decision.md"
+internal const val MEMORY_TOTAL_PATH = "/memory-total.md"
 internal const val GALAXY_LEDGER_DIR = "/galaxy-ledgers/"
 internal fun galaxyLedgerPath(id: String) = GALAXY_LEDGER_DIR + memoryStamp(id).take(32) + ".md"
-internal fun isMemoryProjection(path: String) = path == MEMORY_DECISION_PATH || path.startsWith(GALAXY_LEDGER_DIR)
+internal fun isMemoryProjection(path: String) = path == MEMORY_DECISION_PATH || path == MEMORY_TOTAL_PATH || path.startsWith(GALAXY_LEDGER_DIR)
 
 internal fun memoryStamp(text: String): String =
     MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { byte ->
@@ -26,7 +27,7 @@ internal data class LedgerFact(val ref: String, val text: String, val context: S
 }
 
 internal fun MemoryAtom.ledgerFact(sourceEdges: Set<Pair<String, String>> = emptySet()): LedgerFact? {
-    if (state != MemoryAtomState.ACTIVE || negativeFeedbackCount > 0 || statement.isBlank()) return null
+    if (state == MemoryAtomState.TOMBSTONED || negativeFeedbackCount > 0 || statement.isBlank()) return null
     val summary = statement.trim().replace(lineBreaks, " ")
     // Never cut the end of a negation or turn a truncated statement into a new claim.
     if (summary.length > 1200) return null
@@ -47,7 +48,7 @@ internal fun MemoryAtom.ledgerFact(sourceEdges: Set<Pair<String, String>> = empt
     return LedgerFact(key, summary, meta)
 }
 
-internal data class LedgerPage(val basis: String, val refs: List<String>) {
+internal data class LedgerPage(val basis: String, val refs: List<String>, val coverage: String? = null) {
     fun resolve(live: Map<String, LedgerFact>) = refs.mapNotNull(live::get).distinctBy { it.text }
 
     // A sibling's Markdown is not evidence. Only currently eligible members of that
@@ -68,18 +69,64 @@ internal fun parseLedger(content: String?): LedgerPage? {
     val raw = lines.singleOrNull { it.startsWith("refs: ") }?.removePrefix("refs: ") ?: return null
     val refs = raw.split(",").filter(String::isNotBlank).distinct()
     if (refs.any { it.length != 32 || it.any { c -> c !in "0123456789abcdef" } }) return null
-    return LedgerPage(basis, refs)
+    val coverage = lines.filter { it.startsWith("coverage: ") }
+    if (coverage.size > 1) return null
+    val stamp = coverage.singleOrNull()?.removePrefix("coverage: ")
+    if (stamp != null && (stamp.length != 64 || stamp.any { it !in "0123456789abcdef" })) return null
+    return LedgerPage(basis, refs, stamp)
 }
 
-internal fun ledgerDocument(name: String, basis: String, facts: List<LedgerFact>): String = buildString {
+/** A content-only completeness proof, including unselected inputs. No personal text
+ * is persisted in the header; evidence refs/context are hashed before storage. */
+internal data class LedgerCoverageGalaxy(
+    val id: String, val name: String, val eligible: List<LedgerFact>, val selected: List<String>,
+)
+
+internal fun ledgerCoverage(galaxies: List<LedgerCoverageGalaxy>, canonical: List<LedgerFact>): String =
+    memoryStamp(buildString {
+        appendLine("canonical-coverage-v1")
+        fun stamp(fact: LedgerFact) = memoryStamp(fact.ref + "\u0000" + fact.context)
+        for (row in galaxies.sortedBy { it.id }) {
+            appendLine(memoryStamp(row.id + "\u0000" + row.name))
+            appendLine(row.eligible.map(::stamp).sorted().joinToString(","))
+            appendLine(row.selected.joinToString(","))
+        }
+        appendLine("canonical")
+        appendLine(canonical.map(::stamp).sorted().joinToString(","))
+    })
+
+internal fun hasCanonicalCoverage(total: LedgerPage, decision: LedgerPage, current: String): Boolean =
+    total.coverage == current && decision.coverage == current
+
+
+internal fun ledgerDocument(name: String, basis: String, facts: List<LedgerFact>, coverage: String? = null): String = buildString {
     appendLine("---")
     appendLine("kind: memory_selection_v1")
     appendLine("title: " + JsonPrimitive(name.replace(lineBreaks, " ").take(96)))
     appendLine("basis: $basis")
+    if (coverage != null) appendLine("coverage: $coverage")
     appendLine("refs: " + facts.joinToString(",") { it.ref })
     appendLine("---")
     if (facts.isEmpty()) appendLine("本轮没有需要常驻的记录。")
     facts.forEach { appendLine("- " + it.text) }
+}
+
+/** Text capacity is editable, but serialization must still fit the existing file limit.
+ * Drop lower-priority complete facts instead of slicing evidence or UTF-8. */
+internal fun fitLedgerFile(name: String, basis: String, facts: List<LedgerFact>, budget: Int,
+    coverage: String? = null,
+): List<LedgerFact> {
+    var left = budget
+    var bytes = ledgerDocument(name, basis, emptyList(), coverage).toByteArray().size
+    return facts.filter {
+        val extra = it.ref.length + 1 + "- ${it.text}\n".toByteArray().size
+        if (left < it.cost || bytes + extra > me.rerere.rikkahub.data.model.MemoryFile.MAX_BYTES) false
+        else {
+            bytes += extra
+            left -= it.cost
+            true
+        }
+    }
 }
 
 internal fun selectedOrdinals(raw: String, count: Int): List<Int> {
@@ -115,6 +162,7 @@ internal suspend fun rollLedger(
     resume: LedgerCursor? = null, basis: String = "",
     save: (LedgerCursor) -> Unit = {},
     turn: LedgerReviewTurn? = null,
+    winnerMetadataBudget: Int = 3000,
     choose: suspend (List<LedgerFact>) -> List<Int>,
 ): List<LedgerFact>? {
     require(budget > 0 && pageBudget > 0)
@@ -133,7 +181,7 @@ internal suspend fun rollLedger(
         val candidates = winners + pending
         var left = budget
         var refs = 0
-        var contextRoom = 3000
+        var contextRoom = winnerMetadataBudget
         winners = choose(candidates).distinct().map { candidates[it] }.filter {
             val metadata = it.context.length + 36
             if (it.cost > left || refs + 33 > 28000 || metadata > contextRoom) false

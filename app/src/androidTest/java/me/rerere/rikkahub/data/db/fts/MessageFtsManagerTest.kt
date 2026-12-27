@@ -148,6 +148,13 @@ class MessageFtsManagerTest {
             })
         }.isFailure)
 
+        val directory = invoke(buildJsonObject { put("action", "list") })
+        assertEquals(own.id.toString(), directory.getValue("folders").jsonArray.single().jsonObject.getValue("conversationId").jsonPrimitive.content)
+        assertTrue("favorites" !in directory)
+        val scoped = invoke(buildJsonObject { put("action", "list"); put("conversationId", own.id.toString()) })
+        assertEquals(1, scoped.getValue("favorites").jsonArray.size)
+        val foreignScope = invoke(buildJsonObject { put("action", "list"); put("conversationId", foreign.id.toString()) })
+        assertTrue(foreignScope.getValue("favorites").jsonArray.isEmpty())
         val exported = invoke(buildJsonObject { put("action", "export") })
         assertEquals("infoset-favorites-v1", exported.getValue("format").jsonPrimitive.content)
         val refKey = add.getValue("favorites").jsonArray.single().jsonObject.getValue("refKey").jsonPrimitive.content

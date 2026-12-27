@@ -43,6 +43,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import kotlin.math.*
 import kotlinx.coroutines.*
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Share03
 import me.rerere.rikkahub.data.db.entity.*
 import me.rerere.rikkahub.data.repository.*
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
@@ -171,6 +173,7 @@ internal fun ReaderPaper(
     share: (String) -> Unit,
     landing: ChapterLanding = ChapterLanding.Entry,
     openChapter: (String, ChapterLanding) -> Unit = { _, _ -> },
+    shareBook: (() -> Unit)? = null,
 ) {
     val c = style.ink
     val p = style.prefs
@@ -232,6 +235,8 @@ internal fun ReaderPaper(
     var selection by remember(id, version, partner) { mutableStateOf<ReaderChoice?>(null) }
     var preview by remember(id, version, partner) { mutableStateOf<ReaderMark?>(null) }
     var thread by remember(id, version, partner) { mutableStateOf<ReadingAnnotationEntity?>(null) }
+    val localMarkEdits = remember(id, version, partner) { mutableStateMapOf<String, ReaderMark>() }
+    fun currentMark(annotationId: String): ReaderMark = localMarkEdits[annotationId] ?: markOf(annotationId)
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -264,10 +269,23 @@ internal fun ReaderPaper(
         else clear()
     }
     BackHandler(enabled = panel != ReaderPanel.Idle || selection != null) { cancel() }
-    fun selectedText(): String? =
-        selection?.range?.let { r -> doc.sections[r.section].text.substring(r.start, r.end) }
+    fun selectedText(): String? = thread?.quote
+        ?: selection?.range?.let { r -> doc.sections[r.section].text.substring(r.start, r.end) }
+    fun editExistingMark(mark: ReaderMark) {
+        val target = thread ?: return
+        val live = notes.find { it.annotationId == target.annotationId } ?: return
+        if (live.actorId != INFOSET_USER_ACTOR_ID || live.documentVersion != version || live.readingItemId != id) return
+        // This is display-only state, keyed by the original annotation; never create a duplicate.
+        rememberMark(live.annotationId, mark)
+        localMarkEdits[live.annotationId] = mark
+        preview = mark
+    }
     fun save(note: String?, mark: ReaderMark?) {
         if (saving) return
+        if (thread != null && mark != null) {
+            editExistingMark(mark)
+            return
+        }
         val r = selection?.range
         val target = thread
         val quote = selectedText()
@@ -288,7 +306,10 @@ internal fun ReaderPaper(
                             quote,
                             note,
                         )
-                    if (mark != null) rememberMark(saved.annotationId, mark)
+                    if (mark != null) {
+                        rememberMark(saved.annotationId, mark)
+                        localMarkEdits[saved.annotationId] = mark
+                    }
                 }
                 clear()
             } catch (cancelled: CancellationException) {
@@ -318,7 +339,9 @@ internal fun ReaderPaper(
                 (min(maxWidth.value, 810f).dp - margin * 2).roundToPx().coerceAtLeast(1)
             }
         val footer = if (serial) 50.dp else 34.dp
-        val height = with(density) { (maxHeight - 58.dp - footer).roundToPx().coerceAtLeast(1) }
+        // Use the safe-drawing top inset, not an extra permanently reserved toolbar row.
+        val topInset = 20.dp
+        val height = with(density) { (maxHeight - topInset - 6.dp - footer).roundToPx().coerceAtLeast(1) }
         val heading = with(density) { titleHeight.roundToPx() }
         val pages by
             produceState<List<ReaderLeaf>?>(
@@ -505,21 +528,25 @@ internal fun ReaderPaper(
                             styled,
                             bodyStyle,
                             notes,
-                            markOf,
+                            ::currentMark,
                             selection,
                             preview,
                             c,
                             select = {
                                 panel = ReaderPanel.Idle
                                 selection = it
+                                thread = null
                                 preview = null
                             },
-                            show = {
-                                thread = it
-                                panel = ReaderPanel.Comment
+                            show = { annotation, choice ->
+                                thread = annotation
+                                selection = choice
+                                preview = if (annotation.actorId == INFOSET_USER_ACTOR_ID) currentMark(annotation.annotationId) else null
+                                panel = ReaderPanel.Idle
                             },
                             tap = ::tap,
                             modifier = Modifier.fillMaxWidth(),
+                            existingSelection = thread != null,
                         )
                     }
                 }
@@ -548,14 +575,15 @@ internal fun ReaderPaper(
                     }
             if (scroll) {
                 LazyColumn(
-                    viewport.padding(top = 52.dp, bottom = footer)
+                    viewport.padding(top = topInset, bottom = footer)
                         .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                         .drawWithContent {
                             drawContent()
-                            val edge = (26.dp.toPx() / size.height.coerceAtLeast(1f)).coerceAtMost(.4f)
+                            val topEdge = (12.dp.toPx() / size.height.coerceAtLeast(1f)).coerceAtMost(.4f)
+                            val bottomEdge = (26.dp.toPx() / size.height.coerceAtLeast(1f)).coerceAtMost(.4f)
                             drawRect(Brush.verticalGradient(
                                 0f to if (list.canScrollBackward) Color.Transparent else Color.Black,
-                                edge to Color.Black, (1f - edge) to Color.Black,
+                                topEdge to Color.Black, (1f - bottomEdge) to Color.Black,
                                 1f to if (list.canScrollForward) Color.Transparent else Color.Black
                             ), blendMode = BlendMode.DstIn)
                         },
@@ -590,7 +618,7 @@ internal fun ReaderPaper(
                             }
                     sheet(
                         i,
-                        Modifier.fillMaxSize().then(depth).padding(top = 52.dp, bottom = footer),
+                        Modifier.fillMaxSize().then(depth).padding(top = topInset, bottom = footer),
                     )
                 }
             }
@@ -764,6 +792,11 @@ internal fun ReaderPaper(
                                     LeafAction(LeafGlyph.Tune, "阅读设置", c.ink) {
                                         panel = ReaderPanel.Settings
                                     }
+                                    if (shareBook != null) {
+                                        IconButton(onClick = { clear(); shareBook() }) {
+                                            Icon(HugeIcons.Share03, "分享书籍到叙说", tint = c.ink)
+                                        }
+                                    }
                                 }
                             }
                         ReaderPanel.Idle -> Unit
@@ -782,7 +815,14 @@ internal fun ReaderPaper(
                 ChoiceBar(
                     c,
                     preview,
-                    { preview = it },
+                    { value ->
+                        val existing = thread
+                        when {
+                            existing == null || value == null -> preview = value
+                            preview == null -> preview = currentMark(existing.annotationId)
+                            else -> editExistingMark(value)
+                        }
+                    },
                     copy = {
                         selectedText()?.let(copy)
                         clear()
@@ -816,6 +856,7 @@ internal fun ReaderPaper(
                             }
                             .onGloballyPositioned { barHeight = it.size.height }
                             .readingGlass(c, sample, origin, 19.dp),
+                    canStyle = thread?.actorId?.let { it == INFOSET_USER_ACTOR_ID } ?: true,
                 )
             }
             error?.let {

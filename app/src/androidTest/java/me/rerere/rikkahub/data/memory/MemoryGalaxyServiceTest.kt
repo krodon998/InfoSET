@@ -613,12 +613,37 @@ class MemoryGalaxyServiceTest {
         service.setMemberships(library, user, atom.id, listOf("g3"))
         assertEquals("g3", anchor(atom.id))
         assertEquals(setOf("g2", "g3"), dao.getMembershipsForAtom(atom.id).map { it.galaxyId }.toSet())
-        service.unassign(library, user, listOf(atom.id), "g3")
-        assertNull(anchor(atom.id))
-        assertEquals("g2", dao.getMembershipsForAtom(atom.id).single().galaxyId)
+        assertTrue(runCatching { service.unassign(library, user, listOf(atom.id), "g3") }.isFailure)
+        assertEquals("g3", anchor(atom.id))
+        assertEquals(setOf("g2", "g3"), dao.getMembershipsForAtom(atom.id).map { it.galaxyId }.toSet())
         service.restore(library, user, "g2")
+        service.unassign(library, user, listOf(atom.id), "g3")
+        assertEquals("g2", dao.getMembershipsForAtom(atom.id).single().galaxyId)
         assertEquals("g2", anchor(atom.id))
         assertNotNull(db.memoryAtomDao().getAtom(atom.id))
+    }
+
+    @Test
+    fun membershipEditCannotCreateDriftAndBatchRollsBack() = runBlocking<Unit> {
+        create("g1")
+        create("g2")
+        val shared = atoms.create(library, "shared memory")
+        val single = atoms.create(library, "single home")
+        val drift = atoms.create(library, "new memory awaiting classification")
+        service.assign(library, user, listOf(shared.id, single.id), "g1")
+        service.assign(library, user, listOf(shared.id), "g2")
+        val before = changes().map { it.id }.toSet()
+        assertTrue(runCatching { service.unassign(library, user, listOf(shared.id, single.id), "g1") }.isFailure)
+        assertEquals(before, changes().map { it.id }.toSet())
+        assertEquals(setOf("g1", "g2"), dao.getMembershipsForAtom(shared.id).map { it.galaxyId }.toSet())
+        assertEquals("g1", dao.getMembershipsForAtom(single.id).single().galaxyId)
+        assertTrue(runCatching { service.setMemberships(library, user, single.id, emptyList()) }.isFailure)
+        assertEquals("g1", anchor(single.id))
+        assertTrue(dao.getMembershipsForAtom(drift.id).isEmpty())
+        service.assign(library, user, listOf(drift.id), "g2")
+        service.unassign(library, user, listOf(shared.id), "g1")
+        assertEquals("g2", anchor(shared.id))
+        assertEquals("g2", anchor(drift.id))
     }
 
     @Test
@@ -858,7 +883,9 @@ class MemoryGalaxyServiceTest {
         create("g")
         val blocked = atoms.create(library, "removed by user")
         val fresh = atoms.create(library, "new member")
+        create("home")
         service.assign(library, user, listOf(blocked.id), "g")
+        service.assign(library, user, listOf(blocked.id), "home")
         val removal = service.unassign(library, user, listOf(blocked.id), "g")
         val seed = requireNotNull(universe.change(removal.changeId))
         // Newer manual receipts with no effective transition must not hide the older removal.
@@ -869,7 +896,7 @@ class MemoryGalaxyServiceTest {
             ))
         }
         service.assign(library, auto, listOf(blocked.id, fresh.id), "g")
-        assertTrue(dao.getMembershipsForAtom(blocked.id).isEmpty())
+        assertEquals("home", dao.getMembershipsForAtom(blocked.id).single().galaxyId)
         assertEquals("g", dao.getMembershipsForAtom(fresh.id).single().galaxyId)
         assertEquals(listOf(removal.changeId), universe.recentStructureIds(library, 500))
         assertTrue(universe.recentStructureIds(library, 128).isEmpty())
@@ -897,11 +924,13 @@ class MemoryGalaxyServiceTest {
         assertEquals("BACKGROUND_CONSOLIDATION", audit.executionSource)
         assertEquals("AUTO", dao.getMembershipsForAtom(atom.id).single().origin)
         assertTrue(runCatching { service.unassign(library, auto, listOf(atom.id), "g") }.isFailure)
+        create("home")
+        service.assign(library, user, listOf(atom.id), "home")
         service.unassign(library, user, listOf(atom.id), "g")
         service.assign(library, auto, listOf(atom.id), "g")
-        assertTrue(dao.getMembershipsForAtom(atom.id).isEmpty())
+        assertEquals("home", dao.getMembershipsForAtom(atom.id).single().galaxyId)
         service.assign(library, user, listOf(atom.id), "g")
-        assertTrue(dao.getMembershipsForAtom(atom.id).single().locked)
+        assertTrue(dao.getMembershipsForAtom(atom.id).single { it.galaxyId == "g" }.locked)
     }
 
     @Test

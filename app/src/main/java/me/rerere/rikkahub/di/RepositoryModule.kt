@@ -127,6 +127,8 @@ val repositoryModule = module {
             database = get<AppDatabase>(),
             repository = get(),
             snapshots = get(),
+            settings = get(),
+            chats = get(),
         )
     }
 
@@ -209,7 +211,7 @@ val repositoryModule = module {
 
     single {
         me.rerere.rikkahub.data.memory.universe.GalaxyRemovalService(
-            get(), get(), get(), get(), get(), get(),
+            get(), get(), get(), get(), get(), get(), get(),
         )
     }
 

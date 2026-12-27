@@ -73,7 +73,7 @@ internal fun TextGenerationParams.forOfficialProcessing(provider: ProviderSettin
             it.key == "background_options"
     }
     if (background) throw DiscountedProcessingException(
-        "后台完成窗口需要可恢复的异步任务队列；未发送请求。"
+        "通用请求不支持后台完成窗口；请在官方模型高级设置启用后台待办分析，未发送请求。"
     )
     if (tier == "flex") {
         if (!model.supportsOfficialFlex()) throw DiscountedProcessingException(

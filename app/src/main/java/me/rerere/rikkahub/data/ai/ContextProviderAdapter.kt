@@ -143,7 +143,7 @@ object ContextProviderAdapter {
             provider.baseUrl.trimEnd('/') == "https://api.openai.com/v1"
         val optedIn = selected.any { item ->
             item.cachePolicy in setOf(ContextCachePolicy.CACHEABLE, ContextCachePolicy.TTL_30M, ContextCachePolicy.TTL_12H) ||
-                item.cachePolicy == ContextCachePolicy.NO_CACHE && item.layer !in setOf(ContextLayerKind.RUNTIME_STATE,
+                item.cachePolicy == ContextCachePolicy.NO_CACHE && !item.implicitNoCache && item.layer !in setOf(ContextLayerKind.RUNTIME_STATE,
                     ContextLayerKind.RETRIEVED_EVIDENCE, ContextLayerKind.CURRENT_USER_MESSAGE)
         }
         fun cacheDirective(item: ContextItem): PromptCacheDirective = when {

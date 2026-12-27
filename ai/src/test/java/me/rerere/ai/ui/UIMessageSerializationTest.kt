@@ -141,6 +141,17 @@ class UIMessageSerializationTest {
     }
 
     @Test
+    fun `shared book and diary persist coordinates only`() {
+        val refs: List<UIMessageAnnotation> = listOf(
+            UIMessageAnnotation.ChatObjectReference("reading_item", "reading:fixture", 3),
+            UIMessageAnnotation.ChatObjectReference("shared_diary", "11111111-1111-1111-1111-111111111111"),
+        )
+        val encoded = Json.encodeToString(refs)
+        assertEquals("""[{"type":"chat_object_reference","kind":"reading_item","objectId":"reading:fixture","documentVersion":3},{"type":"chat_object_reference","kind":"shared_diary","objectId":"11111111-1111-1111-1111-111111111111"}]""", encoded)
+        assertEquals(refs, Json.decodeFromString<List<UIMessageAnnotation>>(encoded))
+    }
+
+    @Test
     fun `reply reference and split parts survive serialization`() {
         val targetPartId = Uuid.random()
         val reference = UIMessageAnnotation.ReplyReference(

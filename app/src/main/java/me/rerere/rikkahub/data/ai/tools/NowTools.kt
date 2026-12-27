@@ -11,6 +11,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -196,7 +197,7 @@ fun buildNowTools(
     Tool(
         name = "infoset_now_manage",
         description = """
-            List your posts (previews by default), read by post_id, thread and interactions. Keep filters fixed and
+            List your posts as a directory of real statuses by default. Specify status, query, or scope=all for bounded previews. Read full body by stable post_id; thread and interactions. Keep filters fixed and
             pass next_cursor to cursor. notifications lists your alerts; mark_read requires notification_id.
             bulk_archive, bulk_restore, bulk_delete accept 1..100 post_ids. verify_receipt or rollback with any
             write receipt or request_id. For your deleted posts, read/thread with include_deleted=true reads the
@@ -213,7 +214,8 @@ fun buildNowTools(
                     put("cursor", stringSchema("Pass next_cursor unchanged for list, thread, interactions or notifications."))
                     put("notification_id", stringSchema("Read or mark a single alert."))
                     put("unread_only", booleanSchema("Only unread alerts."))
-                    put("include_body", booleanSchema("Include complete post text in list."))
+                    put("include_body", booleanSchema("Legacy: list always returns previews; use read with post_id for full body."))
+                    put("scope", enumSchema("directory", "all"))
                     put("kind", enumSchema("all", "comments", "reactions"))
                     put("receipt", stringSchema("Receipt from a post, interaction or bulk write."))
                     put("post_ids", buildJsonObject {
@@ -255,7 +257,7 @@ fun buildNowTools(
                 "thread", "interactions" -> {
                     val postId = if (action == "thread") obj.string("post_id") else obj.optionalString("post_id")
                     val kind = if (action == "thread") "comments" else obj.optionalString("kind") ?: "all"
-                    val limit = obj.nowLimit()
+                    val limit = obj.nowLimit(8).coerceAtMost(12)
                     val (stamp, after) = obj.nowCursor()
                     val target = obj.optionalString("interaction_id")
                     require(target == null || postId != null) { "interaction_id requires post_id" }
@@ -292,8 +294,10 @@ fun buildNowTools(
                         put("total", total)
                         put("has_more", rows.size > limit)
                         put("items", JsonArray(page.map {
-                            JsonObject(interactionDetails(it, owner, threads[it.postId].orEmpty()) +
-                                ("favorite" to JsonPrimitive(favorite(it.postId))))
+                            val detail = interactionDetails(it, owner, threads[it.postId].orEmpty())
+                            val preview = if (target == null && it.value != null && it.deletedAt == null)
+                                JsonObject(detail + ("value" to JsonPrimitive(it.value.nowPreview(160)))) else detail
+                            JsonObject(preview + ("favorite" to JsonPrimitive(favorite(it.postId))))
                         }))
                         put("count", page.size)
                         if (rows.size > limit) put("next_cursor", page.last().let { "${it.createdAt}:${it.id}" })
@@ -301,25 +305,49 @@ fun buildNowTools(
                 }
                 "notifications", "mark_read" -> repository.nowNotifications(actorId, obj, action)
                 "list" -> {
-                    val limit = obj.nowLimit()
-                    val (stamp, after) = obj.nowCursor()
-                    val (total, rows) = repository.ownedPage(
-                        actorId, obj.optionalString("status")?.uppercase(), obj.optionalString("query"),
-                        obj.boolean("include_deleted") ?: false, stamp, after, limit,
-                    )
-                    val page = rows.take(limit)
-                    buildJsonObject {
-                        put("count", page.size)
-                        put("total", total)
-                        put("has_more", rows.size > limit)
-                        if (rows.size > limit) put("next_cursor", page.last().let { "${it.updatedAt}:${it.id}" })
-                        put("posts", JsonArray(page.map { row ->
-                            postDetails(
-                                repository.snapshotOwned(listOf(row.id), actorId).single(), 3,
-                                full = obj.boolean("include_body") == true,
-                                recoverable = row.deletedAt == null || repository.deletionReceipt(row) != null,
-                            )
-                        }))
+                    val status = obj.optionalString("status")?.uppercase()
+                    val query = obj.optionalString("query")
+                    val scope = obj.optionalString("scope") ?: if (status != null || query != null ||
+                        "cursor" in obj || "limit" in obj || obj.boolean("include_body") == true) "all" else "directory"
+                    require(scope in setOf("directory", "all")) { "Unknown list scope" }
+                    val includeDeleted = obj.boolean("include_deleted") ?: false
+                    if (scope == "directory") {
+                        require(status == null && query == null && "cursor" !in obj) { "Use scope=all with post filters" }
+                        val folders = me.rerere.rikkahub.data.db.entity.DynamicPostStatuses.ALL.filter {
+                            includeDeleted || it != me.rerere.rikkahub.data.db.entity.DynamicPostStatuses.DELETED
+                        }.map { kind ->
+                            val (count, _) = repository.ownedPage(actorId, kind, null, includeDeleted, null, "", 1)
+                            buildJsonObject { put("status", kind); put("count", count) }
+                        }
+                        buildJsonObject {
+                            put("scope", "directory")
+                            put("folders", JsonArray(folders))
+                            put("total", folders.sumOf { it.getValue("count").jsonPrimitive.int })
+                            put("hint", "Use list with status to browse this folder; pass next_cursor unchanged. Use read with post_id for full body.")
+                            put("has_more", false)
+                        }
+                    } else {
+                        val limit = obj.nowLimit(8).coerceAtMost(12)
+                        val (stamp, after) = obj.nowCursor()
+                        val (total, rows) = repository.ownedPage(
+                            actorId, status, query, includeDeleted, stamp, after, limit,
+                        )
+                        val page = rows.take(limit)
+                        buildJsonObject {
+                            put("scope", "all")
+                            put("count", page.size)
+                            put("total", total)
+                            put("has_more", rows.size > limit)
+                            if (rows.size > limit) put("next_cursor", page.last().let { "${it.updatedAt}:${it.id}" })
+                            put("posts", JsonArray(page.map { row ->
+                                postDetails(
+                                    repository.snapshotOwned(listOf(row.id), actorId).single(), 0,
+                                    full = false,
+                                    recoverable = row.deletedAt == null || repository.deletionReceipt(row) != null,
+                                )
+                            }))
+                            if (obj.boolean("include_body") == true) put("hint", "Use read with post_id to retrieve the exact full body.")
+                        }
                     }
                 }
                 "bulk_archive", "bulk_restore", "bulk_delete" -> {

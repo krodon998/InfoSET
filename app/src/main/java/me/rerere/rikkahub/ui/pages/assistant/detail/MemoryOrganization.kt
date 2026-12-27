@@ -69,12 +69,15 @@ internal fun InlineAtomTags(tags: List<String>, cancel: () -> Unit, save: (List<
     }
 }
 
-internal fun editableAtoms(atoms: List<MemoryAtom>, query: String, sourceWindow: String?, includeLedger: Boolean = false): List<MemoryAtom> {
+internal fun editableAtoms(atoms: List<MemoryAtom>, query: String, sourceWindow: String?, includeLedger: Boolean = false,
+    explicitTagSearchOnly: Boolean = false): List<MemoryAtom> {
     val term = query.trim().removePrefix("#").trim()
     val matches = atoms.filter { atom ->
         atom.state != MemoryAtomState.TOMBSTONED &&
             (includeLedger || atom.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE) &&
-            (atom.statement.contains(term, true) || atom.tags.any { tag -> tag.contains(term, true) })
+            (if (explicitTagSearchOnly && query.trim().startsWith("#"))
+                atom.tags.any { tag -> tag.contains(term, true) }
+            else atom.statement.contains(term, true) || (!explicitTagSearchOnly && atom.tags.any { tag -> tag.contains(term, true) }))
     }
     if (sourceWindow.isNullOrBlank()) return matches
     // A merged atom may have other sources. Keep the entire library searchable.

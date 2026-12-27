@@ -236,8 +236,9 @@ internal fun mailboxDraftTool(
         val result = when (action) {
             "list" -> {
                 val includeArchived = args["includeArchived"]?.jsonPrimitive?.booleanOrNull ?: false
-                val limit = args["limit"]?.jsonPrimitive?.int ?: 50
-                require(limit in 1..100)
+                val requestedLimit = args["limit"]?.jsonPrimitive?.int ?: 12
+                require(requestedLimit in 1..100)
+                val limit = requestedLimit.coerceAtMost(20)
                 val query = string("query").orEmpty()
                 val from = args["fromWrittenAt"]?.jsonPrimitive?.longOrNull ?: Long.MIN_VALUE
                 val to = args["toWrittenAt"]?.jsonPrimitive?.longOrNull ?: Long.MAX_VALUE
@@ -247,7 +248,12 @@ internal fun mailboxDraftTool(
                     .filter { it.title.contains(query, true) || it.body.contains(query, true) }
                     .sortedBy { it.id }.take(limit + 1).toList()
                 buildJsonObject {
-                    put("drafts", buildJsonArray { page.take(limit).forEach { add(draftJson(it, false)) } })
+                    put("drafts", buildJsonArray { page.take(limit).forEach { row ->
+                        val detail = draftJson(row, false)
+                        add(JsonObject(detail + buildJsonObject {
+                            put("title", row.title.nowPreview(120)); row.summary?.let { put("summary", it.nowPreview(160)) }
+                        }))
+                    } })
                     if (page.size > limit) put("next", page[limit - 1].id)
                 }
             }

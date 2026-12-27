@@ -3,6 +3,10 @@ package me.rerere.rikkahub.data.repository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity
+import kotlin.uuid.Uuid
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
 import me.rerere.rikkahub.data.memory.universe.UniverseActor
 import me.rerere.rikkahub.data.model.MemoryAtomState
@@ -33,6 +37,19 @@ internal fun MemoryFile.ledgerIdentityPath(): String {
     return if (key == null) path else "$path#$key"
 }
 
+private val localHashesHeader = Regex("""(?m)^local_generated_hashes: ([a-f0-9,]+)$""")
+internal fun MemoryFile.localCanonicalHashes(): Set<String> =
+    if (ledgerRevision() == null) emptySet() else localHashesHeader.find(content.substringBefore("\n---\n"))
+        ?.groupValues?.get(1)?.split(',')?.filter { it.length == 64 }?.toSet().orEmpty()
+
+private val syncedTotalHeader = Regex("""(?m)^synced_total_version: ([a-f0-9]{12})$""")
+internal fun MemoryFile.syncedTotalVersion(): String? =
+    if (ledgerRevision() == null) null else syncedTotalHeader.find(content.substringBefore("\n---\n"))?.groupValues?.get(1)
+
+internal fun canPullCanonicalManaged(old: MemoryFile, remote: String, localTotalVersion: String?): Boolean =
+    managedCanonicalEntries(old.content.substringAfter("\n---\n")) == managedCanonicalEntries(remote) ||
+        localTotalVersion == null || old.syncedTotalVersion() == localTotalVersion
+
 internal data class LedgerReceipt(
     val revision: String,
     val total: Int,
@@ -51,7 +68,7 @@ internal class AireLedger(
     private val files: MemoryRepository,
     private val galaxies: MemoryGalaxyService,
 ) {
-    suspend fun refresh(library: String, github: GitHubHomeGateway, actor: UniverseActor): LedgerReceipt =
+    suspend fun refresh(library: String, github: GitHubHomeGateway, actor: UniverseActor, daydreamOwner: Uuid? = null): LedgerReceipt =
         withContext(Dispatchers.IO) {
             val old = files.getFile(library, AIRE_LEDGER_LOCAL)
             check(actor === UniverseActor.User || old?.ledgerRevision() != null) { "请先在记忆模型与同步接入长期记忆账本" }
@@ -74,11 +91,18 @@ internal class AireLedger(
             }
             val remote = github.readTextFile(binding.id, relative, revision)
             check(remote.path == AIRE_LEDGER_REMOTE && github.memoryBinding() == binding) { "账本绑定已变化，请重新读取" }
-            install(library, actor, old, revision, remote)
+            if (old != null) check(canPullCanonicalManaged(old, remote.text,
+                files.getFile(library, me.rerere.rikkahub.data.ai.MEMORY_TOTAL_PATH)?.version)) {
+                "账本同步区双方可能均有变化，已保留本机基线和远端原文；请先核对"
+            }
+            install(library, actor, old, revision, remote, daydreamOwner)
         }
 
     internal suspend fun install(
         library: String, actor: UniverseActor, old: MemoryFile?, revision: String, remote: GitHubTextFile,
+        daydreamOwner: Uuid? = null,
+        localHashes: Set<String> = emptySet(),
+        totalVersion: String? = null,
     ): LedgerReceipt {
         require(actor === UniverseActor.User || actor is UniverseActor.Aire && old?.ledgerRevision() != null)
         require(remote.path == AIRE_LEDGER_REMOTE)
@@ -93,7 +117,12 @@ internal class AireLedger(
                     AtomicMemoryRepository.stableMarkdownId(library, AIRE_LEDGER_LOCAL, it.text) in deleted
                 }) java.util.UUID.randomUUID().toString() else ""
         }
-        val extra = if (instance.isEmpty()) "" else "\ninstallation: $instance"
+        val managed = managedCanonicalEntries(remote.text).mapTo(hashSetOf()) { canonicalFactHash(it.text) }
+        val hashes = (old?.localCanonicalHashes().orEmpty() + localHashes).intersect(managed)
+        val localHeader = if (hashes.isEmpty()) "" else "\nlocal_generated_hashes: " + hashes.sorted().joinToString(",")
+        val syncVersion = totalVersion ?: old?.syncedTotalVersion()
+        val syncHeader = syncVersion?.let { "\nsynced_total_version: $it" }.orEmpty()
+        val extra = (if (instance.isEmpty()) "" else "\ninstallation: $instance") + localHeader + syncHeader
         val content = "---\nkind: aire_ledger\nrevision: $revision\nblob: " + remote.sha + extra +
             "\ntitle: 长期记忆账本\ndescription: Aire-memory · main · " + revision.take(8) +
             "\n---\n" + remote.text
@@ -101,7 +130,8 @@ internal class AireLedger(
         val previous = old?.let { ledgerHeader.find(it.content) }
         suspend fun live() = dao.getAtomsBySource(library, AtomicMemoryRepository.MARKDOWN_SOURCE, AIRE_LEDGER_LOCAL)
             .filterNot { it.state == MemoryAtomState.TOMBSTONED.name }.associateBy { it.id }
-        if (old != null && previous?.groupValues?.get(2) == remote.sha && old.content.substringAfter("\n---\n") == remote.text) {
+        if (old != null && previous?.groupValues?.get(2) == remote.sha && old.content.substringAfter("\n---\n") == remote.text &&
+            old.localCanonicalHashes() == hashes && old.syncedTotalVersion() == syncVersion) {
             check(files.getFile(library, AIRE_LEDGER_LOCAL)?.version == old.version) { "本机账本已变化，请重试" }
             return LedgerReceipt(requireNotNull(old.ledgerRevision()), live().size, 0, 0, 0, unchanged = true)
         }
@@ -130,8 +160,23 @@ internal class AireLedger(
                     galaxies.assign(library, actor, fresh, dest.id, reason = "接入长期记忆账本 · " + revision.take(8))
                     placed += fresh.size
                 }
-                check(active.isNotEmpty()) { "账本没有可用记忆，已保留本机版本" }
-                LedgerReceipt(revision, active.size, added.size, (before - active.keys).size, placed)
+                check(active.isNotEmpty() || entries.all { it.section == "InfoSET 整理结果" &&
+                    canonicalFactHash(it.text) in hashes }) { "账本没有可用记忆，已保留本机版本" }
+                val retired = before - active.keys
+                // The pull and only its material delta are committed atomically. No raw text,
+                // tokens or model response are in this durable queue receipt.
+                if (actor === UniverseActor.User && daydreamOwner != null && old != null &&
+                    (added.isNotEmpty() || retired.isNotEmpty())) {
+                    val owner = daydreamOwner.toString()
+                    val id = java.util.UUID.nameUUIDFromBytes("daydream/$library/$owner/${old.version}/$revision".toByteArray()).toString()
+                    db.daddyHomeDao().upsertAuditEvent(ActorAuditEventEntity(
+                        id = id, actorId = owner, action = "canonical_daydream", executionSource = "LEDGER_DELTA",
+                        sourceRef = library, targetRef = revision, result = "PENDING",
+                        detail = me.rerere.rikkahub.utils.JsonInstant.encodeToString(ListSerializer(String.serializer()), added.sorted()),
+                        occurredAt = System.currentTimeMillis(),
+                    ))
+                }
+                LedgerReceipt(revision, active.size, added.size, retired.size, placed)
             },
         )
     }

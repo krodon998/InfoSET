@@ -11,14 +11,14 @@ import me.rerere.rikkahub.data.repository.*
 
 internal fun agendaTool(actor:String, db:AppDatabase, scheduler:RecoverySchedulerRepository, home:DaddyHomeRepository) = Tool(
     name="infoset_agenda",
-    description="内部日历，独立于设备系统日历。list 可传 day，create/edit 用 title、dateTime (YYYY-MM-DDTHH:mm)、zone、details、allDay、repeatDays、remindMinutes（-1 取消）。edit/delete 传 id。complete/reopen 传 id 和 day，重复日程完成本次后进入下次。color 传 swatch 0..4，set_notice 传 dateTime、noticeDays(0 仅一次，1 每天，7 每周)、alarmTone(bool)，clear_notice 关闭。后三种操作传 id 和 kind=event/task。scope 默认 self，user 需另行授权。",
+    description="内部日历，独立于设备系统日历。list 默认按日程原始开始月份列目录；传 month (YYYY-MM)、day (YYYY-MM-DD，含该日重复发生的日程)、id（精确详情）或 view=all 查看有界分页，目录续页用 view=directory，固定筛选与 next_offset。create/edit 用 title、dateTime (YYYY-MM-DDTHH:mm)、zone、details、allDay、repeatDays、remindMinutes（-1 取消）。edit/delete 传 id。complete/reopen 传 id 和 day，重复日程完成本次后进入下次。color 传 swatch 0..4，set_notice 传 dateTime、noticeDays(0 仅一次，1 每天，7 每周)、alarmTone(bool)，clear_notice 关闭。后三种操作传 id 和 kind=event/task。scope 默认 self，user 需另行授权。",
     needsApproval={true},
     parameters={InputSchema.Obj(buildJsonObject {
-        for(k in listOf("scope","action","id","dateTime","day","zone","title","details","kind"))
+        for(k in listOf("scope","action","id","dateTime","day","month","view","zone","title","details","kind"))
             put(k,buildJsonObject { put("type","string") })
         put("allDay",buildJsonObject {put("type","boolean")})
         put("alarmTone",buildJsonObject {put("type","boolean")})
-        for(k in listOf("repeatDays","remindMinutes","noticeDays","swatch")) put(k,buildJsonObject {put("type","integer")})
+        for(k in listOf("repeatDays","remindMinutes","noticeDays","swatch","offset","limit")) put(k,buildJsonObject {put("type","integer")})
     },listOf("action"))},
     execute={ raw ->
         home.requireCapability(DaddyCapability.TOOL_EXECUTE)
@@ -34,17 +34,37 @@ internal fun agendaTool(actor:String, db:AppDatabase, scheduler:RecoverySchedule
         val result=when(action) {
             "list" -> {
                 val day=arg("day")?.let(LocalDate::parse)
-                buildJsonArray {
-                    dao.events(listOf(owner)).first().filter { day==null || appears(it.localStart().toLocalDate(),day,it.repeatDays) }
-                        .take(100).forEach { e -> add(buildJsonObject {
-                            put("id",e.id);put("title",e.title);put("details",e.details)
-                            put("dateTime",e.localStart().toLocalDateTime().toString());put("zone",e.originalTimeZoneId)
-                            put("completed",(day ?: e.localStart().toLocalDate()).toString() in e.finishedDays())
-                            put("swatch",e.swatch ?: -1)
-                            e.notice()?.let { put("noticeAt",it.at); put("noticeDays",it.days); put("alarmTone",it.alarm) }
-                            put("repeatDays",e.repeatDays);put("allDay",e.allDay);put("remindMinutes",e.remindMinutes ?: -1)
-                        }) }
-                }.toString()
+                val month=arg("month")?.let(YearMonth::parse)
+                val id=arg("id")
+                val offset=arg("offset")?.toInt()
+                val limit=arg("limit")?.toInt()
+                val view=arg("view") ?: if(day!=null || month!=null || id!=null || offset!=null || limit!=null) "all" else "directory"
+                require(view in setOf("directory","all"))
+                val rows=dao.events(listOf(owner)).first().filter {
+                    (id==null || it.id==id) &&
+                        (day==null || appears(it.localStart().toLocalDate(),day,it.repeatDays)) &&
+                        (month==null || YearMonth.from(it.localStart())==month)
+                }.sortedWith(compareBy({ it.localStart().toInstant() },{it.id}))
+                if(view=="directory") {
+                    val folders=rows.groupBy { YearMonth.from(it.localStart()).toString() }.map { (key,events) ->
+                        buildJsonObject {
+                            put("month",key);put("count",events.size)
+                            put("repeating",events.count { it.repeatDays > 0 })
+                        }
+                    }
+                    boundedToolPage("folders",folders,offset,limit) {
+                        put("view","directory");put("event_total",rows.size)
+                        put("hint","月份按日程原始开始日期统计。查询某日的重复日程使用 day。")
+                    }.toString()
+                } else boundedToolPage("events",rows.map { e -> buildJsonObject {
+                    put("id",e.id);put("title",if(id!=null)e.title else e.title.nowPreview(120))
+                    if(id!=null) put("details",e.details) else put("preview",e.details.nowPreview(160))
+                    put("dateTime",e.localStart().toLocalDateTime().toString());put("zone",e.originalTimeZoneId)
+                    put("completed",(day ?: e.localStart().toLocalDate()).toString() in e.finishedDays())
+                    put("swatch",e.swatch ?: -1)
+                    e.notice()?.let { put("noticeAt",it.at); put("noticeDays",it.days); put("alarmTone",it.alarm) }
+                    put("repeatDays",e.repeatDays);put("allDay",e.allDay);put("remindMinutes",e.remindMinutes ?: -1)
+                } },offset,limit) {put("view","all")}.toString()
             }
             "create","edit" -> {
                 val old=if(action=="edit") requireNotNull(dao.event(requireNotNull(arg("id")))).also {check(it.owner==owner)} else null

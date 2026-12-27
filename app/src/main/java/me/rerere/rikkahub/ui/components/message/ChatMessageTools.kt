@@ -1,6 +1,10 @@
 package me.rerere.rikkahub.ui.components.message
 
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -350,8 +354,11 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     var showResult by remember { mutableStateOf(false) }
     var showDenyDialog by remember(tool.toolCallId, tool.isPending) { mutableStateOf(false) }
     var grantDialog by remember(tool.toolCallId, tool.isPending) { mutableStateOf(false) }
+    val delegated = remember(tool.toolName, tool.input) { tool.delegatedExecution() }
     val grant =
-        remember(tool.toolName, tool.input) { grantTarget(tool.toolName, tool.inputAsJson()) }
+        remember(tool.toolName, tool.input) {
+            if (delegated != null) null else grantTarget(tool.toolName, tool.inputAsJson())
+        }
     if (grantDialog && tool.isPending && grant != null && onToolApproval != null) {
         SoftwareAlertDialog(
             onDismissRequest = { grantDialog = false },
@@ -437,9 +444,21 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
         extra =
             if (isPending && onToolApproval != null) {
                 {
-                    ToolRequestButtons({ showDenyDialog = true }) {
-                        if (grant != null) grantDialog = true
-                        else onToolApproval(tool.toolCallId, true, "")
+                    Column {
+                        delegated?.let { (target, arguments) ->
+                            Text("秘书 · 仅本次授权", style = MaterialTheme.typography.labelMedium)
+                            Text(target, style = MaterialTheme.typography.bodySmall)
+                            SelectionContainer {
+                                Column(Modifier.fillMaxWidth().heightIn(max = 160.dp).verticalScroll(rememberScrollState())) {
+                                    Text(arguments.toString(), style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.testTag("chat.delegateExactArguments"))
+                                }
+                            }
+                        }
+                        ToolRequestButtons({ showDenyDialog = true }) {
+                            if (grant != null) grantDialog = true
+                            else onToolApproval(tool.toolCallId, true, "")
+                        }
                     }
                 }
             } else null,

@@ -25,7 +25,7 @@ internal fun sourceMigrationTool(
         Ordinary documents: preflight_document(binding_id, query) finds a unique file, detects its format
         and returns pinned arguments for import_document. Import verifies bytes and returns operation_id for
         rollback_import. Never pass bodies. Use infoset_life_import for native letters, delayed boxes, novels, posts and pools; historical_import_github for monthly manifests.
-        Lists use after and next. Moves, identity conflicts and rollback require separate decisions.
+        Lists use after and next. For the visible reading shelf's imported source folders use infoset_reading list_items scope=source, not the migration registry. list_registry shows compact metadata in bounded pages; supply exact object_id for detailed registry metadata. Moves, identity conflicts and rollback require separate decisions.
     """.trimIndent().replace("\n", " "),
     needsApproval = { raw ->
         raw.jsonObject["action"]?.jsonPrimitive?.content in setOf(
@@ -181,13 +181,24 @@ internal fun sourceMigrationTool(
             }
             "list_registry" -> buildJsonObject {
                 val after = arg("after").orEmpty()
-                val limit = arg("limit")?.toIntOrNull()?.coerceIn(1, 100) ?: 12
+                val limit = arg("limit")?.toIntOrNull()?.coerceIn(1, 12) ?: 8
+                val exactId = arg("object_id")
                 val rows = repository.allObjects().asSequence()
                     .filter { it.objectId > after && (bindingId == null || it.sourceBindingId == bindingId) }
+                    .filter { exactId == null || it.objectId == exactId }
                     .filter { it.currentPath.contains(arg("query").orEmpty(), ignoreCase = true) }
                     .sortedBy { it.objectId }.take(limit + 1).toList()
-                put("objects", JsonArray(rows.take(limit).map(::registryJson)))
+                put("objects", JsonArray(rows.take(limit).map { row ->
+                    if (exactId != null) registryJson(row) else buildJsonObject {
+                        put("object_id", row.objectId); put("source_binding_id", row.sourceBindingId)
+                        put("source_repo", row.sourceRepo); put("current_path", row.currentPath)
+                        put("target_kind", row.targetKind); put("document_version", row.documentVersion)
+                        put("state", row.state)
+                    }
+                }))
+                put("has_more", rows.size > limit)
                 if (rows.size > limit) put("next", rows[limit - 1].objectId)
+                put("hint", "迁移登记与实际可见书架不同；读书架来源目录请调用 infoset_reading scope=source。指定 object_id 查看完整登记。")
             }
             "register_object" -> {
                 val row = repository.registerObject(

@@ -65,6 +65,45 @@ class AgentLoopTest {
         assertEquals(0, stats.approvalBatches)
     }
 
+    @Test fun unchangedConversationReadsStopOnlyAfterThreeRepeatedBatches() = runTest {
+        var reads = 0
+        val read = tool("conversation_read") {
+            reads++
+            listOf(UIMessagePart.Text("""{"title":"fixture","total":1,"messages":[]}"""))
+        }
+        repeat(4) { i ->
+            provider.stream {
+                toolCall("read-$i", read.name, """{"conversation_id":"fixture","offset":0}""")
+                finish()
+            }
+        }
+        val finished = runToEnd(request(tools = listOf(read))).finished()
+        assertEquals(4, reads) // live re-check for each call, never a cached permission
+        assertEquals(4, provider.requests.size)
+        assertEquals(AgentFinishReason.StepLimitReached, finished.reason)
+        assertTrue(finished.message.parts.any { it is UIMessagePart.Notice && it.title == "重复读取已暂停" })
+        assertTrue(finished.message.getTools().all { it.isExecuted })
+    }
+
+    @Test fun changedRangesAndWritesResetUnchangedReadProgress() = runTest {
+        var reads = 0
+        var writes = 0
+        val read = tool("conversation_read") { reads++; listOf(UIMessagePart.Text("""{"title":"fixture","total":1,"messages":[]}""")) }
+        val write = tool("write") { writes++; ok() }
+        repeat(8) { i ->
+            provider.stream {
+                if (i == 3) toolCall("write-$i", write.name)
+                else toolCall("read-$i", read.name, """{"conversation_id":"fixture","offset":${if (i < 3) 0 else 1}}""")
+                finish()
+            }
+        }
+        val finished = runToEnd(request(tools = listOf(read, write))).finished()
+        assertEquals(7, reads)
+        assertEquals(1, writes)
+        assertEquals(8, provider.requests.size)
+        assertEquals(AgentFinishReason.StepLimitReached, finished.reason)
+    }
+
     private val model = Model(modelId = "test-model")
     private val provider = FakeProvider()
 

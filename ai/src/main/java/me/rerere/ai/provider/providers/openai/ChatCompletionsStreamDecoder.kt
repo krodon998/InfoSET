@@ -176,19 +176,20 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
 
     private fun parseUsage(usage: JsonObject?): TokenUsage? {
         if (usage == null) return null
+        fun count(value: kotlinx.serialization.json.JsonElement?): Int? =
+            (value as? JsonPrimitive)?.intOrNull?.takeIf { it >= 0 }
+        val details = usage["prompt_tokens_details"] as? JsonObject
+        val cachedReceipt = count(details?.get("cached_tokens")) ?: count(usage["cached_tokens"])
+            ?: count(usage["prompt_cache_hit_tokens"])
+        val writeReceipt = count(details?.get("cache_write_tokens")) ?: count(usage["cache_creation_input_tokens"])
         return TokenUsage(
             promptTokens = usage["prompt_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
             completionTokens = usage["completion_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
             totalTokens = usage["total_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
-            cachedTokens = usage["prompt_tokens_details"]?.jsonObjectOrNull
-                ?.get("cached_tokens")?.jsonPrimitive?.intOrNull
-                ?: usage["cached_tokens"]?.jsonPrimitive?.intOrNull
-                ?: usage["prompt_cache_hit_tokens"]?.jsonPrimitive?.intOrNull
-                ?: 0,
-            cacheWriteTokens = usage["prompt_tokens_details"]?.jsonObjectOrNull
-                ?.get("cache_write_tokens")?.jsonPrimitive?.intOrNull
-                ?: usage["cache_creation_input_tokens"]?.jsonPrimitive?.intOrNull
-                ?: 0,
+            cachedTokens = cachedReceipt ?: 0,
+            cacheWriteTokens = writeReceipt ?: 0,
+            cacheReadReported = cachedReceipt != null,
+            cacheWriteReported = writeReceipt != null,
             reasoningTokens = usage["completion_tokens_details"]?.jsonObjectOrNull
                 ?.get("reasoning_tokens")?.jsonPrimitive?.intOrNull
                 ?: usage["reasoning_tokens"]?.jsonPrimitive?.intOrNull

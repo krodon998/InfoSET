@@ -11,6 +11,16 @@ import me.rerere.rikkahub.data.db.entity.GitHubRepositoryBindingEntity
 
 @Dao
 interface DaddyHomeDAO {
+    @Query("""SELECT * FROM actor_audit_event WHERE source_ref = :library AND detail = :owner
+        AND actor_id = 'user:self' AND execution_source = 'MEMORY_UNIVERSE_UI'
+        AND action = 'memory_atom_delete' AND result = 'SUCCEEDED' ORDER BY occurred_at DESC, id DESC""")
+    fun removedAtomReceipts(library: String, owner: String): Flow<List<ActorAuditEventEntity>>
+
+    @Query("""SELECT * FROM actor_audit_event WHERE source_ref = :library AND detail = :owner AND id = :id
+        AND actor_id = 'user:self' AND execution_source = 'MEMORY_UNIVERSE_UI'
+        AND action = 'memory_atom_delete' AND result = 'SUCCEEDED'""")
+    suspend fun removedAtomReceipt(library: String, owner: String, id: String): ActorAuditEventEntity?
+
     @Query("""SELECT * FROM actor_audit_event WHERE source_ref = :library
         AND actor_id = 'user:self' AND execution_source = 'GALAXY_REMOVAL'
         AND action = 'galaxy_remove' AND result = 'SUCCEEDED' ORDER BY occurred_at DESC, id DESC""")
@@ -136,9 +146,14 @@ interface DaddyHomeDAO {
 
     @Query(
         "SELECT * FROM actor_audit_event WHERE source_ref = :memoryId AND actor_id = :actor AND id = :id " +
-            "AND execution_source = 'CHAT_TOOL' AND action IN ('memory_recall', 'memory_atom_create', 'memory_atom_update', 'memory_atom_delete', 'memory_atom_purge', 'memory_atom_read', 'memory_atom_receipt', 'memory_atom_revision', 'memory_atom_restore', 'memory_atom_merge', 'memory_atom_undo_merge', 'memory_atom_split', 'memory_atom_undo_split', 'memory_atom_batch', 'memory_atom_undo_batch', 'memory_atom_import', 'memory_atom_undo_import', 'memory_atom_provenance', 'memory_atom_undo_provenance')"
+            "AND execution_source = 'CHAT_TOOL' AND action IN ('memory_recall', 'memory_atom_create', 'memory_atom_update', 'memory_atom_delete', 'memory_atom_purge', 'memory_atom_read', 'memory_atom_receipt', 'memory_atom_revision', 'memory_atom_restore', 'memory_atom_merge', 'memory_atom_undo_merge', 'memory_atom_split', 'memory_atom_undo_split', 'memory_atom_batch', 'memory_atom_undo_batch', 'memory_atom_import', 'memory_atom_undo_import', 'memory_atom_provenance', 'memory_atom_undo_provenance', 'memory_atom_galaxy_removal', 'memory_atom_undo_galaxy_removal')"
     )
     suspend fun atomOperationReceipt(memoryId: String, actor: String, id: String): ActorAuditEventEntity?
+
+    @Query("""SELECT EXISTS(SELECT 1 FROM actor_audit_event WHERE actor_id = 'user:self'
+        AND source_ref = :library AND target_ref = :atom AND detail = :owner
+        AND action = 'memory_atom_create' AND execution_source = 'MEMORY_UNIVERSE_UI' AND result = 'SUCCEEDED')""")
+    suspend fun hasManualAtomCreation(library: String, atom: String, owner: String): Boolean
 
     @Query(
         "SELECT * FROM actor_audit_event WHERE source_ref = :memoryId AND actor_id = :actor AND detail = :reference " +
@@ -209,6 +224,15 @@ interface DaddyHomeDAO {
 
     @Upsert
     suspend fun upsertAuditEvent(event: ActorAuditEventEntity)
+
+    @Query("SELECT * FROM actor_audit_event WHERE action = 'canonical_daydream' AND source_ref = :library " +
+        "AND actor_id = :owner ORDER BY occurred_at, id")
+    suspend fun daydreamReceipts(library: String, owner: String): List<ActorAuditEventEntity>
+
+    @Query("SELECT * FROM actor_audit_event WHERE action = 'canonical_daydream' AND source_ref = :library " +
+        "AND actor_id = :owner ORDER BY occurred_at DESC, id DESC LIMIT 1")
+    fun observeDaydreamReceipt(library: String, owner: String): Flow<ActorAuditEventEntity?>
+
 
     @Query(
         "SELECT * FROM actor_audit_event WHERE id = :id AND actor_id = :actorId " +

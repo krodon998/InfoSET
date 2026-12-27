@@ -6,6 +6,6 @@
 
 实际响应 service_tier 附到用量证据，API 日志只记录档位。仅官方受支持的、响应确认为 Flex 的模型 token 估算使用标准价一半；缺失证据保持原标准估算，工具费用、实际账单、账户用量以官方为准。订阅/中转不自动折扣。
 
-2h/8h 官方后台完成窗口属于不同协议：background:true，background_options.completion_window:2h/8h，service_tier:default，stream:false，轮询/恢复原 response ID。官方名单 GPT-6.3 Astra、6.2 Astra/Sol、6.1 Terra、6 Luna；5.6 Sol 不在名单。价格比标准 token 价低 30%/40%，并非 Flex。现有应用尚无能跨进程恢复、取消及核对预算的耐久 provider job ID 队列，故不发送这类请求，UI明确标注不可用。后续须新增可恢复状态机、取消、保留期处理、预算预留与真实回执，禁止后台 POST 盲重试。
+2h/8h 官方后台完成窗口属于不同协议：background:true，background_options.completion_window:2h/8h，service_tier:default，stream:false，轮询/恢复原 response ID。官方名单 GPT-6.3 Astra、6.2 Astra/Sol、6.1 Terra、6 Luna；5.6 Sol 不在名单。价格比标准 token 价低 30%/40%，并非 Flex。现已仅为[手动待办分析](discount-window-task-review.md)接通独立可恢复队列和真实入口；普通对话、记忆与工具任务仍不走此协议。
 
 官方资料：https://developers.openai.com/api/docs/guides/flex-processing ，https://developers.openai.com/api/docs/guides/background ，https://developers.openai.com/api/docs/pricing

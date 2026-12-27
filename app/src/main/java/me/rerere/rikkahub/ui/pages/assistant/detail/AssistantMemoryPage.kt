@@ -66,6 +66,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.isPermanentlyDeleted
+import me.rerere.ai.ui.isHiddenFromTimeline
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.*
 import me.rerere.rikkahub.ui.components.ui.SetGlassAction
@@ -203,6 +204,10 @@ fun AssistantMemoryPage(
         scope.launch {
             try {
                 val id = Uuid.parse(conversationId.trim())
+                if (!conversationRepository.belongsToAssistant(id, assistant.id)) {
+                    Toast.makeText(context, "来源不在当前 Agent 的可读范围", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
                 val window = conversationRepository.readerTitle(id.toString())
                 if (window == null) {
                     Toast.makeText(context, "找不到来源窗口", Toast.LENGTH_SHORT).show()
@@ -211,10 +216,13 @@ fun AssistantMemoryPage(
                 val target = messageId?.trim()?.takeIf { it.isNotEmpty() }
                 val node = target?.let { conversationRepository.sourceNode(id.toString(), it) }
                 val message = node?.let { row ->
-                    row.messages.firstOrNull { it.id.toString() == target } ?: row.messages.getOrNull(row.selectIndex)
+                    row.messages.getOrNull(row.selectIndex)?.takeIf {
+                        it.id.toString() == target || row.id.toString() == target
+                    }
                 }
                 if (target != null &&
-                    (message == null || message.isPermanentlyDeleted || message.role == MessageRole.TOOL)) {
+                    (message == null || message.isPermanentlyDeleted || message.isHiddenFromTimeline ||
+                        message.isContextCheckpoint || message.role !in setOf(MessageRole.USER, MessageRole.ASSISTANT))) {
                     Toast.makeText(context, "来源消息已不可用", Toast.LENGTH_SHORT).show()
                     return@launch
                 }
@@ -270,7 +278,7 @@ fun AssistantMemoryPage(
     if (management && initialSection?.startsWith("organize/atom/") == true) {
         val atomId = initialSection.substringAfterLast('/')
         MemoryUniverseEntry(
-            useV2 = true, memoryId = vm.memoryId, atoms = visibleMemoryAtoms,
+            useV2 = true, memoryId = vm.memoryId, atoms = visibleMemoryAtoms, sourceActor = assistant.id,
             modifier = Modifier.fillMaxSize(), initialArchive = true, reviewEntry = true,
             initialAtomId = atomId, onCloseInitialAtom = { navController.popBackStack() },
             onOpenMarkdownSource = { sourceMemoryId, path -> navController.navigate(Screen.MemoryFile(sourceMemoryId, path)) },
@@ -286,6 +294,7 @@ fun AssistantMemoryPage(
         Box(Modifier.fillMaxSize()) {
             MemoryUniverseEntry(
                 useV2 = true,
+                sourceActor = assistant.id,
                 memoryId = vm.memoryId,
                 atoms = visibleMemoryAtoms,
                 modifier = Modifier.fillMaxSize(),
@@ -331,8 +340,8 @@ fun AssistantMemoryPage(
                     }
                     Text("原文与星系", style = MaterialTheme.typography.titleSmall)
                     Text("从窗口分批提取原子，保留摘要与原话。点星系查看整理进度、原子和账本，长按管理星系。星系账本汇入记忆决策，决定每轮注入的内容。主时间线空闲时可自动做梦。")
-                    Text("召回检查器", style = MaterialTheme.typography.titleSmall)
-                    Text("输入一句话，可以查看哪些记忆被选中、来源在哪里，以及其他候选为何被过滤。叙说按当轮上下文预算使用记忆。")
+                    Text("召回记录", style = MaterialTheme.typography.titleSmall)
+                    Text("叙说消息旁的召回图标可打开该轮实际选中的记忆与来源。召回按当轮上下文预算使用记忆。")
                     Text(stringResource(R.string.memory_universe_context_desc))
                     Text(stringResource(R.string.memory_universe_unknown_time_desc))
                     Text("Aire 可以在叙说中维护记忆和星系，并在授权范围内调整同步设置。")
@@ -383,6 +392,7 @@ fun AssistantMemoryPage(
                         useV2 = settings.memoryUniverseV2,
                         axisRoot = isAxisRoot,
                         playerActor = assistant.id,
+                        sourceActor = assistant.id,
                         onReviewGalaxy = { galaxy ->
                             navController.navigate(Screen.AssistantMemory(id, true, "galaxies/review/$galaxy")) {
                                 launchSingleTop = true
@@ -440,13 +450,19 @@ fun AssistantMemoryPage(
                     },
                     management = { group ->
                         if (stepBusy) {
-                            Text(step?.message.orEmpty(), style = MaterialTheme.typography.labelMedium)
+                            if (group == "decisions") MemoryWorkStatusLabel(
+                                step?.message.orEmpty(), assistant.id.toString(), vm.memoryId,
+                                setOf("ledger/${assistant.id}/${me.rerere.rikkahub.data.ai.MEMORY_DECISION_PATH}",
+                                    "ledger/${assistant.id}//memory-total.md"),
+                                active = true, style = MaterialTheme.typography.labelMedium,
+                            ) else Text(step?.message.orEmpty(), style = MaterialTheme.typography.labelMedium)
                             androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
                         }
                         if (group == "organize") AtomWorkspace(
                             vm.memoryId, visibleMemoryAtoms, memoryGalaxies.filter { it.status == "ACTIVE" },
                             sourceWindow, fromGalaxy, assistant.enableMemory, consolidation.running || stepBusy,
-                            vm::organizeSelected, openAtom = { atom -> navController.navigate(Screen.AssistantMemory(id, true, "organize/atom/$atom")) }, onDecide = { selectedSection = "decisions" })
+                            ownerId = assistant.id.toString(),
+                            classify = vm::organizeSelected, openAtom = { atom -> navController.navigate(Screen.AssistantMemory(id, true, "organize/atom/$atom")) }, onDecide = { selectedSection = "decisions" })
                         if (group == "galaxies") GalaxyWorkspace(vm.memoryId, memoryGalaxies,
                             assistant, running = consolidation.running || stepBusy) { galaxy, tab ->
                             navController.navigate(Screen.AssistantMemory(id, true, "galaxies/$tab/$galaxy"))
@@ -464,7 +480,8 @@ fun AssistantMemoryPage(
                                     }
                                 }.collectAsStateWithLifecycle(initialValue = hashSetOf<String>())
                             }
-                            val decision = observedMemoryFile(library, MEMORY_DECISION_PATH)
+                            val decision = observedVerifiedMemoryFile(library, MEMORY_DECISION_PATH)
+                            val totalLedger = observedVerifiedMemoryFile(library, me.rerere.rikkahub.data.ai.MEMORY_TOTAL_PATH)
                             val active = memoryGalaxies.filter { it.status == "ACTIVE" }
                             val submitted = active.count { galaxyLedgerPath(it.id) in paths }
                             Text("星系账本 · $submitted / ${active.size}", style = MaterialTheme.typography.titleMedium)
@@ -474,7 +491,8 @@ fun AssistantMemoryPage(
                                 SetGlassAction(HugeIcons.Brain02, "更新决策", Modifier.weight(1f).testTag("memory.decide"),
                                     enabled = ready) { vm.decideMemory() }
                             }
-                            MemoryResult("上次决策内容", decision, "memory.decision.result")
+                            MemoryResult("总账本", totalLedger, "memory.decision.total")
+                            MemoryResult("记忆注入", decision, "memory.decision.result")
                             if (!assistant.enableMemory) Text("在「基础设置」开启记忆后即可整理。")
 
                         }
@@ -485,9 +503,13 @@ fun AssistantMemoryPage(
                             MemoryTaskPromptEditor(assistant, settings, vm)
                         }
                         if (group == "base") SoftwareVisualHost { MemoryCostPanel(settings) }
-                        if (group == "decision-settings") SoftwareVisualHost { LedgerControl(vm.memoryId) }
+                        if (group == "decision-settings") SoftwareVisualHost { LedgerControl(vm.memoryId, assistant.id) }
                         if (group == "dream") {
-                            Text(if (consolidation.running) "做梦中" else if (consolidation.pendingTurns > 0) "等待空闲 · ${consolidation.pendingTurns} 轮" else "没有新的梦境任务")
+                            MemoryWorkStatusLabel(
+                                if (consolidation.running) "做梦中" else if (consolidation.pendingTurns > 0) "等待空闲 · ${consolidation.pendingTurns} 轮" else "没有新的梦境任务",
+                                assistant.id.toString(), vm.memoryId, setOf("dream/${vm.memoryId}"),
+                                active = consolidation.running,
+                            )
                             if (consolidation.running) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
                         }
                         if (group == "recall") me.rerere.rikkahub.ui.pages.memory.RecallHistoryPanel(vm.memoryId)
@@ -561,6 +583,85 @@ private fun memoryTitle(group: String?): String = when (group) {
     "models", "sync" -> "模型与提示词"
     "process-settings" -> "记忆处理设置"
     else -> "记忆工作台"
+}
+
+@Composable
+private fun MemoryCapacityEditor(
+    title: String, value: Int, default: Int, range: IntRange, note: String,
+    save: (Int) -> Unit,
+) {
+    var editing by remember { mutableStateOf(false) }
+    var input by remember(value) { mutableStateOf(value.toString()) }
+    CardGroup {
+        item(
+            onClick = { input = value.toString(); editing = true },
+            headlineContent = { Text(title) },
+            supportingContent = { Text(note) },
+            trailingContent = { Text(value.toString()) },
+        )
+    }
+    if (editing) {
+        val valid = if (input.isBlank()) default else input.toIntOrNull()?.takeIf { it in range }
+        SoftwareAlertDialog(
+            onDismissRequest = { editing = false },
+            title = { Text(title) },
+            text = { TextField(value = input, onValueChange = { input = it }, singleLine = true,
+                supportingText = { Text("范围 ${range.first}–${range.last}；留空恢复默认 $default") },
+                isError = valid == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)) },
+            confirmButton = { TextButton(enabled = valid != null, onClick = {
+                valid?.let(save); editing = false
+            }) { Text("保存") } },
+            dismissButton = { TextButton(onClick = { editing = false }) { Text("取消") } },
+        )
+    }
+}
+
+@Composable
+private fun MemoryAutoTriggerEditor(
+    value: me.rerere.rikkahub.data.model.MemoryAutoTrigger,
+    unit: String,
+    save: (me.rerere.rikkahub.data.model.MemoryAutoTrigger) -> Unit,
+) {
+    var editing by remember { mutableStateOf(false) }
+    var minimum by remember(value) { mutableStateOf(value.minimumChanges?.toString().orEmpty()) }
+    var cooldown by remember(value) { mutableStateOf(value.cooldownMinutes?.toString().orEmpty()) }
+    var maxWait by remember(value) { mutableStateOf(value.maxWaitMinutes?.toString().orEmpty()) }
+    val labels = listOfNotNull(value.minimumChanges?.takeIf { it > 0 }?.let { "$it $unit" },
+        value.cooldownMinutes?.takeIf { it > 0 }?.let { "间隔 $it 分" },
+        value.maxWaitMinutes?.takeIf { it > 0 }?.let { "等待 $it 分" })
+    CardGroup {
+        item(onClick = { editing = true },
+            headlineContent = { Text("自动启动条件") },
+            supportingContent = { Text("有变化才进入检查；任一已填写条件满足即可启动。手动处理不受限。") },
+            trailingContent = { Text(labels.takeIf { it.isNotEmpty() }?.joinToString(" / ") ?: "有变化") })
+    }
+    if (editing) {
+        fun valid(raw: String): Boolean = raw.isBlank() || raw.toIntOrNull()?.let { it in 0..100000 } == true
+        fun parsed(raw: String): Int? = raw.toIntOrNull()?.takeIf { it > 0 }
+        SoftwareAlertDialog(
+            onDismissRequest = { editing = false },
+            title = { Text("自动启动 · 任一条件") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextField(minimum, { minimum = it }, singleLine = true,
+                        label = { Text("启动量 ($unit)") }, isError = !valid(minimum),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                    TextField(cooldown, { cooldown = it }, singleLine = true,
+                        label = { Text("距上次处理分钟") }, isError = !valid(cooldown),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                    TextField(maxWait, { maxWait = it }, singleLine = true,
+                        label = { Text("积压最长等待分钟") }, isError = !valid(maxWait),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                    Text("空或 0 = 不采用该条件；全空 = 有变化即处理。仅在已启用的自动做梦时段执行，原文及进度不丢失。")
+                }
+            },
+            confirmButton = { TextButton(enabled = valid(minimum) && valid(cooldown) && valid(maxWait), onClick = {
+                save(me.rerere.rikkahub.data.model.MemoryAutoTrigger(parsed(minimum), parsed(cooldown), parsed(maxWait)))
+                editing = false
+            }) { Text("保存") } },
+            dismissButton = { TextButton(onClick = { editing = false }) { Text("取消") } },
+        )
+    }
 }
 
 @Composable
@@ -671,6 +772,30 @@ private fun MemorySettingsTab(
                     atomizationModelEnabled = enabled)) },
                 headlineContent = { Text("原子提取") })
         }
+        if (group == "atom-settings") MemoryAutoTriggerEditor(assistant.atomAutoTrigger, "条消息") {
+            onUpdateAssistant(assistant.copy(atomAutoTrigger = it))
+        }
+        if (group == "galaxy-settings") MemoryAutoTriggerEditor(assistant.galaxyAutoTrigger, "颗记忆星") {
+            onUpdateAssistant(assistant.copy(galaxyAutoTrigger = it))
+        }
+        if (group == "decision-settings") MemoryAutoTriggerEditor(assistant.decisionAutoTrigger, "个变化") {
+            onUpdateAssistant(assistant.copy(decisionAutoTrigger = it))
+        }
+        val capacities = assistant.memoryLedgerCapacity.normalized()
+        if (group == "galaxy-settings") MemoryCapacityEditor(
+            "星系账本容量（字）", capacities.galaxyChars, 3700, 200..12000,
+            "更新星系账本时生效；完整原子与原文仍保留。",
+        ) { onUpdateAssistant(assistant.copy(memoryLedgerCapacity = capacities.copy(galaxyChars = it))) }
+        if (group == "decision-settings") {
+            MemoryCapacityEditor("长期记忆总账本容量（字）", capacities.totalChars, 8000, 200..12000,
+                "下次更新总账本时生效；超出文件安全上限的低优先项保留于原记录。") {
+                onUpdateAssistant(assistant.copy(memoryLedgerCapacity = capacities.copy(totalChars = it)))
+            }
+            MemoryCapacityEditor("常驻记忆注入容量（字）", capacities.injectionChars, 1320, 200..6000,
+                "下一轮叙说立即遵守上限；增加容量须更新决策才会加入新内容。") {
+                onUpdateAssistant(assistant.copy(memoryLedgerCapacity = capacities.copy(injectionChars = it)))
+            }
+        }
         if (group == "base") CardGroup {
             switchItem(
                 checked = assistant.enableMemory,
@@ -751,6 +876,14 @@ private fun MemorySettingsTab(
                 controlTestTag = "memory.recall.ledgers.control",
                 headlineContent = { Text(stringResource(R.string.memory_recall_ledgers_control)) },
                 supportingContent = { Text(stringResource(R.string.memory_recall_ledgers_desc)) },
+            )
+            switchItem(
+                checked = assistant.recallPolicy.current.semanticRecall,
+                onCheckedChange = { enabled ->
+                    onRecallEdit { it.change(it.revision, it.current.copy(semanticRecall = enabled)) }
+                },
+                headlineContent = { Text("语义混合召回") },
+                supportingContent = { Text("优先本地已有向量。长查询仅在启用记忆预算时可额外请求一次向量；没有索引或模型则使用字词。") },
             )
             switchItem(
                 checked = assistant.recallPolicy.current.includeArchive,
@@ -838,6 +971,16 @@ private fun MemorySettingsTab(
                     },
                     steps = 19,
                 )
+            }
+            if (assistant.recallPolicy.current.semanticRecall) formItem(
+                headlineContent = { Text("语义准入阈值") },
+                trailingContent = { CardGroupValue("%.2f".format(assistant.recallPolicy.current.semanticThreshold)) },
+            ) {
+                Slider(value = assistant.recallPolicy.current.semanticThreshold.toFloat(), valueRange = 0.65f..1f,
+                    onValueChange = { value ->
+                        onRecallEdit { policy -> policy.change(policy.revision,
+                            policy.current.copy(semanticThreshold = ((value * 100).roundToInt() / 100.0).coerceIn(0.65, 1.0))) }
+                    })
             }
             item(
                 modifier = anchor("budget"),

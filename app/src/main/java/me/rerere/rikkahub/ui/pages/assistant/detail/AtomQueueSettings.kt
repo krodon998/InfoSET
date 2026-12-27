@@ -79,6 +79,7 @@ internal fun AtomQueueSettings(
         }
     }
     val service = koinInject<AtomMergeService>()
+    val db = koinInject<me.rerere.rikkahub.data.db.AppDatabase>()
     val atomStore = koinInject<AtomicMemoryRepository>()
     val scope = rememberCoroutineScope()
     val tab = if (section == "grants") "工具授权与记录" else "窗口与审阅"
@@ -135,26 +136,46 @@ internal fun AtomQueueSettings(
             })
         }
         if (linked) {
-            var hour by remember(id) { mutableIntStateOf(NightDreamSchedule.startHour(context, id)) }
+            var range by remember(id) { mutableStateOf(NightDreamSchedule.window(context, id)) }
             var choosing by remember(id) { mutableStateOf(false) }
-            Box {
-                TextButton(onClick = { choosing = true }) { Text("夜间开始 %02d:00 · 06:00 前".format(hour)) }
-                DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
-                    (20..23).forEach { value ->
-                        DropdownMenuItem(text = { Text("%02d:00".format(value)) }, onClick = {
+            var start by remember(id) { mutableStateOf(range.start.toString()) }
+            var end by remember(id) { mutableStateOf(range.end.toString()) }
+            TextButton(onClick = {
+                start = range.start.toString(); end = range.end.toString(); choosing = true
+            }) { Text("做梦时段 ${range.start} – ${range.end}") }
+            if (choosing) {
+                val first = runCatching { java.time.LocalTime.parse(start) }.getOrNull()
+                    ?.takeIf { it.second == 0 && it.nano == 0 }
+                val last = runCatching { java.time.LocalTime.parse(end) }.getOrNull()
+                    ?.takeIf { it.second == 0 && it.nano == 0 }
+                val selectedRange = if (first != null && last != null && first != last)
+                    NightDreamSchedule.Window(first, last) else null
+                SoftwareAlertDialog(
+                    onDismissRequest = { choosing = false },
+                    title = { Text("做梦时段（本地时间）") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextField(start, { start = it }, label = { Text("开始 HH:mm") }, singleLine = true)
+                            TextField(end, { end = it }, label = { Text("结束 HH:mm") }, singleLine = true)
+                            Text("结束早于开始表示跨午夜。同一时段保留原有检查点。")
+                        }
+                    },
+                    confirmButton = { TextButton(enabled = selectedRange != null, onClick = {
+                        if (selectedRange != null) {
                             try {
-                                NightDreamSchedule.setStartHour(context, id, value)
-                                hour = value
+                                NightDreamSchedule.setWindow(context, id, selectedRange)
+                                range = selectedRange
                                 AtomQueue.enqueue(context, kotlin.uuid.Uuid.parse(id), true, "idle_main")
                             } catch (_: Exception) {
-                                note = "夜间时段保存失败，未替换原设置。"
+                                note = "时段保存失败，未替换原设置。"
                             }
-                            choosing = false
-                        })
-                    }
-                }
+                        }
+                        choosing = false
+                    }) { Text("保存") } },
+                    dismissButton = { TextButton(onClick = { choosing = false }) { Text("取消") } },
+                )
             }
-            Text("实际执行由 Android 调度，不保证准点；未完成的原文与断点保留。",
+            Text("Android 已排队的检查不会被强制取消，下一次检查按新时段执行；未完成原文与断点保留。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -391,9 +412,13 @@ internal fun AtomQueueSettings(
                                             Text(if (pendingOnly) "窗口进度" else "待审 " + cursor.pending.size + "  ›")
                                         }
                                     }
-                                    Text("${progress(id, cursor)} · 已读 ${count(id, cursor)} · 跳过 ${cursor.skipped}",
+                                    MemoryWorkStatusLabel(
+                                        (if (cursor.pauseRequested) "本批完成后暂停" else progress(id, cursor)) +
+                                            " · 已读 ${count(id, cursor)} · 跳过 ${cursor.skipped}",
+                                        owner = actor.id.toString(), library = actor.memoryId,
+                                        taskKeys = setOf("atomize/$id"), active = "atomize/$id" in running,
                                         color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
-                                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    )
                                     Text(buildString {
                                         append("已完成 ${cursor.batchNumber} 批")
                                         if (cursor.batchEnd > cursor.position) append(" · 本批至第 ${cursor.batchEnd} 条")
@@ -405,9 +430,11 @@ internal fun AtomQueueSettings(
                                 if (cursor.pending.isEmpty()) pendingOnly = false
                             }
                             var approved by remember(id) { mutableStateOf(emptySet<AtomCandidate>()) }
-                            // Unchanged choices survive history navigation. Changed facts need fresh approval.
+                            var candidateDrafts by remember(id) { mutableStateOf<Map<AtomCandidate, AtomCandidate>>(emptyMap()) }
+                            // Unchanged choices survive progress updates; stale source/versions lose their draft.
                             LaunchedEffect(id, cursor.pending) {
                                 approved = approved.intersect(cursor.pending.toSet())
+                                candidateDrafts = candidateDrafts.filterKeys { it in cursor.pending }
                             }
                             if (!history) {
                             if (digestOpen) SoftwareAlertDialog(onDismissRequest = { digestOpen = false },
@@ -463,20 +490,25 @@ internal fun AtomQueueSettings(
                                     runAction {
                                         AtomQueue.lock.withLock {
                                             val latest = AtomQueue.read(context, actor, id)
-                                            if (active) {
+                                            if (latest.pauseRequested) {
+                                                AtomQueue.save(context, actor, id, latest.copy(pauseRequested = false, status = "继续当前批"))
+                                            } else if (active && "atomize/$id" in running) {
+                                                // Paid in-flight batch finishes and commits before pause.
+                                                AtomQueue.save(context, actor, id, latest.copy(pauseRequested = true))
+                                            } else if (active) {
                                                 WorkManager.getInstance(context).cancelUniqueWork("atomize/$id")
                                                 WorkManager.getInstance(context).cancelUniqueWork("idle-atoms/$id")
-                                                AtomQueue.save(context, actor, id, latest.copy(paused = true, status = "已暂停"))
+                                                AtomQueue.save(context, actor, id, latest.copy(paused = true, pauseRequested = false, status = "已暂停"))
                                             } else {
-                                                AtomQueue.save(context, actor, id, latest.copy(paused = false, status = "等待开始"))
+                                                AtomQueue.save(context, actor, id, latest.copy(paused = false, pauseRequested = false, status = "等待开始"))
                                                 AtomQueue.enqueue(context, window.id, true)
                                             }
                                         }
                                         ""
                                     }
                                 }, enabled = !busy && (active || canExtract)) {
-                                    Icon(if (active) HugeIcons.Pause else HugeIcons.Play,
-                                        if (active) "暂停" else if (cursor.position == 0) "开始整理" else "继续整理", Modifier.size(20.dp))
+                                    Icon(if (active && !cursor.pauseRequested) HugeIcons.Pause else HugeIcons.Play,
+                                        if (cursor.pauseRequested) "取消待暂停" else if (active) "暂停" else if (cursor.position == 0) "开始整理" else "继续整理", Modifier.size(20.dp))
                                 }
                                 IconButton({ reset = true }, enabled = canExtract && !active && "atomize/$id" !in queued &&
                                     cursor.writing.isEmpty() && (cursor.position > 0 || cursor.offset > 0 || cursor.pending.isNotEmpty())) {
@@ -492,7 +524,8 @@ internal fun AtomQueueSettings(
                                         runAction {
                                             AtomQueue.lock.withLock {
                                                 check(AtomQueue.read(context, actor, id) == cursor)
-                                                AtomQueue.save(context, actor, id, AtomCursor(windowLimit = cursor.windowLimit, receipts = cursor.receipts))
+                                                AtomQueue.save(context, actor, id, AtomCursor(windowLimit = cursor.windowLimit, receipts = cursor.receipts,
+                                                    inputEpoch = UUID.randomUUID().toString()))
                                             }
                                             AtomQueue.enqueue(context, window.id, true)
                                             "已重新排队"
@@ -517,9 +550,9 @@ internal fun AtomQueueSettings(
                                 val choices = cursor.pending
                                 Text("待审 ${choices.size}", style = MaterialTheme.typography.titleSmall)
                                 val selectedRows = cursor.pending.filter { it in approved }
-                                val batch = selectedRows.take(200)
-                                val updates = batch.filter { it.action == "update" }.map { it.target }
-                                val unique = updates.all { target -> batch.count { it.target == target } == 1 }
+                                val editedRows = selectedRows.map { candidateDrafts[it] ?: it }
+                                val updates = editedRows.filter { it.action == "update" }.map { it.target }
+                                val unique = updates.all { target -> editedRows.count { it.target == target } == 1 }
                                 if (!unique) Text("同一条记忆有多个更新，请只选择一个版本。")
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
                                     verticalAlignment = Alignment.CenterVertically) {
@@ -527,18 +560,64 @@ internal fun AtomQueueSettings(
                                         approved = if (selectedRows.size == cursor.pending.size) emptySet() else cursor.pending.toSet()
                                     }, enabled = !busy) { Text(if (selectedRows.size == cursor.pending.size) "取消全选" else "全选") }
                                     Button({
-                                        change {
-                                            val fingerprint =
-                                                atomDigest(kotlinx.serialization.json.Json.encodeToString(batch))
-                                            val ready = it.copy(
-                                                writing = batch,
-                                                batchKey = "review/$id/$fingerprint",
-                                                pending = it.pending - batch.toSet()
-                                            )
-                                            AtomQueue.finish(context, actor, id, ready, archive, service)
+                                        // Approve the complete selected set; write each related group at its
+                                        // own durable checkpoint. No unselected source becomes editable.
+                                        val selected = selectedRows.zip(editedRows)
+                                        runAction {
+                                            var submitted = 0
+                                            var failures = 0
+                                            var uncertain = false
+                                            val groups = selected.groupBy { (_, edited) ->
+                                                edited.target?.let { "target:$it" } ?: "fact:${edited.fact}"
+                                            }.values.flatMap { it.chunked(200) }
+                                            for (group in groups) {
+                                                if (uncertain) break
+                                                currentCoroutineContext().ensureActive()
+                                                AtomQueue.lock.withLock {
+                                                    val live = AtomQueue.read(context, actor, id)
+                                                    val originals = group.map { it.first }
+                                                    val writing = group.map { it.second }
+                                                    if (live.writing.isNotEmpty() || !live.pending.containsAll(originals)) {
+                                                        failures += group.size
+                                                        return@withLock
+                                                    }
+                                                    val fingerprint = atomDigest(kotlinx.serialization.json.Json.encodeToString(writing))
+                                                    val key = "review/$id/$fingerprint"
+                                                    val ready = live.copy(writing = writing, batchKey = key,
+                                                        pending = live.pending - originals.toSet())
+                                                    withContext(NonCancellable) {
+                                                        AtomQueue.save(context, actor, id, ready)
+                                                        try {
+                                                            AtomQueue.finish(context, actor, id, ready, archive, service)
+                                                            submitted += group.size
+                                                        } catch (e: Exception) {
+                                                            val operation = UUID.nameUUIDFromBytes("candidate/${actor.memoryId}/$key".toByteArray()).toString()
+                                                            val receipt = runCatching {
+                                                                db.daddyHomeDao().atomOperationReceipt(actor.memoryId, DADDY_ACTOR_ID, operation)
+                                                            }
+                                                            if (receipt.isSuccess && receipt.getOrNull() != null) {
+                                                                try {
+                                                                    AtomQueue.finish(context, actor, id, ready, archive, service)
+                                                                    submitted += group.size
+                                                                } catch (_: Exception) { uncertain = true }
+                                                            } else if (receipt.isSuccess && (e is IllegalArgumentException || e is IllegalStateException)) {
+                                                                // The transaction rolled back and no receipt exists. Restore
+                                                                // the exact original candidates; the local drafts stay local.
+                                                                AtomQueue.save(context, actor, id, live)
+                                                                failures += group.size
+                                                            } else {
+                                                                // Keep writing checkpoint+key for idempotent manual recovery.
+                                                                uncertain = true
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            "已提交 $submitted 条" + (if (failures > 0) "；$failures 条未提交，保留后可重试" else "") +
+                                                (if (uncertain) "；有一批回执待核对，可继续回填，未再提交其余候选。" else "")
                                         }
-                                    }, enabled = enabled && unique && batch.isNotEmpty()) {
-                                        Text("提交 ${batch.size} / ${selectedRows.size}")
+                                    }, enabled = enabled && unique && selectedRows.isNotEmpty()) {
+                                        Text("提交 ${selectedRows.size} 条")
                                     }
                                 }
                                 val appeared = remember(id) { mutableSetOf<AtomCandidate>() }
@@ -548,6 +627,7 @@ internal fun AtomQueueSettings(
                                 ) {
                                     items(choices.size) { index ->
                                         val item = choices[index]
+                                        val draft = candidateDrafts[item] ?: item
                                         val appear = remember(id, item, still) {
                                             androidx.compose.animation.core.MutableTransitionState(
                                                 still || item in appeared || index > 7
@@ -596,7 +676,7 @@ internal fun AtomQueueSettings(
                                                         Text(label,
                                                             style = MaterialTheme.typography.labelMedium,
                                                             color = if (item.conflict) colors.error else colors.primary)
-                                                        Text(item.fact, style = MaterialTheme.typography.bodyMedium)
+                                                        Text(draft.fact, style = MaterialTheme.typography.bodyMedium)
                                                         item.sourceExcerpt?.takeIf { it.isNotBlank() && it !in item.fact }?.let { evidence ->
                                                             Text("原话 · ${item.evidence.size} 段", Modifier.padding(top = 6.dp),
                                                                 style = MaterialTheme.typography.labelSmall, color = colors.primary)
@@ -607,13 +687,35 @@ internal fun AtomQueueSettings(
                                                 }
                                                 var editing by remember(item) { mutableStateOf(false) }
                                                 if (editing) {
-                                                    InlineAtomTags(item.tags, cancel = { editing = false }) { tags ->
-                                                        val updated = item.copy(tags = tags)
-                                                        change { state -> state.copy(pending = state.pending.map { if (it == item) updated else it }) }
+                                                    InlineAtomTags(draft.tags, cancel = { editing = false }) { tags ->
+                                                        candidateDrafts = candidateDrafts + (item to draft.copy(tags = tags))
                                                         editing = false
                                                     }
                                                 } else TextButton({ editing = true }, enabled = !busy) {
-                                                    Text(item.tags.joinToString("  ") { "#$it" }.ifBlank { "添加标签" } + "  ›")
+                                                    Text(draft.tags.joinToString("  ") { "#$it" }.ifBlank { "添加标签" } + "  ›")
+                                                }
+                                                var interpretationOpen by remember(item) { mutableStateOf(false) }
+                                                var interpretation by remember(item) { mutableStateOf("") }
+                                                TextButton({ interpretation = draft.interpretation.orEmpty(); interpretationOpen = true },
+                                                    enabled = !busy) { Text("编辑候选总结") }
+                                                if (interpretationOpen) {
+                                                    val supported = supportedInterpretation(interpretation, item.statement, item.context.map { it.quote })
+                                                    SoftwareAlertDialog(onDismissRequest = { interpretationOpen = false },
+                                                        title = { Text("编辑候选总结") },
+                                                        text = {
+                                                            Column {
+                                                                Text("原话不变；总结必须由原话证据支持。清空则恢复原话。")
+                                                                OutlinedTextField(interpretation, { if (it.length <= 180) interpretation = it },
+                                                                    label = { Text("候选总结") }, modifier = Modifier.fillMaxWidth(),
+                                                                    isError = interpretation.isNotBlank() && supported == null)
+                                                            }
+                                                        },
+                                                        confirmButton = {
+                                                            TextButton(enabled = interpretation.isBlank() || supported != null, onClick = {
+                                                                candidateDrafts = candidateDrafts + (item to draft.copy(interpretation = supported))
+                                                                interpretationOpen = false
+                                                            }) { Text("保留编辑") }
+                                                        }, dismissButton = { TextButton({ interpretationOpen = false }) { Text("取消") } })
                                                 }
                                                 item.target?.let { Text("对应记忆 · $it", style = MaterialTheme.typography.labelSmall) }
                                             }

@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.rerere.ai.core.TokenUsage
-import me.rerere.ai.provider.EmbeddingGenerationParams
+import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.ai.memoryStamp
@@ -53,6 +53,7 @@ class MemoryMeter(context: Context) {
 
     internal suspend fun before(
         task: String, stage: String, model: String, prompt: Int, max: Int,
+        pricing: MemoryCostPolicy = MemoryCostPolicy(),
     ): String {
         val id = UUID.randomUUID().toString()
         val work = memoryStamp(currentCoroutineContext()[MemoryWork]?.run ?: task).take(32)
@@ -61,27 +62,29 @@ class MemoryMeter(context: Context) {
             val earliest = day.minusDays(30).toString()
             val price = old.limits.prices[model]?.takeIf { it.valid() }
             val row = MemoryCharge(id, day.toString(), work, stage, model,
-                price?.quote(prompt, max), price, System.currentTimeMillis())
+                price?.let { pricing.reserve(it, prompt, max) }, price, System.currentTimeMillis(), pricing = pricing)
             old.retainSince(earliest).reserve(row)
         }
         return id
     }
 
-    internal suspend fun finish(id: String, usage: TokenUsage?, failed: Boolean) = withContext(NonCancellable) {
+    internal suspend fun finish(id: String, usage: TokenUsage?, failed: Boolean,
+                                actualModelMismatch: Boolean = false) = withContext(NonCancellable) {
         change {
             active.remove(id)
             it.finish(id, usage?.promptTokens, usage?.completionTokens, usage?.cachedTokens,
-                usage?.reasoningTokens, failed)
+                usage?.reasoningTokens, failed, usage?.cacheWriteTokens,
+                usage?.cacheWriteTtlUsage?.ttl30mTokens, usage?.cacheWriteTtlUsage?.ttl12hTokens,
+                usage?.serviceTier, usage?.cacheReadReported, usage?.cacheWriteReported, actualModelMismatch)
         }
     }
 
-    internal suspend fun bounded(params: TextGenerationParams): TextGenerationParams {
+    internal suspend fun bounded(params: TextGenerationParams, provider: ProviderSetting): TextGenerationParams {
         if (!load().limits.enabled) return params
         val max = minOf(params.maxTokens?.takeIf { it > 0 } ?: 8192,
             params.model.maxOutputTokens?.takeIf { it > 0 } ?: 8192)
-        return params.copy(maxTokens = max, customBody = params.customBody.filterNot {
-            it.key.lowercase() in setOf("max_tokens", "max_output_tokens", "max_completion_tokens", "n")
-        })
+        val capped = params.enforceOutputTokenCap(provider, max, requireVerifiedTransport = true)
+        return capped.copy(customBody = capped.customBody.filterNot { it.key.equals("n", ignoreCase = true) })
     }
 
     internal fun textInput(messages: List<UIMessage>, params: TextGenerationParams): Int {

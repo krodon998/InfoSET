@@ -8,6 +8,38 @@ import org.junit.Test
 class CompressionRecoveryTest {
     private fun draft(content: String = "保留") = SUMMARY_MARKER + summarySections.joinToString("") { "\n## $it\n$content" }
 
+    @Test fun ambiguousProviderOutcomeNeverAutomaticallyReplaysSource() = runBlocking {
+        val failures = listOf(
+            java.net.SocketTimeoutException("timed out"),
+            java.io.IOException("connection reset"),
+            IllegalStateException("message is null"),
+            IllegalArgumentException("invalid JSON HTTP 400"),
+            Exception("Failed to get response: 503 context_length_exceeded"),
+            Exception("Failed to get response: 408 request timeout"),
+            Exception("Failed to get response: 409 conflict"),
+        )
+        for (error in failures) {
+            assertTrue(compressionDispatchAmbiguous(error))
+            var calls = 0
+            val failure = runCatching {
+                recoverCompression("source".repeat(1000), 32768, 2048, 400, String::length) { _, _, _ ->
+                    calls++
+                    throw CompressionUnknownDispatchException(compressionProviderFailureDetail(error))
+                }
+            }.exceptionOrNull()
+            assertEquals(1, calls)
+            assertTrue(failure is CompressionUnknownDispatchException)
+        }
+    }
+
+    @Test fun explicitTransportRejectionsRemainEligibleForKnownRecovery() {
+        for (status in listOf(400, 401, 402, 403, 404, 413, 422, 429)) {
+            assertFalse(compressionDispatchAmbiguous(Exception("Failed to get response: $status rejection")))
+            assertFalse(compressionDispatchAmbiguous(java.io.IOException("Provider request failed ($status)")))
+        }
+        assertTrue(compressionDispatchAmbiguous(Exception("remote body: status code 413")))
+    }
+
     @Test fun formatRepairNeverFabricatesSections() {
         val clean = draft()
         assertEquals(clean, normalizeCheckpoint("```markdown\n" + clean.replace("## Key Context", "**关键背景**：") + "\n```"))

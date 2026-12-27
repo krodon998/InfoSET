@@ -50,7 +50,7 @@ internal suspend fun DynamicPostRepository.nowNotifications(actor: String, obj: 
     }
     val count = notificationCount(actor)
     val (stamp, after) = obj.nowCursor()
-    val limit = obj.nowLimit()
+    val limit = obj.nowLimit(8).coerceAtMost(12)
     val rows = notificationPage(actor, id, unreadOnly, stamp, after, limit + 1)
     val page = rows.take(limit)
     return buildJsonObject {

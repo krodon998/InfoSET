@@ -2,6 +2,8 @@ package me.rerere.rikkahub.data.ai
 
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
@@ -28,6 +30,17 @@ import kotlin.time.TimeSource
 
 private const val TAG = "UsageRecorder"
 
+// A diagnostic sink is never a prerequisite for storing a provider receipt.
+// The local JVM has no Android Log implementation; a device diagnostic sink
+// can also fail. In either case do not lose the model response or usage row.
+private inline fun usageDiagnostic(log: () -> Unit) {
+    try {
+        log()
+    } catch (_: RuntimeException) {
+        // Diagnostic-only failure. Never alter the receipt.
+    }
+}
+
 /** 用量从哪类请求来，按名称存进 usage_record.source */
 enum class UsageSource {
     CHAT,
@@ -39,6 +52,7 @@ enum class UsageSource {
     OCR,
     BACKGROUND,
     SECRETARY,
+    CACHE_KEEPALIVE,
 }
 
 /** 记录用量时附带的归属信息 */
@@ -62,8 +76,27 @@ class UsageRecorder(
     private val scope: CoroutineScope,
     private val runtimeFacts: RuntimeUsageLink,
 ) {
+    private val prefixTracker = RequestPrefixTracker()
+
+    private suspend fun prefix(tag: UsageTag, setting: ProviderSetting, params: TextGenerationParams,
+        messages: List<UIMessage>): RequestPrefixEvidence? =
+        if (tag.source != UsageSource.CHAT) null else tag.conversationId?.let { conversation ->
+            withContext(Dispatchers.Default) {
+                runCatching { prefixTracker.observe(conversation.toString(), setting, params, messages) }.getOrNull()
+            }
+        }
+
     fun <T : ProviderSetting> wrap(provider: Provider<T>, tag: UsageTag): Provider<T> =
         UsageRecordingProvider(provider, tag)
+
+    /** Use only an actual provider receipt; a missing response must remain unknown in the dispatch budget. */
+    internal fun recordObservedUsage(tag: UsageTag, providerSetting: ProviderSetting,
+        params: TextGenerationParams, usage: TokenUsage, durationMs: Long,
+        actualModel: String? = null, modelEvidenceSource: String? = null) {
+        record(tag, providerSetting, params, usage, durationMs, null,
+            providerReportedModel(actualModel, modelEvidenceSource),
+            invalidReportedModel(actualModel, modelEvidenceSource))
+    }
 
     private fun record(
         tag: UsageTag,
@@ -71,31 +104,33 @@ class UsageRecorder(
         params: TextGenerationParams,
         usage: TokenUsage,
         durationMs: Long,
+        prefix: RequestPrefixEvidence?,
+        actual: ProviderReportedModel? = null,
+        contradictoryModelEvidence: Boolean = false,
     ) {
         if (usage.promptTokens <= 0 && usage.completionTokens <= 0) return
-        val officialExplicit = providerSetting is ProviderSetting.OpenAI && providerSetting.useResponseApi &&
-            providerSetting.baseUrl.trimEnd('/') == "https://api.openai.com/v1" &&
-            providerSetting.responsesPath == "/responses" && supportsExplicitResponseCache(params.model.modelId)
-        val standardEstimate = usage.estimatedCostMicros(params.model.effectivePricing(), officialExplicitCache = officialExplicit)
-        // Model token estimates use actual provider-reported tier; do not infer a bill.
-        val verifiedFlex = providerSetting.isOfficialOpenAI() &&
-            params.model.supportsOfficialFlex() && usage.serviceTier == "flex"
-        val estimatedCost = if (verifiedFlex) standardEstimate?.div(2) else standardEstimate
+        val officialExplicit = providerSetting.isOfficialOpenAI() && providerSetting is ProviderSetting.OpenAI &&
+            providerSetting.useResponseApi && supportsExplicitResponseCache(params.model.modelId)
+        val estimatedCost = if (contradictoryModelEvidence) null
+            else usageReceiptEstimateMicros(providerSetting, params, usage, actualModel = actual?.name)
         if (providerSetting.isOfficialOpenAI()) {
-            Log.i(TAG, "Official API service_tier=${usage.serviceTier ?: "unconfirmed"}; token estimate only, not invoice")
+            usageDiagnostic { Log.i(TAG, "Official API service_tier=${usage.serviceTier?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,64}")) } ?: "unconfirmed"}; token estimate only, not invoice") }
         }
         if (officialExplicit && usage.cacheWriteTokens > 0) {
             val split = usage.cacheWriteTtlUsage?.takeIf { it.total == usage.cacheWriteTokens }
-            Log.i(TAG, "Official cache receipt: read=${usage.cachedTokens}, write=${usage.cacheWriteTokens}, " +
+            usageDiagnostic { Log.i(TAG, "Official cache receipt: read=${usage.cachedTokens}, write=${usage.cacheWriteTokens}, " +
                 "30m=${split?.ttl30mTokens ?: "unknown"}, 12h=${split?.ttl12hTokens ?: "unknown"}; " +
-                (if (split == null) "upper-bound write estimate" else "token estimate, not invoice"))
+                (if (split == null) "upper-bound write estimate" else "token estimate, not invoice")) }
         }
+        val split = usage.cacheWriteTtlUsage?.takeIf { it.total == usage.cacheWriteTokens && it.ttl30mTokens >= 0 && it.ttl12hTokens >= 0 }
         val record = UsageRecordEntity(
             createdAt = System.currentTimeMillis(),
             source = tag.source.name,
             providerId = providerSetting.id.toString(),
             modelId = params.model.id.toString(),
             modelName = params.model.modelId,
+            actualModelName = actual?.name?.takeUnless { contradictoryModelEvidence },
+            actualModelEvidenceSource = actual?.source?.takeUnless { contradictoryModelEvidence },
             assistantId = tag.assistantId?.toString(),
             conversationId = tag.conversationId?.toString(),
             promptTokens = usage.promptTokens,
@@ -106,6 +141,20 @@ class UsageRecorder(
             durationMs = durationMs,
             estimatedCostMicros = estimatedCost ?: 0,
             reasoningLevel = params.reasoningLevel.name,
+            serviceTier = usage.serviceTier?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,64}")) },
+            cacheReadReported = usage.cacheReadReported,
+            cacheWriteReported = usage.cacheWriteReported,
+            cacheWrite30mTokens = split?.ttl30mTokens,
+            cacheWrite12hTokens = split?.ttl12hTokens,
+            estimatedCostKnown = estimatedCost != null,
+            prefixRelation = prefix?.relation,
+            prefixSameSegment = prefix?.sameSegment,
+            prefixCommonChars = prefix?.commonTextChars,
+            prefixPreviousChars = prefix?.previousTextChars,
+            prefixCurrentChars = prefix?.currentTextChars,
+            prefixChangeKind = prefix?.changeKind,
+            prefixSameTools = prefix?.sameToolSchema,
+            prefixLimited = prefix?.limited,
         )
         scope.launch {
             runCatching {
@@ -118,7 +167,7 @@ class UsageRecorder(
                         billingSource = providerSetting.runtimeBillingSource(estimatedCost),
                     )
                 }
-            }.onFailure { Log.w(TAG, "Failed to record usage", it) }
+            }.onFailure { error -> usageDiagnostic { Log.w(TAG, "Failed to record usage", error) } }
         }
     }
 
@@ -147,10 +196,13 @@ class UsageRecorder(
             messages: List<UIMessage>,
             params: TextGenerationParams,
         ): TextGenerationResult {
+            val evidence = prefix(tag, providerSetting, params, messages)
             val started = TimeSource.Monotonic.markNow()
             return delegate.generateText(providerSetting, messages, params).also { result ->
                 result.usage?.let {
-                    record(tag, providerSetting, params, it, started.elapsedNow().inWholeMilliseconds)
+                    record(tag, providerSetting, params, it, started.elapsedNow().inWholeMilliseconds, evidence,
+                        providerReportedModel(result.model, result.modelEvidenceSource),
+                        invalidReportedModel(result.model, result.modelEvidenceSource))
                 }
             }
         }
@@ -164,16 +216,100 @@ class UsageRecorder(
             return flow {
                 // 同一次请求里的 usage 是逐步更新的快照，按 merge 合并；中途取消或出错时已经产生的用量也要记下
                 var usage: TokenUsage? = null
+                var actual: ProviderReportedModel? = null
+                var contradictory = false
+                val evidence = prefix(tag, providerSetting, params, messages)
                 val started = TimeSource.Monotonic.markNow()
                 try {
                     upstream.collect { chunk ->
                         if (chunk is StreamChunk.Usage) usage = usage.merge(chunk.usage)
+                        if (chunk is StreamChunk.Finish) {
+                            if (invalidReportedModel(chunk.model, chunk.modelEvidenceSource)) contradictory = true
+                            providerReportedModel(chunk.model, chunk.modelEvidenceSource)?.let { observed ->
+                                if (actual != null && actual != observed) contradictory = true
+                                actual = observed
+                            }
+                        }
                         emit(chunk)
                     }
                 } finally {
-                    usage?.let { record(tag, providerSetting, params, it, started.elapsedNow().inWholeMilliseconds) }
+                    usage?.let { record(tag, providerSetting, params, it, started.elapsedNow().inWholeMilliseconds, evidence,
+                        actual, contradictory) }
                 }
             }
         }
     }
 }
+
+
+/**
+ * Estimate this request, not cumulative message tokens. The configured/advertised
+ * price applies only when the corresponding actual receipt tier is known.
+ * Missing tier or a priority/unsupported tier has no verified multiplier here.
+ * Never infer the temporary official model price from a compatible gateway name.
+ */
+internal fun usageReceiptEstimateMicros(
+    provider: ProviderSetting,
+    params: TextGenerationParams,
+    usage: TokenUsage,
+    nowEpochMillis: Long = System.currentTimeMillis(),
+    actualModel: String? = null,
+): Long? {
+    if (actualModel != null && actualModel != params.model.modelId) return null
+    val official = provider.isOfficialOpenAI()
+    val flex = official && usage.serviceTier == "flex" && params.model.supportsOfficialFlex()
+    if (official && usage.serviceTier !in setOf("default", "standard") && !flex) return null
+    if (!official && usage.serviceTier != null && usage.serviceTier !in setOf("default", "standard", "auto")) return null
+
+    // A custom model override can produce a receipt for a differently priced model.
+    val override = (params.model.customBodies + params.customBody).lastOrNull { it.key == "model" }?.value
+    if (override != null &&
+        (override !is kotlinx.serialization.json.JsonPrimitive || !override.isString || override.content != params.model.modelId))
+        return null
+
+    if (usage.promptTokens < 0 || usage.completionTokens < 0 || usage.cachedTokens < 0 ||
+        usage.cacheWriteTokens < 0 || usage.reasoningTokens !in 0..usage.completionTokens ||
+        usage.cachedTokens.toLong() + usage.cacheWriteTokens > usage.promptTokens.toLong()) return null
+
+    val pricing = if (official) params.model.effectivePricing(nowEpochMillis) else params.model.pricing
+    if (listOfNotNull(pricing.inputPerMillion, pricing.cachedInputPerMillion, pricing.cacheWritePerMillion,
+            pricing.outputPerMillion, pricing.reasoningPerMillion).any { !it.isFinite() || it < 0.0 } ||
+        pricing.longContextThreshold?.let { it < 0 } == true ||
+        !pricing.longContextInputMultiplier.isFinite() || pricing.longContextInputMultiplier <= 0.0 ||
+        !pricing.longContextOutputMultiplier.isFinite() || pricing.longContextOutputMultiplier <= 0.0) return null
+
+    val explicit = official && provider is ProviderSetting.OpenAI && provider.useResponseApi &&
+        supportsExplicitResponseCache(params.model.modelId)
+    // A known aggregate cache-write receipt with unknown lifetime may use the existing
+    // upper-bound rate; an omitted aggregate cannot establish a billable write quantity.
+    if (explicit && usage.cacheWriteReported != true) return null
+    if (usage.cacheWriteTtlUsage?.let {
+            it.ttl30mTokens < 0 || it.ttl12hTokens < 0 || it.total != usage.cacheWriteTokens
+        } == true) return null
+    if (usage.cachedTokens > 0 && pricing.cachedInputPerMillion == null) return null
+    if (!explicit && usage.cacheWriteTokens > 0 && pricing.cacheWritePerMillion == null) return null
+    if (usage.cacheReadReported != true &&
+        (pricing.cachedInputPerMillion ?: pricing.inputPerMillion ?: 0.0) > (pricing.inputPerMillion ?: 0.0)) return null
+
+    val standard = runCatching {
+        usage.estimatedCostMicros(pricing, officialExplicitCache = explicit)
+    }.getOrNull()?.takeIf { it >= 0 && it < Long.MAX_VALUE } ?: return null
+    // Round the half-micro result upward instead of silently dropping a billable half unit.
+    return if (flex) standard / 2 + standard % 2 else standard
+}
+
+/** A provider's explicit response model field, not the requested name or a behavior guess.
+ * A compatible endpoint's receipt is what that endpoint reports, not independent attestation of weights. */
+internal data class ProviderReportedModel(val name: String, val source: String)
+internal fun providerReportedModel(name: String?, source: String?): ProviderReportedModel? {
+    if (source != "response.model") return null
+    val safe = name?.takeIf { it.matches(Regex("[A-Za-z0-9._:/@+\\-]{1,160}")) &&
+        !it.startsWith("sk-", ignoreCase = true) && !it.startsWith("Bearer", ignoreCase = true) } ?: return null
+    return ProviderReportedModel(safe, source)
+}
+
+internal fun invalidReportedModel(name: String?, source: String?): Boolean =
+    source == "response.model" && !name.isNullOrBlank() && providerReportedModel(name, source) == null
+
+internal fun reportedModelDiffers(name: String?, source: String?, configured: String): Boolean =
+    source == "response.model" && !name.isNullOrBlank() && name != configured

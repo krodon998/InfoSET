@@ -101,13 +101,15 @@ internal fun responseExplicitCachePlan(
 }
 
 /** Provider-observed receipts only. Never infer writes from requested TTL or estimated lengths. */
-internal fun responseCacheWrittenTokens(usage: JsonObject): Int {
+internal fun responseCacheWrittenTokens(usage: JsonObject): Int = responseCacheWrittenTokensOrNull(usage) ?: 0
+
+internal fun responseCacheWrittenTokensOrNull(usage: JsonObject): Int? {
     fun count(value: kotlinx.serialization.json.JsonElement?): Int? =
         (value as? JsonPrimitive)?.intOrNull?.takeIf { it >= 0 }
     val input = usage["input_tokens_details"] as? JsonObject
     count(input?.get("cache_write_tokens"))?.let { return it }
     responseCacheWriteBreakdown(usage)?.let { return it.total }
-    return count(usage["cache_creation_input_tokens"]) ?: 0
+    return count(usage["cache_creation_input_tokens"])
 }
 
 /** The API returns both non-overlapping lifetime buckets or no verified total split. */

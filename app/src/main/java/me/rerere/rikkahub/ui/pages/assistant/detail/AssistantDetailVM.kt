@@ -345,6 +345,7 @@ class AssistantDetailVM internal constructor(
                         memoryId = currentMemoryId,
                         atomId = atom.id,
                         expectedUpdatedAt = atom.updatedAt,
+                        owner = assistantId.toString(),
                     )
                 ) {
                     is MemoryAtomEditResult.Success -> Unit

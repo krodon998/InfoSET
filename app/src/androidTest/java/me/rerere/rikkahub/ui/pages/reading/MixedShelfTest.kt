@@ -3,6 +3,9 @@ package me.rerere.rikkahub.ui.pages.reading
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -10,6 +13,9 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNotEquals
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.entity.SourceIdentityKinds
 import me.rerere.rikkahub.data.repository.*
@@ -20,6 +26,25 @@ import org.junit.Test
 
 class MixedShelfTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun shelfUsesOneSharedMovingLensAndKeepsTabNavigation() {
+        compose.setContent {
+            SoftwareVisualHost {
+                var notes by remember { mutableStateOf(false) }
+                ShelfDock(
+                    modifier = Modifier, lens = Modifier, notes = notes, edit = false,
+                    count = 0, tray = false, quiet = true,
+                    home = { notes = false }, journal = { notes = true }, settings = {},
+                    group = {}, remove = {}, purge = {},
+                )
+            }
+        }
+        compose.onAllNodesWithTag("reading.dock.lens").assertCountEquals(1)
+        compose.onNodeWithTag("reading.dock.Library").assertIsSelected()
+        compose.onNodeWithTag("reading.dock.Journal").performClick()
+        compose.onNodeWithTag("reading.dock.Journal").assertIsSelected()
+        compose.onAllNodesWithTag("reading.dock.lens").assertCountEquals(1)
+    }
 
     /** Run once normally, or run seed / reopen in separate instrumentation processes. */
     @Test fun oneCardOpensTenChapters() {
@@ -60,19 +85,26 @@ class MixedShelfTest {
             }
             SoftwareVisualHost {
                 ShelfScene(books, "writer", remember { SnackbarHostState() },
-                    { item, _, _, _ -> opened = item }, {}, {}, {}, Modifier, Modifier, {})
+                    { item, _, _, _ -> opened = item }, {}, {}, Modifier, Modifier, {})
             }
         }
         fun waitFor(match: SemanticsMatcher) {
             compose.waitUntil(15_000) { compose.onAllNodes(match).fetchSemanticsNodes().isNotEmpty() }
         }
+        compose.onNodeWithTag("reading.dock.Settings").performClick()
+        waitFor(hasTestTag("reading.settings"))
+        compose.onNodeWithTag("reading.dock.lens").assertIsDisplayed()
+        compose.onNodeWithTag("reading.dock.Settings").assertIsSelected()
+        compose.onNodeWithTag("reading.dock.Journal").performClick()
+        waitFor(hasText("见闻"))
+        compose.onNodeWithTag("reading.dock.Library").performClick()
         val card = hasTestTag("reading.book.reading:page1")
         waitFor(card)
         val cards = SemanticsMatcher("book card") {
             it.config.getOrElse(SemanticsProperties.TestTag) { "" }.startsWith("reading.book.")
         }
         compose.onAllNodes(cards).assertCountEquals(1)
-        compose.onNodeWithText("未分组").performClick()
+        compose.onNodeWithText("我的未分组").performClick()
         compose.waitUntil(15_000) { compose.onAllNodes(cards).fetchSemanticsNodes().isEmpty() }
         compose.onNodeWithText("收藏").performClick()
         waitFor(card)
@@ -93,4 +125,95 @@ class MixedShelfTest {
             assertEquals(List(10) { sid }, books.search(title).map { it.item.seriesId })
         }
     }
+
+    @Test fun longPressOwnAndPartnerFoldersUsesTheirRealPermissions() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        val books = ReadingRepository(context, db)
+        val owner = INFOSET_USER_ACTOR_ID
+        val partner = "writer"
+        val book = runBlocking { books.writeChapter(partner, "group-fixture", null, "一本书", "第一章", "正文", "Aire") }
+        val mine = runBlocking { books.createGroup(owner, "自己的分类") }
+        val other = runBlocking {
+            books.createGroup(partner, "伙伴分类").also {
+                books.addToGroup(partner, it.groupId, book.readingItemId)
+                books.saveProgress(partner, book.readingItemId, 1, "text:0", 1, .5f)
+            }
+        }
+        compose.setContent {
+            DisposableEffect(db) { onDispose { db.close() } }
+            SoftwareVisualHost {
+                ShelfScene(books, partner, remember { SnackbarHostState() },
+                    { _, _, _, _ -> }, {}, {}, Modifier, Modifier, {})
+            }
+        }
+        fun waitFor(match: SemanticsMatcher) {
+            compose.waitUntil(15_000) { compose.onAllNodes(match).fetchSemanticsNodes().isNotEmpty() }
+        }
+        waitFor(hasContentDescription("展开分组"))
+        compose.onNodeWithContentDescription("展开分组").performClick()
+        waitFor(hasTestTag("reading.group." + mine.groupId))
+        compose.onNodeWithTag("reading.group." + mine.groupId).performTouchInput { longClick(center) }
+        compose.onNodeWithText("编辑分类").assertIsDisplayed()
+        compose.onNodeWithText("删除分类").assertIsDisplayed()
+        compose.onNodeWithText("取消").performClick()
+        waitFor(hasTestTag("reading.group." + other.groupId))
+        compose.onNodeWithTag("reading.group." + other.groupId).performClick()
+        val bookCard = hasTestTag("reading.book." + book.readingItemId)
+        waitFor(bookCard)
+        compose.onNode(bookCard).performTouchInput { longClick(center) }
+        compose.onNodeWithContentDescription("归类").performClick()
+        compose.onNodeWithText("加入 自己的分类").performScrollTo().performClick()
+        waitFor(hasTestTag("reading.group." + mine.groupId) and isSelected())
+        waitFor(bookCard)
+        runBlocking {
+            assertEquals(listOf(book.readingItemId), books.groupMembers(mine.groupId).map { it.readingItemId })
+            assertEquals(listOf(book.readingItemId), books.groupMembers(other.groupId).map { it.readingItemId })
+        }
+        compose.onNode(bookCard).performTouchInput { longClick(center) }
+        compose.onNodeWithContentDescription("归类").performClick()
+        compose.onNodeWithText("移出 自己的分类").performScrollTo().performClick()
+        compose.waitUntil(15_000) { compose.onAllNodes(bookCard).fetchSemanticsNodes().isEmpty() }
+        runBlocking {
+            assertTrue(books.groupMembers(mine.groupId).isEmpty())
+            assertEquals(listOf(book.readingItemId), books.groupMembers(other.groupId).map { it.readingItemId })
+        }
+        compose.onNodeWithText("我的未分组").performClick()
+        waitFor(bookCard)
+        compose.onNodeWithTag("reading.group." + other.groupId).performTouchInput { longClick(center) }
+        compose.onNodeWithText("Aire 的分类").assertIsDisplayed()
+        compose.onNodeWithText("删除分类").assertIsDisplayed()
+        compose.onNodeWithText("复制为我的分类").performClick()
+        waitFor(hasText("已复制为我的分类，原分类未改动"))
+        waitFor(hasText("伙伴分类（我的副本）"))
+        runBlocking {
+            val groups = books.observeGroups().first()
+            val copied = groups.single { it.ownerActorId == owner && it.name == "伙伴分类（我的副本）" }
+            assertNotEquals(other.groupId, copied.groupId)
+            assertTrue(groups.contains(other))
+            assertEquals(listOf(book.readingItemId), books.groupMembers(other.groupId).map { it.readingItemId })
+            assertEquals(listOf(book.readingItemId), books.groupMembers(copied.groupId).map { it.readingItemId })
+            assertEquals(1, books.progress(partner, book.readingItemId, 1)?.anchorOffset)
+            assertEquals(1, books.allItems().size)
+        }
+        // Unlink the selected book from Aire's group, then delete only the empty relation.
+        compose.onNodeWithTag("reading.group." + other.groupId).performClick()
+        waitFor(bookCard)
+        compose.onNode(bookCard).performTouchInput { longClick(center) }
+        compose.onNodeWithContentDescription("归类").performClick()
+        compose.onNodeWithText("移出 Aire 的分类").performScrollTo().performClick()
+        compose.onNodeWithText("确认移出").performClick()
+        waitFor(hasText("已移出此分类，书籍与阅读记录保留"))
+        compose.waitUntil(15_000) { compose.onAllNodes(bookCard).fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithTag("reading.group." + other.groupId).performTouchInput { longClick(center) }
+        compose.onNodeWithText("删除分类").performClick()
+        compose.onNodeWithText("确认删除分类（保留书籍）").performClick()
+        waitFor(hasText("分类已删除，全部书籍和阅读记录保留"))
+        runBlocking {
+            assertTrue(books.observeGroups().first().none { it.groupId == other.groupId })
+            assertEquals(1, books.allItems().size)
+            assertEquals(1, books.progress(partner, book.readingItemId, 1)?.anchorOffset)
+        }
+    }
+
 }

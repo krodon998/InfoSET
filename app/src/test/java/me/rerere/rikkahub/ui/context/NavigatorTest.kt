@@ -18,12 +18,12 @@ class NavigatorTest {
     @Test
     fun readingAHitKeepsSearchAndTheOriginalChatOnTheStack() {
         val chat = Screen.Chat("live")
-        val stack = mutableListOf<NavKey>(Screen.SoftwareHome, chat, Screen.ChatSettings("owner"), Screen.MessageSearch)
+        val stack = mutableListOf<NavKey>(Screen.SoftwareHome, chat, Screen.ChatSettings("owner"), Screen.MessageSearch(initialQuery = "原关键词"))
         val nav = Navigator(stack)
         val reader = Screen.HistoryReader("old", "窗口", "node", "message")
         nav.navigate(reader)
         nav.popBackStack()
-        assertEquals(Screen.MessageSearch, stack.last())
+        assertEquals(Screen.MessageSearch(initialQuery = "原关键词"), stack.last())
         nav.navigate(reader)
         nav.returnToCurrentChat()
         assertEquals(listOf(Screen.SoftwareHome, chat), stack)

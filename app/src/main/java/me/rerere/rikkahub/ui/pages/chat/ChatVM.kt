@@ -86,6 +86,7 @@ class ChatVM(
     private val filesManager: FilesManager,
     private val favoriteRepository: FavoriteRepository,
     private val backgroundShellManager: BackgroundShellManager,
+    private val nudgeRuntime: me.rerere.rikkahub.service.AireNudgeRuntime,
 ) : ViewModel() {
     private val _conversationId: Uuid = Uuid.parse(id)
     private val live = chatService.getConversationFlow(_conversationId)
@@ -373,7 +374,7 @@ class ChatVM(
     }
 
     /**
-     * InfoSET 生活交互入口：记录一次结构化拍一拍并让当前会话自然回应。
+     * InfoSET 生活交互入口：真实拍一拍记在当前会话，是否醒来由同一自主活动执行器决定。
      *
      * UI 入口与动效由表现层决定；这里仅提供稳定调用面。
      */
@@ -393,8 +394,15 @@ class ChatVM(
             senderId = senderId,
             targetId = targetId,
             style = style,
-            requestResponse = requestResponse,
+            requestResponse = false,
         )
+        if (requestResponse) viewModelScope.launch {
+            val owner = conversation.value.assistantId
+            val current = settingsStore.awaitLoaded()
+            if (targetId == owner.toString() && current.assistantId == owner) {
+                nudgeRuntime.nudgeNow(owner.toString())
+            }
+        }
     }
 
     fun handleQuestionnaire(
