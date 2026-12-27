@@ -192,7 +192,10 @@ fun AssistantMemoryPage(
     val galaxyFilter = initialSection?.takeIf { it.startsWith("organize/galaxy/") }?.removePrefix("organize/galaxy/")
     var fromGalaxy by remember(vm.memoryId, galaxyFilter) { mutableStateOf(galaxyFilter) }
     val returnToMap: () -> Unit = {
-        if (selectedSection != null && management && sourceWindow == null && galaxyFilter == null && initialSection == null) selectedSection = memoryParent(selectedSection)
+        // Ordinary management folders, including search deep links, follow
+        // the same parent chain as system Back. Scoped detail routes retain
+        // their original return destination.
+        if (selectedSection != null && management && sourceWindow == null && galaxyFilter == null) selectedSection = memoryParent(selectedSection)
         else navController.popBackStack()
     }
 

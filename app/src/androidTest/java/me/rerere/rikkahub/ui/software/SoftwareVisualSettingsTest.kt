@@ -179,8 +179,20 @@ class SoftwareVisualSettingsTest {
             compose.waitForIdle()
             compose.onNode(matched).assertIsDisplayed()
             activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-            waitFor(hasTestTag("memory.settings.recall"))
-            compose.onNode(hasTestTag("memory.settings.recall")).assertIsDisplayed()
+            val recallFolder = hasTestTag("memory.settings.recall-settings")
+            val peerFolder = hasTestTag("memory.settings.atom-settings")
+            waitFor(recallFolder)
+            compose.onNode(recallFolder).assertIsDisplayed()
+            compose.onNode(peerFolder).assertIsDisplayed()
+            compose.onNode(recallFolder).performClick()
+            waitFor(matched)
+            compose.onNode(matched).assertIsDisplayed()
+            // A visible toolbar Back must follow the same real folder parent,
+            // not jump out to the original global settings search.
+            compose.onNode(hasTestTag("memory.management.back")).performClick()
+            waitFor(recallFolder)
+            compose.onNode(recallFolder).assertIsDisplayed()
+            compose.onNode(peerFolder).assertIsDisplayed()
         }
     }
 
