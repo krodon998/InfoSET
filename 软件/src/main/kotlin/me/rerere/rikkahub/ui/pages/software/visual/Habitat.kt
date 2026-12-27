@@ -149,19 +149,6 @@ fun HabitatScreen(
     val day = Infoset.palette
     val t = Infoset.type
     val list = rememberLazyListState()
-    // depth 0 (atelier) … 1 (machine room): the ground darkens as you go down
-    val depth by remember {
-        derivedStateOf {
-            val i = list.firstVisibleItemIndex
-            val f =
-                list.layoutInfo.visibleItemsInfo.firstOrNull()?.let { info ->
-                    -info.offset.toFloat() /
-                        info.size.coerceAtLeast(1)
-                }
-                    ?: 0f
-            clamp01((i + f - .6f) / 2.2f)
-        }
-    }
     val chrome = LocalHabitatNight.current
     // The restored list has no measured items for the first composition of a back transition.
     val measured by remember(list) { derivedStateOf { list.layoutInfo.visibleItemsInfo.isNotEmpty() } }
@@ -179,9 +166,23 @@ fun HabitatScreen(
     }
     val below = if (measured) railOnDarkFloor else chrome?.value == true
     SideEffect { if (measured) chrome?.value = below }
-    val ground = if (!measured && below) NightPalette.base else lerp(day.base, NightPalette.base, depth)
+    // Light belongs to a floor, not to the entire scrolling viewport. The upper
+    // floor must still carry dark lettering when the basement has already entered.
     SectionView(list) { viewpoint, lens ->
-        Box(Modifier.fillMaxSize().then(viewpoint).background(ground).paperGrain(.045f, depth > .5f)) {
+        Box(Modifier.fillMaxSize().then(viewpoint).drawBehind {
+            val layout = list.layoutInfo
+            val stairs = layout.visibleItemsInfo.firstOrNull { it.key == "stair2" }
+            when {
+                day.night -> drawRect(day.base)
+                stairs != null -> {
+                    val top = (stairs.offset - layout.viewportStartOffset).toFloat()
+                    drawRect(Brush.verticalGradient(listOf(day.base, NightPalette.base),
+                        top, top + stairs.size.coerceAtLeast(1)))
+                }
+                list.firstVisibleItemIndex > 4 || (!measured && below) -> drawRect(NightPalette.base)
+                else -> drawRect(day.base)
+            }
+        }.paperGrain(.045f, day.night)) {
             FadingColumn(Modifier.fillMaxSize().testTag(
                 "software.habitat.floors"
             ), state = list, fadeInset = statusInset, contentPadding = PaddingValues(bottom =
@@ -202,14 +203,13 @@ fun HabitatScreen(
                                     IText("栖所", t.section, Modifier.semantics { heading() })
                                     IText("Atelier", t.script.copy(fontSize = t.script.fontSize * .72f))
                                 }
-                                Mono("SECTION A–A · 两层与地下 · Aire 的住处", micro = true)
                             }
                             if (onOpenSettings != null) {
                                 SurfaceSettingsButton("栖所设置", onOpenSettings)
                             }
                         }
                         IText(
-                            "向下滑就是下楼：工作台上摊着 Aire 正在做的事，楼下是收藏和机房。",
+                            "沿工作台往下，是收藏室和机房。",
                             t.bodySmall,
                             Modifier.padding(horizontal = 22.dp, vertical = 6.dp)
                         )
@@ -231,13 +231,7 @@ fun HabitatScreen(
                 }
                 item(key = "stair1") { Stair(day, flip = false) }
                 item(key = "collection") { CollectionFloor(roomObjects, compactObjectLabels, onOpenObject) { lens("collection") } }
-                item(key = "stair2") {
-                    Box(
-                        Modifier.fillMaxWidth().background(
-                            Brush.verticalGradient(listOf(Color.Transparent, NightPalette.base))
-                        )
-                    ) { Stair(day, flip = true) }
-                }
+                item(key = "stair2") { Stair(day, flip = true) }
                 item(key = "machine") {
                     ObservationSurface {
                         MachineFloor(
@@ -509,22 +503,27 @@ private fun Stair(p: InfosetPalette, flip: Boolean) {
     Ornament(Modifier.fillMaxWidth().height(56.dp)) {
         val w = size.width
         val steps = 7
-        val x0 = if (flip) w * .7f else w * .3f
+        val direction = if (flip) -1 else 1
+        val run = 10.dp.toPx()
+        val x0 = w * .5f - direction * steps * run * .5f
+        val edge = if (flip) NightPalette.ice else p.ice
         for (i in 0 until steps) {
             val y = i * size.height / steps
-            val x = x0 + (if (flip) -1 else 1) * i * 10.dp.toPx()
-            drawLine(
-                p.line2.copy(alpha = .7f),
-                Offset(x, y),
-                Offset(x + (if (flip) -1 else 1) * 10.dp.toPx(), y),
-                .9.dp.toPx()
-            )
-            drawLine(
-                p.line2.copy(alpha = .7f),
-                Offset(x + (if (flip) -1 else 1) * 10.dp.toPx(), y),
-                Offset(x + (if (flip) -1 else 1) * 10.dp.toPx(), y + size.height / steps),
-                .9.dp.toPx()
-            )
+            val x = x0 + direction * i * run
+            val tint = lerp(p.line2, edge, i.toFloat()/steps)
+            val tread = Offset(x, y + 2.dp.toPx())
+            val tip = tread + Offset(direction * run, 0f)
+            val back = Offset(-direction * 8.dp.toPx(), -2.dp.toPx())
+            val top = Path().apply {
+                moveTo(tread.x, tread.y)
+                lineTo(tip.x, tip.y)
+                lineTo(tip.x + back.x, tip.y + back.y)
+                lineTo(tread.x + back.x, tread.y + back.y)
+                close()
+            }
+            drawPath(top, tint.copy(.48f))
+            drawLine(tint, tread, tip, 1.25.dp.toPx())
+            drawLine(tint.copy(.53f), tip, tip + Offset(0f, size.height/steps), .9.dp.toPx())
         }
         drawLine(p.line, Offset(18.dp.toPx(), 0f), Offset(18.dp.toPx(), size.height), .75.dp.toPx())
         drawLine(p.line, Offset(w - 18.dp.toPx(), 0f), Offset(w - 18.dp.toPx(), size.height), .75.dp.toPx())
@@ -781,12 +780,12 @@ private fun MachineFloor(
                 }
                 // the heavy door (metal, riveted), Daddy Home behind it
                 val door = Rect(w * .56f, 28.dp.toPx(), w * .86f, h - slab)
-                model?.solid(door, 0f, 45.dp.toPx(), p.steel)
+                model?.solid(door, 0f, 45.dp.toPx(), p.abyss)
                 drawRect(
                     Brush.horizontalGradient(
-                        listOf(p.steel.copy(alpha = .55f), p.silver.copy(alpha = .35f), p.steel.copy(alpha = .6f)),
-                        door.left,
-                        door.right
+                        listOf(p.steel.copy(.51f), p.abyss.copy(.45f), p.steel.copy(.7f),
+                            p.silver.copy(.52f), p.steel.copy(.67f), p.abyss.copy(.72f)),
+                        door.left, door.right
                     ),
                     door.topLeft,
                     door.size
@@ -804,6 +803,16 @@ private fun MachineFloor(
                 }
                 val wheel = Offset(door.center.x, door.center.y - 6.dp.toPx())
                 if (model != null) {
+                    val margin = 10.dp.toPx()
+                    val inset = Rect(door.left + margin, door.top + margin, door.right - margin, door.bottom - margin)
+                    drawRect(Brush.linearGradient(listOf(p.abyss.copy(.86f), p.steel.copy(.24f), p.abyss.copy(.80f)),
+                        inset.topLeft, inset.bottomRight), inset.topLeft, inset.size)
+                    drawRect(p.ice.copy(.28f), inset.topLeft, inset.size, style = Stroke(.78.dp.toPx()))
+                    for (i in 0..11) {
+                        val theta = TAU * i / 12f
+                        drawLine(p.silver.copy(.76f), wheel.polar(21.dp.toPx(), theta),
+                            wheel.polar((if (i%3==0) 26 else 23).dp.toPx(), theta), .79.dp.toPx())
+                    }
                     drawCircle(Brush.radialGradient(listOf(p.abyss, p.steel, p.silver, p.abyss),
                         wheel, 19.dp.toPx()), 19.dp.toPx(), wheel)
                 }
