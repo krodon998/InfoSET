@@ -9,8 +9,8 @@ permissions:
 env:
   INFOSET_CENTRAL_MIRROR: google
   ATLAS_RECEIPTS_ONLY: ${{ github.ref == 'refs/heads/preview/v53-action-receipts' && '1' || '0' }}
-  ATLAS_FOLLOWUP: ${{ github.ref == 'refs/heads/preview/v54-v65-followup' && '1' || '0' }}
-  ATLAS_BASE: ${{ github.ref == 'refs/heads/preview/v53-action-receipts' && 'b8b331599ed93ae1d134d5851fa7f782dd63f953' || (github.ref == 'refs/heads/preview/v54-v65-followup' && 'c743f81aadc42fa479b5058c840b647ef82156f6' || 'dd56f22e109eb8786d48554321e4447663c3f5f7') }}
+  ATLAS_FOLLOWUP: ${{ (github.ref == 'refs/heads/preview/v54-v65-followup' || github.ref == 'refs/heads/fix/tool-efficiency-reliability') && '1' || '0' }}
+  ATLAS_BASE: ${{ github.ref == 'refs/heads/preview/v53-action-receipts' && 'b8b331599ed93ae1d134d5851fa7f782dd63f953' || ((github.ref == 'refs/heads/preview/v54-v65-followup' || github.ref == 'refs/heads/fix/tool-efficiency-reliability') && 'c743f81aadc42fa479b5058c840b647ef82156f6' || 'dd56f22e109eb8786d48554321e4447663c3f5f7') }}
 jobs:
   build-debug-capture:
     if: github.repository == 'krodon998/InfoSET'
@@ -163,7 +163,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ env.ATLAS_RECEIPTS_ONLY == '1' && 'InfoSET-V53-actions-Android' || 'InfoSET-V33-V52-Android' }}
+          name: ${{ env.ATLAS_RECEIPTS_ONLY == '1' && 'InfoSET-V53-actions-Android' || (env.ATLAS_FOLLOWUP == '1' && 'InfoSET-V54-V65-Android' || 'InfoSET-V33-V52-Android') }}
           path: build/walkthrough-all
           retention-days: 7
           if-no-files-found: error
