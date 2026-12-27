@@ -745,6 +745,7 @@ private fun MemorySettingsTab(
                     onRecallEdit { it.change(it.revision, it.current.copy(includeGalaxyLedgers = enabled)) }
                 },
                 modifier = anchor("ledgers"),
+                controlTestTag = "memory.recall.ledgers.control",
                 headlineContent = { Text(stringResource(R.string.memory_recall_ledgers_control)) },
                 supportingContent = { Text(stringResource(R.string.memory_recall_ledgers_desc)) },
             )

@@ -11,17 +11,45 @@ else
 fi
 
 runner=com.infoset.app.debug.test/androidx.test.runner.AndroidJUnitRunner
+
+# am instrument can report "Process crashed" and INSTRUMENTATION_CODE: 0
+# while the adb command itself exits successfully. Capture every failed case
+# before android-emulator-runner tears down this CI-only synthetic device.
+# Collect only exception/crash/process evidence, never app preferences or DB
+# contents. Mask accidental credential-shaped text even in synthetic logs.
+redact_failure_diagnostics() {
+    sed -E \
+        -e 's/([Aa]uthorization[":=[:space:]]+([Bb]earer[[:space:]]+)?)[^[:space:],";]+/\1[REDACTED]/g' \
+        -e 's/([Aa][Pp][Ii][_-]?[Kk][Ee][Yy][":=[:space:]]+)[^[:space:],";]+/\1[REDACTED]/g' \
+        -e 's/sk-[[:alnum:]_-]{12,}/[REDACTED]/g'
+}
+case_failure_diagnostics() {
+    local status=$1
+    printf '\nInstrumentation failed (adb exit %s); bounded synthetic-emulator diagnostics:\n' "$status"
+    timeout 20s adb devices -l || true
+    printf '\n--- Java/native crash buffer (last 240 lines) ---\n'
+    timeout 20s adb logcat -b crash -d -t 240 -v threadtime | redact_failure_diagnostics || true
+    printf '\n--- Runtime, test runner, process and emulator failures (last 250 filtered lines) ---\n'
+    timeout 20s adb logcat -b main -b system -d -t 1600 -v threadtime \
+        AndroidRuntime:E TestRunner:E ActivityManager:W ActivityTaskManager:W libc:F DEBUG:F lmkd:I '*:S' \
+        | tail -n 250 | redact_failure_diagnostics || true
+    printf '\n--- Process death and ANR events (last 100 filtered lines) ---\n'
+    timeout 20s adb logcat -b events -d -t 1200 -v threadtime am_crash:I am_proc_died:I am_kill:I am_anr:I '*:S' \
+        | tail -n 100 | redact_failure_diagnostics || true
+}
+
 run_case() {
-    local result
+    local result status=0
     printf 'Running %s (%s)\n' "$1" "$2"
-    result=$(timeout 360s adb shell am instrument -w -e class "$1" -e deliveryPhase "$2" "$runner" 2>&1) || {
-        printf '%s\n' "$result"
-        timeout 20s adb devices -l || true
-        timeout 20s adb logcat -d -t 120 -s AndroidRuntime:E TestRunner:E ActivityManager:W || true
-        return 1
-    }
+    result=$(timeout 360s adb shell am instrument -w -e class "$1" -e deliveryPhase "$2" "$runner" 2>&1) || status=$?
     printf '%s\n' "$result"
-    grep -Eq '^OK \([1-9][0-9]* tests?\)' <<< "$result"
+    if (( status != 0 )) ||
+        ! grep -Eq '^OK \([1-9][0-9]* tests?\)' <<< "$result" ||
+        grep -Eq '(^INSTRUMENTATION_FAILED:|^INSTRUMENTATION_RESULT: shortMsg=|^INSTRUMENTATION_CODE: 0[[:space:]]*$|^FAILURES!!!)' <<< "$result"
+    then
+        case_failure_diagnostics "$status"
+        return 1
+    fi
 }
 
 shard=${1:-all}

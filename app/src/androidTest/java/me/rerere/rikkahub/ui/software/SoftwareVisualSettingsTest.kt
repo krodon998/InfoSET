@@ -197,7 +197,19 @@ class SoftwareVisualSettingsTest {
                 waitFor(row)
                 compose.waitForIdle()
                 val wasOn = compose.onAllNodes(row and isOn()).fetchSemanticsNodes().isNotEmpty()
-                compose.onNode(row).assertIsDisplayed().assertIsEnabled().performClick()
+                // A normal settings row is deliberately not pointer-toggleable;
+                // its labeled accessibility action is retained, but touch must
+                // land on the real switch control.
+                compose.onNode(row).assertIsDisplayed().assertIsEnabled()
+                    .performTouchInput { tapCenter() }
+                compose.waitForIdle()
+                compose.onNode(row and (if (wasOn) isOn() else isOff())).assertIsDisplayed()
+                val control = hasTestTag("memory.recall.ledgers.control")
+                compose.waitUntil(25_000) {
+                    compose.onAllNodes(control, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNode(control, useUnmergedTree = true).assertIsDisplayed()
+                    .performTouchInput { tapCenter() }
                 waitFor(row and (if (wasOn) isOff() else isOn()))
                 val changed = runBlocking { store.awaitLoaded() }.assistants.single {
                     it.id in before && it.recallPolicy != before[it.id]
