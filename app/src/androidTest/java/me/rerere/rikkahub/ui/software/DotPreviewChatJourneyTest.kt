@@ -1,0 +1,343 @@
+package me.rerere.rikkahub.ui.software
+
+import android.content.Intent
+import android.os.SystemClock
+import android.util.Log
+import android.view.ViewConfiguration
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.isDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.*
+import me.rerere.ai.core.MessageRole
+import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ModelAbility
+import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.ui.MessageLifecycleState
+import me.rerere.ai.ui.ReasoningType
+import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessageAnnotation
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.asModelHistoryVersion
+import me.rerere.ai.ui.withLifecycleState
+import me.rerere.rikkahub.R
+import me.rerere.rikkahub.RouteActivity
+import me.rerere.rikkahub.data.ai.tools.windowTimelineTool
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.withOrderedPool
+import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.Avatar
+import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.ConversationConfig
+import me.rerere.rikkahub.data.model.MessageNode
+import me.rerere.rikkahub.data.model.PromptInjection
+import me.rerere.rikkahub.data.model.deleteMessage
+import me.rerere.rikkahub.data.model.getChatModelOf
+import me.rerere.rikkahub.data.model.pendingToolCalls
+import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.data.repository.DaddyCapability
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
+import me.rerere.rikkahub.service.ChatService
+import me.rerere.rikkahub.ui.hooks.readStringPreference
+import me.rerere.rikkahub.ui.hooks.writeStringPreference
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.koin.core.context.GlobalContext
+import kotlin.uuid.Uuid
+
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasAnyDescendant
+
+@RunWith(AndroidJUnit4::class)
+class DotPreviewChatJourneyTest {
+    @get:Rule val compose = createEmptyComposeRule()
+    private fun awaitNode(matcher: SemanticsMatcher) {
+        compose.waitUntil(15_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+    }
+    private fun open(matcher: SemanticsMatcher) {
+        awaitNode(matcher)
+        compose.onNode(matcher).performClick()
+        compose.waitForIdle()
+    }
+    private fun screenshot(name: String) {
+        compose.waitForIdle()
+        Thread.sleep(500)
+        captureJourneyWindow("dot-chat-$name.png")
+    }
+    private fun back() {
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        compose.waitForIdle()
+    }
+    private fun fixture(block: (Conversation) -> Unit) {
+        val store = GlobalContext.get().get<SettingsStore>()
+        val prior = runBlocking { store.awaitLoaded() }
+        val a = Model(modelId = "gpt-preview", displayName = "预览 · 模型 A")
+        val b = Model(modelId = "deepseek-preview", displayName = "预览 · 模型 B", abilities = listOf(ModelAbility.TOOL))
+        val provider = ProviderSetting.OpenAI(name = "本地演示（不发送）", models = listOf(a,b),
+            apiKey = "fixture", baseUrl = "http://127.0.0.1:18645/v1")
+        try {
+            runBlocking { store.update { it.copy(providers = listOf(provider), chatModelId = a.id,
+                enableAutoTitle = false, enableSuggestion = false) } }
+            block(Conversation.ofId(Uuid.random(), assistantId = prior.assistantId)
+                .copy(title = "预览 · 一封星光来信", config = ConversationConfig(chatModelId = a.id))
+                .updateCurrentMessages(listOf(
+                    UIMessage.user("今晚的星光很好看，明天再一起散步吧。"),
+                    UIMessage.assistant("好呀。\n我们可以带着这本书，在河边慢慢走。\n把今夜的星光留在记忆里。")
+                )))
+        } finally {
+            runBlocking { store.update { prior } }
+        }
+    }
+    @Test fun narrationAndModelPicker() = fixture { chat ->
+        withPrimaryChat(chat) {
+            val bubble = hasText("把今夜的星光留在记忆里。", substring = true)
+            awaitNode(bubble)
+            screenshot("01-narration")
+            compose.onNode(hasTestTag("chat.modelPicker"), useUnmergedTree = true).performTouchInput { click() }
+            awaitNode(hasText("预览 · 模型 B"))
+            screenshot("02-model-picker")
+            open(hasText("预览 · 模型 B"))
+            awaitNode(bubble)
+            compose.onNode(bubble).performTouchInput { longClick() }
+            awaitNode(hasText("回应"))
+            screenshot("03-message-actions")
+            open(hasText("回应"))
+            awaitNode(hasText("💙"))
+            screenshot("04-reactions")
+            back()
+            val editor = compose.onNode(hasTestTag("chat_input"), useUnmergedTree = true)
+            editor.performTextReplacement("这是预览草稿，不会发送。")
+            screenshot("05-composer-draft")
+        }
+    }
+    @Test fun compressionAndCache() = fixture { chat ->
+        withPrimaryChat(chat) {
+            open(hasContentDescription("聊天设置"))
+            awaitNode(hasText("窗口与档案"))
+            screenshot("06-chat-settings")
+            compose.onNode(hasText("设置")).performScrollTo()
+            open(hasText("设置"))
+            awaitNode(hasText("压缩设置"))
+            screenshot("07-settings-folder")
+            open(hasText("压缩设置"))
+            awaitNode(hasText("自动压缩"))
+            screenshot("08-compression")
+            val models = hasText("模型与提示词")
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(models)
+            open(hasClickAction() and (models or hasAnyDescendant(models)))
+            awaitNode(hasText("思考 · 跟随"))
+            screenshot("09-compression-model")
+            open(hasText("思考 · 跟随"))
+            screenshot("10-compression-effort")
+            back()
+            back()
+            awaitNode(hasText("自动压缩"))
+            back()
+            awaitNode(hasText("缓存设置"))
+            open(hasText("缓存设置"))
+            awaitNode(hasTestTag("chat.cache.switch"))
+            screenshot("11-cache-settings")
+        }
+    }
+    @Test fun agentSettings() = fixture { chat ->
+        withPrimaryChat(chat) {
+            open(hasContentDescription("聊天设置"))
+            open(hasText("Aire 与智能"))
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            awaitNode(hasText(context.getString(R.string.assistant_detail_basic_desc)))
+            screenshot("12-agent")
+            fun visit(label: String, name: String) {
+                val text = hasText(label)
+                compose.onNode(hasScrollToIndexAction()).performScrollToNode(text)
+                open(hasClickAction() and (text or hasAnyDescendant(text)))
+                screenshot(name)
+                back()
+                awaitNode(text)
+            }
+            visit(context.getString(R.string.assistant_page_tab_basic), "13-agent-basic")
+            visit(context.getString(R.string.assistant_page_tab_prompt), "14-agent-model-prompt")
+            visit(context.getString(R.string.infoos_settings_autonomous_activity), "15-agent-wake")
+            visit(context.getString(R.string.assistant_page_tab_local_tools), "16-agent-tools")
+        }
+    }
+
+    private fun openSoftwareSetting(query: String, resultId: String) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        open(hasText("打开 Infoset 软件"))
+        open(hasTestTag("software.axis.armillary"))
+        open(hasTestTag("software.armillary.searchToggle"))
+        val search = hasTestTag("software.armillary.search")
+        awaitNode(search)
+        compose.onNode(search).performTextReplacement("runtime")
+        compose.onNode(search).performImeAction()
+        open(hasText("设置 / Provider / Runtime", substring = true))
+        open(hasContentDescription(context.getString(R.string.setting_search_placeholder)))
+        val field = hasSetTextAction() and hasAnyAncestor(hasTestTag("settings.root"))
+        awaitNode(field)
+        compose.onNode(field).performTextReplacement(query)
+        open(hasTestTag("settings.result." + resultId))
+    }
+
+    @Test fun secretarySettings() {
+        val store = GlobalContext.get().get<SettingsStore>()
+        val prior = runBlocking { store.awaitLoaded() }
+        val secretary = Assistant(name = "预览事务秘书", isSecretary = true, secretaryEnabled = false)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        try {
+            runBlocking { store.update { it.copy(assistants = it.assistants + secretary) } }
+            ActivityScenario.launch<RouteActivity>(Intent(context, RouteActivity::class.java)
+                .setAction(Intent.ACTION_VIEW).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use {
+                openSoftwareSetting("智能体", "assistants.page")
+                val row = hasText(secretary.name)
+                compose.onNode(hasScrollToIndexAction()).performScrollToNode(row)
+                awaitNode(row)
+                screenshot("17-secretary-list")
+                open(hasClickAction() and (row or hasAnyDescendant(row)))
+                awaitNode(hasText(context.getString(R.string.assistant_detail_basic_desc)))
+                screenshot("18-secretary-detail")
+                val prompt = hasText(context.getString(R.string.assistant_page_tab_prompt))
+                compose.onNode(hasScrollToIndexAction()).performScrollToNode(prompt)
+                open(hasClickAction() and (prompt or hasAnyDescendant(prompt)))
+                awaitNode(hasText("秘书工作模型"))
+                screenshot("19-secretary-model-prompt")
+            }
+        } finally {
+            runBlocking { store.update { prior } }
+        }
+    }
+
+    @Test fun providerDiscountControls() {
+        val store = GlobalContext.get().get<SettingsStore>()
+        val prior = runBlocking { store.awaitLoaded() }
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        // Local-only catalog; the official URL is metadata for a model override
+        // with a dummy key. No inference, task launch or connection test is invoked.
+        val official = ProviderSetting.OpenAI(name = "仅用于档位识别", apiKey = "not-a-real-key",
+            baseUrl = "https://api.openai.com/v1", useResponseApi = true)
+        val flex = Model(modelId = "gpt-5.6-sol", displayName = "预览 Flex", providerOverwrite = official)
+        val discount = Model(modelId = "gpt-6.2-sol", displayName = "预览 2h8h", providerOverwrite = official)
+        val local = ProviderSetting.OpenAI(name = "本地档位预览", apiKey = "fixture",
+            baseUrl = "http://127.0.0.1:18645/v1", useResponseApi = true, models = listOf(flex, discount))
+        try {
+            runBlocking { store.update { it.copy(providers = listOf(local), enableAutoTitle = false, enableSuggestion = false) } }
+            ActivityScenario.launch<RouteActivity>(Intent(context, RouteActivity::class.java)
+                .setAction(Intent.ACTION_VIEW).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use {
+                openSoftwareSetting("Provider", "providers.page")
+                open(hasText(local.name))
+                open(hasText(context.getString(R.string.setting_provider_page_models)))
+                val advanced = hasText(context.getString(R.string.setting_provider_page_advanced_settings))
+                fun model(name: String) {
+                    open(hasText(name))
+                    // The model-edit sheet owns this tab. The host provider
+                    // also has an advanced tab; select the visible sheet one.
+                    awaitNode(advanced)
+                    val tabs = compose.onAllNodes(advanced)
+                    tabs[tabs.fetchSemanticsNodes().lastIndex].performClick()
+                    compose.waitForIdle()
+                }
+                model(flex.displayName)
+                val tier = hasText("Flex · 省费")
+                compose.onNode(tier).performScrollTo()
+                awaitNode(tier)
+                screenshot("20-flex-default")
+                open(tier)
+                screenshot("21-flex-selected")
+                open(hasText("不指定"))
+                open(hasText(context.getString(R.string.cancel)))
+                model(discount.displayName)
+                val hours = hasText("8 小时")
+                compose.onNode(hours).performScrollTo()
+                awaitNode(hours)
+                screenshot("22-background-window")
+                // A local catalog provider may not satisfy official-account
+                // eligibility; capture the real disabled state if so.
+                val enabledHours = hours and androidx.compose.ui.test.isEnabled()
+                if (compose.onAllNodes(enabledHours).fetchSemanticsNodes().isNotEmpty()) {
+                    open(enabledHours)
+                    screenshot("23-background-8h")
+                    open(hasText("2 小时"))
+                    screenshot("24-background-2h")
+                    open(hasText("关闭"))
+                }
+                open(hasText(context.getString(R.string.cancel)))
+            }
+        } finally {
+            runBlocking { store.update { prior } }
+        }
+    }
+
+    private fun withPrimaryChat(chat: Conversation, software: Boolean = true, checkChat: (ActivityScenario<RouteActivity>) -> Unit) {
+        val koin = GlobalContext.get()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preference = "infoset.primaryConversationId.${chat.assistantId}"
+        val trustedPreference = "infoset.primaryConversationIdV2.${chat.assistantId}"
+        val previous = context.readStringPreference(preference)
+        val previousTrusted = context.readStringPreference(trustedPreference)
+        val last = context.readStringPreference("lastConversationId")
+        runBlocking { koin.get<ConversationRepository>().insertConversation(chat) }
+        try {
+            context.writeStringPreference(preference, chat.id.toString())
+            context.writeStringPreference(trustedPreference, chat.id.toString())
+            val intent = Intent(context, RouteActivity::class.java).setAction(Intent.ACTION_VIEW)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (!software) intent.putExtra("conversationId", chat.id.toString())
+            ActivityScenario.launch<RouteActivity>(intent).use { scenario ->
+                val entries = if (software) {
+                    listOf(hasText("打开 Infoset 软件"), hasTestTag("software.axis.chat"))
+                } else {
+                    listOf(hasContentDescription(context.getString(me.rerere.rikkahub.R.string.infoset_lock_swipe_up)))
+                }
+                for (entry in entries) {
+                    awaitNode(entry)
+                    compose.onNode(entry).performClick()
+                }
+                checkChat(scenario)
+            }
+        } finally {
+            context.writeStringPreference(preference, previous)
+            context.writeStringPreference(trustedPreference, previousTrusted)
+            context.writeStringPreference("lastConversationId", last)
+            runBlocking { koin.get<ChatService>().deleteConversation(chat.id) }
+        }
+    }
+}

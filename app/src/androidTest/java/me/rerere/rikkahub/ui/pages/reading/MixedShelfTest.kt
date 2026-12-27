@@ -20,6 +20,8 @@ import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.entity.SourceIdentityKinds
 import me.rerere.rikkahub.data.repository.*
 import me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost
+import me.rerere.rikkahub.ui.software.captureJourneyWindow
+import me.rerere.rikkahub.ui.software.captureJourneyFrame
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -155,6 +157,8 @@ class MixedShelfTest {
         waitFor(hasTestTag("reading.group." + mine.groupId))
         compose.onNodeWithTag("reading.group." + mine.groupId).performTouchInput { longClick(center) }
         compose.onNodeWithText("编辑分类").assertIsDisplayed()
+        captureJourneyWindow("dot-life-12-shelf-group-menu.png")
+        Thread.sleep(900)
         compose.onNodeWithText("删除分类").assertIsDisplayed()
         compose.onNodeWithText("取消").performClick()
         waitFor(hasTestTag("reading.group." + other.groupId))
@@ -163,7 +167,10 @@ class MixedShelfTest {
         waitFor(bookCard)
         compose.onNode(bookCard).performTouchInput { longClick(center) }
         compose.onNodeWithContentDescription("归类").performClick()
-        compose.onNodeWithText("加入 自己的分类").performScrollTo().performClick()
+        compose.onNodeWithText("加入 自己的分类").performScrollTo()
+        captureJourneyWindow("dot-life-13-shelf-classify.png")
+        Thread.sleep(900)
+        compose.onNodeWithText("加入 自己的分类").performClick()
         waitFor(hasTestTag("reading.group." + mine.groupId) and isSelected())
         waitFor(bookCard)
         runBlocking {
@@ -182,6 +189,8 @@ class MixedShelfTest {
         waitFor(bookCard)
         compose.onNodeWithTag("reading.group." + other.groupId).performTouchInput { longClick(center) }
         compose.onNodeWithText("Aire 的分类").assertIsDisplayed()
+        captureJourneyWindow("dot-life-14-shelf-partner-group.png")
+        Thread.sleep(900)
         compose.onNodeWithText("删除分类").assertIsDisplayed()
         compose.onNodeWithText("复制为我的分类").performClick()
         waitFor(hasText("已复制为我的分类，原分类未改动"))

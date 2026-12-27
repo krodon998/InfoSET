@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.sp
 import me.rerere.rikkahub.data.db.entity.ReadingAnnotationEntity
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
 import me.rerere.rikkahub.data.repository.ReadingSection
+import me.rerere.rikkahub.ui.software.captureJourneyFrame
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Rule
@@ -45,7 +46,11 @@ class ReaderMarkInteractionTest {
             }
         }
         compose.onNodeWithTag("reader.mark.target").performTouchInput { click(center) }
+        compose.captureJourneyFrame("dot-life-09-reader-existing-mark.png")
+        Thread.sleep(900)
         compose.onNodeWithText("波浪线").assertIsDisplayed().performClick()
+        compose.captureJourneyFrame("dot-life-10-reader-mark-shape.png")
+        Thread.sleep(900)
         compose.onNodeWithContentDescription("保存粉色标记").performClick()
         compose.onNodeWithText("段评").performClick()
         compose.runOnIdle {
@@ -70,6 +75,8 @@ class ReaderMarkInteractionTest {
             }
         }
         compose.onNodeWithTag("reader.partner.target").performTouchInput { click(center) }
+        compose.captureJourneyFrame("dot-life-11-reader-partner-mark.png")
+        Thread.sleep(900)
         compose.onNodeWithText("划线评").assertDoesNotExist()
         compose.onNodeWithText("直线").assertDoesNotExist()
         compose.onNodeWithText("段评").performClick()
