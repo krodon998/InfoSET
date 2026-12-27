@@ -1299,11 +1299,31 @@ class ChatTimelineJourneyTest {
                         throw AssertionError("Archive search failed at $step; $routes", failure)
                     }
                 }
+                // Check the real source-aware paging query independently of UI
+                // semantics. The unselected target must belong to an earlier page
+                // of this same narration projection, not an unrelated window.
+                runBlocking {
+                    val earlierPage = requireNotNull(repository.importedHistoryPageStart(
+                        assistantId = assistant.id, current = primary.id,
+                        targetMessageId = target.messages.last().id, targetConversationId = history.id,
+                    ))
+                    val latestSourcePage = requireNotNull(repository.importedHistoryPageStart(
+                        assistantId = assistant.id, current = primary.id,
+                        targetMessageId = nodes.last().currentMessage.id, targetConversationId = history.id,
+                    ))
+                    assertTrue("The exact historical version belongs to an earlier source page", earlierPage < latestSourcePage)
+                }
                 val timeline = compose.onNode(hasTestTag("chat.timeline"))
                 awaitArchiveStep("narration tail", hasTestTag("chat.node.${tail.id}"))
                 val indexForKey = timeline.fetchSemanticsNode().config[SemanticsProperties.IndexForKey]
+                // ChatList uses bare UUID keys for the writable primary, but
+                // source-qualified keys for projected ordinary windows. Verify
+                // that the last ordinary row really is in the same 64-row tail.
+                fun sourceKey(node: MessageNode) = "archive-${history.id}-${node.id}"
                 assertEquals(63, indexForKey(tail.id))
-                assertEquals(62, indexForKey(nodes.last().id))
+                assertEquals(62, indexForKey(sourceKey(nodes.last())))
+                assertEquals(-1, indexForKey(nodes.last().id))
+                assertEquals(-1, indexForKey(sourceKey(target)))
                 assertEquals(-1, indexForKey(target.id))
 
                 compose.onNode(hasContentDescription("聊天设置")).performClick()
