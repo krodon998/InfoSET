@@ -156,10 +156,10 @@ private fun ToastContent(
     ) {
         Row(
             modifier = Modifier
-                .heightIn(min = 48.dp)
+                .heightIn(min = if (glass == null) 48.dp else 40.dp)
                 .padding(
-                    start = if (colors.icon != null) 14.dp else 20.dp,
-                    end = 20.dp,
+                    start = if (colors.icon != null) 12.dp else 16.dp,
+                    end = 16.dp,
                     top = 8.dp,
                     bottom = 8.dp,
                 ),

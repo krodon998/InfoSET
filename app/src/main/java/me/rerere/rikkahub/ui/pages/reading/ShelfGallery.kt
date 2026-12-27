@@ -105,10 +105,7 @@ internal fun ShelfScene(
     }
     var showGroups by rememberSaveable { mutableStateOf(false) }
     val availableGroups by remember(repository) { repository.observeGroups() }.collectAsState(emptyList())
-    var managingPartner by rememberSaveable(actor) { mutableStateOf(false) }
-    val groups = remember(availableGroups, actor, managingPartner) {
-        availableGroups.filter { it.ownerActorId == owner || (managingPartner && it.ownerActorId == actor) }
-    }
+    val groups = availableGroups
     val series by remember(repository) { repository.observeSeries() }.collectAsState(emptyList())
     val titles = remember(series) { series.associate { it.seriesId to it.title } }
     val activity by remember(repository) { repository.observeSeriesActivity() }.collectAsState(emptyList())
@@ -136,7 +133,7 @@ internal fun ShelfScene(
     val position = rememberLazyListState()
     val group = groups.find { it.groupId == tab }
     var category by remember { mutableStateOf<ReadingGroupEntity?>(null) }
-    var partnerUnlink by remember(actor) { mutableStateOf<Pair<ReadingGroupEntity, List<String>>?>(null) }
+
     var sourceBrowser by rememberSaveable { mutableStateOf(false) }
     // Same immutable origin keys and directory membership used by infoset_reading.
     var sourceFolderId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -281,112 +278,40 @@ internal fun ShelfScene(
         }
     }
     category?.let { selectedGroup ->
-        if (selectedGroup.ownerActorId != owner) {
-            val currentPartner = selectedGroup.ownerActorId == actor && actor != owner
-            var copyName by remember(selectedGroup) { mutableStateOf(selectedGroup.name + "（我的副本）") }
-            var deletingPartner by remember(selectedGroup, actor) { mutableStateOf(false) }
-            if (deletingPartner && currentPartner) {
-                me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
-                    onDismissRequest = { deletingPartner = false },
-                    title = { Text("删除 Aire 的分类「" + selectedGroup.name + "」？") },
-                    text = { Text("仅删除这一分类及其书籍归属关系。所有书本、原文、双方阅读位置、批注及其他分类全部保留。") },
-                    confirmButton = { TextButton(onClick = {
-                        category = null
-                        update {
-                            repository.humanRemovePartnerGroup(owner, actor, selectedGroup.groupId)
-                            if (tab == selectedGroup.groupId) select("all")
-                            notice.showSnackbar("分类已删除，全部书籍和阅读记录保留")
-                        }
-                    }) { Text("确认删除分类（保留书籍）", color = p.signal) } },
-                    dismissButton = { TextButton({ deletingPartner = false }) { Text("取消") } },
-                )
-                return@let
-            }
-            me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
-                onDismissRequest = { category = null },
-                title = { Text(if (currentPartner) "Aire 的分类" else "其他读者的分类") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(selectedGroup.name, color = p.ink)
-                        Text(if (currentPartner) "由 Aire 创建。你可以查看、复制或明确删除这个分类；书籍和阅读记录不受影响。" else "由另一位读者管理。可查看原分类，不能改动对方的归属或阅读记录。",
-                            style = MaterialTheme.typography.bodySmall, color = p.ink2)
-                        if (currentPartner) {
-                            OutlinedTextField(copyName, { copyName = it }, singleLine = true,
-                                label = { Text("我的分类名称") })
-                            Text("复制书籍归属到自己的独立分类，不复制原书、批注或进度，也不会恢复已移除的书。",
-                                style = MaterialTheme.typography.bodySmall, color = p.ink2)
-                        }
-                    }
-                },
-                confirmButton = {
-                    if (currentPartner) TextButton(enabled = copyName.isNotBlank(), onClick = {
-                        category = null
-                        update {
-                            val copied = repository.copyPartnerGroupToMyShelf(owner, actor,
-                                selectedGroup.groupId, copyName)
-                            select(copied.groupId)
-                            notice.showSnackbar("已复制为我的分类，原分类未改动")
-                        }
-                    }) { Text("复制为我的分类") }
-                    else TextButton({ category = null; select(selectedGroup.groupId) }) { Text("查看分类") }
-                },
-                dismissButton = { Row {
-                    if (currentPartner) {
-                        TextButton({ deletingPartner = true }) { Text("删除分类", color = p.signal) }
-                        TextButton({ category = null; select(selectedGroup.groupId) }) { Text("查看分类") }
-                    }
-                    TextButton({ category = null }) { Text("取消") }
-                } },
-            )
-            return@let
-        }
         var draft by remember(selectedGroup) { mutableStateOf(selectedGroup.name) }
         var deleting by remember(selectedGroup) { mutableStateOf(false) }
-        var withBooks by remember(selectedGroup) { mutableStateOf(false) }
         me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
             onDismissRequest = { category = null },
             title = { Text(if (deleting) "删除「${selectedGroup.name}」？" else "编辑分类") },
             text = {
                 if (!deleting) OutlinedTextField(draft, { draft = it }, singleLine = true, label = { Text("分类名称") })
-                else Column {
-                    listOf("书本保留在总书架", "书本一起移入已移除").forEachIndexed { index, label ->
-                        Row(Modifier.fillMaxWidth().clickable { withBooks = index == 1 },
-                            verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(withBooks == (index == 1), { withBooks = index == 1 })
-                            Text(label)
-                        }
+                else Text("只删除这个分类。书籍、双方的进度和批注都会保留。")
+            },
+            confirmButton = { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (!deleting) IconButton({ deleting = true }) {
+                    Canvas(Modifier.size(21.dp).semantics { contentDescription = "删除分类" }) {
+                        val ink = Color(0xffdf4949)
+                        val w = size.width
+                        drawLine(ink, Offset(.09f*w,.22f*w), Offset(.91f*w,.22f*w), .07f*w)
+                        drawLine(ink, Offset(.36f*w,.08f*w), Offset(.64f*w,.08f*w), .07f*w)
+                        drawRoundRect(ink, Offset(.2f*w,.22f*w), androidx.compose.ui.geometry.Size(.6f*w,.69f*w),
+                            androidx.compose.ui.geometry.CornerRadius(.12f*w), style = Stroke(.07f*w))
+                        for (x in listOf(.41f,.59f)) drawLine(ink, Offset(x*w,.4f*w), Offset(x*w,.73f*w), .06f*w)
                     }
                 }
-            },
-            confirmButton = { TextButton(enabled = deleting || draft.isNotBlank(), onClick = {
+                Spacer(Modifier.weight(1f))
+                TextButton({ category = null }) { Text("取消") }
+                TextButton(enabled = deleting || draft.isNotBlank(), onClick = {
                 category = null
                 update {
                     if (deleting) {
-                        repository.deleteGroup(owner, selectedGroup.groupId, withBooks)
+                        repository.deleteGroup(owner, selectedGroup.groupId)
                         if (tab == selectedGroup.groupId) select("all")
+                        notice.showSnackbar("分类已删除，书籍保留")
                     } else repository.renameGroup(owner, selectedGroup.groupId, draft)
                 }
-            }) { Text(if (deleting) "确认删除" else "保存") } },
-            dismissButton = { Row {
-                if (!deleting) TextButton({ deleting = true }) { Text("删除分类", color = p.signal) }
-                TextButton({ category = null }) { Text("取消") }
-            } },
-        )
-    }
-    partnerUnlink?.let { (sourceGroup, items) ->
-        me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
-            onDismissRequest = { partnerUnlink = null },
-            title = { Text("从 Aire 的分类移出？") },
-            text = { Text("仅解除选中书籍在「" + sourceGroup.name + "」中的归属关系，保留原书、其他分类、双方阅读进度和批注。") },
-            confirmButton = { TextButton(onClick = {
-                partnerUnlink = null
-                update {
-                    repository.humanUnlinkPartnerGroupBooks(owner, actor, sourceGroup.groupId, items)
-                    finish()
-                    notice.showSnackbar("已移出此分类，书籍与阅读记录保留")
-                }
-            }) { Text("确认移出", color = p.signal) } },
-            dismissButton = { TextButton({ partnerUnlink = null }) { Text("取消") } },
+            }) { Text(if (deleting) "确认删除" else "保存") } }
+            },
         )
     }
     val current = if (!shelfReady) null else lift.id?.let { id ->
@@ -619,7 +544,7 @@ internal fun ShelfScene(
                             }
                             choice("all", "全部 · $total", Modifier.weight(1.22f))
                             choice("star", "收藏", Modifier.weight(.82f))
-                            choice("loose", "我的未分组", Modifier.weight(1f))
+                            choice("loose", "未分组", Modifier.weight(1f))
                             ShelfButton(if (showGroups) ShelfTool.Fold else ShelfTool.Unfold, enabled = !edit) {
                                 showGroups = !showGroups
                             }
@@ -630,15 +555,6 @@ internal fun ShelfScene(
                             .verticalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             choice("recent", "最近阅读")
                             groups.forEach { choice(it.groupId, it.name) }
-                        if (actor != owner && availableGroups.any { it.ownerActorId == actor }) {
-                            TextButton(enabled = !edit, modifier = Modifier.testTag("reading.partner.organize"), onClick = {
-                                if (managingPartner && group?.ownerActorId == actor) {
-                                    select("all")
-                                    chosen = arrayListOf()
-                                }
-                                managingPartner = !managingPartner
-                            }) { Text(if (managingPartner) "收起伙伴分类" else "整理伙伴分类") }
-                        }
                             TextButton(enabled = !edit, onClick = { sourceFolderId = null; sourceBrowser = true },
                                 modifier = Modifier.testTag("reading.source.directory")) { Text("来源文件夹") }
                             ShelfButton(ShelfTool.Group, enabled = !edit, name = "新建分组") {
@@ -704,11 +620,6 @@ internal fun ShelfScene(
                                             Modifier.weight(1f)
                                                 .horizontalScroll(rememberScrollState())
                                         ) {
-                                            group?.takeIf { it.ownerActorId == actor && actor != owner }?.let { sourceGroup ->
-                                                ShelfAction("移出 Aire 的分类", enabled = expandedChoices.isNotEmpty()) {
-                                                    partnerUnlink = sourceGroup to expandedChoices.toList()
-                                                }
-                                            }
                                             mine.forEach { g ->
                                                 val members = ownMembershipByGroup[g.groupId].orEmpty()
                                                 val any = expandedChoices.any { it in members }
@@ -718,14 +629,14 @@ internal fun ShelfScene(
                                                         repository.setGroupMembers(owner, g.groupId, expandedChoices, true)
                                                         // Always show the actual user-owned destination after adding.
                                                         select(g.groupId)
-                                                        notice.showSnackbar("已加入我的分类「" + g.name + "」，对方分类保留")
+                                                        notice.showSnackbar("已加入「" + g.name + "」")
                                                     }
                                                 }
                                                 if (any) ShelfAction("移出 " + g.name) {
                                                     update {
                                                         repository.setGroupMembers(owner, g.groupId, expandedChoices, false)
                                                         finish()
-                                                        notice.showSnackbar("已从我的分类「" + g.name + "」移出，对方分类保留")
+                                                        notice.showSnackbar("已从「" + g.name + "」移出")
                                                     }
                                                 }
                                             }

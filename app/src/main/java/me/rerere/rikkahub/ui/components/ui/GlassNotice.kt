@@ -3,7 +3,13 @@ package me.rerere.rikkahub.ui.components.ui
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.*
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
@@ -29,7 +35,9 @@ internal fun noticeLens(source: HazeState?): Modifier {
     val optics = source != null && Build.VERSION.SDK_INT >= 33 && !env.lowGpu && !env.thermalSevere
     val lens = if (optics) Modifier.chatSurfaceGlass(checkNotNull(source), base, shape,
         GlassSurface.Lens, remember { GlassLab().resolve(GlassSurface.Lens) }) else Modifier
-    return lens.background(base.copy(alpha = if (optics) .54f else .96f), shape)
+    return lens.background(Brush.verticalGradient(listOf(
+        base.copy(alpha = if (optics) .60f else .97f),
+        base.copy(alpha = if (optics) .38f else .94f))), shape)
         .border(.8.dp, Brush.linearGradient(listOf(Color.White.copy(.84f), base.copy(.2f),
             MaterialTheme.colorScheme.primary.copy(.32f))), shape)
 }
@@ -38,11 +46,17 @@ internal fun noticeLens(source: HazeState?): Modifier {
 internal fun GlassNotice(state: SnackbarHostState, source: HazeState?, modifier: Modifier = Modifier,
                         card: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
-    SnackbarHost(state, modifier) { data ->
-        Snackbar(snackbarData = data, modifier = card.padding(horizontal = 12.dp, vertical = 5.dp)
-            .then(noticeLens(source)), shape = RoundedCornerShape(24.dp),
-            containerColor = Color.Transparent, contentColor = colors.onSurface,
-            actionColor = colors.primary, actionContentColor = colors.primary,
-            dismissActionContentColor = colors.onSurfaceVariant)
+    SnackbarHost(state, modifier.navigationBarsPadding().padding(bottom = 12.dp)) { data ->
+        Row(card.padding(horizontal = 16.dp).widthIn(max = 340.dp).then(noticeLens(source))
+            .heightIn(min = 40.dp).padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(data.visuals.message, Modifier.weight(1f, fill = false).padding(vertical = 9.dp),
+                style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
+            data.visuals.actionLabel?.let { label ->
+                TextButton(onClick = { data.performAction() }) { Text(label, color = colors.primary) }
+            }
+            if (data.visuals.withDismissAction) IconButton(onClick = { data.dismiss() },
+                modifier = Modifier.semantics { contentDescription = "关闭提示" }) { Text("×") }
+        }
     }
 }

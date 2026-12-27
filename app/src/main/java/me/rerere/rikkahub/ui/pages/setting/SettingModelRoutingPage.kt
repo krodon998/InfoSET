@@ -51,6 +51,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import me.rerere.hugeicons.stroke.FloppyDisk
+import me.rerere.hugeicons.stroke.MoreVertical
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -258,6 +264,15 @@ internal fun ModelSelectionPage(
         mutableStateOf(initialOrder.distinct())
     }
     val selectedSet = remember(selected) { selected.toSet() }
+    var searching by rememberSaveable(operation) { mutableStateOf(false) }
+    var more by remember(operation) { mutableStateOf(false) }
+    var confirmInheritance by remember(operation) { mutableStateOf(false) }
+    if (confirmInheritance) me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
+        onDismissRequest = { confirmInheritance = false },
+        title = { Text("恢复继承？") },
+        text = { Text("清除此用途的候选顺序，重新使用默认模型配置。") },
+        confirmButton = { TextButton({ confirmInheritance = false; onReset() }) { Text("恢复继承") } },
+        dismissButton = { TextButton({ confirmInheritance = false }) { Text("取消") } })
     var query by rememberSaveable(operation) { mutableStateOf("") }
     val rows = remember(options, selected, query) {
         val needle = query.trim()
@@ -278,17 +293,28 @@ internal fun ModelSelectionPage(
                     SoftwareVisualHost { RoundBack(onDismiss, stringResource(R.string.back)) }
                 },
                 actions = {
-                    if (onAdvanced != null) TextButton(onAdvanced) { Text("预算") }
-                    IconButton(onClick = onReset) {
-                        Icon(HugeIcons.Refresh01, stringResource(R.string.setting_model_routing_reset))
+                    IconButton({ searching = !searching; if (!searching) query = "" }) {
+                        Icon(HugeIcons.Search01, "查找模型或供应商")
                     }
-                    TextButton(onClick = { onSave(selected) }, modifier = Modifier.padding(end = 12.dp)) {
-                        Text(stringResource(R.string.setting_model_routing_save))
+                    Box {
+                        IconButton({ more = true }) { Icon(HugeIcons.MoreVertical, "模型池设置") }
+                        DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                            if (onAdvanced != null) DropdownMenuItem(text = { Text("预算") },
+                                onClick = { more = false; onAdvanced() })
+                            DropdownMenuItem(text = { Text("恢复继承") },
+                                onClick = { more = false; confirmInheritance = true })
+                        }
+                    }
+                    IconButton({ onSave(selected) }) {
+                        Icon(HugeIcons.FloppyDisk, stringResource(R.string.setting_model_routing_save))
                     }
                 },
             )
-            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 18.dp),
-                singleLine = true, label = { Text("查找模型或供应商") })
+            if (searching) SoftwareVisualHost {
+                me.rerere.rikkahub.ui.pages.software.visual.SearchCapsule(query, { query = it },
+                    "查找模型或供应商", { searching = false; query = "" }, Modifier.padding(horizontal = 18.dp),
+                    clearLabel = "清除搜索")
+            }
             }
         },
     ) { padding ->
@@ -315,8 +341,9 @@ internal fun ModelSelectionPage(
                 Surface(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
                     shape = MaterialTheme.shapes.extraLarge,
-                    color = if (lifted) colors.surfaceContainerHighest else colors.surfaceContainer,
-                    border = if (lifted) liftedCardBorder() else null,
+                    color = if (lifted) colors.surfaceContainerHighest else if (checked) colors.primary.copy(.075f) else colors.surfaceContainerLow,
+                    border = if (lifted) liftedCardBorder() else BorderStroke(.8.dp,
+                        if (checked) colors.primary.copy(.29f) else colors.outlineVariant.copy(.44f)),
                     shadowElevation = if (lifted) 13.dp else 0.dp,
                 ) {
                     Row(
@@ -333,6 +360,8 @@ internal fun ModelSelectionPage(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        CardGroupIcon(HugeIcons.Brain02, containerColor = colors.primary.copy(.09f),
+                            contentColor = if (checked) colors.primary else colors.onSurfaceVariant)
                         Column(Modifier.weight(1f)) {
                             val model = option?.second
                             Text(

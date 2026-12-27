@@ -50,6 +50,10 @@ internal fun CacheKeepAliveCard(window: Uuid) {
         value = service.isWarmableTimeline(window)
     }
     var minutes by remember(window) { mutableStateOf("45") }
+    var continuous by remember(window) { mutableStateOf(false) }
+    var span by remember(window) { mutableStateOf("120") }
+    var preview by remember(window) { mutableStateOf<me.rerere.rikkahub.service.WarmPreview?>(null) }
+    androidx.compose.runtime.LaunchedEffect(window) { service.inspectCachePlan(window) }
     var limit by remember(window) { mutableStateOf("") }
     var working by remember(window) { mutableStateOf(false) }
     var confirm by remember(window) { mutableStateOf(false) }
@@ -58,12 +62,17 @@ internal fun CacheKeepAliveCard(window: Uuid) {
     val scope = rememberCoroutineScope()
     val duration = minutes.toIntOrNull()?.takeIf { it in 1..55 }
     val micros = cacheLimitMicros(limit)
-    val valid = duration != null && micros != null
+    val spanMinutes = span.toIntOrNull()?.takeIf { it in (duration ?: 1)..1440 }
+    val valid = duration != null && micros != null && (!continuous || spanMinutes != null)
     if (confirm && !active && duration != null && micros != null) {
         SoftwareAlertDialog(
             onDismissRequest = { confirm = false },
-            title = { Text("授权一次保活") },
-            text = { Text("预计 ${duration} 分钟后继续。仅为主时间线预热一次，可能产生费用，单次及 24 小时上限均为 USD ${usd(micros)}。") },
+            title = { Text(if (continuous) "授权持续保活" else "授权一次保活") },
+            text = { Text(if (continuous)
+                "主时间线 " + window.toString().take(8) + "\n" + preview?.label.orEmpty() +
+                    "\n最长 $spanMinutes 分钟，预计每次聊天后 $duration 分钟内继续。滚动 24 小时最多 USD " +
+                    usd(micros) + "。仅在确实省费时预热，离开前台停止。"
+                else "预计 ${duration} 分钟后继续。仅为主时间线预热一次，可能产生费用，单次及 24 小时上限均为 USD ${usd(micros)}。") },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("取消") } },
             confirmButton = {
                 TextButton(onClick = {
@@ -73,7 +82,7 @@ internal fun CacheKeepAliveCard(window: Uuid) {
                     localError = null
                     scope.launch {
                         try {
-                            if (!service.startCacheKeepWarm(window, duration, micros) &&
+                            if (!service.startCacheKeepWarm(window, duration, micros, spanMinutes.takeIf { continuous }, preview?.binding) &&
                                 service.getCacheKeepWarmDisplay().value[window] == status
                             ) localError = "主时间线尚未就绪或已离开前台，未发送。"
                         } catch (cancelled: CancellationException) {
@@ -90,6 +99,12 @@ internal fun CacheKeepAliveCard(window: Uuid) {
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (!active) androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("单次", "持续").forEachIndexed { index, label ->
+                androidx.compose.material3.FilterChip(selected = continuous == (index == 1), enabled = !working,
+                    onClick = { continuous = index == 1; localError = null }, label = { Text(label) })
+            }
+        }
         CardGroup {
             switchItem(
                 modifier = Modifier.testTag("chat.cache.switch"),
@@ -99,7 +114,17 @@ internal fun CacheKeepAliveCard(window: Uuid) {
                 onCheckedChange = { enable ->
                     focus.clearFocus()
                     if (!enable) service.stopCacheKeepWarm(window)
-                    else if (valid && !working) confirm = true
+                    else if (valid && !working) {
+                        if (!continuous) confirm = true
+                        else scope.launch {
+                            working = true
+                            try {
+                                preview = service.warmPreview(window)
+                                if (preview == null) localError = "暂无可核实的官方主时间线命中，未授权。"
+                                else confirm = true
+                            } finally { working = false }
+                        }
+                    }
                 },
                 headlineContent = { Text("缓存保活") },
                 supportingContent = {
@@ -110,6 +135,7 @@ internal fun CacheKeepAliveCard(window: Uuid) {
                         active -> status?.label.orEmpty()
                         localError != null -> localError.orEmpty()
                         status != null -> status.label
+                        continuous -> "仅在预计继续使用且节省高于费用时续期，离开前台停止。"
                         else -> "仅限主时间线，填写费用上限后可授权一次。"
                     })
                 },
@@ -117,12 +143,27 @@ internal fun CacheKeepAliveCard(window: Uuid) {
             if (active) {
                 formItem {
                     status?.expectedAt?.let {
-                        Text("预计继续时间　" + DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it)))
+                        Text("结束　" + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it)))
                     }
+                    status?.nextCheck?.let { Text("下次检查　" + DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it))) }
                     status?.budgetMicros?.let { Text("费用上限　USD ${usd(it)}") }
                 }
             } else {
-                item(headlineContent = { Text("预计继续时间（分钟后）") },
+                if (continuous) {
+                    item(headlineContent = { Text("持续时长（分钟）") },
+                        trailingContent = { NumberValue("持续时长", span,
+                            { if (it.length <= 4 && it.all(Char::isDigit)) span = it },
+                            if (spanMinutes == null) "至少覆盖预计时间，最长 1440 分钟" else null,
+                            Modifier.testTag("chat.cache.span"), enabled = !working) })
+                    formItem {
+                        androidx.compose.foundation.layout.Row {
+                            listOf(2, 8).forEach { hours ->
+                                TextButton({ span = (hours * 60).toString() }) { Text("$hours 小时") }
+                            }
+                        }
+                    }
+                }
+                item(headlineContent = { Text(if (continuous) "预计聊天间隔（分钟）" else "预计继续时间（分钟后）") },
                     trailingContent = {
                         NumberValue("预计继续时间", minutes,
                             { if (it.length <= 2 && it.all(Char::isDigit)) minutes = it },
@@ -130,7 +171,7 @@ internal fun CacheKeepAliveCard(window: Uuid) {
                             Modifier.testTag("chat.cache.minutes"), enabled = !working)
                     })
                 item(headlineContent = { Text("费用上限（USD）") },
-                    supportingContent = { Text("单次及 24 小时共用") },
+                    supportingContent = { Text(if (continuous) "滚动 24 小时上限" else "单次及 24 小时共用") },
                     trailingContent = {
                         NumberValue("费用上限", limit, { limit = it },
                             if (limit.isNotEmpty() && micros == null) "0.000001–1" else null,
@@ -138,6 +179,8 @@ internal fun CacheKeepAliveCard(window: Uuid) {
                     })
             }
         }
+        status?.estimateMicros?.let { Text("24 小时回执用量折算　USD " + usd(it), style = MaterialTheme.typography.bodySmall) }
+        status?.pendingMicros?.takeIf { it > 0 }?.let { Text("待核实预留　USD " + usd(it)) }
     }
 }
 
@@ -147,8 +190,8 @@ internal fun CachePolicyInfo() {
             val style = MaterialTheme.typography.bodySmall
             val ink = MaterialTheme.colorScheme.onSurfaceVariant
             Text("仅限主时间线。预计继续时间 1–55 分钟，费用上限为 0.000001–1 美元。")
-            Text("默认关闭。仅当官方 GPT-5.6 Sol 直连 API 的静态 30 分钟缓存已完整命中，且预计节省高于成本，才会进行一次非生成式预热。24 小时内不重复。", style = style, color = ink)
-            Text("关闭聊天窗口、离开前台、发起正常请求或授权变化时停止。OAuth、中转、未核实的 Flex 组合，以及含工具或动态项目的前缀不参与。", style = style, color = ink)
+            Text("默认关闭。仅当官方 GPT-5.6 Sol 直连 API 的静态 30 分钟缓存已完整命中，且预计节省高于成本，才会非生成式预热。单次模式 24 小时内不重复。持续模式每次真实聊天命中后重算，预计使用落在已有覆盖内时不发送。", style = style, color = ink)
+            Text("关闭聊天窗口、离开前台或授权变化时停止。每次至少相隔 25 分钟，滚动 24 小时至多 48 次。OAuth、中转、未核实的 Flex 组合，以及含工具或动态项目的前缀不参与。", style = style, color = ink)
             Text("校价有效至 $CACHE_PRICING_EXPIRY_LABEL UTC。价格未知或过期时不发送请求。实际命中率和费用见仪表盘。", style = style, color = ink)
         }
     }

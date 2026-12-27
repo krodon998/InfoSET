@@ -74,6 +74,30 @@ class OfficialCacheKeepAliveSchedulerTest {
         assertEquals(2048, gate.finished?.receipt?.usage?.cachedTokens)
     }
 
+    @Test fun oneAuthorizedTaskRequiresNewRealUseBeforeAnotherPaidCycle() = runBlocking {
+        observe()
+        var clock = now
+        var calls = 0
+        val scheduler = OfficialCacheKeepAliveScheduler(api, { clock }, { error("already due") }) {
+            calls++
+            PromptCacheRefreshReceipt("gpt-5.6-sol", usage.copy(promptTokens = 2048), 10, true)
+        }
+        val first = requireNotNull(request())
+        assertEquals("confirmed", scheduler.runOnce({ first }, { false }, Gate(due)))
+        assertEquals(now, first.observedAt)
+        assertEquals("no_incremental_coverage", scheduler.runOnce({ first }, { false }, Gate(due)))
+        clock += 10 * 60000L
+        PromptCacheReadObservations.observe(provider, params, body, "gpt-5.6-sol", "response.model",
+            usage, "completed", clock)
+        assertEquals("no_incremental_coverage", scheduler.runOnce({ first }, { false }, Gate(due)))
+        clock += 25 * 60000L
+        val next = clock + 20 * 60000L
+        val second = requireNotNull(api.prepareObservedCacheContinuation(provider, model, session, auth, first.taskId, next, clock))
+        assertEquals(first.binding, second.binding)
+        assertEquals("confirmed", scheduler.runOnce({ second }, { false }, Gate(next)))
+        assertEquals(2, calls)
+    }
+
     @Test fun incompleteReceiptRouteChangeAndNormalGenerationPreventAnyPrewarm() = runBlocking {
         observe(usage.copy(cacheWriteReported = false))
         assertNull(request())

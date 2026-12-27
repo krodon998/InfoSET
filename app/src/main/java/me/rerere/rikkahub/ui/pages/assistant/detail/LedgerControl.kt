@@ -85,7 +85,8 @@ internal fun LedgerControl(library: String, owner: Uuid? = null) = key(library, 
     )
     val t = Infoset.type
     val p = Infoset.palette
-    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+    me.rerere.rikkahub.ui.components.ui.CardGroup {
+        formItem {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
           Column(Modifier.weight(1f)) {
             IText("GitHub · 长期记忆账本", t.title)
@@ -110,6 +111,8 @@ internal fun LedgerControl(library: String, owner: Uuid? = null) = key(library, 
                 enabled = !busy,
             ) { Text("查看原文") }
         }
+        }
+        formItem {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 IText("整理完成后同步总账本", t.title)
@@ -132,7 +135,9 @@ internal fun LedgerControl(library: String, owner: Uuid? = null) = key(library, 
                 } finally { busy = false }
             }
         }) { Text("同步已整理账本") }
-        daydream?.let { work ->
+        }
+        if (daydream != null) formItem {
+            val work = daydream
             val status = when (work.result) {
                 "PENDING" -> "白日梦 · 待处理变更"
                 "RUNNING" -> "白日梦 · 整理变更中（中断后须核对）"
@@ -146,6 +151,7 @@ internal fun LedgerControl(library: String, owner: Uuid? = null) = key(library, 
                 Text("继续白日梦")
             }
         }
+    }
         MemoryNotice(result.orEmpty()) { result = null }
         if (confirmSync) SoftwareAlertDialog(onDismissRequest = { confirmSync = false },
             title = { Text("启用总账本写回？") },
@@ -156,5 +162,4 @@ internal fun LedgerControl(library: String, owner: Uuid? = null) = key(library, 
             }) { Text("启用") } },
             dismissButton = { TextButton(onClick = { confirmSync = false }) { Text("取消") } },
         )
-    }
 }

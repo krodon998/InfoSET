@@ -591,7 +591,7 @@ private fun BookDraft(book: ReadingItemEntity, repository: ReadingRepository, cl
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(title, { title = it }, label = { Text("书名") }, singleLine = true)
                 OutlinedTextField(author, { author = it }, label = { Text("作者") }, singleLine = true)
-                Text("我的分类 · 适用于整本书", style = MaterialTheme.typography.labelMedium)
+                Text("分类 · 适用于整本书", style = MaterialTheme.typography.labelMedium)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     groups.forEach { g ->
                         val selected = g.groupId in after
@@ -600,7 +600,7 @@ private fun BookDraft(book: ReadingItemEntity, repository: ReadingRepository, cl
                     }
                 }
                 if (newGroupName == null) TextButton({ newGroupName = "" }, enabled = ready && !saving) {
-                    Text("新建我的分类")
+                    Text("新建分类")
                 } else Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(newGroupName.orEmpty(), { newGroupName = it }, modifier = Modifier.weight(1f),
                         singleLine = true, label = { Text("分类名称") }, enabled = !saving)

@@ -101,6 +101,18 @@ class DotPreviewSettingsJourneyTest {
                     waitFor(hasText("保存并重装"))
                     frame("context-force")
                     open(hasText("取消"))
+                    if (!baseline1246) {
+                        open(hasText("恢复默认"))
+                        waitFor(hasText("恢复默认编排？"))
+                        frame("context-default")
+                        open(hasText("取消"))
+                    }
+                    waitFor(isDialog(), visible = false)
+                    compose.onNodeWithTag("context.workbench").performTouchInput {
+                        swipeUp(durationMillis = 500)
+                    }
+                    compose.awaitUniverseFrame()
+                    frame("context-scrolled")
                 }
                 activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
                 waitFor(root)
@@ -159,6 +171,10 @@ class DotPreviewSettingsJourneyTest {
                 tasks.observeOwned(INFOSET_USER_ACTOR_ID).first { rows -> rows.any { it.title == title } }
                     .single { it.title == title }.id
             } }
+            runBlocking {
+                tasks.create(INFOSET_USER_ACTOR_ID, "atlas-open-item", "核对阅读笔记", scheduled = java.time.LocalDate.now())
+            }
+            waitFor(hasText("核对阅读笔记"))
             frame("todo-created")
             open(hasText(title) and hasClickAction())
             waitFor(hasText("编辑日程"))
@@ -178,6 +194,22 @@ class DotPreviewSettingsJourneyTest {
                 tasks.observeOwned(INFOSET_USER_ACTOR_ID).first { rows -> rows.any { it.id == id && it.completedAt == null } }
             } }
             frame("todo-reopened")
+            if (!baseline1246) {
+                open(hasText(title) and hasClickAction())
+                open(hasText("删除") and hasAnyAncestor(isDialog()))
+                waitFor(hasText("删除这条安排？"))
+                open(hasText("删除") and hasAnyAncestor(isDialog()))
+                waitFor(isDialog(), visible = false)
+                open(hasContentDescription("筛选和排序"))
+                open(hasText("最近删除"))
+                waitFor(hasText("恢复"))
+                frame("todo-trash")
+                open(hasText("恢复"))
+                waitFor(hasText("没有已删除的安排"))
+                open(hasText("完成") and hasAnyAncestor(isDialog()))
+                waitFor(hasTestTag("todo.complete." + id))
+                open(hasContentDescription("筛选和排序"))
+            }
             activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             waitFor(expanded)
         }

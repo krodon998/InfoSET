@@ -1,5 +1,10 @@
 package me.rerere.rikkahub.ui.software
 
+import androidx.compose.ui.test.hasAnyAncestor
+import me.rerere.rikkahub.data.ai.galaxyLedgerPath
+import me.rerere.rikkahub.data.ai.ledgerDocument
+import me.rerere.rikkahub.data.ai.ledgerFact
+import me.rerere.rikkahub.data.repository.MemoryRepository
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.performTouchInput
@@ -47,7 +52,28 @@ class DotPreviewMemoryJourneyTest {
 
     private data class Fixture(val galaxy: String, val name: String, val atom: String)
 
-    @Test fun archiveAndAtom() = withMemory { _, fixture ->
+    @Test fun compactScreens() = withMemory { _, fixture ->
+        val configuration = InstrumentationRegistry.getInstrumentation().targetContext.resources.configuration
+        check(configuration.fontScale >= 1.9f && configuration.screenWidthDp <= 330)
+        compose.assertGalaxyOverview(6)
+        val canvas = hasTestTag("memory.galaxy.canvas")
+        compose.onNode(canvas).assertIsDisplayed()
+        val mode = hasTestTag("memory.mode.archive") and hasClickAction()
+        compose.onNode(mode).assertIsDisplayed()
+        compose.awaitUniverseFrame()
+        frame("compact-sky")
+        open(mode)
+        val list = hasTestTag("memory.archive.list")
+        val group = hasTestTag("memory.archive.galaxy/" + fixture.galaxy)
+        await(list)
+        settle()
+        compose.onNode(list).performScrollToNode(group)
+        compose.onNode(group).assertIsDisplayed()
+        compose.awaitUniverseFrame()
+        frame("compact-archive")
+    }
+
+    @Test fun archiveAndAtom() = withMemory(recordDemo = true) { _, fixture ->
         val canvas = hasTestTag("memory.galaxy.canvas")
         val galaxy = hasTestTag("memory.universe.semantic.galaxy/" + fixture.galaxy)
         await(canvas)
@@ -71,12 +97,32 @@ class DotPreviewMemoryJourneyTest {
             }
             settle()
             frame("02-orbit")
-            compose.onNode(hasTestTag("memory.decision.lens")).performTouchInput { click() }
-            await(hasTestTag("memory.decision.archive"))
-            frame("02-decision")
-            open(hasText("合上"))
-            absent(hasTestTag("memory.decision.archive"))
+            if (!baseline1246) {
+                absent(hasTestTag("memory.decision.lens"))
+                absent(hasTestTag("memory.decision.archive"))
+            }
         }
+        open(hasTestTag("memory.record.face"))
+        settle()
+        await(hasTestTag("memory.record.lyrics"))
+        compose.onNode(hasTestTag("memory.record.mini.disc")).assertIsDisplayed()
+        frame("02-lyrics")
+        open(hasTestTag("memory.record.face"))
+        settle()
+        open(hasContentDescription("切换星系") and hasClickAction())
+        val queue = hasTestTag("memory.record.queue")
+        await(queue)
+        settle()
+        frame("02-queue")
+        compose.onNode(queue).performTouchInput {
+            swipe(androidx.compose.ui.geometry.Offset(width * .5f, height * .42f),
+                androidx.compose.ui.geometry.Offset(width * .5f, height * .06f), 400)
+        }
+        settle()
+        frame("02-expanded")
+        open(hasText(fixture.name) and hasAnyAncestor(queue))
+        settle()
+        absent(queue)
         // In player mode the total archive switch belongs only to the
         // overview (GalaxyRecordSurface: focused == null). Do not wait for
         // that absent control while looking at a single galaxy.
@@ -89,6 +135,7 @@ class DotPreviewMemoryJourneyTest {
             archiveStep("return to total sky", hasContentDescription("返回全部星系") and hasClickAction(), mode)
             archiveStep("open total archive", mode, list)
             boundedArchiveWait("archive list", list)
+            frame("03-folded")
             // The new total archive folds galaxy chapters by default. It is
             // a real lazy list, so reveal this fixture's exact galaxy first.
             if (compose.onAllNodes(group).fetchSemanticsNodes().isEmpty()) {
@@ -126,6 +173,16 @@ class DotPreviewMemoryJourneyTest {
         await(fixtureAtom)
         compose.onNode(fixtureAtom).assertIsDisplayed()
         frame("14-atom-archive")
+        if (!baseline1246) {
+            open(hasContentDescription("搜索原子"))
+            val field = hasTestTag("memory.tags.search")
+            await(field)
+            compose.onNode(field).performTextReplacement("海边")
+            compose.onNode(fixtureAtom).assertIsDisplayed()
+            frame("14-search")
+            open(hasContentDescription("搜索原子"))
+            absent(field)
+        }
         back(scenario, folder("organize"))
         back(scenario, folder("galaxies"))
         open(folder("galaxies"))
@@ -193,13 +250,15 @@ class DotPreviewMemoryJourneyTest {
         }
     }
 
-    private fun withMemory(body: (ActivityScenario<RouteActivity>, Fixture) -> Unit) {
+    private fun withMemory(recordDemo: Boolean = false, body: (ActivityScenario<RouteActivity>, Fixture) -> Unit) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val koin = GlobalContext.get()
         val store = koin.get<SettingsStore>()
         val atoms = koin.get<AtomicMemoryRepository>()
         val galaxies = koin.get<MemoryGalaxyRepository>()
         val previous = runBlocking { store.awaitLoaded() }
+        val files = koin.get<MemoryRepository>()
+        var demoPath: String? = null
         val assistant = Assistant(id = kotlin.uuid.Uuid.parse("5981c873-1722-438a-95b7-369cc7511aa7"),
             name = "预览专用 · 示例", useGlobalMemory = false,
             enableMemory = true, atomizationEnabled = false, atomizationModelEnabled = false)
@@ -218,6 +277,23 @@ class DotPreviewMemoryJourneyTest {
                 galaxies.addAtomToGalaxy(atom.id, target.id, owner)
                 atoms.create(memoryId = owner, statement = "示例：暂无归属的晨间笔记。",
                     occurredAt = 1_900_000_200_000L, topic = "漂流星示例", importance = .3)
+                if (recordDemo) {
+                    val demo = listOf("潮水退去时，沿着沙洲往东走。", "旧灯塔旁有一家蓝色的小书店。",
+                        "从窗边望出去，帆影正经过礁石。", "在书页里夹一张渡船票。", "回程的风带着海盐的气味。")
+                    val members = listOf(atom) + demo.mapIndexed { i, text ->
+                        val row = atoms.create(memoryId = owner, statement = text,
+                            occurredAt = 1_899_999_900_000L - i * 10000L,
+                            topic = if (i < 3) "潮间带" else "归途", importance = .6)
+                        @Suppress("DEPRECATION")
+                        galaxies.addAtomToGalaxy(row.id, target.id, owner)
+                        row
+                    }
+                    val path = galaxyLedgerPath(target.id)
+                    val facts = members.map { requireNotNull(atoms.getAtom(owner, it.id)?.ledgerFact()) }
+                    check(files.getFile(owner, path) == null)
+                    files.writeFile(owner, path, ledgerDocument(target.name, "atlas", facts))
+                    demoPath = path
+                }
                 Fixture(target.id, target.name, atom.id)
             }
             SkyRenderHealth(context).clearForRetry()
@@ -238,6 +314,7 @@ class DotPreviewMemoryJourneyTest {
             }
         } finally {
             runBlocking {
+                demoPath?.let { files.deleteFile(owner, it) }
                 atoms.deleteAll(owner)
                 galaxies.deleteAll(owner)
                 store.update { previous }

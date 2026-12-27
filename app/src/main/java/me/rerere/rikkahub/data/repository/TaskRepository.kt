@@ -86,6 +86,8 @@ class TaskRepository(private val dao: TaskDAO) {
 
     suspend fun reopenBatch(actor: String, ids: List<String>) = dao.setCompletedBatch(actor, ids, false, System.currentTimeMillis())
 
+    suspend fun purgeRetired(actor: String, id: String) = dao.purgeRetired(actor, id, System.currentTimeMillis())
+
     suspend fun restore(actor: String, id: String) = dao.restoreArchived(actor, id, System.currentTimeMillis())
 
     suspend fun restoreBatch(actor: String, ids: List<String>) = dao.restoreArchivedBatch(actor, ids, System.currentTimeMillis())

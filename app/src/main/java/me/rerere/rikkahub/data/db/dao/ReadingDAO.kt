@@ -153,7 +153,7 @@ interface ReadingDAO {
     @Query("""
         SELECT m.* FROM reading_group_membership m
         JOIN reading_group g ON g.group_id = m.group_id
-        WHERE g.owner_actor_id = :actor AND g.group_id NOT GLOB '${REMOVED_READING_PREFIX}*'
+        WHERE :actor != '' AND g.group_id NOT GLOB '${REMOVED_READING_PREFIX}*'
     """)
     fun observeOwnedGroupMemberships(actor: String): Flow<List<ReadingGroupMembershipEntity>>
 

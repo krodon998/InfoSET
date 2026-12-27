@@ -10,6 +10,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GalaxyRecordTest {
+    @Test fun pivotMovesBehindTheDustOnTheSameCameraOrbit() {
+        val rig = RecordRig()
+        rig.project(UniverseCamera(0f, 0f), "one", 720f, 720f, false)
+        val front = rig.hubDepth()
+        assertTrue(front > 0f)
+        rig.project(UniverseCamera(Math.PI.toFloat(), 0f), "one", 720f, 720f, true)
+        assertEquals(-front, rig.hubDepth(), .001f)
+    }
+
     @Test fun aNewRecordHasAReadableFaceWithoutChangingScaleOrThePinchBearing() {
         for (i in 0 until 150) {
             val plane = GalaxyPlane("galaxy-$i")

@@ -65,6 +65,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.DpSize
@@ -279,13 +282,21 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
             onClick = { draft = draft.copy(minimalMode = !draft.minimalMode) },
             label = { Text(if (draft.minimalMode) "最小上下文 · 开" else "最小上下文") })
         SettingInfo("编排详情") {
+            Text(if (forAssistant == null) "叙说共用编排" else "仅用于此助手，未单独保存时沿用共用编排")
             Text("第 ${draft.version} 版 · 重载 ${draft.reloadGeneration} 次")
             Text("最小上下文保留本轮消息。保存后用于下一轮。下方刷新只读取会话和请求快照。")
         }
-        IconButton(onClick = { reloadAsked = true }, enabled = canSave) {
-            Icon(HugeIcons.Layers01, contentDescription = "重新装配上下文")
-        }
     }
+    var resetAsked by remember { mutableStateOf(false) }
+    if (resetAsked) SoftwareAlertDialog(
+        onDismissRequest = { resetAsked = false },
+        title = { Text("恢复默认编排？") },
+        text = { Text("仅替换当前草稿的插槽和顺序。已保存的预设与历史会保留，点保存后生效。") },
+        confirmButton = { TextButton({
+            resetAsked = false
+            draft = draft.copy(slots = ContextConfiguration().slots, minimalMode = false, activePresetId = null)
+        }) { Text("恢复默认") } },
+        dismissButton = { TextButton({ resetAsked = false }) { Text("取消") } })
     if (reloadAsked) me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
         onDismissRequest = { reloadAsked = false },
         title = { Text("重新装配上下文？") },
@@ -298,9 +309,11 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
         dismissButton = { TextButton({ reloadAsked = false }) { Text("取消") } },
     )
     Scaffold(
+        modifier = if (forAssistant == null) Modifier.nestedScroll(scrollBehavior.nestedScrollConnection) else Modifier,
+        contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
         topBar = {
             if (forAssistant == null) LargeFlexibleTopAppBar(
-                title = { Text("上下文编排 · 共用默认值") },
+                title = { Text("上下文编排", maxLines = 1) },
                 navigationIcon = { BackButton() },
                 actions = { ContextControls() },
                 scrollBehavior = scrollBehavior,
@@ -354,8 +367,6 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
         ) {
             item {
                 if (forAssistant != null) Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
-                    Text(if (forAssistant.toString() in raw.assistantContexts) "独立编排 · 仅用于此助手"
-                        else "沿用共用默认值 · 保存后仅用于此助手", style = MaterialTheme.typography.bodySmall)
                     Row(verticalAlignment = Alignment.CenterVertically) { ContextControls() }
                 }
             }
@@ -366,9 +377,24 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
                     shape = MaterialTheme.shapes.extraLarge,
                     color = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text("上下文预设", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                            IconButton(onClick = { reloadAsked = true }, enabled = canSave) {
+                                val ink = MaterialTheme.colorScheme.onSurface
+                                androidx.compose.foundation.Canvas(Modifier.size(24.dp).semantics { contentDescription = "重新装配上下文" }) {
+                                    fun line(x: Float, y: Float, u: Float, v: Float, width: Float = 1.65f) {
+                                        val k = size.width / 24f
+                                        drawLine(ink, androidx.compose.ui.geometry.Offset(x*k,y*k),
+                                            androidx.compose.ui.geometry.Offset(u*k,v*k), width*k, androidx.compose.ui.graphics.StrokeCap.Round)
+                                    }
+                                    line(3f,20f,13f,8f,2.5f)
+                                    line(7f,5f,11f,3f); line(11f,3f,18f,9f,3f)
+                                    line(16f,11f,20f,7f,2f); line(16f,15f,22f,15f)
+                                    line(19f,15f,19f,22f)
+                                }
+                            }
+                            TextButton({ resetAsked = true }, enabled = canSave) { Text("恢复默认") }
                         TextButton(onClick = { showPreset = true }, enabled = canSave && draft.presets.size < 100) {
                             Text(if (draft.presets.size >= 100) "已满 100 项" else "另存为")
                         }
@@ -513,7 +539,7 @@ internal fun ContextSlotList(
         canSort = canSort,
         canLift = { !it.locked },
         inset = 18.dp,
-        topSpace = 12.dp,
+        topSpace = 2.dp,
         gap = 12.dp,
         trailingControl = DpSize(68.dp, 48.dp), // Switch plus the card's end padding.
         onDrop = { slot, target -> onDrop(slot.id, target) },

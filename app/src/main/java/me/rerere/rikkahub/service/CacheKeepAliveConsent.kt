@@ -30,13 +30,34 @@ internal data class CacheKeepAliveConsent(
     val reservation: String? = null,
     val reservedOrSpentMicros: Long = 0,
     val result: String = "waiting",
+    val binding: String = "",
+    val continuous: Boolean = false,
+    val intervalMinutes: Int = 45,
+    val ledger: List<WarmCharge> = emptyList(),
+    val attempts: Int = 0,
+    val armedAt: Long = 0L,
 )
 
-/**
- * Exactly one paid attempt per owner per rolling 24 hours. No reset by clock date/timezone or
- * editing the cap. An unknown dispatch retains the reserved worst-case amount. No prompt, key,
- * private text or credential digest is saved here.
- */
+@Serializable
+internal data class WarmCharge(val at: Long, val amount: Long, val unknown: Boolean = false)
+
+internal fun CacheKeepAliveConsent.rolling(now: Long): List<WarmCharge> =
+    (ledger.ifEmpty { attemptAt?.let { listOf(WarmCharge(it, reservedOrSpentMicros, reservation != null)) }.orEmpty() })
+        .filter { now - it.at < CacheKeepAliveConsentStore.DAY_MS }
+
+internal fun CacheKeepAliveConsent.canReserve(now: Long, worst: Long): Boolean {
+    val history = rolling(now)
+    return enabled && now >= armedAt && now < expectedAt && reservation == null &&
+        attempts < (if (continuous) 48 else 1) && history.size < (if (continuous) 48 else 1) &&
+        history.none { it.unknown || now - it.at < 25 * 60_000L } &&
+        worst in 1L..(budgetMicros - history.sumOf { it.amount })
+}
+
+internal fun CacheKeepAliveConsent.restorable(now: Long, windowId: String, proof: String): Boolean =
+    enabled && continuous && binding.isNotEmpty() && binding == proof && window == windowId &&
+        reservation == null && attempts == 0 && attemptAt == null && now in armedAt until expectedAt
+
+// AtomicFile under a single process lock. Prior v1 single-attempt receipts remain chargeable.
 internal class CacheKeepAliveConsentStore(root: File) {
     private val store = EncryptedSnapshotStore(File(root, "cache-keepalive-consent-v1"), CacheKeepAliveConsent.serializer())
     companion object { private val lock = Any(); const val DAY_MS = 86_400_000L }
@@ -47,16 +68,25 @@ internal class CacheKeepAliveConsentStore(root: File) {
         store.write(key(owner), value)
         check(load(owner) == value) { "缓存保活授权未能安全保存" }
     }
-    suspend fun authorize(owner: Uuid, request: PendingOfficialCacheRequest, window: Uuid, budget: Long): Boolean =
+    suspend fun snapshot(owner: Uuid): CacheKeepAliveConsent? =
+        withContext(Dispatchers.IO) { synchronized(lock) { load(owner) } }
+
+    suspend fun authorize(owner: Uuid, request: PendingOfficialCacheRequest, window: Uuid, budget: Long,
+                          continuous: Boolean, minutes: Int, expires: Long): Boolean =
         withContext(Dispatchers.IO) {
             synchronized(lock) {
                 val previous = load(owner)
                 val now = System.currentTimeMillis()
-                if (previous?.reservation != null || previous?.attemptAt?.let { now - it < DAY_MS } == true ||
-                    budget !in 1L..1_000_000L || request.dueAtMs <= now ||
-                    request.dueAtMs > now + 55 * 60_000L) return@synchronized false
+                val history = previous?.rolling(now).orEmpty()
+                if (previous?.reservation != null || history.any { it.unknown } ||
+                    (!continuous && history.isNotEmpty()) || history.sumOf { it.amount } >= budget ||
+                    previous?.let { it.enabled && it.expectedAt > now } == true ||
+                    budget !in 1L..1_000_000L || request.dueAtMs <= now || request.dueAtMs > expires ||
+                    expires > now + (if (continuous) DAY_MS else 55 * 60_000L)) return@synchronized false
                 write(owner, CacheKeepAliveConsent(request.taskId, window.toString(), request.provider.id.toString(),
-                    request.identity.actualModel, request.dueAtMs, budget))
+                    request.identity.actualModel, expires, budget, binding = request.binding, armedAt = now,
+                    continuous = continuous, intervalMinutes = minutes, ledger = history,
+                    reservedOrSpentMicros = history.sumOf { it.amount }))
                 true
             }
         }
@@ -74,15 +104,16 @@ internal class CacheKeepAliveConsentStore(root: File) {
         private fun CacheKeepAliveConsent.matches(request: PendingOfficialCacheRequest): Boolean =
             taskId == request.taskId && this.window == window.toString() &&
                 providerId == request.provider.id.toString() && model == request.identity.actualModel &&
-                expectedAt == request.dueAtMs
+                request.binding == binding && request.dueAtMs <= expectedAt && (continuous || expectedAt == request.dueAtMs)
 
         override suspend fun currentPlan(request: PendingOfficialCacheRequest): PromptCacheKeepAlivePolicy.Plan? =
             withContext(Dispatchers.IO) {
                 synchronized(lock) {
                     val consent = load(owner)?.takeIf { it.matches(request) } ?: return@synchronized null
-                    PromptCacheKeepAlivePolicy.Plan(consent.enabled, consent.expectedAt, consent.expectedAt,
-                        consent.taskId, consent.budgetMicros, 1, consent.reservedOrSpentMicros,
-                        if (consent.attemptAt == null) 0 else 1)
+                    val history = consent.rolling(System.currentTimeMillis())
+                    PromptCacheKeepAlivePolicy.Plan(consent.enabled && consent.reservation == null,
+                        request.dueAtMs, consent.expectedAt, consent.taskId, consent.budgetMicros, 1,
+                        history.sumOf { it.amount }, 0)
                 }
             }
         override suspend fun currentRates(request: PendingOfficialCacheRequest): PromptCacheKeepAlivePolicy.Rates? =
@@ -93,12 +124,11 @@ internal class CacheKeepAliveConsentStore(root: File) {
                 synchronized(lock) {
                     val now = System.currentTimeMillis()
                     val consent = load(owner)?.takeIf { it.matches(request) && it.enabled } ?: return@synchronized null
-                    if (consent.expectedAt <= now || consent.attemptAt != null || consent.reservation != null ||
-                        worstCaseMicros <= 0 || worstCaseMicros > consent.budgetMicros - consent.reservedOrSpentMicros)
-                        return@synchronized null
+                    if (!consent.canReserve(now, worstCaseMicros)) return@synchronized null
                     val id = UUID.randomUUID().toString()
-                    write(owner, consent.copy(attemptAt = now, reservation = id,
-                        reservedOrSpentMicros = consent.reservedOrSpentMicros + worstCaseMicros, result = "reserved"))
+                    val ledger = consent.rolling(now) + WarmCharge(now, worstCaseMicros, unknown = true)
+                    write(owner, consent.copy(attemptAt = now, reservation = id, attempts = consent.attempts + 1,
+                        ledger = ledger, reservedOrSpentMicros = ledger.sumOf { it.amount }, result = "reserved"))
                     id
                 }
             }
@@ -118,10 +148,17 @@ internal class CacheKeepAliveConsentStore(root: File) {
                 synchronized(lock) {
                     val consent = load(owner) ?: return@synchronized
                     if (consent.reservation != reservation || !consent.matches(request)) return@synchronized
-                    val amount = if (!completion.sent) 0 else completion.estimatedMicros
-                        ?: consent.reservedOrSpentMicros
-                    write(owner, consent.copy(enabled = false, reservation = null,
-                        reservedOrSpentMicros = amount, result = completion.reason))
+                    val known = completion.reason == "confirmed" && completion.estimatedMicros != null
+                    val last = consent.ledger.last()
+                    val amount = when {
+                        !completion.sent -> 0L
+                        known -> requireNotNull(completion.estimatedMicros)
+                        else -> maxOf(last.amount, completion.estimatedMicros ?: 0)
+                    }
+                    val ledger = consent.ledger.dropLast(1) + last.copy(amount = amount, unknown = completion.sent && !known)
+                    write(owner, consent.copy(enabled = consent.enabled && consent.continuous && known,
+                        reservation = null, ledger = ledger, reservedOrSpentMicros = ledger.sumOf { it.amount },
+                        result = completion.reason))
                 }
             }
             val receipt = completion.receipt

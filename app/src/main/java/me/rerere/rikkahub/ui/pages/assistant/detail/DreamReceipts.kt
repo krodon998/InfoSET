@@ -41,7 +41,9 @@ internal fun DreamReceipts(library: String, actor: Assistant, atoms: List<Memory
             finally { busy = false }
         }
     }
-    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    me.rerere.rikkahub.ui.components.ui.CardGroup {
+      formItem {
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
             Text("允许主动整理记忆")
         }
@@ -49,6 +51,8 @@ internal fun DreamReceipts(library: String, actor: Assistant, atoms: List<Memory
             runWrite({ service.setEnabled(library, enabled) }, { allowed = enabled; status = "" })
         }, enabled = allowed != null && !busy)
     }
+      }
+      formItem {
     listOf("rewrite" to "修订表述", "merge" to "合并原子",
         "move" to "调整归属", "retag" to "整理标签", "retire" to "删除无效记忆",
         "provenance" to "整理来源", "assign" to "归类").forEach { (operation, label) ->
@@ -79,6 +83,8 @@ internal fun DreamReceipts(library: String, actor: Assistant, atoms: List<Memory
                 }
             }
         }
+    }
+      }
     }
     MemoryNotice(status) { status = "" }
     if (!showHistory) return

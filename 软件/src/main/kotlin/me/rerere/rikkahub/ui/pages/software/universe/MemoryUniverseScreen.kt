@@ -862,6 +862,15 @@ fun MemoryUniverseScreen(
                 label = "唱片视野重心",
             )
 
+            // Keep the stylus in the open upper-right quadrant. Transform the input,
+            // semantics and drawing together. Leave the distant sky fixed.
+            val sceneShiftX by animateFloatAsState(
+                if (recordAperture && specimen == null && selected == null && crossing == null)
+                    -.085f * min(width, height) else 0f,
+                if (env.atlasMotion && !jank.degraded) tween(280) else snap(),
+                label = "星核横向重心",
+            )
+
             fun finishReading() {
                 if (sky) restoreStar = selectedId else archiveReaderId = null
                 passage = null
@@ -1240,7 +1249,7 @@ fun MemoryUniverseScreen(
                             .then(if (sky) capture else Modifier)
                             .then(fallbackTransition)
                             // Shift the whole projected hit/semantic layer together, not only a painted bitmap.
-                            .graphicsLayer { translationY = sceneShiftY }
+                            .graphicsLayer { translationY = sceneShiftY; translationX = sceneShiftX }
                             .testTag("memory.galaxy.canvas")
                             .universePointerInput(
                                 camera = camera,
@@ -1254,13 +1263,8 @@ fun MemoryUniverseScreen(
                                     governanceEntry == null && managedGalaxyId == null && renameGalaxyId == null,
                                 damped = env.atlasMotion && !jank.degraded && !searchOpen,
                                 viewportMinPx = min(width, height).toFloat(),
-                                onInstrument = { point ->
-                            val hit = player && focused != null && !record.lyrics && record.drag == null &&
-                                record.position <= .01f && record.optics.hit(point + Offset(0f, sceneShiftY))
-                            if (hit) record.readingDecision = true
-                            hit
-                        },
-                        gestureTopPx = if (recordAperture) toolbarHeight.toFloat() - sceneShiftY else 0f,
+                                onInstrument = { false },
+                                gestureTopPx = if (recordAperture) toolbarHeight.toFloat() - sceneShiftY else 0f,
                                 gestureBottomPx = if (recordAperture) (height - recordDetailFooterHeight).coerceAtLeast(toolbarHeight).toFloat() - sceneShiftY else height.toFloat(),
                                 onGalaxyHit = { index ->
                                     currentScene.galaxyIds.getOrNull(index)?.let { startGalaxyEntry(it) }
@@ -1323,8 +1327,14 @@ fun MemoryUniverseScreen(
                                 carriedStar = specimen?.index ?: -1,
                                 frameTopPx = if (recordAperture) toolbarHeight else 0,
                                 frameBottomPx = if (recordAperture) recordDetailFooterHeight else dockEdge,
-                                backgroundCompensationY = -sceneShiftY,
+                                backgroundCompensationY = -sceneShiftY, backgroundCompensationX = -sceneShiftX,
                                 recordAperture = recordAperture,
+                                instrument = if (recordAperture && specimen == null && transfer == null && outgoing == null)
+                                    { view, front ->
+                                        val turn = record.drag ?: record.position
+                                        if (turn < 1f) record.rig.draw(this, view, currentScene.focusedGalaxyId.orEmpty(),
+                                            front, 1f - me.rerere.rikkahub.ui.pages.software.visual.smooth(turn), record.playing, env.lowGpu || jank.degraded)
+                                    } else null,
                                 hitIndex = hitIndex,
                                 palette = palette.toUniverseRenderPalette(),
                                 budget = budget,
@@ -1362,7 +1372,7 @@ fun MemoryUniverseScreen(
                                         budget = budget,
                                         frameTopPx = 0,
                                         frameBottomPx = dockEdge,
-                                        backgroundCompensationY = -sceneShiftY,
+                                        backgroundCompensationY = -sceneShiftY, backgroundCompensationX = -sceneShiftX,
                                         night = night,
                                     ),
                             )

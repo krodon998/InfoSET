@@ -48,6 +48,7 @@ internal object PromptCacheReadObservations {
         latest.remove(identity)
         // Single explicit eligible read boundary, complete observed hit, no write (the official
         // response includes both TTL write buckets, even when zero). Missing usage is not zero.
+        if (usage?.serviceTier !in listOf(null, "default", "standard")) return
         if (finish !in setOf("completed", "stop") || usage == null ||
             usage.cachedTokens !in PromptCacheKeepAlivePolicy.MIN_CACHED_TOKENS..272_000 ||
             usage.cacheReadReported != true || usage.cacheWriteReported != true ||
@@ -83,6 +84,15 @@ internal object PromptCacheReadObservations {
     }
 
     @Synchronized
+    fun advance(request: PendingOfficialCacheRequest, old: PromptCacheKeepAlivePolicy.ObservedHit,
+                usage: TokenUsage, sentAt: Long) {
+        val entry = latest[request.identity] ?: return
+        if (entry.session == request.params.sessionId && entry.hit == old && sentAt > old.readAtMs) {
+            latest[request.identity] = entry.copy(hit = old.copy(readAtMs = sentAt, usage = usage))
+        }
+    }
+
+    @Synchronized
     fun clearWindow(session: String) { latest.entries.removeAll { it.value.session == session } }
 
 }
@@ -97,6 +107,13 @@ class PendingOfficialCacheRequest internal constructor(
     internal val projection: PromptCacheKeepAliveProjection.Projection,
 ) {
     val identity: PromptCacheKeepAlivePolicy.Identity get() = projection.identity
+    val observedAt: Long? get() = PromptCacheReadObservations.get(identity)?.readAtMs
+    val binding: String get() = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(listOf(provider.id.toString(), params.sessionId.orEmpty(), identity.officialEndpoint,
+            identity.accountRouteDigest, identity.actualModel, identity.prefixDigest,
+            identity.authorizationVersion).joinToString("\u0000").toByteArray())
+        .joinToString("") { "%02x".format(it.toInt() and 255) }
+
 }
 
 data class PromptCacheRefreshReceipt(
@@ -177,13 +194,16 @@ class OfficialCacheKeepAliveScheduler(
                 normalRequestInFlight() || PromptCacheReadObservations.get(current.identity) != hit ||
                 now() !in (hit.readAtMs + PromptCacheKeepAlivePolicy.MIN_AGE_MS) until
                     (hit.readAtMs + PromptCacheKeepAlivePolicy.TTL_MS)) return "changed_before_dispatch"
+            if (gate.currentRates(live) != rates) return "unverified_pricing"
+            val sentAt = now()
             sent = true
             val receipt = dispatch(live)
             val usage = receipt.usage
-            val exact = receipt.completed && receipt.actualModel == live.identity.actualModel &&
+            val exact = usage?.serviceTier in listOf(null, "default", "standard") && receipt.completed && receipt.actualModel == live.identity.actualModel &&
                 usage?.cacheReadReported == true && usage.cacheWriteReported == true &&
                 usage.completionTokens == 0 && usage.reasoningTokens == 0 &&
                 PromptCacheKeepAlivePolicy.confirmedRefresh(hit, live.identity, usage)
+            if (exact) PromptCacheReadObservations.advance(live, hit, requireNotNull(usage), sentAt)
             completion = PromptCacheRefreshCompletion(
                 reason = if (exact) "confirmed" else "miss_or_unknown_receipt",
                 receipt = receipt,

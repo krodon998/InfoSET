@@ -22,7 +22,7 @@ interface LifeDAO {
         AND status NOT IN ('ACTED','RETRACTED')""")
     suspend fun resolveDiaryEvent(actor: String, ref: String, status: String, receipt: String, now: Long): Int
 
-    @Query("SELECT * FROM calendar_event WHERE (completedOn IS NULL OR repeatDays > 0) AND (noticeAt IS NOT NULL OR remindMinutes IS NOT NULL)")
+    @Query("SELECT * FROM calendar_event WHERE removedAt IS NULL AND (completedOn IS NULL OR repeatDays > 0) AND (noticeAt IS NOT NULL OR remindMinutes IS NOT NULL)")
     suspend fun alerts(): List<CalendarEvent>
 
     @Query("SELECT * FROM todo_task WHERE (noticeAt IS NOT NULL OR (remindMinutes IS NOT NULL AND dueAt IS NOT NULL)) AND archivedAt IS NULL AND deletedAt IS NULL AND completedAt IS NULL")
@@ -52,14 +52,26 @@ interface LifeDAO {
     @Query("UPDATE diary_segment SET body=:body, edited=:now WHERE author=:author AND day=:day AND id=:id")
     suspend fun revise(id: String, author: String, day: String, body: String, now: Long): Int
 
-    @Query("SELECT * FROM calendar_event WHERE owner IN (:owners) ORDER BY startAt, id")
+    @Query("SELECT * FROM calendar_event WHERE removedAt IS NULL AND owner IN (:owners) ORDER BY startAt, id")
     fun events(owners: List<String>): Flow<List<CalendarEvent>>
 
-    @Query("SELECT * FROM calendar_event WHERE id=:id")
+    @Query("SELECT * FROM calendar_event WHERE removedAt IS NULL AND id=:id")
     suspend fun event(id: String): CalendarEvent?
 
     @Upsert
     suspend fun save(event: CalendarEvent)
+
+    @Query("SELECT * FROM calendar_event WHERE removedAt IS NOT NULL AND owner IN (:owners) ORDER BY removedAt DESC")
+    fun removedEvents(owners: List<String>): Flow<List<CalendarEvent>>
+
+    @Query("UPDATE calendar_event SET removedAt=:now WHERE owner=:owner AND id=:id AND removedAt IS NULL")
+    suspend fun trashEvent(id: String, owner: String, now: Long): Int
+
+    @Query("UPDATE calendar_event SET removedAt=NULL WHERE owner=:owner AND id=:id AND removedAt IS NOT NULL")
+    suspend fun restoreEvent(id: String, owner: String): Int
+
+    @Query("DELETE FROM calendar_event WHERE owner=:owner AND id=:id AND removedAt IS NOT NULL")
+    suspend fun purgeEvent(id: String, owner: String): Int
 
     @Query("DELETE FROM calendar_event WHERE id=:id AND owner=:owner")
     suspend fun remove(id: String, owner: String): Int

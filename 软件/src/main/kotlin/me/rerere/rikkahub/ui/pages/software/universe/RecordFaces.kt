@@ -80,6 +80,10 @@ internal fun BoxScope.RecordFaces(
     val detailInteractive = !record.lyrics && record.drag == null && turn <= .01f
     val lyricsInteractive = record.lyrics && record.drag == null && turn >= .99f
     val gold = if (p.night) Color(0xFFFFD285) else Color(0xFF886020)
+    val compact = Infoset.env.fontScale > 1.30f ||
+        androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 690
+    val headline = if (compact) t.section else t.heading.copy(fontSize = 30.sp, lineHeight = 38.sp)
+    val countStyle = if (compact) t.mono else t.mono.copy(fontSize = 14.sp, lineHeight = 22.sp)
     if (turn < 1f) {
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
             // The outside measurement includes the dock/navigation reservation as well as the actual text/controls.
@@ -93,30 +97,29 @@ internal fun BoxScope.RecordFaces(
                 }
             }
             .background(Brush.verticalGradient(listOf(Color.Transparent, p.base.copy(.88f), p.base)))
-            .padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 4.dp)) {
+            .padding(horizontal = if (compact) 12.dp else 24.dp, vertical = if (compact) 4.dp else 12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).testTag("memory.galaxy.focused.name")
                     .clickable(enabled = detailInteractive, onClickLabel = "重命名星系") { rename(galaxy.id) }.padding(horizontal = 8.dp)) {
-                    Text(galaxy.name, style = t.section, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        IText("${tracks.size} 颗", t.mono, color = p.ink)
-                        IText("·  $important 颗", t.mono, color = gold)
-                        IText("·  $dormant 颗", t.mono, color = p.ink2)
+                    Text(galaxy.name, style = headline, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(Modifier.padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 12.dp)) {
+                        IText("${tracks.size} 颗", countStyle, color = p.ink)
+                        IText("·  $important 颗", countStyle, color = gold)
+                        IText("·  $dormant 颗", countStyle, color = p.ink2)
                     }
                 }
                 RecordButton(RecordIcon.Info, "星系信息", Modifier.testTag("memory.galaxy.focused.info"), enabled = detailInteractive) { info(galaxy.id) }
             }
-            Text(track?.statement ?: "这个星系还没有记忆", style = t.body, color = p.ink,
+            Text(track?.statement ?: "这个星系还没有记忆", style = if (compact) t.body else t.bodyLong.copy(fontSize = 19.sp), color = p.ink,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth().clickable(enabled = track != null && detailInteractive) { track?.let { star(it.id) } }
-                    .padding(horizontal = 8.dp, vertical = 12.dp))
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    .padding(horizontal = 8.dp, vertical = if (compact) 5.dp else 16.dp))
+            Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalAlignment = Alignment.End) {
                 val fraction = if (track == null) 0f else (index + 1f) / tracks.size
                 val progress by animateFloatAsState(fraction, if (motion && index > 0) tween(340) else snap(),
                     label = "记忆位置")
                 val phase = wavePhase(working)
-                Canvas(Modifier.weight(1f).height(16.dp)) {
+                Canvas(Modifier.fillMaxWidth().height(13.dp)) {
                     drawLine(p.ink.copy(.24f), Offset(0f, center.y), Offset(size.width, center.y), 2.dp.toPx())
                     val end = size.width * progress
                     val path = Path()
@@ -134,9 +137,9 @@ internal fun BoxScope.RecordFaces(
                         drawCircle(p.sheet, 1.65.dp.toPx(), point)
                     }
                 }
-                IText("${if (track == null) 0 else index + 1}/${tracks.size}", t.mono, color = p.ink2)
+                IText("${if (track == null) 0 else index + 1}/${tracks.size}", if (compact) t.mono else t.label, color = p.ink2)
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+            Row(Modifier.fillMaxWidth().padding(top = if (compact) 0.dp else 4.dp).heightIn(min = 60.dp), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
                 RecordButton(RecordIcon.Spiral, "返回全部星系", enabled = detailInteractive, action = overview)
                 RecordButton(RecordIcon.Previous, "上一颗", enabled = tracks.size > 1 && detailInteractive) { step(-1) }
@@ -175,8 +178,8 @@ internal fun BoxScope.RecordFaces(
         val searching = record.query.isNotBlank()
         val reading = if (searching) record.matches else record.reading
         Column(Modifier.fillMaxSize().background(p.base.copy(.84f * smooth(turn)))
-            .padding(top = 58.dp, bottom = bottom + 66.dp).padding(horizontal = 24.dp)) {
-            Text(galaxy.name, style = t.section, color = p.ink.copy(alpha = turn),
+            .padding(top = 58.dp, bottom = bottom + 64.dp).padding(horizontal = 20.dp)) {
+            Text(galaxy.name, style = headline, color = p.ink.copy(alpha = turn),
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(vertical = 12.dp))
             // Do not mount an empty lazy list while ledger evidence is being verified:
             // Compose would clamp the saved reading position to row zero.
@@ -204,8 +207,9 @@ internal fun BoxScope.RecordFaces(
                             translationY = 12.dp.toPx() * (1f - reveal)
                         }
                     }.clickable(enabled = lyricsInteractive) { star(atom.id) }.padding(vertical = 12.dp)) {
-                        if (heading != null) IText(heading, t.label, Modifier.padding(bottom = 5.dp), color = gold)
-                        Text(atom.statement, style = t.title.copy(lineHeight = 30.sp),
+                        if (heading != null) IText("•  " + heading, t.section, Modifier.padding(bottom = 6.dp), color = gold)
+                        Text(atom.statement, modifier = Modifier.padding(start = if (atom.topic.isNullOrBlank()) 0.dp else 24.dp),
+                            style = t.bodyLong.copy(lineHeight = 30.sp),
                             color = if (track?.id == atom.id) p.accent else p.ink)
                     }
                 }
@@ -220,22 +224,8 @@ internal fun BoxScope.RecordFaces(
                 textAlign = androidx.compose.ui.text.style.TextAlign.End)
         }
     }
-    RecordArm(Modifier.fillMaxSize().padding(bottom = bottom), turn, p.ink, bottom, opticalShiftY, opticalTopPx,
+    if (turn > 0f) RecordArm(Modifier.fillMaxSize().padding(bottom = bottom).graphicsLayer { alpha = smooth(turn) }, turn, p.ink, bottom, opticalShiftY, opticalTopPx,
         record.playing && track != null, index.toFloat() / (tracks.size - 1).coerceAtLeast(1), camera, record.optics)
-    // Limit accessibility focus to the moving pivot. Keep raw taps and drags on the scene.
-    if (detailInteractive) BoxWithConstraints(Modifier.fillMaxSize().padding(bottom = bottom)) {
-        val width = constraints.maxWidth.toFloat()
-        val height = constraints.maxHeight.toFloat()
-        Box(Modifier.offset {
-            val mid = ((height + bottom.toPx()) * .5f + opticalShiftY).coerceIn(0f, height)
-            val top = opticalTopPx.toFloat().coerceIn(0f, mid)
-            val at = armBearing(width, top, 2f * (mid - top), camera?.yaw ?: 0f, camera?.pitch ?: 0f)
-            IntOffset((at.x - 24.dp.toPx()).roundToInt(), (at.y - 24.dp.toPx()).roundToInt())
-        }.size(48.dp).testTag("memory.decision.lens").semantics {
-            contentDescription = "唱臂与引力透镜"
-            onClick("查看决策档案") { record.readingDecision = true; true }
-        })
-    }
     if (lyricsInteractive) Box(Modifier.align(Alignment.BottomEnd)
         .padding(end = 14.dp, bottom = bottom + 5.dp).size(56.dp)
         .testTag("memory.record.mini.disc")
@@ -356,7 +346,8 @@ internal fun RecordButton(
     enabled: Boolean = true,
     action: () -> Unit,
 ) {
-    val target = if (enabled) modifier.atlasAction(label, action) else modifier.size(48.dp)
+    val diameter = if (icon == RecordIcon.Pause || icon == RecordIcon.Play) 58.dp else 48.dp
+    val target = if (enabled) modifier.size(diameter).atlasAction(label, action) else modifier.size(diameter)
     Box(target, contentAlignment = Alignment.Center) {
         RecordGlyph(icon, Infoset.palette.ink.copy(alpha = if (enabled) 1f else .32f))
     }
@@ -365,7 +356,7 @@ internal fun RecordButton(
 @Composable
 internal fun RecordGlyph(icon: RecordIcon, ink: Color) {
     val primary = icon == RecordIcon.Play || icon == RecordIcon.Pause
-    Canvas(Modifier.size(if (primary) 48.dp else 24.dp)) {
+    Canvas(Modifier.size(if (primary) 58.dp else 26.dp)) {
         val r = size.minDimension / 2f
         fun at(x: Float, y: Float) = center + Offset(x, y) * r
         val stroke = 1.85.dp.toPx()

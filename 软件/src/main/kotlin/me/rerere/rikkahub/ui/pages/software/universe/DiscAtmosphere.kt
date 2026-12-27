@@ -106,7 +106,20 @@ private const val DISC = """
         float d = -dot(eye, normal) / slope;
         if (d < .15) return half4(0);
         float3 hit = (eye + d * ray) / lens.w;
+        // Integrate the near and far luminous strata along the camera ray.
+        // At a grazing angle the two dust lanes separate instead of flattening together.
         float2 p = float2(dot(hit, axisU), dot(hit, axisV));
+        float2 shear = float2(dot(ray, axisU), dot(ray, axisV)) / slope;
+        float volume = 0.0;
+        for (int layer = -2; layer <= 2; ++layer) {
+            float h = float(layer) * .034;
+            float2 q = p + shear * h;
+            float radius = max(length(q), .012);
+            float phase = atan(q.y, q.x + .00001) - log(radius) / .22 - 10.053096;
+            float density = (.32 + .68 * cloud(q * 37.0 + h * 80.0 + .01 * clock))
+                * smoothstep(.0, .98, cos(2.0 * phase));
+            volume += density * exp(-abs(h) * 16.0) * (1.0 - smoothstep(.63, 1.05, radius));
+        }
         float r2 = dot(p, p);
         if (r2 > 1.32) return half4(0);
         float r = sqrt(max(.00001, r2));
@@ -126,7 +139,7 @@ private const val DISC = """
         float3 hot = mix(gas, float3(1,.91,.77), smoothstep(.05,.72,centerLight));
         float3 ink = mix(float3(.16,.25,.48), hot, night);
         float3 shade = mix(float3(.91,.95,1), float3(.009,.016,.048), night);
-        float alpha = opacity * clamp(.69 * centerLight + reflection * .87 + absorption * .88, 0.0, .84);
+        float alpha = opacity * clamp(.69 * centerLight + reflection * .68 + absorption * .88 + .132 * volume, 0.0, .84);
         float3 rgb = mix(ink, shade, smoothstep(.02,.44,absorption));
         return half4(rgb * alpha, alpha);
     }

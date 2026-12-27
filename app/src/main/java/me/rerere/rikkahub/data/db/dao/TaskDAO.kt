@@ -194,14 +194,30 @@ abstract class TaskDAO {
         }
     }
 
+    @Query("SELECT COUNT(*) FROM todo_task WHERE ownerId = :actor AND parentTaskId = :id AND deletedAt IS NULL")
+    protected abstract suspend fun retainedChildren(actor: String, id: String): Int
+
+    @Transaction
+    open suspend fun purgeRetired(actor: String, id: String, now: Long) {
+        val task = requireNotNull(owned(actor, id))
+        check(task.archivedAt != null && task.deletedAt == null && retainedChildren(actor, id) == 0)
+        erase(task, actor, id, now)
+    }
+
+    private suspend fun erase(task: TaskEntity, actor: String, id: String, now: Long) {
+        update(task.copy(deletedAt = now, title = "", noticeAt = null, noticeDays = null, alarmTone = null,
+            swatch = null, details = null, repeatDays = null, remindMinutes = null, reminderId = null,
+            scheduledFor = null, dueAt = null))
+        append(TaskTransition(taskId = id, actor = actor, timestamp = now, action = "delete", source = "manual"))
+    }
+
     @Transaction
     open suspend fun retire(actor: String, id: String, delete: Boolean, now: Long) {
         val task = active(actor, id)
         require(children(actor, id).isEmpty())
-        update(if (delete) task.copy(deletedAt = now, title = "", noticeAt=null, noticeDays=null, alarmTone=null, swatch=null, details=null, repeatDays=null, remindMinutes=null, reminderId=null, scheduledFor = null, dueAt = null)
-            else task.copy(archivedAt = now))
-        append(TaskTransition(taskId = id, actor = actor, timestamp = now,
-            action = if (delete) "delete" else "archive", source = "manual"))
+        if (delete) return erase(task, actor, id, now)
+        update(task.copy(archivedAt = now))
+        append(TaskTransition(taskId = id, actor = actor, timestamp = now, action = "archive", source = "manual"))
     }
 }
 

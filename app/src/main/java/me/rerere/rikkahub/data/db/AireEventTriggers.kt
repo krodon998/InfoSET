@@ -140,5 +140,9 @@ internal fun installAireEvents(db: SupportSQLiteDatabase) {
         "'infoset.lottery/draw/'||NEW.draw_id", "NEW.drawn_at", "'source/'||NEW.source_object_id", "NEW.document_version")
     queue("calendar", "INSERT ON calendar_event", "NEW.owner='user:self'", "calendar", "'calendar.event.created'",
         "'calendar:'||NEW.id", "'infoset.calendar/event/'||NEW.id", stamp)
+    retract("calendar_trash", "UPDATE OF removedAt ON calendar_event", "OLD.removedAt IS NULL AND NEW.removedAt IS NOT NULL",
+        "event_id='calendar:'||OLD.id")
+    restore("calendar_restore", "UPDATE OF removedAt ON calendar_event", "OLD.removedAt IS NOT NULL AND NEW.removedAt IS NULL",
+        "event_id='calendar:'||NEW.id")
     retract("calendar_remove", "DELETE ON calendar_event", "1", "event_id='calendar:'||OLD.id")
 }

@@ -180,7 +180,14 @@ internal fun MemoryModelPriceEditor(modelKey: String) {
     }
     val draft = MemoryPrice(input, output, cached)
     val blank = input.isBlank() && output.isBlank() && cached.isBlank()
-    CardGroup(title = { Text("记忆预算单价（¥ / 1M tokens）") }) {
+    CardGroup(title = {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("记忆预算单价（¥ / 1M tokens）")
+            me.rerere.rikkahub.ui.components.ui.SettingInfo("记忆预算单价说明") {
+                Text("人民币预算上界。缓存留空按输入价，全部留空为未定价。")
+            }
+        }
+    }) {
         item(headlineContent = { Text("输入") }, trailingContent = {
             NumberValue("记忆输入单价", input, { if (it.length <= 16 && it.all { c -> c.isDigit() || c == '.' }) input = it },
                 null, decimal = true, commit = ::commit)
@@ -197,6 +204,5 @@ internal fun MemoryModelPriceEditor(modelKey: String) {
     if ((!blank && !draft.valid()) || error) Text(
         if (error) "单价未保存" else "请输入有效输入、输出单价，缓存价不能高于输入价。",
         color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
-    else Text("人民币预算上界；缓存留空按输入价。全部留空为未定价。",
-        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
 }

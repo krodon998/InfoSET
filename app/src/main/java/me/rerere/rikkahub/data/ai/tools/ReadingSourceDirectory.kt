@@ -47,7 +47,7 @@ internal fun readingSourcePage(
     }
     return boundedToolPage("entries", entries, offset, limit) {
         put("scope", "source")
-        put("hint", "这是已迁入可见书籍的只读来源路径，不是个人分组。用 source_folder_id 展开，item_id 读原文。不要为原有来源目录调用 create_group；修改个人分组才用 group_id。")
+        put("hint", "这是已迁入可见书籍的只读来源路径，不是共享分组。用 source_folder_id 展开，item_id 读原文。不要为原有来源目录调用 create_group；修改共享分组才用 group_id。")
         parent?.let { put("folder", it.json(folders.getValue(it))); it.parent()?.let { previous -> put("parent_source_folder_id", previous.id) } }
     }
 }

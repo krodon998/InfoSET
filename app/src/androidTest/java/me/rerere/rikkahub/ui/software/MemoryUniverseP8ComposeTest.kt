@@ -227,8 +227,6 @@ class MemoryUniverseP8ComposeTest {
         }
         val dock = compose.onNodeWithTag("memory.mode.dock")
         val modes = dock.fetchSemanticsNode().boundsInRoot
-        val capture = androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("captureWalkthrough") == "true"
-        if (capture) captureJourneyWindow("atlas-compact-archive.png")
         val search = compose.onNodeWithTag("memory.archive.search.open")
         assertFalse(modes.overlaps(search.fetchSemanticsNode().boundsInRoot))
         if (atlasBefore) compose.onNodeWithTag("memory.mode.archive").assertIsSelected()
@@ -237,7 +235,6 @@ class MemoryUniverseP8ComposeTest {
         if (atlasBefore) compose.onNodeWithTag("memory.mode.sky").assertIsSelected()
         else compose.onNodeWithTag("memory.mode.sky").assertDoesNotExist()
         assertEquals(modes, dock.fetchSemanticsNode().boundsInRoot)
-        if (capture) captureJourneyWindow("atlas-compact-sky.png")
         compose.onNodeWithTag("memory.mode.archive").performClick()
         search.performClick()
         compose.onNodeWithTag("memory.archive.search").assertExists()

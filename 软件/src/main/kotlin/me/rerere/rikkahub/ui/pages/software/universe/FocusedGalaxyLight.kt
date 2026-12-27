@@ -258,14 +258,15 @@ internal class FocusedGalaxyLight(
                             .09f * sin(t * 27f + arm) + (if (band == 5) .22f else 0f)
                     }
                     val thickness = if (core) {
-                        .71f * radius
+                        1.08f * radius
                     } else if (broad) {
-                        .115f
+                        .145f + .06f * radius
                     } else {
-                        .028f
+                        .041f + .019f * sin(phase * 3f)
+
                     }
                     positions[3 * index] = radius * cos(phase)
-                    positions[3 * index + 1] = thickness * scatter() + .035f * radius * sin(phase * 2f + t)
+                    positions[3 * index + 1] = thickness * scatter() + .085f * radius * sin(phase * 2f + t)
                     positions[3 * index + 2] = radius * sin(phase)
                 }
                 positions

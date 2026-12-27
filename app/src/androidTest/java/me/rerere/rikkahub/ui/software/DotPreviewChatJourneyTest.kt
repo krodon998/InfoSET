@@ -248,6 +248,17 @@ class DotPreviewChatJourneyTest {
                         open(modelRow)
                         awaitNode(hasTestTag("routing.picker"))
                         screenshot("14-agent-model-pool")
+                        if (!baseline1246) {
+                            open(hasContentDescription("查找模型或供应商"))
+                            awaitNode(hasSetTextAction())
+                            screenshot("14-pool-search")
+                            open(hasContentDescription("查找模型或供应商"))
+                            open(hasContentDescription("模型池设置"))
+                            open(hasText("恢复继承"))
+                            awaitNode(hasText("恢复继承？"))
+                            screenshot("14-pool-reset")
+                            open(hasText("取消"))
+                        }
                         back()
                         awaitNode(modelRow)
                     }
@@ -408,6 +419,12 @@ class DotPreviewChatJourneyTest {
                         meter.state.value?.limits?.prices?.get(priceKey)?.let { it.input == "2" && it.output == "3" } == true
                     }
                     screenshot("21-memory-price")
+                    if (!baseline1246) {
+                        compose.onNode(hasContentDescription("记忆预算单价说明")).performScrollTo().performClick()
+                        awaitNode(hasText("知道了"))
+                        screenshot("21-price-info")
+                        open(hasText("知道了"))
+                    }
                 }
                 open(hasText(context.getString(R.string.cancel)))
             }

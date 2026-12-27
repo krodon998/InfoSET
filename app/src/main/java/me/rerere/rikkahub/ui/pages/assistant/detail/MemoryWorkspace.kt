@@ -422,8 +422,12 @@ internal fun AtomWorkspace(header: ArchiveActions, library: String, atoms: List<
         note = ""
         action = op
     }
-    OutlinedTextField(query, { query = it }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("memory.tags.search"),
-        label = { Text(if (source == null) "搜索原子" else "搜索全部原子 · 当前窗口优先") })
+    androidx.compose.runtime.LaunchedEffect(header.searchOpen) { if (!header.searchOpen) query = "" }
+    if (header.searchOpen) me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost {
+        me.rerere.rikkahub.ui.pages.software.visual.SearchCapsule(query, { query = it },
+            if (source == null) "搜索原子" else "搜索全部原子 · 当前窗口优先",
+            { query = ""; header.searchOpen = false }, field = Modifier.testTag("memory.tags.search"), clearLabel = "清除搜索")
+    }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) {
             var open by remember { mutableStateOf(false) }
@@ -1368,6 +1372,7 @@ internal fun MemoryResult(label: String, file: MemoryFile?, tag: String, expande
 }
 
 internal class ArchiveActions {
+    var searchOpen by mutableStateOf(false)
     var actions by mutableStateOf<Pair<() -> Unit, () -> Unit>?>(null)
 }
 

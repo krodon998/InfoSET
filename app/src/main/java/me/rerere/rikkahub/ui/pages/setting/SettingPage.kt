@@ -127,7 +127,7 @@ import org.koin.compose.koinInject
 
 @Composable
 fun SettingPage(vm: SettingVM = koinViewModel()) {
-    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val navController = LocalNavController.current
     val settings by vm.settings.collectAsStateWithLifecycle()
     val filesManager: FilesManager = koinInject()
@@ -221,7 +221,7 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                         )
                     }
                 } else {
-                    TopAppBar(
+                    androidx.compose.material3.LargeFlexibleTopAppBar(
                         title = {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,

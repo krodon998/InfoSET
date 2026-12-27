@@ -41,6 +41,24 @@ class ReadingRepositoryTest {
     fun tearDown() { db.close() }
 
 
+    @Test fun recentlyRemovedEventKeepsOwnerCompletionAndReminderUntilPurged() = runBlocking {
+        val dao = db.lifeDao()
+        val row = me.rerere.rikkahub.data.db.entity.CalendarEvent("id", "owner", "title", "note",
+            123L, "Asia/Shanghai", false, 7, 5, "rid", completedOn = "2026-12-26")
+        dao.save(row)
+        assertEquals(0, dao.purgeEvent(row.id, row.owner))
+        assertEquals(0, dao.trashEvent(row.id, "other", 456L))
+        assertEquals(1, dao.trashEvent(row.id, row.owner, 456L))
+        assertNull(dao.event(row.id))
+        assertEquals(row.copy(removedAt = 456L), dao.removedEvents(listOf(row.owner)).first().single())
+        assertEquals(0, dao.restoreEvent(row.id, "other"))
+        assertEquals(1, dao.restoreEvent(row.id, row.owner))
+        assertEquals(row, dao.event(row.id))
+        assertEquals(1, dao.trashEvent(row.id, row.owner, 789L))
+        assertEquals(1, dao.purgeEvent(row.id, row.owner))
+        assertTrue(dao.removedEvents(listOf(row.owner)).first().isEmpty())
+    }
+
     @Test fun chatBookReferenceRevalidatesEditionAndBothRemovedScopes() = runBlocking {
         val chapter = reading.writeChapter("writer", "share-ref", null, "测试书", "第一章", "原文", "Aire")
         val series = requireNotNull(chapter.seriesId)
@@ -634,15 +652,15 @@ class ReadingRepositoryTest {
     }
 
     @Test
-    fun actorsCannotEditEachOthersGroups() = runBlocking {
+    fun sharedGroupsUseOneIdentityAcrossActors() = runBlocking {
         import("book", "书.md", "# 书\n正文")
         val item = reading.materializeSourceObject("book")
         val mine = reading.createGroup(INFOSET_USER_ACTOR_ID, "我的")
         val aire = reading.createGroup("assistant:aire", "Aire 的")
 
-        assertTrue(runCatching { reading.addToGroup("assistant:aire", mine.groupId, item.readingItemId) }.isFailure)
-        assertTrue(runCatching { reading.addToGroup(INFOSET_USER_ACTOR_ID, aire.groupId, item.readingItemId) }.isFailure)
-
+        assertEquals(mine.groupId, reading.createGroup("assistant:aire", " 我的 ").groupId)
+        reading.addToGroup("assistant:aire", mine.groupId, item.readingItemId)
+        reading.addToGroup(INFOSET_USER_ACTOR_ID, aire.groupId, item.readingItemId)
         reading.addToGroup(INFOSET_USER_ACTOR_ID, mine.groupId, item.readingItemId)
         reading.addToGroup("assistant:aire", aire.groupId, item.readingItemId)
         assertEquals(1, reading.groupMembers(mine.groupId).size)
@@ -650,7 +668,7 @@ class ReadingRepositoryTest {
     }
 
     @Test
-    fun copyingPartnerClassificationKeepsSourceMembershipAndBothReadingPositions() = runBlocking {
+    fun legacySharedMigrationPreservesCollisionsBothPositionsAndTrash() = runBlocking {
         val owner = INFOSET_USER_ACTOR_ID
         val partner = "assistant:aire"
         val ids = listOf("copy-b", "copy-a").map {
@@ -662,25 +680,27 @@ class ReadingRepositoryTest {
         reading.saveProgress(owner, ids.first(), 1, "text:0", 1, .25f)
         reading.saveProgress(partner, ids.first(), 1, "text:0", 2, .50f)
         reading.setShelfRemoved(owner, listOf(ids.last()), true)
-        assertTrue(runCatching { reading.renameGroup(owner, original.groupId, "越权") }.isFailure)
-        assertTrue(runCatching { reading.deleteGroup(owner, original.groupId) }.isFailure)
-        assertTrue(runCatching { reading.copyPartnerGroupToMyShelf(owner, "other", original.groupId, "越权复制") }.isFailure)
-        val result = reading.copyPartnerGroupToMyShelf(owner, partner, original.groupId, "我的副本")
-        assertEquals(owner, result.ownerActorId)
-        assertNotEquals(original.groupId, result.groupId)
-        assertEquals(original, reading.observeGroups().first().find { it.groupId == original.groupId })
-        assertEquals(ids, reading.groupMembers(result.groupId).map { it.readingItemId })
+        val legacy = original.copy(ownerActorId = partner)
+        db.readingDao().upsertGroup(legacy)
+        db.readingDao().upsertGroup(original.copy(groupId = "collision"))
+        db.readingDao().upsertGroup(original.copy(groupId = "copy", name = original.name + "（我的副本）"))
+        val migrated = reading.observeGroups().first()
+        assertEquals(3, migrated.map { it.name }.distinct().size)
+        assertTrue(migrated.all { it.ownerActorId == owner })
+        assertEquals(migrated, reading.observeGroups().first())
+        assertEquals(partner, db.readingDao().getGroup(original.groupId)?.ownerActorId)
+        reading.renameGroup(owner, original.groupId, "共享阅读")
         assertEquals(ids, reading.groupMembers(original.groupId).map { it.readingItemId })
         assertEquals(setOf(ids.last()), reading.observeRemovedIds(owner).first())
         assertEquals(1, reading.progress(owner, ids.first(), 1)?.anchorOffset)
         assertEquals(2, reading.progress(partner, ids.first(), 1)?.anchorOffset)
         assertEquals(2, reading.allItems().size)
-        reading.deleteGroup(owner, result.groupId)
+        reading.deleteGroup(owner, "copy")
         assertEquals(ids, reading.groupMembers(original.groupId).map { it.readingItemId })
     }
 
     @Test
-    fun wholeBookClassificationEditMovesOnlyMyLinksEvenWhenAnotherChapterCarriesMembership() = runBlocking {
+    fun wholeBookClassificationIncludesCrossChapterSharedLinks() = runBlocking {
         val owner = INFOSET_USER_ACTOR_ID
         val partner = "assistant:aire"
         val first = reading.writeChapter(partner, "groups-first", null, "连载", "第一章", "正文一", "Aire")
@@ -692,25 +712,24 @@ class ReadingRepositoryTest {
         reading.addToGroup(owner, from.groupId, second.readingItemId)
         reading.saveProgress(owner, first.readingItemId, 1, "text:0", 1, .5f)
         val snapshot = reading.bookClassifications(first.readingItemId)
-        assertEquals(setOf(from.groupId), snapshot.selected)
-        assertEquals(listOf(partnerGroup), snapshot.otherGroups)
-        assertTrue(runCatching { reading.updateMyBookClassifications(first.readingItemId, snapshot.selected,
+        assertEquals(setOf(from.groupId, partnerGroup.groupId), snapshot.selected)
+        assertTrue(runCatching { reading.updateMyBookClassifications(first.readingItemId, setOf(from.groupId),
             setOf(partnerGroup.groupId)) }.isFailure)
         reading.updateMyBookClassifications(first.readingItemId, snapshot.selected, setOf(to.groupId))
         assertTrue(reading.groupMembers(from.groupId).isEmpty())
         assertEquals(listOf(first.readingItemId, second.readingItemId), reading.groupMembers(to.groupId).map { it.readingItemId })
-        assertEquals(listOf(first.readingItemId), reading.groupMembers(partnerGroup.groupId).map { it.readingItemId })
+        assertTrue(reading.groupMembers(partnerGroup.groupId).isEmpty())
         assertEquals(1, reading.progress(owner, first.readingItemId, 1)?.anchorOffset)
         assertEquals(1, reading.getItem(first.readingItemId)?.documentVersion)
         assertEquals(2, reading.allItems().size)
         assertEquals(setOf(to.groupId), reading.bookClassifications(second.readingItemId).selected)
         reading.updateMyBookClassifications(second.readingItemId, setOf(to.groupId), emptySet())
         assertTrue(reading.observeOwnedGroupMemberships(owner).first().isEmpty())
-        assertEquals(listOf(first.readingItemId), reading.groupMembers(partnerGroup.groupId).map { it.readingItemId })
+        assertTrue(reading.groupMembers(partnerGroup.groupId).isEmpty())
     }
 
     @Test
-    fun humanVisiblePartnerAdministrationRemovesLinksOnlyAndRejectsAgentOrForeignGroup() = runBlocking {
+    fun sharedAdministrationRemovesOnlySelectedLinksAndPreservesIndependentNotes() = runBlocking {
         val owner = INFOSET_USER_ACTOR_ID
         val partner = "assistant:aire"
         import("admin-a", "一本.txt", "测试正文")
@@ -724,13 +743,11 @@ class ReadingRepositoryTest {
         reading.saveProgress(owner, item.readingItemId, 1, "text:0", 1, .25f)
         reading.saveProgress(partner, item.readingItemId, 1, "text:0", 2, .5f)
         reading.addAnnotation(partner, item.readingItemId, 1, "text:0", 0, 2, "测试", "保留")
-        assertTrue(runCatching { reading.humanRemovePartnerGroup(partner, owner, mine.groupId) }.isFailure)
-        assertTrue(runCatching { reading.humanRemovePartnerGroup(owner, partner, foreign.groupId) }.isFailure)
-        assertTrue(runCatching { reading.humanUnlinkPartnerGroupBooks(partner, owner, mine.groupId, listOf(item.readingItemId)) }.isFailure)
-        assertEquals(1, reading.humanUnlinkPartnerGroupBooks(owner, partner, partnerGroup.groupId, listOf(item.readingItemId)))
+        assertTrue(runCatching { reading.deleteGroup(partner, mine.groupId, removeBooks = true) }.isFailure)
+        assertEquals(1, reading.setGroupMembers(owner, partnerGroup.groupId, listOf(item.readingItemId), false))
         assertTrue(reading.groupMembers(partnerGroup.groupId).isEmpty())
         assertTrue(reading.observeGroups().first().any { it.groupId == partnerGroup.groupId })
-        reading.humanRemovePartnerGroup(owner, partner, partnerGroup.groupId)
+        reading.deleteGroup(owner, partnerGroup.groupId)
         assertTrue(reading.observeGroups().first().none { it.groupId == partnerGroup.groupId })
         assertEquals(listOf(item.readingItemId), reading.groupMembers(mine.groupId).map { it.readingItemId })
         assertEquals(listOf(item.readingItemId), reading.groupMembers(foreign.groupId).map { it.readingItemId })
@@ -742,7 +759,7 @@ class ReadingRepositoryTest {
     }
 
     @Test
-    fun batchesKeepOrderAndRejectForeignGroupsOrUnknownBooksAtomically() = runBlocking {
+    fun batchesKeepOrderAndRejectReservedGroupsOrUnknownBooksAtomically() = runBlocking {
         val owner = INFOSET_USER_ACTOR_ID
         val ids = listOf("a", "b", "c").map {
             import(it, "$it.txt", "正文$it")
@@ -753,7 +770,7 @@ class ReadingRepositoryTest {
         assertTrue(reading.observeGroupItemIds(group).first().isEmpty())
         assertEquals(3, reading.setGroupMembers(owner, group, ids + ids, true))
         assertEquals(0, reading.setGroupMembers(owner, group, ids.reversed(), true))
-        assertTrue(runCatching { reading.setGroupMembers("assistant:aire", group, ids, false) }.isFailure)
+        assertTrue(runCatching { reading.setGroupMembers("assistant:aire", removedReadingGroupId(owner), ids, false) }.isFailure)
         assertEquals(ids, reading.groupMembers(group).map { it.readingItemId })
         assertEquals(2, reading.setGroupMembers(owner, group, ids.take(2), false))
         assertEquals(setOf(ids.last()), reading.observeGroupItemIds(group).first())

@@ -51,7 +51,7 @@ import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
 
 private val tones = listOf(Color(0xffe5c56b), Color(0xff7bbde0), Color(0xff87cda2), Color(0xffe6ac74), Color(0xffdc949f))
 private val toneNames = listOf("浅黄", "雾蓝", "薄荷", "杏橙", "淡粉")
-private enum class AgendaAction { EDIT, CHILD, ARCHIVE, COLOR, NOTICE, REMOVE, CREATE }
+private enum class AgendaAction { EDIT, CHILD, COLOR, NOTICE, REMOVE, CREATE }
 
 @Composable
 internal fun AgendaPreview(row: AgendaRow, visit: () -> Unit) {
@@ -221,19 +221,18 @@ internal fun AgendaBoard(
                     }
                     if (failed) Text("颜色保存失败")
                 }, confirmButton = { TextButton(onClick = ::dismiss) { Text("取消") } })
-            AgendaAction.REMOVE, AgendaAction.ARCHIVE -> {
-                val remove = which == AgendaAction.REMOVE
-                val label = if (remove) "删除" else "归档"
+            AgendaAction.REMOVE -> {
+                val label = "删除"
                 val hasChildren = row.task != null && !children[row.id].isNullOrEmpty()
                 SoftwareAlertDialog(onDismissRequest = ::dismiss,
                     title = { Text(if (hasChildren) "请先处理子项" else label + if (row.repeat > 0) "整项重复安排？" else "这条安排？") },
-                    text = { Text(if (failed) "操作失败，请检查子项或重新打开" else row.title) },
+                    text = { Text(if (failed) "操作失败，请检查子项或重新打开" else row.title + "\n可从最近删除中恢复。") },
                     dismissButton = { TextButton(onClick = ::dismiss) { Text("取消") } },
                     confirmButton = {
                         if (!hasChildren) TextButton(enabled = !busy, onClick = {
                             submit {
-                                if (row.task != null) repo.retire(row.owner, row.id, remove)
-                                else check(db.lifeDao().remove(row.id, row.owner) == 1)
+                                if (row.task != null) repo.retire(row.owner, row.id, false)
+                                else check(db.lifeDao().trashEvent(row.id, row.owner, System.currentTimeMillis()) == 1)
                             }
                         }) { Text(label) }
                     })
@@ -243,11 +242,15 @@ internal fun AgendaBoard(
     }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(state = list, contentPadding = PaddingValues(top = 12.dp, bottom = 100.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            verticalArrangement = Arrangement.spacedBy(1.dp)) {
             if (tree.isEmpty()) item {
                 Text(if (query.isNotEmpty()) "没有匹配的安排" else "这里还没有安排", Modifier.padding(16.dp), style = Infoset.type.body)
             }
-            items(tree, key = { it.first.key }) { (row, depth) ->
+            itemsIndexed(tree, key = { _, item -> item.first.key }) { index, (row, depth) ->
+                if (index > 0 && row.done != tree[index - 1].first.done) {
+                    HorizontalDivider(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), thickness = .75.dp,
+                        color = p.ink2.copy(alpha = .28f))
+                }
                 val light = if (row.owner == INFOSET_USER_ACTOR_ID) p.accent else p.gold
                 Column((if (still) Modifier else Modifier.animateItem())
                     .padding(start = (depth.coerceAtMost(4) * 12).dp)
@@ -366,16 +369,14 @@ private fun SwipePlan(
             }
         },
     ) { surface ->
-        Row(surface.hairlineGlass(shape, p, tint = .68f, elevation = 2.dp).clip(shape).background(p.base)
-            .background(Brush.linearGradient(listOf(color.copy((if (p.night) .21f else .30f) * (1f - .55f * done)),
-                p.paper.copy(.58f), color.copy(.115f))))
+        Row(surface.clip(RoundedCornerShape(8.dp)).background(p.base)
             .clickable(remember { MutableInteractionSource() }, GlassPress(still, accent), enabled = !busy) {
                 if (revealed) reveal(false) else choose(AgendaAction.EDIT)
             }.semantics {
                 customActions = listOf(CustomAccessibilityAction("换色") { choose(AgendaAction.COLOR); true },
                     CustomAccessibilityAction("设置提醒") { choose(AgendaAction.NOTICE); true },
                     CustomAccessibilityAction("删除") { choose(AgendaAction.REMOVE); true })
-            }.padding(vertical = 9.dp, horizontal = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+            }.padding(vertical = 3.dp, horizontal = 3.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 toggle()
@@ -472,7 +473,6 @@ private fun AgendaEditor(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(when { child -> "添加子项"; row == null -> "添加待办"; else -> "编辑日程" }, Modifier.weight(1f))
                 if (extra != null && !event) {
-                    TextButton(onClick = { extra(AgendaAction.ARCHIVE) }, enabled = !busy) { Text("归档") }
                     IconButton(onClick = { extra(AgendaAction.CHILD) }, enabled = !busy,
                         modifier = Modifier.semantics { contentDescription = "添加子项" }) {
                         Canvas(Modifier.size(22.dp)) {

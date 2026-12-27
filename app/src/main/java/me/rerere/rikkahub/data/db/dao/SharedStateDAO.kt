@@ -94,10 +94,10 @@ interface SharedStateDAO {
               AND m.source_app_id='infoset.now' AND m.source_object_type='post')""")
     suspend fun eventInteractionBody(id: String, post: String, actor: String, parent: String?): String?
 
-    @Query("SELECT substr(title,1,100) FROM calendar_event WHERE id=:id AND owner='user:self'")
+    @Query("SELECT substr(title,1,100) FROM calendar_event WHERE removedAt IS NULL AND id=:id AND owner='user:self'")
     suspend fun eventCalendar(id: String): String?
 
-    @Query("SELECT * FROM calendar_event WHERE id=:id AND owner='user:self'")
+    @Query("SELECT * FROM calendar_event WHERE removedAt IS NULL AND id=:id AND owner='user:self'")
     suspend fun eventCalendarRecord(id: String): me.rerere.rikkahub.data.db.entity.CalendarEvent?
 
     // The UI trims unsaved draws to ten. The immutable event still names the exact source/version.

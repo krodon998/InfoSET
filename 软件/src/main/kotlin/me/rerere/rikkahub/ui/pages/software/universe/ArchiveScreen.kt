@@ -229,7 +229,7 @@ internal fun ArchiveScreen(
             FadingColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize().testTag("memory.archive.list"),
-                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = toolbarInset, bottom = bottom),
+                contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = toolbarInset + 8.dp, bottom = bottom),
             ) {
                 if (!compactIndex || state.currentFilter != ArchiveFilter.ALL) {
                     item("archive-filters") {
@@ -571,7 +571,7 @@ private fun ArchiveSectionHeader(
                 address = galaxyId?.let { AtlasAddress(null, it, false) },
             )
             Column(Modifier.weight(1f)) {
-                IText(title, t.title.copy(fontSize = 16.sp), color = p.ink)
+                IText(title, t.section.copy(fontSize = 19.sp, lineHeight = 26.sp), color = p.ink)
                 if (large) IText(meta, t.mono, color = p.ink2)
             }
             if (!large) IText(meta, t.mono, color = p.ink2)

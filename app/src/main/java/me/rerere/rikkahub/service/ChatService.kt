@@ -517,7 +517,36 @@ class ChatService(
             narrationMain(owner, trusted, owned) == conversationId
     }
 
-    suspend fun startCacheKeepWarm(conversationId: Uuid, expectedMinutes: Int, budgetMicros: Long): Boolean {
+    internal suspend fun warmPreview(conversationId: Uuid): WarmPreview? {
+        val manager = cacheKeepAlive ?: return null
+        if (!isWarmableTimeline(conversationId)) return null
+        val conversation = sessionManager.get(conversationId)?.takeIf { it.isInitialized }?.state?.value ?: return null
+        val settings = settingsStore.settingsFlow.value
+        val assistant = settings.getAssistantOf(conversation)
+        val model = settings.getChatModelOf(conversation) ?: return null
+        val provider = model.findProvider(settings.providers) as? ProviderSetting.OpenAI ?: return null
+        val version = chatCacheAuthorizationVersion(settings, assistant, settings.contextFor(assistant.id),
+            conversationId, conversation.config?.activeSegmentId ?: conversationId.toString(),
+            conversation.config?.currentSharedState?.takeIf { it.isNotBlank() } ?: assistant.currentSharedState,
+            conversation.customSystemPrompt, conversation.workspaceCwd, conversation.config?.projectContext) ?: return null
+        val candidate = manager.api.prepareObservedCacheContinuation(provider, model, conversationId.toString(),
+            version, "preview", System.currentTimeMillis() + 60_000L) ?: return null
+        return WarmPreview(candidate.binding, provider.name + " · " + provider.id.toString().take(8) +
+            " · " + candidate.identity.actualModel)
+    }
+
+    internal suspend fun inspectCachePlan(conversationId: Uuid) {
+        val session = sessionManager.get(conversationId)?.takeIf { it.isInitialized } ?: return
+        val prior = cacheKeepAlive?.inspect(session.state.value.assistantId, conversationId) ?: return
+        val preview = warmPreview(conversationId)
+        if (preview != null && prior.restorable(System.currentTimeMillis(), conversationId.toString(), preview.binding)) {
+            startCacheKeepWarm(conversationId, prior.intervalMinutes, prior.budgetMicros,
+                ((prior.expectedAt - prior.armedAt) / 60_000L).toInt(), preview.binding, prior)
+        } else cacheKeepAlive?.abandon(session.state.value.assistantId, prior.taskId)
+    }
+
+    internal suspend fun startCacheKeepWarm(conversationId: Uuid, expectedMinutes: Int, budgetMicros: Long,
+        duration: Int? = null, proof: String? = null, resume: CacheKeepAliveConsent? = null): Boolean {
         val manager = cacheKeepAlive ?: return false
         if (!isWarmableTimeline(conversationId)) return false
         val openSession = sessionManager.get(conversationId)?.takeIf { it.isInUse } ?: return false
@@ -553,7 +582,7 @@ class ChatService(
         }
         if (!isForeground() || session.getJob() != null || session.inbox.state.value.items.isNotEmpty() ||
             baseline.isAwaitingToolApproval || baseline.modeInjectionIds.isNotEmpty() || baseline.lorebookIds.isNotEmpty()) return false
-        return manager.start(baseline.assistantId, conversationId, expectedMinutes, budgetMicros,
+        return manager.start(baseline.assistantId, conversationId, expectedMinutes, budgetMicros, duration, proof, resume,
             live = live@{ task, due ->
                 if (!isWarmableTimeline(conversationId) || !isForeground() || sessionManager.get(conversationId) !== session ||
                     !session.isInUse || session.incarnation != incarnation || session.getJob() != null ||
@@ -561,7 +590,7 @@ class ChatService(
                     return@live null
                 val conversation = session.state.value
                 // Any new message, branch edit or checkpoint changes the real continuation.
-                if (conversation.messageNodes !== baseline.messageNodes || conversation.assistantId != baseline.assistantId ||
+                if ((duration == null && conversation.messageNodes !== baseline.messageNodes) || conversation.assistantId != baseline.assistantId ||
                     conversation.config != baseline.config || conversation.modeInjectionIds.isNotEmpty() ||
                     conversation.lorebookIds.isNotEmpty() || conversation.isAwaitingToolApproval) return@live null
                 val settings = settingsStore.settingsFlow.value
@@ -576,6 +605,7 @@ class ChatService(
                 manager.api.prepareObservedCacheContinuation(provider, model, conversationId.toString(),
                     version, task, due)
             },
+            awaitNormalTurn = { session.getJob()?.join() },
             normalRequestInFlight = {
                 session.getJob() != null || session.hasBackgroundCompression() || session.inbox.state.value.items.isNotEmpty()
             },
@@ -1202,8 +1232,8 @@ class ChatService(
                 return null
             }
             val next = session.inbox.takeNext() ?: return null
-            // Normal requests always win; an unexpected new turn invalidates a keep-warm plan.
-            cacheKeepAlive?.stop(conversationId)
+            // Invalidate old evidence before dispatch. Only a fresh matching receipt can re-arm.
+            cacheKeepAlive?.normalTurn(conversationId)
             cacheKeepAlive?.api?.stopCacheObservation(conversationId.toString())
             return when (next) {
                 is InboxTurn.Message -> {

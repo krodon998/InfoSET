@@ -39,6 +39,7 @@ import me.rerere.hugeicons.stroke.Delete01
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -824,15 +825,16 @@ private fun WriteFutureLetter(service: MailboxDraftService, recipientId: String,
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    IText("收件人 · $recipient", Infoset.type.label, Modifier.weight(1f), maxLines = 2)
-                    Box(Modifier.background(palette.accent.copy(alpha = .07f), RoundedCornerShape(22.dp))
+                    IText("收件人 · $recipient", Infoset.type.label, Modifier.weight(1f)
+                        .border(.8.dp, palette.line, RoundedCornerShape(12.dp)).padding(10.dp), maxLines = 2)
+                    Box(Modifier.border(.8.dp, palette.line, RoundedCornerShape(12.dp))
                         .padding(horizontal = 10.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
                         if (sealing) IText("可拆信日 · $date", Infoset.type.bodySmall, Modifier.padding(vertical = 10.dp))
                         else QuietAction("可拆信日 · $date", { calendarOpen = true }, color = palette.accent)
                     }
                 }
                 if (sealing) {
-                    Ornament(Modifier.fillMaxWidth().height(160.dp)) {
+                    Ornament(Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp).widthIn(max = 430.dp).fillMaxWidth(.84f).aspectRatio(1.8f)) {
                         val pad = 5.dp.toPx()
                         envelope(
                             Rect(pad, pad, size.width - pad, size.height - pad),
@@ -841,8 +843,6 @@ private fun WriteFutureLetter(service: MailboxDraftService, recipientId: String,
                             archivePaper(palette),
                         )
                     }
-                    if (title.isNotBlank()) IText(title, Infoset.type.title)
-                    IText("寄出后正文和可拆信日固定。", Infoset.type.bodySmall)
                 } else {
                     Column(
                         Modifier.fillMaxWidth().background(palette.paper, RoundedCornerShape(20.dp)).padding(16.dp),

@@ -66,7 +66,7 @@ internal class GalaxyRecord(
     readingOffset: Int = 0,
 ) {
     val optics = DecisionOptics()
-    var readingDecision by mutableStateOf(false)
+    val rig = RecordRig()
     var galaxy by mutableStateOf(galaxy)
     var star by mutableStateOf(star)
     var playing by mutableStateOf(playing)
@@ -229,26 +229,7 @@ internal fun BoxScope.GalaxyRecordSurface(
     fun step(delta: Int) {
         if (tracks.isNotEmpty()) record.star = tracks[(index + delta + tracks.size) % tracks.size].id
     }
-    LaunchedEffect(detail, sky) {
-        if (!detail || !sky) record.readingDecision = false
-    }
-    if (detail && sky && record.readingDecision) {
-        val close = { record.readingDecision = false }
-        SoftwareAlertDialog(
-            onDismissRequest = close,
-            title = { Text("决策档案") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()).testTag("memory.decision.archive")) {
-                    MemoryResult("总账本", observedVerifiedMemoryFile(snapshot.memoryId, MEMORY_TOTAL_PATH),
-                        "record.decision.total", true)
-                    MemoryResult("常驻记忆注入", observedVerifiedMemoryFile(snapshot.memoryId, MEMORY_DECISION_PATH),
-                        "record.decision.resident", true)
-                }
-            },
-            confirmButton = { TextButton(onClick = close) { Text("合上") } },
-        )
-    }
-    val running = !record.readingDecision && sky && env.active && record.playing && !choosing && interact && tracks.size > 1
+    val running = sky && env.active && record.playing && !choosing && interact && tracks.size > 1
     LaunchedEffect(running, track?.id, id, tracks) {
         if (running) {
             delay(6500L)
@@ -343,7 +324,7 @@ internal fun BoxScope.GalaxyRecordSurface(
                     horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically) {
                     listOf(1f - turn, turn).forEach { weight ->
-                        Canvas(Modifier.size(6.dp + 12.dp * weight, 6.dp)) {
+                        Canvas(Modifier.size(5.dp + 11.dp * weight, 5.dp)) {
                             drawLine(palette.ink.copy(alpha = .52f + weight * .48f),
                                 Offset(size.height / 2, center.y), Offset(size.width - size.height / 2, center.y),
                                 size.height, StrokeCap.Round)
@@ -351,9 +332,9 @@ internal fun BoxScope.GalaxyRecordSurface(
                     }
                 }
             } else if (track != null) {
-                Text(track.statement, color = palette.ink2, style = Infoset.type.bodySmall,
+                Text(track.statement, color = palette.ink2, style = Infoset.type.label,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.align(Alignment.Center).padding(horizontal = 112.dp))
+                    modifier = Modifier.align(Alignment.Center).padding(horizontal = 106.dp))
             }
         }
     }
@@ -377,15 +358,16 @@ private fun GalaxyQueue(
 ) {
     val p = Infoset.palette
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
-    ModalBottomSheet(onDismissRequest = dismiss, sheetState = sheetState, containerColor = p.base) {
+    ModalBottomSheet(onDismissRequest = dismiss, sheetState = sheetState, containerColor = p.base,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp)) {
         LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(.92f).testTag("memory.record.queue"),
             contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp)) {
             items(rows, key = { it.id }) { row ->
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                Row(Modifier.fillMaxWidth().heightIn(min = 54.dp)
                     .combinedClickable(onLongClickLabel = "管理星系", onLongClick = { manage(row.id) },
                         onClick = { select(row.id) }).padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    IText(row.name, Infoset.type.body, Modifier.weight(1f),
+                    IText(row.name, Infoset.type.bodyLong, Modifier.weight(1f),
                         color = if (current == row.id) p.accent else p.ink)
                     if (current == row.id) RecordWave(false, playing)
                 }

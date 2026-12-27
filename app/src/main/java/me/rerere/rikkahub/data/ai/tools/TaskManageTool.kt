@@ -48,17 +48,17 @@ internal fun taskManageTool(
     scheduleFixedMcp: (suspend (TaskEntity, FixedMcpReadGrant) -> ScheduledLocalAction)? = null,
 ) = Tool(
     name = "infoset_tasks",
-    description = "待办、子任务、计划与到期时间。给醒来的我用 wake_pin / wake_unpin，传自己未完成的公开待办 taskId。只把标题带进主叙说，最多六条。wake_pin 可选 wakeUntil（带时区的 ISO 时间，或 never 表示取消便签期限）；省略则保留原期限。到期仅撤便签，不修改原待办。List, read, create, edit, complete, reopen, archive, restore or delete tasks using the shared task service. Bulk lifecycle actions accept up to 100 stable task ids, run in one Room transaction, save an encrypted owner-state receipt, and support conflict-safe rollback. Create needs only action=create and title. Omit taskId for automatic creation. To deduplicate retries supply a stable requestId or taskId, never both. A conflicting payload returns REQUEST_CONFLICT with the id to read. scheduledFor is YYYY-MM-DD, dueLocal is YYYY-MM-DDTHH:mm. Read/list return object_ref, executionState and completedSteps/totalSteps from active subtasks. Own tasks are the default. scope=user needs TASK_USER_MANAGE. createdAt preserves imported historical creation time. Deletion follows the current connected tool access setting. For scheduled tasks use details, remindMinutes (-1 disables) and repeatDays (0 disables). " +
+    description = "待办、子任务、计划与到期时间。给醒来的我用 wake_pin / wake_unpin，传自己未完成的公开待办 taskId。只把标题带进主叙说，最多六条。wake_pin 可选 wakeUntil（带时区的 ISO 时间，或 never 表示取消便签期限）；省略则保留原期限。到期仅撤便签，不修改原待办。List, read, create, edit, complete, reopen, restore or delete tasks using the shared task service. Bulk lifecycle actions accept up to 100 stable task ids, run in one Room transaction, save an encrypted owner-state receipt, and support conflict-safe rollback. Create needs only action=create and title. Omit taskId for automatic creation. To deduplicate retries supply a stable requestId or taskId, never both. A conflicting payload returns REQUEST_CONFLICT with the id to read. scheduledFor is YYYY-MM-DD, dueLocal is YYYY-MM-DDTHH:mm. Read/list return object_ref, executionState and completedSteps/totalSteps from active subtasks. Own tasks are the default. scope=user needs TASK_USER_MANAGE. createdAt preserves imported historical creation time. Delete moves a task to Recently Deleted (list=ARCHIVED), preserving its ID and history for restore. Permanent removal requires the app confirmation. For scheduled tasks use details, remindMinutes (-1 disables) and repeatDays (0 disables). " +
         (if (scheduleFixed != null) "For an existing future own task, action=schedule_fixed_message, taskId, exact message body in fixedText: a user-approved prewritten local narration message, no new model call and no external send. A changed task revokes the old action. cancel_fixed_message cancels any fixed action by taskId. Actual receipt/status belongs to that task." else "") +
         (if (scheduleFixedReview != null) " Schedule a deterministic status check of a different own public task without a model: action=schedule_fixed_task_review. First read both tasks. Supply the scheduling taskId and its scheduleStamp, dueAt, repeatDays; reviewTaskId, reviewCreatedAt and exact reviewTitle from the target read. Show the user both tasks, time and repetition before approval. Only status (active/completed/archived) will be checked, not its details. Neither task is edited or marked complete. The receipt and cancellation are on the scheduling task. No arbitrary tool replay." else "") +
         (if (scheduleFixedMcp != null) " For a fixed MCP read, list_fixed_mcp_reads lists only opted-in existing read-only HTTPS tools. describe_fixed_mcp_read supplies exact schema and binding (mcpServerId, mcpToolName). For schedule_fixed_mcp_read supply an existing future own taskId, scheduleStamp, dueAt, repeatDays, the described mcpServerId/mcpToolName/mcpBinding, immutable mcpArguments object, human-readable purpose and grantUntil (ISO instant with offset, max 30 days). Show exact tool, arguments, destination, schedule and expiry to the user; a new schedule needs explicit approval. No external write, purchase or private access; no arbitrary tool replay. Results are bounded text receipts on the existing task, never automatic prompt input. cancel_fixed_message cancels this plan too. Expiration or changed service/authorization stops it." else ""),
-    needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("delete", "bulk_delete", "schedule_fixed_message", "schedule_fixed_task_review", "schedule_fixed_mcp_read", "cancel_fixed_message") },
+    needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("delete", "bulk_delete", "archive", "bulk_archive", "schedule_fixed_message", "schedule_fixed_task_review", "schedule_fixed_mcp_read", "cancel_fixed_message") },
     parameters = { InputSchema.Obj(buildJsonObject {
         fun choices(vararg values: String) = buildJsonObject {
             put("type", "string"); put("enum", JsonArray(values.map(::JsonPrimitive)))
         }
-        put("action", choices("list", "read", "wake_pin", "wake_unpin", "create", "edit", "complete", "reopen", "archive", "restore", "delete",
-            "bulk_complete", "bulk_reopen", "bulk_archive", "bulk_restore", "bulk_delete", "rollback",
+        put("action", choices("list", "read", "wake_pin", "wake_unpin", "create", "edit", "complete", "reopen", "restore", "delete",
+            "bulk_complete", "bulk_reopen", "bulk_restore", "bulk_delete", "rollback",
             *(if (scheduleFixed != null) arrayOf("schedule_fixed_message", "cancel_fixed_message") else emptyArray()),
             *(if (scheduleFixedReview != null) arrayOf("schedule_fixed_task_review") else emptyArray()),
             *(if (scheduleFixedMcp != null) arrayOf("list_fixed_mcp_reads", "describe_fixed_mcp_read", "schedule_fixed_mcp_read") else emptyArray())))
@@ -287,7 +287,7 @@ internal fun taskManageTool(
                     "bulk_reopen" -> repository.reopenBatch(owner, ids)
                     "bulk_archive" -> repository.retireBatch(owner, ids, false)
                     "bulk_restore" -> repository.restoreBatch(owner, ids)
-                    "bulk_delete" -> repository.retireBatch(owner, ids, true)
+                    "bulk_delete" -> repository.retireBatch(owner, ids, false)
                     else -> error("Unknown task bulk action")
                 }
                 val after = repository.snapshotAll(owner)
@@ -347,7 +347,7 @@ internal fun taskManageTool(
                 "reopen" -> repository.reopen(owner, id)
                 "archive" -> repository.retire(owner, id, false)
                 "restore" -> repository.restore(owner, id)
-                "delete" -> repository.retire(owner, id, true)
+                "delete" -> repository.retire(owner, id, false)
                 else -> error("Unknown task action")
             }
             val snapshot = repository.snapshotAll(owner)

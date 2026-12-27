@@ -111,7 +111,7 @@ class MixedShelfTest {
             it.config.getOrElse(SemanticsProperties.TestTag) { "" }.startsWith("reading.book.")
         }
         compose.onAllNodes(cards).assertCountEquals(1)
-        compose.onNodeWithText("我的未分组").performClick()
+        compose.onNodeWithText(if (baseline1246) "我的未分组" else "未分组").performClick()
         compose.waitUntil(15_000) { compose.onAllNodes(cards).fetchSemanticsNodes().isEmpty() }
         compose.onNodeWithText("收藏").performClick()
         waitFor(card)
@@ -132,6 +132,8 @@ class MixedShelfTest {
             assertEquals(List(10) { sid }, books.search(title).map { it.item.seriesId })
         }
     }
+
+    private val baseline1246 get() = androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("atlasVariant") == "before"
 
     @Test fun longPressOwnAndPartnerFoldersUsesTheirRealPermissions() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -221,17 +223,17 @@ class MixedShelfTest {
         waitFor(hasContentDescription("展开分组"))
         click(compose.onNodeWithContentDescription("展开分组"))
         waitFor(hasTestTag("reading.group." + mine.groupId))
-        if (!atlasBefore) {
+        if (baseline1246) {
             waitFor(hasText("整理伙伴分类"))
             compose.onNode(hasTestTag("reading.group." + other.groupId)).assertDoesNotExist()
         }
         captureJourneyWindow("dot-life-13-shelf-own-groups.png")
-        if (!atlasBefore) click(compose.onNodeWithText("整理伙伴分类"))
+        if (baseline1246) click(compose.onNodeWithText("整理伙伴分类"))
         waitFor(hasTestTag("reading.group." + mine.groupId))
         longPress(compose.onNodeWithTag("reading.group." + mine.groupId))
         visible(compose.onNodeWithText("编辑分类"))
         captureJourneyWindow("dot-life-12-shelf-group-menu.png")
-        visible(compose.onNodeWithText("删除分类"))
+        if (baseline1246) visible(compose.onNodeWithText("删除分类")) else visible(compose.onNodeWithContentDescription("删除分类"))
         click(compose.onNodeWithText("取消"))
         waitFor(hasTestTag("reading.group." + other.groupId))
         click(compose.onNodeWithTag("reading.group." + other.groupId))
@@ -253,6 +255,23 @@ class MixedShelfTest {
         runBlocking {
             assertTrue(books.groupMembers(mine.groupId).isEmpty())
             assertEquals(listOf(book.readingItemId), books.groupMembers(other.groupId).map { it.readingItemId })
+        }
+        if (!baseline1246) {
+            compose.onNodeWithText("整理伙伴分类").assertDoesNotExist()
+            longPress(compose.onNodeWithTag("reading.group." + other.groupId))
+            visible(compose.onNodeWithText("编辑分类"))
+            captureJourneyWindow("dot-life-14-shelf-partner-group.png")
+            click(compose.onNodeWithContentDescription("删除分类"))
+            click(compose.onNodeWithText("确认删除"))
+            waitFor(hasText("分类已删除，书籍保留"))
+            Thread.sleep(340)
+            captureJourneyWindow("dot-life-15-shelf-notice.png")
+            runBlocking {
+                assertEquals(listOf(mine), books.observeGroups().first())
+                assertEquals(1, books.allItems().size)
+                assertEquals(1, books.progress(partner, book.readingItemId, 1)?.anchorOffset)
+            }
+            return
         }
         click(compose.onNodeWithText("我的未分组"))
         waitFor(bookCard)

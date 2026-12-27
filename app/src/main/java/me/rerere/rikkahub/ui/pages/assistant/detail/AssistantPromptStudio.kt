@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
+import kotlinx.coroutines.launch
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -41,11 +44,26 @@ internal fun AssistantPromptStudio(
     var secretaryContext by remember(actor.id) { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).selectableGroup()) {
-                tabs.forEachIndexed { index, label -> InkTab(label, pager, index) }
+            val scope = rememberCoroutineScope()
+            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp)
+                .background(MaterialTheme.colorScheme.surfaceContainer, androidx.compose.foundation.shape.RoundedCornerShape(17.dp))
+                .padding(3.dp).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                tabs.forEachIndexed { index, label ->
+                    val activeTab = pager.currentPage == index
+                    Surface(onClick = { scope.launch { pager.animateScrollToPage(index) } },
+                        modifier = Modifier.weight(1f).semantics { selected = activeTab },
+                        color = if (activeTab) MaterialTheme.colorScheme.surface else androidx.compose.ui.graphics.Color.Transparent,
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                        shadowElevation = if (activeTab) 1.dp else 0.dp) {
+                        Box(Modifier.heightIn(min = 44.dp), contentAlignment = Alignment.Center) {
+                            Text(label, style = MaterialTheme.typography.labelLarge,
+                                color = if (activeTab) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
             }
         }
-        HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), beyondViewportPageCount = (tabs.size - 1).coerceAtLeast(0),
+        HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.Top, beyondViewportPageCount = (tabs.size - 1).coerceAtLeast(0),
             userScrollEnabled = false) { tab ->
             when (tab) {
                 0 -> narration()

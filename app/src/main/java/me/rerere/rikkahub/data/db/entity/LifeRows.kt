@@ -30,4 +30,5 @@ data class CalendarEvent(
     val noticeAt: Long? = null,
     val noticeDays: Int? = null,
     val alarmTone: Boolean? = null,
+    val removedAt: Long? = null,
 )

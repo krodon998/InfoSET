@@ -160,7 +160,6 @@ internal fun TaskPage(
     var childTitle by rememberSaveable { mutableStateOf("") }
     var childId by rememberSaveable { mutableStateOf("") }
     var retireId by rememberSaveable { mutableStateOf<String?>(null) }
-    var deleting by rememberSaveable { mutableStateOf(false) }
     val requestPermission = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
     val scope = rememberCoroutineScope()
     fun submit(action: suspend () -> Unit) {
@@ -198,14 +197,14 @@ internal fun TaskPage(
         )
     }
     retireId?.let { id ->
-        val action = if (deleting) "删除" else "归档"
+        val action = "移入最近删除"
         SoftwareAlertDialog(
             onDismissRequest = { if (!busy) retireId = null },
             title = { Text("确认" + action + "这项待办？") },
             confirmButton = {
                 TextButton(enabled = !busy, onClick = {
                     submit {
-                        repository.retire(owner(id), id, deleting)
+                        repository.retire(owner(id), id, false)
                         retireId = null
                     }
                 }) { Text(action) }
@@ -431,14 +430,9 @@ internal fun TaskPage(
                                     })
                                 }
                                 val leaf = tasks.orEmpty().none { it.parentTaskId == task.id }
-                                listOf(false, true).forEach { delete ->
-                                    DropdownMenuItem(text = {
-                                        Text(
-                                            if (delete) "删除" else "归档"
-                                        )
-                                    }, enabled = leaf, onClick = {
+                                run {
+                                    DropdownMenuItem(text = { Text("删除") }, enabled = leaf, onClick = {
                                         expanded = false
-                                        deleting = delete
                                         retireId = task.id
                                     })
                                 }

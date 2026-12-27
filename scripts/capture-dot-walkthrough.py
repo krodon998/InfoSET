@@ -159,9 +159,41 @@ def screen_image(filename, label, n, out, optional):
         target.unlink(missing_ok=True)
         return {"expected": filename, "label": label, "missing": True, "optional": optional}
     width, height = struct.unpack(">II", header[16:24])
+    if os.environ.get("ATLAS_VARIANT"):
+        pixels = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(target), "-vf",
+            "crop=iw:ih*0.82:0:ih*0.08,scale=180:320", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], timeout=20)
+        import statistics
+        light = [(r*3+g*6+b)//10 for r,g,b in zip(pixels[::3], pixels[1::3], pixels[2::3])]
+        if statistics.pstdev(light) < 4 or max(light) - min(light) < 45:
+            raise ValueError("empty or illegible frame: " + filename)
+        if filename == "dot-habitat-01-atelier.png":
+            warm = sum(r > b+20 and r > g+5 and g > b for r,g,b in zip(pixels[::3], pixels[1::3], pixels[2::3]))
+            if warm < 330:
+                raise ValueError("atelier warm desk absent")
     return {"file": target.name, "expected": filename, "label": label,
             "width": width, "height": height, "bytes": target.stat().st_size,
             "sha256": sha256(target), "optional": optional}
+
+
+def keep_gesture_clip(out, videos, starts, marker):
+    # Screenshot mtimes and recorder launch times come from the same Android clock.
+    target = out / "gesture.mp4"
+    try:
+        frame = int(adb("shell", "stat", "-c", "%Y", f"{REMOTE}/{marker}.png").stdout.strip())
+        for video in reversed(videos):
+            offset = frame - starts[video["file"]]
+            if 0 <= offset <= video["seconds"] + 2:
+                command(["ffmpeg", "-v", "error", "-y", "-ss", str(max(0, offset - 7)),
+                         "-i", str(out / video["file"]), "-t", "9", "-an", "-c:v", "libx264",
+                         "-preset", "veryfast", "-crf", "18", "-movflags", "+faststart", str(target)], timeout=60)
+                return [{**inspect_video(target), "anchor": marker}]
+        raise ValueError("No video spans gesture " + marker)
+    except Exception:
+        target.unlink(missing_ok=True)
+        raise
+    finally:
+        for video in videos:
+            (out / video["file"]).unlink(missing_ok=True)
 
 
 def capture(chapter, root, revision):
@@ -172,6 +204,11 @@ def capture(chapter, root, revision):
     recorder = None
     proc = None
     part = 1
+    starts = {}
+    def begin(part):
+        if chapter.get("clip"):
+            starts[f"{chapter['id']}-{part:02d}-真实操作.mp4"] = int(adb("shell", "date", "+%s").stdout.strip())
+        return start_recorder(chapter["id"], part)
     start = time.monotonic()
     rawlog = out / ".raw-test.txt"
     try:
@@ -179,8 +216,12 @@ def capture(chapter, root, revision):
         # database; do NOT clear any non-debug package.
         adb("shell", "pm", "clear", APP, timeout=30)
         adb("shell", "wm", "size", "720x1560")
-        adb("shell", "wm", "density", "280")
-        recorder = start_recorder(chapter["id"], part)
+        compact = chapter["id"] == "28-compact"
+        adb("shell", "wm", "density", "360" if compact else "280")
+        adb("shell", "settings", "put", "system", "font_scale", "2.0" if compact else "1.0")
+        if compact:
+            time.sleep(2)
+        recorder = begin(part) if chapter.get("record", True) else None
         time.sleep(.8)
         with rawlog.open("w", encoding="utf-8") as sink:
             proc = subprocess.Popen(
@@ -199,7 +240,7 @@ def capture(chapter, root, revision):
                     part += 1
                     recorder = None
                     if part <= 3:
-                        recorder = start_recorder(chapter["id"], part)
+                        recorder = begin(part)
                     else:
                         result["diagnostic_errors"].append("Exceeded three 145-second recording segments")
                 time.sleep(1)
@@ -246,10 +287,16 @@ def capture(chapter, root, revision):
                 shot = {"expected": filename, "label": label, "missing": True, "optional": filename in chapter["optional"]}
                 result["diagnostic_errors"].append(f"{filename}: {exc}")
             result["images_done"].append(shot)
+        if chapter.get("clip"):
+            raw, result["videos"] = result["videos"], []
+            try:
+                result["videos"] = keep_gesture_clip(out, raw, starts, chapter["clip"])
+            except Exception as exc:
+                result["diagnostic_errors"].append(str(exc))
         if not passed or result["diagnostic_errors"]:
             diagnostic(out / "失败诊断.txt")
         mandatory_missing = any(x.get("missing") and not x["optional"] for x in result["images_done"])
-        result["status"] = "已采集，测试通过" if passed and result["videos"] and not mandatory_missing and not result["diagnostic_errors"] else "有缺项或测试未通过"
+        result["status"] = "已采集，测试通过" if passed and (result["videos"] or not chapter.get("record", True)) and not mandatory_missing and not result["diagnostic_errors"] else "有缺项或测试未通过"
         result["wall_seconds"] = round(time.monotonic() - start, 2)
         (out / "证据.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     return result

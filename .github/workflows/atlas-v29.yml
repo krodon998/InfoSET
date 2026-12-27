@@ -8,7 +8,7 @@ permissions:
   contents: read
 env:
   INFOSET_CENTRAL_MIRROR: google
-  ATLAS_BASE: f07dfe1ea28c1f88cd0e5ce18c625954148e9d49
+  ATLAS_BASE: dd56f22e109eb8786d48554321e4447663c3f5f7
 jobs:
   build-debug-capture:
     if: github.repository == 'krodon998/InfoSET'
@@ -28,12 +28,8 @@ jobs:
         run: |
           test "$(git rev-parse "$ATLAS_BASE^{commit}")" = "$ATLAS_BASE"
           git merge-base --is-ancestor "$ATLAS_BASE" HEAD
-          git restore --source="$ATLAS_BASE" -- app/src/main app/src/test 软件/src/main ui/src/main
-          # The old notice hosts take no optical modifier or shared source.
-          probe=app/src/androidTest/java/me/rerere/rikkahub/ui/software/AtlasNoticeJourneyTest.kt
-          sed -i -e '/^import .*\.GlassNotice$/d' -e '/^import .*\.noticeLens$/d' \
-            -e 's/, glass = noticeLens(front)//' -e 's/GlassNotice(state, front,/SnackbarHost(state,/' "$probe"
-          git diff --exit-code "$ATLAS_BASE" -- app/src/main 软件/src/main ui/src/main
+          git restore --source="$ATLAS_BASE" -- app/src/main app/src/test 软件/src/main ui/src/main ai/src/main ai/src/test app/src/androidTest/java/me/rerere/rikkahub/data
+          git diff --exit-code "$ATLAS_BASE" -- app/src/main 软件/src/main ui/src/main ai/src/main
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -160,7 +156,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: InfoSET-V01-V29-Android
+          name: InfoSET-V33-V52-Android
           path: build/walkthrough-all
           retention-days: 7
           if-no-files-found: error

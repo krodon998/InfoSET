@@ -29,8 +29,22 @@ class DotPreviewHabitatJourneyTest {
             compose.waitUntil(25_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
         }
         fun frame(name: String) {
+            compose.mainClock.advanceTimeBy(1400L)
             compose.waitForIdle()
-            SystemClock.sleep(450)
+            compose.awaitUniverseFrame()
+            SystemClock.sleep(750)
+            val expected = when (name) {
+                "01-atelier" -> hasTestTag("habitat.desk.open")
+                "01-desk", "01-desk-orbit" -> hasTestTag("habitat.desk.scene")
+                "02-collection" -> hasTestTag("software.habitat.collection")
+                "03-machine" -> hasTestTag("software.habitat.runtime")
+                else -> null
+            }
+            expected?.let { compose.onNode(it).assertIsDisplayed() }
+            if (name == "01-atelier") {
+                compose.onNodeWithText("Atelier").assertIsDisplayed()
+                compose.onNodeWithTag("software.timeline").assertDoesNotExist()
+            }
             captureJourneyWindow("dot-habitat-$name.png")
         }
         ActivityScenario.launch<RouteActivity>(intent).use { activity ->
@@ -39,6 +53,8 @@ class DotPreviewHabitatJourneyTest {
             val floors = hasTestTag("software.habitat.floors")
             await(floors)
             await(hasText("Atelier"))
+            await(hasTestTag("habitat.desk.open"))
+            compose.waitUntil(25_000) { compose.onAllNodes(hasTestTag("software.timeline")).fetchSemanticsNodes().isEmpty() }
             frame("01-atelier")
             if (!atlasBefore) {
                 open(hasTestTag("habitat.desk.open"))
@@ -46,6 +62,7 @@ class DotPreviewHabitatJourneyTest {
                 await(scene)
                 frame("01-desk")
                 compose.onNode(scene).performTouchInput { swipeLeft() }
+                frame("01-desk-orbit")
                 open(hasText("回到栖所"))
                 await(floors)
             }

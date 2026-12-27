@@ -360,6 +360,10 @@ fun AssistantMemoryPage(
                     },
                     actions = {
                         if (selectedSection == "galaxies" || selectedSection == "organize") {
+                            if (selectedSection == "organize") androidx.compose.material3.IconButton(
+                                onClick = { header.searchOpen = !header.searchOpen }) {
+                                androidx.compose.material3.Icon(HugeIcons.Search01, "搜索原子")
+                            }
                             val enabled = header.actions != null
                             androidx.compose.material3.IconButton(onClick = { header.actions?.first?.invoke() }, enabled = enabled) {
                                 androidx.compose.material3.Icon(HugeIcons.Delete02, "最近删除")
@@ -493,9 +497,8 @@ fun AssistantMemoryPage(
                             val totalLedger = observedVerifiedMemoryFile(library, me.rerere.rikkahub.data.ai.MEMORY_TOTAL_PATH)
                             val active = memoryGalaxies.filter { it.status == "ACTIVE" }
                             val submitted = active.count { galaxyLedgerPath(it.id) in paths }
-                            Text("星系账本 · $submitted / ${active.size}", style = MaterialTheme.typography.titleMedium)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                SetGlassAction(HugeIcons.Refresh01, "汇总账本", Modifier.weight(1f).testTag("memory.ledger.all"),
+                                SetGlassAction(HugeIcons.Refresh01, "更新账本 $submitted/${active.size}", Modifier.weight(1f).testTag("memory.ledger.all"),
                                     enabled = ready && active.isNotEmpty()) { vm.updateLedger(null) }
                                 SetGlassAction(HugeIcons.Brain02, "更新决策", Modifier.weight(1f).testTag("memory.decide"),
                                     enabled = ready) { vm.decideMemory() }

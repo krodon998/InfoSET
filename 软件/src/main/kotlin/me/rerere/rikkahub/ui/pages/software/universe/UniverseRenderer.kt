@@ -87,7 +87,9 @@ fun Modifier.universeRenderer(
     lightClock: State<Float>? = null,
     skyCamera: UniverseCamera = camera,
     backgroundCompensationY: Float = 0f,
+    backgroundCompensationX: Float = 0f,
     recordAperture: Boolean = false,
+    instrument: (DrawScope.(UniverseCamera, Boolean) -> Unit)? = null,
 ): Modifier =
     drawWithCache {
         val frameProjector = UniverseFrameProjector(scene, hitIndex, galaxyPassage)
@@ -203,7 +205,7 @@ fun Modifier.universeRenderer(
             val seconds = if (lowGpu) 0f else lightClock?.value ?: 0f
             // The projected disc moves as one hit-tested layer; compensate only the full sky
             // background so the outer star field stays put and reaches behind the lyrics/footer.
-            translate(top = backgroundCompensationY) {
+            translate(left = backgroundCompensationX, top = backgroundCompensationY) {
                 drawUniverseBackground(
                     palette = palette,
                     backgroundBrush = backgroundBrush,
@@ -225,6 +227,7 @@ fun Modifier.universeRenderer(
             }
             if (scene.localDisc) {
                 drawNeighbours(neighbours, camera, neighbourScratch, sprites, palette)
+                instrument?.invoke(this, camera, false)
             }
             with(NebulaLayer) {
                 draw(
@@ -317,6 +320,7 @@ fun Modifier.universeRenderer(
                 zoom = zoom,
                 lowGpu = lowGpu,
             )
+            if (scene.localDisc) instrument?.invoke(this, camera, true)
             phenomenonMarkers.clear()
             staticPhenomena.forEach { event ->
                 with(PhenomenaRenderer) {
