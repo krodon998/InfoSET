@@ -164,17 +164,34 @@ class DotPreviewChatJourneyTest {
                     ?.config?.chatModelId == runBlocking { GlobalContext.get().get<SettingsStore>().awaitLoaded() }
                     .providers.single().models.last().id
             }
-            awaitNode(bubble)
-            compose.onNode(bubble).performTouchInput { longClick() }
-            awaitNode(hasText("回应"))
-            screenshot("03-message-actions")
-            open(hasText("回应"))
-            awaitNode(hasText("💙"))
-            screenshot("04-reactions")
-            back()
-            val editor = compose.onNode(hasTestTag("chat_input"), useUnmergedTree = true)
-            editor.performTextReplacement("这是预览草稿，不会发送。")
-            screenshot("05-composer-draft")
+            // This version presents the actual radial Orbit (icons), not a
+            // text row called 回应. OrbitMenu gives the production control
+            // the stable tag chat.orbit.React and contentDescription 回应.
+            var captureStage = "03-message-actions"
+            try {
+                awaitNode(bubble)
+                compose.onNode(bubble).assertIsDisplayed().performTouchInput { longClick() }
+                val react = hasTestTag("chat.orbit.React") and hasContentDescription("回应")
+                awaitNode(react)
+                compose.onNode(react).assertIsDisplayed()
+                screenshot(captureStage)
+                captureStage = "04-reactions"
+                open(react)
+                awaitNode(hasText("💙") or hasContentDescription("💙"))
+                screenshot(captureStage)
+                captureStage = "05-composer-draft"
+                back()
+                val editor = compose.onNode(hasTestTag("chat_input"), useUnmergedTree = true)
+                editor.assertIsDisplayed().performTextReplacement("这是预览草稿，不会发送。")
+                screenshot(captureStage)
+            } catch (failure: Throwable) {
+                runCatching { screenshot("$captureStage-diagnostic") }
+                runCatching {
+                    Log.e("DotPreviewChat", "Narration failed at $captureStage:\n" +
+                        compose.onRoot(useUnmergedTree = true).printToString())
+                }
+                throw failure
+            }
         }
     }
     @Test fun compressionAndCache() = fixture { chat ->

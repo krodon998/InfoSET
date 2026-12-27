@@ -143,8 +143,9 @@ class DotPreviewSettingsJourneyTest {
             frame("armillary-expanded")
             // The current constellation groups todo into the calendar: the older
             // standalone "待办节点" no longer exists. Use the visible label and Day Plan.
-            val calendarNode = hasText("日历") and hasClickAction()
-            open(calendarNode or hasContentDescription("日历节点"))
+            // The recorded page has two independent clickable targets (label and star).
+            // Use the real star's unique content description, not their union.
+            open(hasContentDescription("日历节点") and hasClickAction())
             open(hasText("日程") and hasClickAction())
             waitFor(hasTestTag("agenda.add"))
             frame("todo-before")
@@ -153,7 +154,8 @@ class DotPreviewSettingsJourneyTest {
             val titleField = hasContentDescription("标题") and hasSetTextAction()
             waitFor(titleField)
             compose.onNode(titleField).performTextReplacement(title)
-            open(hasText("完成") and hasAnyAncestor(isDialog()))
+            open(hasText("完成") and hasClickAction() and hasAnyAncestor(isDialog()))
+            waitFor(isDialog(), visible = false)
             waitFor(hasText(title))
             val tasks = GlobalContext.get().get<TaskRepository>()
             val id = runBlocking { kotlinx.coroutines.withTimeout(10_000) {
@@ -164,7 +166,8 @@ class DotPreviewSettingsJourneyTest {
             open(hasText(title) and hasClickAction())
             waitFor(hasText("编辑日程"))
             frame("todo-edit")
-            open(hasText("完成") and hasAnyAncestor(isDialog()))
+            open(hasText("完成") and hasClickAction() and hasAnyAncestor(isDialog()))
+            waitFor(isDialog(), visible = false)
             waitFor(hasTestTag("todo.complete." + id))
             open(hasTestTag("todo.complete." + id))
             runBlocking { kotlinx.coroutines.withTimeout(10_000) {

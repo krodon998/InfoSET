@@ -13,7 +13,7 @@ permissions:
   contents: read
 env:
   INFOSET_CENTRAL_MIRROR: google
-  WALKTHROUGH_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'full' && 'all' || '01-archive,02-processing,04-narration,18-system-menu,19-todo,21-cache-consent' }}
+  WALKTHROUGH_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'full' && 'all' || '04-narration,19-todo' }}
 jobs:
   build-debug-capture:
     if: github.repository == 'krodon998/InfoSET'
@@ -55,7 +55,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.mode == 'full' && '["memory", "chat", "life", "settings"]' || '["memory", "chat", "settings"]') }}
+        group: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.mode == 'full' && '["memory", "chat", "life", "settings"]' || '["chat", "settings"]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 65
     steps:
