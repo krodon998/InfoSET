@@ -159,7 +159,6 @@ internal fun TaskPage(
     var childParent by rememberSaveable { mutableStateOf<String?>(null) }
     var childTitle by rememberSaveable { mutableStateOf("") }
     var childId by rememberSaveable { mutableStateOf("") }
-    var retireId by rememberSaveable { mutableStateOf<String?>(null) }
     val requestPermission = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
     val scope = rememberCoroutineScope()
     fun submit(action: suspend () -> Unit) {
@@ -194,22 +193,6 @@ internal fun TaskPage(
                 }) { Text("创建") }
             },
             dismissButton = { TextButton(onClick = { childParent = null }) { Text("取消") } }
-        )
-    }
-    retireId?.let { id ->
-        val action = "移入最近删除"
-        SoftwareAlertDialog(
-            onDismissRequest = { if (!busy) retireId = null },
-            title = { Text("确认" + action + "这项待办？") },
-            confirmButton = {
-                TextButton(enabled = !busy, onClick = {
-                    submit {
-                        repository.retire(owner(id), id, false)
-                        retireId = null
-                    }
-                }) { Text(action) }
-            },
-            dismissButton = { TextButton(onClick = { retireId = null }) { Text("取消") } }
         )
     }
     editing?.let { id ->
@@ -433,7 +416,7 @@ internal fun TaskPage(
                                 run {
                                     DropdownMenuItem(text = { Text("删除") }, enabled = leaf, onClick = {
                                         expanded = false
-                                        retireId = task.id
+                                        submit { repository.retire(task.ownerId, task.id, true) }
                                     })
                                 }
                             }

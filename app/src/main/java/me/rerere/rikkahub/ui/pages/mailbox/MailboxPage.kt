@@ -825,8 +825,7 @@ private fun WriteFutureLetter(service: MailboxDraftService, recipientId: String,
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    IText("收件人 · $recipient", Infoset.type.label, Modifier.weight(1f)
-                        .border(.8.dp, palette.line, RoundedCornerShape(12.dp)).padding(10.dp), maxLines = 2)
+                    IText("收件人 · $recipient", Infoset.type.label, Modifier.weight(1f).padding(10.dp), maxLines = 2)
                     Box(Modifier.border(.8.dp, palette.line, RoundedCornerShape(12.dp))
                         .padding(horizontal = 10.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
                         if (sealing) IText("可拆信日 · $date", Infoset.type.bodySmall, Modifier.padding(vertical = 10.dp))

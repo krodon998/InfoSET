@@ -383,6 +383,40 @@
       "optional": {},
       "level": "route",
       "note": "使用本地合成测试：仅验证真实实体开关与取消，不执行保活，不产生费用。可访问性定位标签来自独立审核的 Atlas 缓存修正，无行为/视觉改造。"
+    },
+    {
+      "group": "chat",
+      "id": "22-action-receipts",
+      "title": "叙说 · 两段气泡的行动回执",
+      "entry": "底栏叙说 → 消息左上行动 → 展开成功/失败/秘书回执 → 原有详情",
+      "ids": "F30 V53",
+      "method": "me.rerere.rikkahub.ui.software.DotPreviewChatJourneyTest#chronologicalActionReceipts",
+      "images": {
+        "dot-chat-53-closed.png": "收起 · 两个按时序归属的气泡",
+        "dot-chat-53-success.png": "展开 · 相邻两次查看与实测字段的合成样本",
+        "dot-chat-53-held.png": "展开 · 实际手指持续按住，未释放",
+        "dot-chat-53-failed-secretary.png": "展开 · 失败与秘书已返回"
+      },
+      "optional": {},
+      "record": false,
+      "level": "route",
+      "note": "真实软件叙说与点击，Room 本地样本回执；相同输入对照旧版误显示未来信占位、新版已核实秘书回执。真实持续按压截图必须与未按压不同，取消不改变展开状态；不触发模型、执行工具或授予权限。"
+    },
+    {
+      "group": "chat",
+      "id": "23-action-live",
+      "title": "行动图标 · 运行中与停止",
+      "entry": "真实折叠图标组件 + 合成进行中步骤",
+      "ids": "F30 V53",
+      "method": "me.rerere.rikkahub.ui.software.AtlasActionReceiptLiveTest#activeThenStoppedInDayAndNight",
+      "images": {
+        "dot-chat-53-running-day.png": "进行中 · 浅色",
+        "dot-chat-53-running-night-large.png": "进行中 · 深色与大字"
+      },
+      "optional": {},
+      "record": false,
+      "level": "component",
+      "note": "带明确组件验收标签的生产组件及本地合成例子，不是完整路由或真推理。停止时验证未完成语义。静帧不验证动效或帧率。"
     }
   ],
   "gaps": [
@@ -409,7 +443,7 @@
     [
       "F30/F31",
       "叙说",
-      "真实输入/动作/模型/设置；未录完整无感压缩、实际流式生成及各种工具运行态、真实缓存计费、TTS（无已验证离线播放夹具）。"
+      "V53 计划以合成回执覆盖收起、展开、成功、失败、秘书及运行中，实际证据以各章结果为准；真实模型/工具网络执行、完整无感压缩、缓存计费、TTS及其他未列状态不在本组验收范围。"
     ],
     [
       "F50/F51/F60",

@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
+import me.rerere.hugeicons.stroke.Cancel01
+import me.rerere.rikkahub.ui.pages.chat.WindowFloatingActions
 import me.rerere.hugeicons.stroke.Delete02
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.rikkahub.ui.components.ui.IntegerValue
@@ -355,11 +357,16 @@ fun AssistantMemoryPage(
             if (management) {
                 androidx.compose.material3.TopAppBar(
                     title = {
-                        Text(if (selectedSection == "galaxies") "星系 · " + memoryGalaxies.count { it.status == "ACTIVE" }
+                        Text(if (selectedSection == "organize" && header.selectedCount > 0) "已选 ${header.selectedCount}"
+                            else if (selectedSection == "galaxies") "星系 · " + memoryGalaxies.count { it.status == "ACTIVE" }
                             else memoryTitle(selectedSection))
                     },
                     actions = {
-                        if (selectedSection == "galaxies" || selectedSection == "organize") {
+                        if (selectedSection == "organize" && header.selectedCount > 0) {
+                            TextButton(onClick = { header.onToggleAll?.invoke() }) {
+                                Text(if (header.allSelected) "取消全选" else "全选")
+                            }
+                        } else if (selectedSection == "galaxies" || selectedSection == "organize") {
                             if (selectedSection == "organize") androidx.compose.material3.IconButton(
                                 onClick = { header.searchOpen = !header.searchOpen }) {
                                 androidx.compose.material3.Icon(HugeIcons.Search01, "搜索原子")
@@ -374,7 +381,11 @@ fun AssistantMemoryPage(
                         }
                     },
                     navigationIcon = {
-                        SoftwareVisualHost {
+                        if (selectedSection == "organize" && header.selectedCount > 0) {
+                            androidx.compose.material3.IconButton(onClick = { header.onCancelSelection?.invoke() }) {
+                                androidx.compose.material3.Icon(HugeIcons.Cancel01, "取消多选")
+                            }
+                        } else SoftwareVisualHost {
                             RoundBack(
                                 returnToMap,
                                 stringResource(R.string.back),
@@ -384,6 +395,12 @@ fun AssistantMemoryPage(
                     },
                     colors = CustomColors.topBarColors,
                 )
+            }
+        },
+        bottomBar = {
+            if (management && selectedSection == "organize" && header.selectedCount > 0) {
+                val controls = header.selectionActions
+                if (controls != null) WindowFloatingActions(backdrop = null, inline = true, actions = controls)
             }
         },
         // The V2 surface paints the current sky / paper all the way through the system bars.

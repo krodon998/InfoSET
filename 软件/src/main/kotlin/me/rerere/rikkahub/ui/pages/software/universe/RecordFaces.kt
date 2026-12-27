@@ -25,6 +25,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.inset
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
@@ -99,16 +101,15 @@ internal fun BoxScope.RecordFaces(
             .background(Brush.verticalGradient(listOf(Color.Transparent, p.base.copy(.88f), p.base)))
             .padding(horizontal = if (compact) 12.dp else 24.dp, vertical = if (compact) 4.dp else 12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).testTag("memory.galaxy.focused.name")
-                    .clickable(enabled = detailInteractive, onClickLabel = "重命名星系") { rename(galaxy.id) }.padding(horizontal = 8.dp)) {
-                    Text(galaxy.name, style = headline, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Row(Modifier.padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 12.dp)) {
-                        IText("${tracks.size} 颗", countStyle, color = p.ink)
-                        IText("·  $important 颗", countStyle, color = gold)
-                        IText("·  $dormant 颗", countStyle, color = p.ink2)
-                    }
-                }
+                Text(galaxy.name, style = headline, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).testTag("memory.galaxy.focused.name")
+                        .clickable(enabled = detailInteractive, onClickLabel = "重命名星系") { rename(galaxy.id) }.padding(horizontal = 8.dp))
                 RecordButton(RecordIcon.Info, "星系信息", Modifier.testTag("memory.galaxy.focused.info"), enabled = detailInteractive) { info(galaxy.id) }
+            }
+            Row(Modifier.padding(start = 8.dp, top = 5.dp), horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 12.dp)) {
+                IText("${tracks.size} 颗", countStyle, color = p.ink)
+                IText("·  $important 颗", countStyle, color = gold)
+                IText("·  $dormant 颗", countStyle, color = p.ink2)
             }
             Text(track?.statement ?: "这个星系还没有记忆", style = if (compact) t.body else t.bodyLong.copy(fontSize = 19.sp), color = p.ink,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -215,17 +216,16 @@ internal fun BoxScope.RecordFaces(
                 }
             }
         }
-        Box(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = bottom + 6.dp)
-            .graphicsLayer { alpha = turn }.testTag("memory.record.review")
-            .then(if (lyricsInteractive) Modifier.atlasAction("查看星系整理进度") { review(galaxy.id) } else Modifier.sizeIn(minHeight = 48.dp))
-            .padding(start = 12.dp, end = 58.dp)) {
-            Text(status ?: if (content == null) "等待成曲…" else "星系整理",
-                style = t.label, color = p.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                textAlign = androidx.compose.ui.text.style.TextAlign.End)
+        Box(Modifier.align(Alignment.BottomEnd).padding(end = 76.dp, bottom = bottom + 5.dp)
+            .height(56.dp).graphicsLayer { alpha = turn }.testTag("memory.record.review")
+            .then(if (lyricsInteractive) Modifier.atlasAction("查看星系整理进度") { review(galaxy.id) } else Modifier)
+            .semantics { status?.let { contentDescription = it } }
+            .padding(horizontal = 12.dp), contentAlignment = Alignment.CenterEnd) {
+            Text("星系整理", style = t.label, color = p.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
-    if (turn > 0f) RecordArm(Modifier.fillMaxSize().padding(bottom = bottom).graphicsLayer { alpha = smooth(turn) }, turn, p.ink, bottom, opticalShiftY, opticalTopPx,
-        record.playing && track != null, index.toFloat() / (tracks.size - 1).coerceAtLeast(1), camera, record.optics)
+    if (turn > 0f) RecordArm(Modifier.fillMaxSize().padding(bottom = bottom).graphicsLayer { alpha = smooth(turn) }, turn, bottom, opticalShiftY, opticalTopPx,
+        record.playing && track != null, index.toFloat() / (tracks.size - 1).coerceAtLeast(1), camera, galaxy)
     if (lyricsInteractive) Box(Modifier.align(Alignment.BottomEnd)
         .padding(end = 14.dp, bottom = bottom + 5.dp).size(56.dp)
         .testTag("memory.record.mini.disc")
@@ -257,14 +257,17 @@ private fun armBearing(width: Float, top: Float, height: Float, yaw: Float, pitc
  * edge casts a longer shadow while the stylus is raised. No independent clocks. */
 @Composable
 private fun RecordArm(
-    modifier: Modifier, turn: Float, color: Color, bottom: Dp,
+    modifier: Modifier, turn: Float, bottom: Dp,
     opticalShiftY: Float, opticalTopPx: Int, playing: Boolean, progress: Float,
-    camera: UniverseCamera?, optics: DecisionOptics,
+    camera: UniverseCamera?, galaxy: UniverseGalaxy,
 ) {
     val p = Infoset.palette
     val motion = Infoset.env.atlasMotion
     val raised by animateFloatAsState(if (playing) 0f else 1f,
         if (motion) spring(.83f, 340f) else snap(), label = "抬针")
+    val tint = galaxyColor(galaxyColorBucket(galaxy.colorKey, galaxy.id).toInt(), p.toUniverseRenderPalette())
+    val miniLight = remember(galaxy.id, tint) { FocusedGalaxyLight(true, galaxy.id, tint.toArgb()) }
+    val miniCamera = remember { UniverseCamera(initialYaw = .25f, initialPitch = -.13f, initialZoom = 1.2f) }
     val groove by animateFloatAsState(progress,
         if (motion) spring(1f, 180f) else snap(), label = "循轨")
     Canvas(modifier) {
@@ -278,7 +281,6 @@ private fun RecordArm(
         val armScale = 1f - .53f * turn
         val azimuth = camera?.yaw ?: 0f
         val elevation = camera?.pitch ?: 0f
-        val magnification = (camera?.zoom ?: 1f).coerceIn(.6f, 2f)
         val bearing = armBearing(size.width, top, h, azimuth, elevation)
         val pivot = bearing * (1f - turn) + (spindle + Offset(.80f, -.80f) * r) * turn +
             Offset(.54f, -1.6f) * (r * lift)
@@ -298,41 +300,34 @@ private fun RecordArm(
         }
         val elbow = fold(.787f, .397f, -.06f, .94f)
         val stylus = fold(.597f, .486f, -.51f, 1.24f)
-        val steel = if (p.night) Color(0xFFABC0DF) else Color(0xFF4F6386)
-        val shade = Color(0xFF060E21)
-        if (turn > .001f) {
-            val disc = r * turn
-            drawCircle(Brush.sweepGradient(listOf(shade, steel, shade, p.abyss, steel, shade), spindle),
-                disc, spindle, alpha = turn)
-            drawCircle(p.abyss, disc * .97f, spindle, alpha = .55f * turn)
-            for (i in 0..4) drawCircle(Color.White, disc * (.45f + .112f * i), spindle,
-                alpha = (.13f + .06f * (i % 2)) * turn, style = Stroke(.48.dp.toPx()))
-            drawCircle(p.accent, disc * .35f, spindle, alpha = turn)
-            drawCircle(Color.White, disc * .095f, spindle, alpha = turn)
+        val disc = r * turn
+        if (disc > 1f) {
+            // The same seeded, colored galactic population as the full view.
+            drawCircle(Brush.radialGradient(listOf(tint.copy(.23f), p.abyss.copy(.85f), Color.Transparent), spindle, disc), disc, spindle)
+            inset(left = (spindle.x-disc).coerceAtLeast(0f), top = (spindle.y-disc).coerceAtLeast(0f),
+                right = (size.width-spindle.x-disc).coerceAtLeast(0f), bottom = (size.height-spindle.y-disc).coerceAtLeast(0f)) {
+                miniLight.draw(this, miniCamera, 1f)
+            }
         }
-        val shadow = Offset(.7f, 1.6f + 3.8f * lift + 2.4f * raised) * density * armScale
-        fun metal(a: Offset, b: Offset, width: Float) {
-            val w = width * density * armScale
-            val axis = b - a
-            val normal = Offset(-axis.y, axis.x) * (w / axis.getDistance().coerceAtLeast(1f))
-            drawLine(shade, a + shadow, b + shadow, w * 1.42f, StrokeCap.Round, alpha = .26f)
-            drawLine(steel, a, b, w, StrokeCap.Round)
-            drawLine(shade, a - normal * .36f, b - normal * .36f, w * .25f, StrokeCap.Round, alpha = .52f)
-            drawLine(Color.White, a + normal * .18f, b + normal * .18f, w * .31f, StrokeCap.Round, alpha = .9f)
+        fun starlight(a: Offset, b: Offset, count: Int) {
+            val axis = b-a
+            for (i in 0 until count) {
+                val t = (i+.5f)/count
+                val point = a+axis*t+Offset(sin(i*1.71f), cos(i*2.4f)) * density * armScale
+                val dot = (.48f + if (i%7 == 0) .55f else 0f)*density*armScale
+                drawCircle(Color.White, dot, point, alpha = (.60f+.35f*turn))
+            }
         }
-        optics.project(pivot, elbow, stylus, r * (1.52f + .23f * magnification), azimuth, elevation, density)
-        if (turn < 1f) optics.paint(this, false, 1f - turn)
-        metal(pivot, elbow, 2.05f)
-        metal(elbow, stylus, 2.05f)
-        metal(stylus, stylus + (elbow - stylus) * .26f, 5.4f)
-        drawCircle(if (playing) p.gold else color, 1.4.dp.toPx() * armScale, stylus)
-        val hub = r * (.61f - .39f * turn)
-        drawCircle(shade, hub * 1.13f, pivot + shadow, alpha = .28f)
-        drawCircle(Brush.sweepGradient(listOf(steel, shade, steel, Color.White, steel, shade, steel), pivot), hub, pivot)
-        drawCircle(p.sheet, hub * .89f, pivot, alpha = .86f)
-        drawCircle(steel, hub * .56f, pivot, style = Stroke(.86.dp.toPx() * armScale))
-        drawCircle(color, hub * .21f, pivot)
-        if (turn < 1f) optics.paint(this, true, 1f - turn)
+        starlight(pivot, elbow, 34)
+        starlight(elbow, stylus, 22)
+        for (i in 0 until 44) {
+            val angle = i*2.39996323f
+            val spread = 5.dp.toPx()*armScale*kotlin.math.sqrt((i+.5f)/44f)
+            drawCircle(Color.White, .65.dp.toPx()*armScale,
+                pivot+Offset(cos(angle),sin(angle))*spread, alpha = .7f + .26f*sin(i*2.4f))
+        }
+        drawCircle(Color.White, 1.4.dp.toPx() * armScale, stylus)
+
     }
 }
 

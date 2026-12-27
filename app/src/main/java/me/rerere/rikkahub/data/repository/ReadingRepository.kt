@@ -138,35 +138,19 @@ class ReadingRepository(
     fun observeSeries(): Flow<List<ReadingSeriesEntity>> = dao.observeSeries()
     internal fun observeSeriesActivity() =
         dao.observeSeriesActivity(removedReadingGroupId(INFOSET_USER_ACTOR_ID)).distinctUntilChanged()
-    // The original owner column is retained as provenance. Shared access is a view
-    // over those same IDs. Reserved removal memberships never enter this view.
-    private suspend fun sharedGroups(): List<ReadingGroupEntity> = db.withTransaction {
-        val rows = dao.groupsNow().sortedWith(compareBy<ReadingGroupEntity>(
-            { it.ownerActorId != INFOSET_USER_ACTOR_ID }, { it.createdAt }, { it.groupId }))
-        val used = hashSetOf<String>()
-        val canonical = rows.map { row ->
-            val base = row.name.trim().removeSuffix("（我的副本）").ifBlank { "待整理" }
-            var label = base
-            var suffix = 1
-            while (!used.add(label.lowercase())) label = "$base · ${++suffix}"
-            if (label == row.name) row else row.copy(name = label)
-        }
-        val changes = canonical.filterIndexed { i, group -> rows[i] != group }
-        if (changes.isNotEmpty()) {
-            val links = changes.associate { it.groupId to dao.groupMembers(it.groupId) }
-            changes.forEach { dao.upsertGroup(it) }
-            check(dao.groupsNow().toSet() == canonical.toSet())
-            check(links.all { (id, old) -> dao.groupMembers(id) == old })
-        }
-        canonical
-    }
+    // New shared groups already use the canonical user owner; both authorized
+    // participants see and edit those stable IDs. Historical private groups retain
+    // their original names and memberships, and are never silently projected or rewritten.
+    private suspend fun sharedGroups(): List<ReadingGroupEntity> =
+        dao.groupsNow().filter { it.ownerActorId == INFOSET_USER_ACTOR_ID }
 
     fun observeGroups(): Flow<List<ReadingGroupEntity>> =
-        dao.observeGroups().onStart { sharedGroups() }.map { groups ->
-            groups.map { it.copy(ownerActorId = INFOSET_USER_ACTOR_ID) }
-        }
-    fun observeGroupedIds() = dao.observeGroupedItems().map { it.toSet() }
-    internal fun observeOwnedGroupMemberships(actor: String) = dao.observeOwnedGroupMemberships(actor)
+        dao.observeGroups().map { groups -> groups.filter { it.ownerActorId == INFOSET_USER_ACTOR_ID } }
+
+    fun observeGroupedIds() = dao.observeOwnedGroupMemberships(INFOSET_USER_ACTOR_ID)
+        .map { rows -> rows.mapTo(hashSetOf()) { it.readingItemId } }
+    internal fun observeOwnedGroupMemberships(actor: String) =
+        dao.observeOwnedGroupMemberships(INFOSET_USER_ACTOR_ID)
 
     internal data class BookClassificationSnapshot(
         val ownGroups: List<ReadingGroupEntity>,
@@ -233,7 +217,7 @@ class ReadingRepository(
     }
 
     fun observeGroupItemIds(groupId: String): Flow<Set<String>> =
-        dao.observeGroupItemIds(ordinaryReadingGroup(groupId), null).map { it.toSet() }
+        dao.observeGroupItemIds(ordinaryReadingGroup(groupId), INFOSET_USER_ACTOR_ID).map { it.toSet() }
 
     // Historical quotes stay linked to their own version, including after a newer edition arrives.
     fun observeShelfNotes(actor: String): Flow<List<ReadingAnnotationEntity>> =
@@ -307,7 +291,11 @@ class ReadingRepository(
         dao.getProgress(actorId, itemId, version)
             ?: dao.progressHistory(actorId, itemId).firstOrNull()?.copy(documentVersion = version)
     suspend fun exactProgress(actorId: String, itemId: String, version: Int): ReadingProgressEntity? = dao.getProgress(actorId, itemId, version)
-    suspend fun groupMembers(groupId: String): List<ReadingGroupMembershipEntity> = dao.groupMembers(ordinaryReadingGroup(groupId))
+    suspend fun groupMembers(groupId: String): List<ReadingGroupMembershipEntity> = db.withTransaction {
+        val group = requireNotNull(dao.getGroup(ordinaryReadingGroup(groupId))) { "分类不存在" }
+        require(group.ownerActorId == INFOSET_USER_ACTOR_ID) { "分类不可用" }
+        dao.groupMembers(group.groupId)
+    }
     suspend fun seriesMembers(seriesId: String): List<ReadingSeriesMemberEntity> = dao.seriesMembers(seriesId)
 
     suspend fun materializeSourceObject(
@@ -616,6 +604,7 @@ class ReadingRepository(
     suspend fun renameGroup(actorId: String, groupId: String, name: String) = db.withTransaction {
         val group = requireNotNull(dao.getGroup(ordinaryReadingGroup(groupId)))
         require(actorId.isNotBlank())
+            require(group.ownerActorId == INFOSET_USER_ACTOR_ID) { "分类不可用" }
         require(name.isNotBlank())
         require(sharedGroups().none { it.groupId != groupId && it.name.equals(name.trim(), true) }) { "已有同名分类" }
         dao.upsertGroup(group.copy(name = name.trim(), updatedAt = System.currentTimeMillis()))
@@ -625,6 +614,7 @@ class ReadingRepository(
         db.withTransaction {
             val group = requireNotNull(dao.getGroup(ordinaryReadingGroup(groupId)))
             require(actorId.isNotBlank())
+            require(group.ownerActorId == INFOSET_USER_ACTOR_ID) { "分类不可用" }
             if (removeBooks) {
                 require(actorId == INFOSET_USER_ACTOR_ID)
                 val ids = dao.groupMembers(groupId).map { it.readingItemId }
@@ -653,6 +643,7 @@ class ReadingRepository(
         return db.withTransaction {
             val group = requireNotNull(dao.getGroup(ordinaryReadingGroup(groupId)))
             require(actorId.isNotBlank())
+            require(group.ownerActorId == INFOSET_USER_ACTOR_ID) { "分类不可用" }
             val changed = changeMemberships(group.groupId, ids, included)
             val after = dao.groupMembers(group.groupId).mapTo(hashSetOf()) { it.readingItemId }
             check(ids.all { (it in after) == included }) { "分类归属核对失败，操作已撤回" }

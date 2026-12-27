@@ -3,7 +3,6 @@ package me.rerere.rikkahub.ui.pages.software.universe
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import kotlin.math.*
 
@@ -13,8 +12,8 @@ internal class RecordRig {
     private var anchor: String? = null
     private var yaw = 0f
     private var pitch = 0f
-    private val points = Array(200) { Offset.Zero }
-    private val depths = FloatArray(200)
+    private val points = Array(387) { Offset.Zero }
+    private val depths = FloatArray(387)
     private var radius = 0f
     private var light = 0f
 
@@ -51,58 +50,49 @@ internal class RecordRig {
         place(2, if (playing) .164f else .296f, .323f, if (playing) .062f else .24f)
         radius = .067f * focal / (2.75f - depths[0]).coerceAtLeast(.15f)
         light = .62f + .34f * cos(view.yaw - yaw + .54f) * cos(view.pitch - pitch)
-        for (j in 0..1) for (i in 0..96) {
-            val t = i * .06544985f
-            val r = .139f - .026f*j
-            place(3+j*97+i, x+r*(.82f*cos(t) + .19f*sin(t)),
-                y+r*(-.57f*cos(t) + (.29f - j*.24f)*sin(t)), z+r*.94f*sin(t))
+        // The bearing is a luminous dust knot, not an independent painted object.
+        // Each white stylus star uses exactly the same world-to-camera projection.
+        for (i in 0 until 192) {
+            val t = i * 2.39996323f
+            val r = .145f * sqrt((i + .5f) / 192f)
+            val zJitter = .064f * sin(i * 1.319f)
+            place(3+i, x+r*cos(t), y+r*sin(t), z+zJitter)
+        }
+        val endX = if (playing) .164f else .296f
+        val endZ = if (playing) .062f else .24f
+        for (i in 0 until 192) {
+            val section = i / 96
+            val t = (i % 96 + .5f) / 96f
+            val aX = if (section == 0) x else .403f
+            val aY = if (section == 0) y else .142f
+            val aZ = if (section == 0) z else .185f
+            val bX = if (section == 0) .403f else endX
+            val bY = if (section == 0) .142f else .323f
+            val bZ = if (section == 0) .185f else endZ
+            val spread = if (section == 1 && t > .78f) .025f else .014f
+            place(195+i, aX+(bX-aX)*t+spread*sin(i*2.39996323f),
+                aY+(bY-aY)*t+spread*cos(i*1.71f), aZ+(bZ-aZ)*t+spread*sin(i*1.319f))
         }
     }
 
     internal fun hubDepth() = depths[0]
 
     fun draw(scope: DrawScope, view: UniverseCamera, id: String, front: Boolean, opacity: Float,
-             playing: Boolean, economy: Boolean) = with(scope) {
+             playing: Boolean, economy: Boolean, tint: Color) = with(scope) {
         if (!front) project(view, id, size.width, size.height, playing)
         if (radius <= 0f) return@with
-        val hub = points[0]
-        val ice = Color(0xff94d6ff)
-        val gold = Color(0xffffd799)
         val unit = density * (radius / (13f*density)).coerceIn(.55f, 1.55f)
-        val belongs = (depths[0] >= 0f) == front
-        fun ring(near: Boolean) {
-            val step = if (economy) 3 else 1
-            for (j in 0..1) for (i in step..96 step step) {
-                val k = 3 + j*97 + i
-                val z = (depths[k] + depths[k-step])*.5f
-                if ((z >= 0f) != front || (z >= depths[0]) != near) continue
-                val tint = if (j == 0) ice else gold
-                val alpha = opacity * (.53f + .34f*cos(i*.131f) + .12f*light)
-                if (!economy) drawLine(tint, points[k-step], points[k], 6f*unit, StrokeCap.Round, alpha = alpha*.14f)
-                drawLine(tint, points[k-step], points[k], 1.65f*unit, StrokeCap.Round, alpha = alpha)
-                drawLine(Color.White, points[k-step], points[k], .55f*unit, StrokeCap.Round, alpha = alpha*light)
-            }
+        val stride = if (economy) 3 else 1
+        for (i in 3 until points.size step stride) {
+            if ((depths[i] >= 0f) != front) continue
+            val knot = i < 195
+            val hue = if (knot && i % 3 != 0) tint else Color.White
+            val depthAlpha = (.66f + .22f * depths[i]).coerceIn(.24f, .96f)
+            val alpha = opacity * depthAlpha * (.57f + .37f*abs(sin(i*1.71f)))
+            val dot = unit * (if (i % 11 == 0) 1.35f else .65f)
+            if (!economy && i % 11 == 0) drawCircle(Brush.radialGradient(
+                listOf(hue.copy(alpha = alpha*.45f), Color.Transparent), points[i], dot*5f), dot*5f, points[i])
+            drawCircle(hue, dot, points[i], alpha = alpha)
         }
-        ring(false)
-        for (j in 0..1) {
-            val axis = points[j+1] - points[j]
-            for (k in 0 until 16) {
-                val t = (k+.5f)/16
-                if (((1f-t)*depths[j] + t*depths[j+1] >= 0f) != front) continue
-                val start = points[j] + axis * (k/16f)
-                val end = points[j] + axis * ((k+1)/16f)
-                val width = if (j == 1 && k > 11) 4f else 1.9f
-                drawLine(ice, start, end, width*unit, StrokeCap.Round, alpha = opacity*(.42f+.5f*light))
-                drawLine(Color.White, start, end, .62f*unit, StrokeCap.Round, alpha = opacity*light)
-            }
-        }
-        if (belongs) {
-            drawCircle(Brush.radialGradient(listOf(ice.copy(.42f), Color.Transparent), hub, radius*3.4f),
-                radius*3.4f, hub, alpha = opacity)
-            val glint = hub + Offset(-.36f,-.41f)*radius
-            drawCircle(Brush.radialGradient(listOf(Color.White, ice, Color(0xff365081), Color(0xff071021), gold),
-                glint, radius*1.55f), radius, hub, alpha = opacity)
-        }
-        ring(true)
     }
 }

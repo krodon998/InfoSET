@@ -1015,7 +1015,7 @@ private fun legacyStarAlpha(atom: MemoryAtom): Float {
         .coerceIn(.20f, .94f)
 }
 
-private fun galaxyColorBucket(
+internal fun galaxyColorBucket(
     colorKey: String?,
     fallbackKey: String,
 ): Byte {

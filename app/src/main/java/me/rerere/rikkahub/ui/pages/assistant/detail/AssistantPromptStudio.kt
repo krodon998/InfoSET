@@ -37,11 +37,15 @@ import me.rerere.rikkahub.ui.pages.software.visual.SearchHeader
 @Composable
 internal fun AssistantPromptStudio(
     actor: Assistant, settings: Settings, vm: AssistantDetailVM,
-    active: Boolean = true, narration: @Composable () -> Unit,
+    active: Boolean = true, onContextVisible: (Boolean) -> Unit = {}, narration: @Composable () -> Unit,
 ) {
     val tabs = if (actor.isSecretary) listOf("工作指令", "上下文编排") else listOf("叙说与模板", "上下文编排", "任务提示词")
     val pager = rememberPagerState { tabs.size }
     var secretaryContext by remember(actor.id) { mutableStateOf(false) }
+    LaunchedEffect(active, pager.currentPage, actor.isSecretary) {
+        onContextVisible(active && pager.currentPage == 1 && !actor.isSecretary)
+    }
+    DisposableEffect(Unit) { onDispose { onContextVisible(false) } }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             val scope = rememberCoroutineScope()

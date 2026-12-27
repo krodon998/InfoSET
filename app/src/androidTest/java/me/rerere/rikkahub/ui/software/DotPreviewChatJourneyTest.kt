@@ -6,6 +6,8 @@ import android.util.Log
 import android.view.ViewConfiguration
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -16,6 +18,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
@@ -195,6 +198,107 @@ class DotPreviewChatJourneyTest {
             }
         }
     }
+    @Test fun chronologicalActionReceipts() = fixture { seed ->
+        // Synthetic receipts, inserted locally; no model, permission grant or tool is invoked.
+        val start = kotlin.time.Instant.fromEpochMilliseconds(1_000)
+        val end = kotlin.time.Instant.fromEpochMilliseconds(2_400)
+        fun receipt(id: String, name: String, input: String, result: String) =
+            UIMessagePart.Tool(id, name, input, output = listOf(UIMessagePart.Text(result)), startedAt = start, finishedAt = end)
+        val first = "目录已经核过。"
+        val second = "新的一页稍后再写。"
+        val parts = listOf(
+            UIMessagePart.Reasoning("核对本地目录。", createdAt = start, finishedAt = end),
+            receipt("fixture-r1", "infoset_reading", """{"action":"list_sections"}""", """{"ok":true}"""),
+            receipt("fixture-r2", "infoset_reading", """{"action":"read_section"}""", """{"ok":true}"""),
+            UIMessagePart.Text(first),
+            receipt("fixture-w", "workspace_write_file", "{}", """{"status":"failed","error":"fixture-only"}"""),
+            receipt("fixture-s", "infoset_tool_directory",
+                """{"action":"delegate_read","calls":[{"tool_name":"infoset_reading","arguments":{"action":"list_sections","item_id":"fixture-book"}}]}""",
+                """{"actor":"secretary","results":[{"tool_name":"infoset_reading","status":"returned","preview":"fixture-only"}]}"""),
+            UIMessagePart.Text(second),
+        )
+        val chat = seed.copy(messageNodes = emptyList()).updateCurrentMessages(listOf(UIMessage.user("请检查本地样例。"),
+            UIMessage.assistant("").copy(parts = parts)))
+        withPrimaryChat(chat) {
+            val tag = hasTestTag("chat.actionBadges")
+            val rows = compose.onAllNodes(tag, useUnmergedTree = true)
+            compose.waitUntil(15_000) { rows.fetchSemanticsNodes().size == 2 }
+            fun textTop(label: String) = compose.onAllNodes(hasText(label, substring = true), useUnmergedTree = true)
+                .fetchSemanticsNodes().first { it.boundsInRoot.height > 0f }.boundsInRoot.top
+            val inOrder = rows.fetchSemanticsNodes().sortedBy { it.boundsInRoot.top }
+            val a = textTop(first)
+            val b = textTop(second)
+            if (!baseline1246) {
+                val lineHeight = with(compose.density) { 36.dp.toPx() }
+                assertTrue("action line should breathe like a single-line bubble",
+                    inOrder.all { it.boundsInRoot.height + 1f >= lineHeight })
+            }
+            assertTrue("each action run must precede its own text",
+                inOrder[0].boundsInRoot.center.y < a && a < inOrder[1].boundsInRoot.center.y && inOrder[1].boundsInRoot.center.y < b)
+            val details = hasTestTag("chat.toolBlock")
+            assertTrue(compose.onAllNodes(details, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+            screenshot("53-closed")
+            // Use the actual badge owning each actor, not the long-press emoji menu.
+            fun toggle(actor: String) {
+                val target = tag and hasAnyDescendant(hasContentDescription(actor, substring = true))
+                val row = compose.onNode(target, useUnmergedTree = true)
+                row.performScrollTo().assertIsDisplayed().performClick()
+                compose.waitForIdle()
+            }
+            toggle("2 次")
+            val success = hasTestTag("chat.tool.Succeeded")
+            assertEquals(2, compose.onAllNodes(success, useUnmergedTree = true).fetchSemanticsNodes().size)
+            screenshot("53-success")
+            // Keep a real finger down through the platform long-press interval.
+            // Capture while held, then cancel without triggering a second toggle.
+            val held = compose.onNode(tag and hasAnyDescendant(hasContentDescription("2 次", substring = true)),
+                useUnmergedTree = true)
+            held.assertIsDisplayed()
+            compose.awaitUniverseFrame()
+            val resting = held.captureToImage().asAndroidBitmap()
+            held.performTouchInput { down(center) }
+            try {
+                val holdMs = ViewConfiguration.getLongPressTimeout().toLong() + 350L
+                // Advance Compose's clock as well as real Android time: the
+                // scroll container delays PressInteraction emission until tap
+                // timeout, and screenshots must see a committed pressed frame.
+                compose.mainClock.advanceTimeBy(holdMs)
+                Thread.sleep(holdMs)
+                compose.awaitUniverseFrame()
+                assertEquals(2, compose.onAllNodes(success, useUnmergedTree = true).fetchSemanticsNodes().size)
+                val pressed = held.captureToImage().asAndroidBitmap()
+                assertTrue("holding must change pixels in the action row", !resting.sameAs(pressed))
+                screenshot("53-held")
+            } finally {
+                compose.onRoot(useUnmergedTree = true).performTouchInput { cancel() }
+            }
+            compose.waitForIdle()
+            assertEquals(2, compose.onAllNodes(success, useUnmergedTree = true).fetchSemanticsNodes().size)
+            toggle("2 次")
+            if (baseline1246) {
+                // Honest before-evidence: the old mailbox privacy bridge
+                // incorrectly turns the secretary directory receipt into a
+                // future-letter placeholder. Do not invent a secretary badge.
+                compose.onNode(hasText("未来信 · 请前往信箱查看", substring = true)).assertIsDisplayed()
+                toggle("写入／创作")
+            } else {
+                // Identical persisted fixture must now expose both real statuses.
+                toggle("秘书")
+                compose.onNode(hasTestTag("chat.tool.Returned"), useUnmergedTree = true).assertIsDisplayed()
+                compose.onNode(hasText("未来信 · 请前往信箱查看", substring = true)).assertDoesNotExist()
+            }
+            val failed = compose.onNode(hasTestTag("chat.tool.Failed"), useUnmergedTree = true)
+            failed.performScrollTo().assertIsDisplayed()
+            screenshot("53-failed-secretary")
+            failed.performTouchInput { click() }
+            // Verify the underlying sheet really opened; no raw provider result is put into a badge.
+            compose.waitUntil(8_000) {
+                compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle), useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+        }
+    }
+
     @Test fun compressionAndCache() = fixture { chat ->
         withPrimaryChat(chat) {
             open(hasContentDescription("聊天设置"))
@@ -248,7 +352,7 @@ class DotPreviewChatJourneyTest {
                         open(modelRow)
                         awaitNode(hasTestTag("routing.picker"))
                         screenshot("14-agent-model-pool")
-                        if (!baseline1246) {
+                        if (!baseline1246 || atlasFollowup) {
                             val searchToggle = hasContentDescription("查找模型或供应商") and
                                 hasClickAction() and !hasSetTextAction()
                             val searchField = hasContentDescription("查找模型或供应商") and hasSetTextAction()
@@ -256,17 +360,24 @@ class DotPreviewChatJourneyTest {
                             awaitNode(searchField)
                             compose.onNode(searchField).assertIsDisplayed()
                             screenshot("14-pool-search")
-                            open(searchToggle)
+                            if (beforeFollowup) open(searchToggle)
+                            else open(hasContentDescription("收起搜索"))
                             compose.waitUntil(15_000) {
                                 compose.onAllNodes(searchField).fetchSemanticsNodes().isEmpty()
                             }
-                            open(hasContentDescription("模型池设置"))
-                            open(hasText("恢复继承"))
-                            awaitNode(hasText("恢复继承？"))
-                            screenshot("14-pool-reset")
-                            open(hasText("取消"))
-                            compose.waitUntil(15_000) {
-                                compose.onAllNodes(hasText("恢复继承？")).fetchSemanticsNodes().isEmpty()
+                            if (beforeFollowup) {
+                                open(hasContentDescription("模型池设置"))
+                                open(hasText("恢复继承"))
+                                awaitNode(hasText("恢复继承？"))
+                                screenshot("14-pool-reset")
+                                open(hasText("取消"))
+                            } else {
+                                val default = hasTestTag("routing.default")
+                                awaitNode(default)
+                                open(default)
+                                compose.onNode(default).assertIsDisplayed()
+                                screenshot("14-pool-reset")
+                                compose.onNode(hasText("恢复继承")).assertDoesNotExist()
                             }
                         }
                         // The picker search can leave the IME active after canceling

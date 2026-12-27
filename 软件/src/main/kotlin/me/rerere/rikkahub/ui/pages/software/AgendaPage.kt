@@ -79,10 +79,6 @@ internal fun AgendaPage(
     var mode by rememberSaveable { mutableIntStateOf(if (direct) 3 else 1) }
     var search by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
-    var trash by rememberSaveable { mutableStateOf(false) }
-    if (trash) key(actor) {
-        AgendaTrash(db, tasks, scheduler, user, actor) { trash = false }
-    }
     var filters by remember { mutableStateOf(false) }
     var focusKey by remember { mutableStateOf<String?>(null) }
     var filter by rememberSaveable { mutableStateOf(TaskList.ALL) }
@@ -194,7 +190,6 @@ internal fun AgendaPage(
                         LifeTabs(TaskList.entries.map { it.label }, filter.ordinal, "tasks.tabs", tabBackdrop, compact = true) {
                             filter = TaskList.entries[it]
                         }
-                        TextButton({ trash = true }, Modifier.align(Alignment.End)) { Text("最近删除") }
                         Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp).widthIn(max = 288.dp)) {
                             LifeTabs(listOf("按日期", "按创建时间"), if (byDate) 0 else 1,
                                 "tasks.sort", tabBackdrop, compact = true) { byDate = it == 0 }

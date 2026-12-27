@@ -59,6 +59,22 @@ class ReadingRepositoryTest {
         assertTrue(dao.removedEvents(listOf(row.owner)).first().isEmpty())
     }
 
+    @Test fun activeCalendarDeleteDoesNotExposeOrChangeExistingTombstone() = runBlocking {
+        val dao = db.lifeDao()
+        val row = me.rerere.rikkahub.data.db.entity.CalendarEvent("active", "owner", "title", "note",
+            123L, "Asia/Shanghai", false, 7, 5, "rid")
+        dao.save(row)
+        val old = row.copy(id = "legacy", removedAt = 99L)
+        dao.save(old)
+        assertEquals(0, dao.removeActiveEvent(row.id, "other"))
+        assertEquals(0, dao.removeActiveEvent(old.id, old.owner))
+        assertEquals(1, dao.removeActiveEvent(row.id, row.owner))
+        assertNull(dao.event(row.id))
+        assertTrue(dao.events(listOf(row.owner)).first().isEmpty())
+        assertEquals(listOf(old), dao.removedEvents(listOf(row.owner)).first())
+        assertEquals(0, dao.restoreEvent(row.id, row.owner))
+    }
+
     @Test fun chatBookReferenceRevalidatesEditionAndBothRemovedScopes() = runBlocking {
         val chapter = reading.writeChapter("writer", "share-ref", null, "测试书", "第一章", "原文", "Aire")
         val series = requireNotNull(chapter.seriesId)
@@ -684,19 +700,29 @@ class ReadingRepositoryTest {
         db.readingDao().upsertGroup(legacy)
         db.readingDao().upsertGroup(original.copy(groupId = "collision"))
         db.readingDao().upsertGroup(original.copy(groupId = "copy", name = original.name + "（我的副本）"))
-        val migrated = reading.observeGroups().first()
-        assertEquals(3, migrated.map { it.name }.distinct().size)
-        assertTrue(migrated.all { it.ownerActorId == owner })
-        assertEquals(migrated, reading.observeGroups().first())
-        assertEquals(partner, db.readingDao().getGroup(original.groupId)?.ownerActorId)
-        reading.renameGroup(owner, original.groupId, "共享阅读")
-        assertEquals(ids, reading.groupMembers(original.groupId).map { it.readingItemId })
+        val visible = reading.observeGroups().first()
+        assertEquals(setOf("collision", "copy"), visible.map { it.groupId }.toSet())
+        assertTrue(visible.all { it.ownerActorId == owner })
+        assertEquals(visible, reading.observeGroups().first())
+        assertEquals(legacy, db.readingDao().getGroup(original.groupId))
+        assertTrue(runCatching { reading.renameGroup(owner, original.groupId, "共享阅读") }.isFailure)
+        assertTrue(runCatching { reading.deleteGroup(owner, original.groupId) }.isFailure)
+        assertTrue(runCatching { reading.setGroupMembers(owner, original.groupId, listOf(ids.first()), false) }.isFailure)
+        assertTrue(runCatching { reading.groupMembers(original.groupId) }.isFailure)
+        assertTrue(reading.observeGroupItemIds(original.groupId).first().isEmpty())
+        assertTrue(reading.observeOwnedGroupMemberships(owner).first().none { it.groupId == original.groupId })
+        // The actual books remain accessible and can join the canonical shared group.
+        reading.addToGroup(partner, "collision", ids.first())
+        assertEquals(setOf(ids.first()), reading.observeGroupItemIds("collision").first())
+        assertEquals(ids, db.readingDao().groupMembers(original.groupId).map { it.readingItemId })
         assertEquals(setOf(ids.last()), reading.observeRemovedIds(owner).first())
         assertEquals(1, reading.progress(owner, ids.first(), 1)?.anchorOffset)
         assertEquals(2, reading.progress(partner, ids.first(), 1)?.anchorOffset)
         assertEquals(2, reading.allItems().size)
         reading.deleteGroup(owner, "copy")
-        assertEquals(ids, reading.groupMembers(original.groupId).map { it.readingItemId })
+        assertEquals(legacy, db.readingDao().getGroup(original.groupId))
+        assertEquals(ids, db.readingDao().groupMembers(original.groupId).map { it.readingItemId })
+
     }
 
     @Test

@@ -73,6 +73,9 @@ interface LifeDAO {
     @Query("DELETE FROM calendar_event WHERE owner=:owner AND id=:id AND removedAt IS NOT NULL")
     suspend fun purgeEvent(id: String, owner: String): Int
 
+    @Query("DELETE FROM calendar_event WHERE id=:id AND owner=:owner AND removedAt IS NULL")
+    suspend fun removeActiveEvent(id: String, owner: String): Int
+
     @Query("DELETE FROM calendar_event WHERE id=:id AND owner=:owner")
     suspend fun remove(id: String, owner: String): Int
 }

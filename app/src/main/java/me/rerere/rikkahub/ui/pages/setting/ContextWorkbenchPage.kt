@@ -107,6 +107,16 @@ import me.rerere.rikkahub.ui.theme.CustomColors
 import org.koin.androidx.compose.koinViewModel
 
 @Composable
+internal fun ContextWorkbenchInfo(embedded: Boolean, configuration: ContextConfiguration) {
+    SettingInfo("编排详情") {
+        Text(if (embedded) "仅用于此助手，未单独保存时沿用共用编排" else "叙说共用编排")
+        Text("第 ${configuration.version} 版 · 重载 ${configuration.reloadGeneration} 次")
+        if (configuration.minimalMode) Text("旧配置启用了最小上下文；恢复默认编排并保存后退出。")
+        Text("恢复默认仅替换当前草稿的插槽、顺序及当前预设选择；保存后用于下一轮。已保存的预设与历史保留。刷新只读取会话和请求快照。")
+    }
+}
+
+@Composable
 fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = null, forAssistant: Uuid? = null) {
     val raw by vm.settings.collectAsStateWithLifecycle()
     if (raw.init || (forAssistant != null && raw.assistants.none { it.id == forAssistant })) return
@@ -276,17 +286,6 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
     }
 
     var reloadAsked by remember { mutableStateOf(false) }
-    @Composable
-    fun ContextControls() {
-        FilterChip(selected = draft.minimalMode, enabled = canSave,
-            onClick = { draft = draft.copy(minimalMode = !draft.minimalMode) },
-            label = { Text(if (draft.minimalMode) "最小上下文 · 开" else "最小上下文") })
-        SettingInfo("编排详情") {
-            Text(if (forAssistant == null) "叙说共用编排" else "仅用于此助手，未单独保存时沿用共用编排")
-            Text("第 ${draft.version} 版 · 重载 ${draft.reloadGeneration} 次")
-            Text("最小上下文保留本轮消息。保存后用于下一轮。下方刷新只读取会话和请求快照。")
-        }
-    }
     var resetAsked by remember { mutableStateOf(false) }
     if (resetAsked) SoftwareAlertDialog(
         onDismissRequest = { resetAsked = false },
@@ -315,7 +314,7 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
             if (forAssistant == null) LargeFlexibleTopAppBar(
                 title = { Text("上下文编排", maxLines = 1) },
                 navigationIcon = { BackButton() },
-                actions = { ContextControls() },
+                actions = { ContextWorkbenchInfo(forAssistant != null, draft) },
                 scrollBehavior = scrollBehavior,
                 colors = CustomColors.topBarColors,
             )
@@ -366,12 +365,6 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
             },
         ) {
             item {
-                if (forAssistant != null) Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) { ContextControls() }
-                }
-            }
-
-            item {
                 Surface(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
                     shape = MaterialTheme.shapes.extraLarge,
@@ -385,8 +378,8 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
                                 androidx.compose.foundation.Canvas(Modifier.size(24.dp).semantics { contentDescription = "重新装配上下文" }) {
                                     fun line(x: Float, y: Float, u: Float, v: Float, width: Float = 1.65f) {
                                         val k = size.width / 24f
-                                        drawLine(ink, androidx.compose.ui.geometry.Offset(x*k,y*k),
-                                            androidx.compose.ui.geometry.Offset(u*k,v*k), width*k, androidx.compose.ui.graphics.StrokeCap.Round)
+                                        drawLine(ink, androidx.compose.ui.geometry.Offset((24f-x)*k,y*k),
+                                            androidx.compose.ui.geometry.Offset((24f-u)*k,v*k), width*k, androidx.compose.ui.graphics.StrokeCap.Round)
                                     }
                                     line(3f,20f,13f,8f,2.5f)
                                     line(7f,5f,11f,3f); line(11f,3f,18f,9f,3f)

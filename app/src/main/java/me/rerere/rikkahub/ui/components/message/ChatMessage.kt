@@ -751,6 +751,7 @@ private fun MessagePartsBlock(
                     if (!foldable || detailsOpen || focused) ChainOfThought(
                         modifier = Modifier
                             .padding(end = if (LocalSoftwareSurface.current) OppositePortraitInset else 0.dp)
+                            .then(if (foldable) Modifier.widthIn(max = 292.dp) else Modifier)
                             .testTag("chat.toolBlock"),
                         steps = block.steps,
                         collapsedVisibleCount = if (foldable) block.steps.size else collapsedVisibleCount,
@@ -759,7 +760,7 @@ private fun MessagePartsBlock(
                         } else null,
                         collapsedAdaptiveWidth = isReasoningOnlyBlock,
                         cardColors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+                            containerColor = if (foldable) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh.copy(
                                 alpha = settings.displaySetting.bubbleOpacity
                             ),
                         ),
@@ -769,6 +770,7 @@ private fun MessagePartsBlock(
                                 key(step.reasoning.createdAt) {
                                     ChatMessageReasoningStep(
                                         reasoning = step.reasoning,
+                                        compactReceipt = foldable,
                                         live = loading,
                                         model = model,
                                         assistant = assistant,
@@ -787,6 +789,7 @@ private fun MessagePartsBlock(
                                     } else {
                                         ChatMessageToolStep(
                                             tool = step.tool,
+                                            compactReceipt = foldable,
                                             sourceMessageId = message.id.toString(),
                                             onQuestionnaireLongPress = {
                                                 val partIndex = parts.indexOf(step.tool)
@@ -808,7 +811,7 @@ private fun MessagePartsBlock(
 
                             is ThinkingStep.ServerToolStep -> {
                                 key(message.id, step.tool.toolCallId, step.tool.partId) {
-                                    ChatMessageServerToolStep(tool = step.tool, live = loading)
+                                    ChatMessageServerToolStep(tool = step.tool, live = loading, compactReceipt = foldable)
                                 }
                             }
 

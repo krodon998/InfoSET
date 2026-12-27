@@ -198,6 +198,7 @@ fun ChainOfThoughtScope.ChatMessageReasoningStep(
     fadeHeight: Float = 64f,
     collapsedAdaptiveWidth: Boolean = false,
     live: Boolean = true,
+    compactReceipt: Boolean = false,
 ) {
     val (state, loading) = rememberReasoningState(reasoning, live)
     val thinkingTitle = reasoning.reasoning.extractThinkingTitle()
@@ -209,7 +210,8 @@ fun ChainOfThoughtScope.ChatMessageReasoningStep(
         expanded = state.expandState == ReasoningCardState.Expanded,
         onExpandedChange = { state.onExpandedChange(it, loading && showPreview) },
         icon = {
-            Icon(
+            if (compactReceipt) OpenActionGlyph(ThinkingStep.ReasoningStep(reasoning), live)
+            else Icon(
                 imageVector = HugeIcons.Idea01,
                 contentDescription = null,
                 modifier = Modifier.size(16.dp),
