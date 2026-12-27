@@ -1276,6 +1276,24 @@ class ChatTimelineJourneyTest {
                 assertEquals(targetIndex, repository.readerOffset(history.id.toString(), target.id.toString()))
             }
             withPrimaryChat(primary) { activity ->
+                // SearchPage supplies these descriptions via stringResource.
+                // The other window controls use literal Chinese, so those UI
+                // labels do not establish the actual Activity's resource locale.
+                lateinit var clearSearchLabel: String
+                lateinit var searchTitle: String
+                lateinit var searchHint: String
+                activity.onActivity { host ->
+                    clearSearchLabel = host.getString(R.string.skills_page_clear_search)
+                    searchTitle = host.getString(R.string.search_page_title)
+                    searchHint = host.getString(R.string.search_page_placeholder)
+                }
+                val search = hasSetTextAction() and hasContentDescription(searchHint)
+                val clearSearch = hasContentDescription(clearSearchLabel)
+                val collapse = hasContentDescription("收起搜索")
+                val magnifier = hasContentDescription(searchTitle)
+                val emptyEditor = search and SemanticsMatcher.expectValue(
+                    SemanticsProperties.EditableText, androidx.compose.ui.text.AnnotatedString(""),
+                )
                 fun awaitArchiveStep(step: String, matcher: SemanticsMatcher) {
                     try {
                         compose.waitUntil(25_000) {
@@ -1291,6 +1309,10 @@ class ChatTimelineJourneyTest {
                             "sourceWindow" to hasText(history.title),
                             "reader" to hasTestTag("history.reader"),
                             "search" to hasSetTextAction(),
+                            "messageEditor" to search,
+                            "clear($clearSearchLabel)" to clearSearch,
+                            "collapse" to collapse,
+                            "magnifier($searchTitle)" to magnifier,
                             "targetVersion" to hasTestTag("history.message.${target.messages.last().id}"),
                         ).joinToString { (label, node) ->
                             val count = runCatching { compose.onAllNodes(node).fetchSemanticsNodes().size }.getOrNull()
@@ -1347,21 +1369,24 @@ class ChatTimelineJourneyTest {
                 val searchEntry = hasText("搜索消息正文")
                 awaitArchiveStep("message search entry", searchEntry)
                 compose.onNode(searchEntry).performClick()
-                val search = hasSetTextAction()
                 val seededField = search and hasText(keyword)
                 awaitArchiveStep("forwarded query", seededField)
                 val hit = hasText(history.title) and hasText(keyword, substring = true) and hasText("版本 2/2 · 历史")
                 awaitArchiveStep("historical version result", hit)
-                val clearSearch = hasContentDescription("清除")
                 awaitArchiveStep("clear search", clearSearch)
                 compose.onNode(clearSearch).performClick()
+                awaitArchiveStep("empty editor after clear", emptyEditor)
                 compose.onNode(search).assertIsDisplayed()
                 compose.onNode(clearSearch).assertDoesNotExist()
-                compose.onNode(hasContentDescription("收起搜索")).performClick()
-                val magnifier = hasContentDescription("搜索消息")
+                compose.waitUntil(25_000) { compose.onAllNodes(hit).fetchSemanticsNodes().isEmpty() }
+                compose.onNode(hit).assertDoesNotExist()
+                awaitArchiveStep("collapse empty search", collapse)
+                compose.onNode(collapse).performClick()
                 awaitArchiveStep("collapsed search", magnifier)
+                compose.waitUntil(25_000) { compose.onAllNodes(search).fetchSemanticsNodes().isEmpty() }
+                compose.onNode(search).assertDoesNotExist()
                 compose.onNode(magnifier).performClick()
-                awaitArchiveStep("reopened search", search)
+                awaitArchiveStep("reopened empty search", emptyEditor)
                 compose.onNode(search).performTextReplacement(keyword)
                 compose.onNode(search).performImeAction()
                 awaitArchiveStep("same historical result after reopening", hit)
