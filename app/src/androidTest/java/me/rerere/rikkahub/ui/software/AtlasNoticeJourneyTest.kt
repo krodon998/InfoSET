@@ -17,6 +17,7 @@ import me.rerere.rikkahub.ui.components.ui.GlassNotice
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
 import me.rerere.rikkahub.ui.components.ui.noticeLens
 import me.rerere.ui.toast.Toaster
+import me.rerere.ui.toast.ToasterState
 import me.rerere.ui.toast.rememberToasterState
 import org.junit.Rule
 import org.junit.Test
@@ -28,11 +29,13 @@ class AtlasNoticeJourneyTest {
         var dark by mutableStateOf(false)
         val state = SnackbarHostState()
         var result: SnackbarResult? = null
+        lateinit var toasterState: ToasterState
         compose.setContent {
             CompositionLocalProvider(LocalDarkMode provides dark) {
             MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
                 val front = rememberHazeState()
                 val queue = rememberToasterState()
+                SideEffect { toasterState = queue }
                 val colors = MaterialTheme.colorScheme
                 Box(Modifier.fillMaxSize()) {
                     Column(Modifier.fillMaxSize().hazeSource(front).background(Brush.linearGradient(
@@ -46,7 +49,6 @@ class AtlasNoticeJourneyTest {
                 }
                 LaunchedEffect(Unit) {
                     queue.show("保存完成", duration = Duration.INFINITE)
-                    queue.show("分类已更新", duration = Duration.INFINITE)
                     result = state.showSnackbar("收藏已移除", "撤销", withDismissAction = true,
                         duration = SnackbarDuration.Indefinite)
                 }
@@ -59,11 +61,19 @@ class AtlasNoticeJourneyTest {
             captureJourneyWindow("atlas-notice-" + name + ".png")
         }
         compose.onNodeWithText("撤销").assertIsDisplayed()
+        compose.onNodeWithText("保存完成").assertIsDisplayed()
+        // Routine confirmations deliberately share one visible slot. Verify a real
+        // replacement after the first toast has appeared, rather than tapping a stale item.
+        compose.runOnIdle { toasterState.show("分类已更新", duration = Duration.INFINITE) }
+        compose.waitForIdle()
+        compose.onNodeWithText("分类已更新").assertIsDisplayed()
+        compose.onNodeWithText("保存完成").assertDoesNotExist()
         frame("day")
         compose.runOnIdle { dark = true }
         frame("night")
-        compose.onNodeWithText("保存完成").performClick()
-        compose.onNodeWithText("分类已更新").assertIsDisplayed()
+        compose.onNodeWithText("分类已更新").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("分类已更新").assertDoesNotExist()
         compose.onNodeWithText("撤销").performClick()
         compose.runOnIdle { check(result == SnackbarResult.ActionPerformed) }
     }

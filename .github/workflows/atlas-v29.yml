@@ -20,11 +20,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 0
       - name: Use identical Android probes with the selected production sources
         if: matrix.variant == 'before'
         run: |
-          test "$(git rev-parse HEAD^)" = "$ATLAS_BASE"
+          test "$(git rev-parse "$ATLAS_BASE^{commit}")" = "$ATLAS_BASE"
+          git merge-base --is-ancestor "$ATLAS_BASE" HEAD
           git restore --source="$ATLAS_BASE" -- app/src/main app/src/test 软件/src/main ui/src/main
           # The old notice hosts take no optical modifier or shared source.
           probe=app/src/androidTest/java/me/rerere/rikkahub/ui/software/AtlasNoticeJourneyTest.kt

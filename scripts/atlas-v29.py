@@ -64,6 +64,33 @@ def chapters(variant):
             spec['images'].setdefault(name + '.png', 'V' + number + '-' + title + '-' + name)
     return list(selected.values())
 
+_original_capture = walk.capture
+
+
+def capture_with_startup_retry(chapter, root, revision):
+    result = _original_capture(chapter, root, revision)
+    if os.environ.get('ATLAS_VARIANT') != 'before' or chapter['id'] != '05-compression' or result.get('test_passed'):
+        return result
+    out = root / chapter['id']
+    raw = (out / '真实测试记录.txt').read_text(encoding='utf-8')
+    diag = out / '失败诊断.txt'
+    diagnostic = diag.read_text(encoding='utf-8') if diag.is_file() else ''
+    if 'INSTRUMENTATION_RESULT: shortMsg=Process crashed.' not in raw or not any(
+        'com.infoset.app.debug' in line and 'timeout publishing content providers' in line
+        for line in diagnostic.splitlines()
+    ):
+        return result
+    first = root / (chapter['id'] + '-startup-crash-attempt-1')
+    out.rename(first)
+    print(chapter['id'], '启动时 ContentProvider 发布超时；保留首次失败证据，重新执行一次', flush=True)
+    retried = _original_capture(chapter, root, revision)
+    retried['retry'] = {'reason': 'OS startup timeout publishing content providers', 'attempt': 2,
+                        'prior_attempt': '../' + first.name + '/证据.json',
+                        'prior_evidence_sha256': walk.sha256(first / '证据.json')}
+    (out / '证据.json').write_text(json.dumps(retried, ensure_ascii=False, indent=2), encoding='utf-8')
+    return retried
+
+
 def compare(root):
     esc = html.escape
     cards = []
@@ -93,6 +120,10 @@ def compare(root):
             cards.append('<p>' + ('完整应用路径' if ch['level'] == 'route' else '生产组件直入') + '</p>')
             if rec:
                 cards.append(f'<a href="{prefix}证据.json">来源与哈希</a> · <a href="{prefix}真实测试记录.txt">测试记录</a>')
+                retry = rec.get('retry', {})
+                prior = retry.get('prior_attempt')
+                if prior:
+                    cards.append(f'<p>首次启动故障后仅补拍一次 · <a href="{esc(prefix + prior)}">首次失败证据</a></p>')
             for i, clip in enumerate(rec.get('videos', []),1):
                 url = esc(prefix + clip['file'])
                 cards.append(f'<a href="{url}">第 {i} 段实录 ↗</a>')
@@ -130,4 +161,5 @@ if __name__ == '__main__':
     # The shared recorder's generic per-group HTML points at another preview.
     # Only publish the matching comparison index here.
     walk.write_index = lambda *_: None
+    walk.capture = capture_with_startup_retry
     walk.main()
