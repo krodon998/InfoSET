@@ -3,6 +3,8 @@ package me.rerere.rikkahub.ui.software
 import android.content.Intent
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasStateDescription
@@ -266,13 +268,38 @@ class MemoryUniverseP10JourneyTest {
                 compose.onNodeWithTag("memory.archive.more").assertDoesNotExist()
                 compose.onNodeWithTag("memory.archive.search.open").performClick()
                 awaitNode(hasTestTag("memory.archive.search"))
-                awaitNode(hasTestTag("memory.archive.more"))
-                compose.onNodeWithTag("memory.archive.more").performClick()
+                val more = hasTestTag("memory.archive.more")
+                val dormant = hasTestTag("memory.archive.filter/dormant")
+                awaitNode(more and hasStateDescription("已收起"))
+                // Search and keyboard can move the top inset. Let their
+                // layout settle before touching the actual More button.
+                compose.waitForIdle()
+                list.performScrollToIndex(0)
+                compose.waitForIdle()
+                compose.onNode(more and hasStateDescription("已收起")).assertIsDisplayed()
+                    .performTouchInput { click() }
+                try {
+                    awaitNode(more and hasStateDescription("已展开"))
+                    awaitNode(dormant)
+                } catch (failure: Exception) {
+                    // Log only stable control tags/states, never archive text.
+                    val controls = compose.onAllNodes(SemanticsMatcher("archive filter controls") { node ->
+                        node.config.getOrNull(SemanticsProperties.TestTag)?.let {
+                            it == "memory.archive.more" || it.startsWith("memory.archive.filter/")
+                        } == true
+                    }, useUnmergedTree = true).fetchSemanticsNodes().take(12).map {
+                        it.config.getOrNull(SemanticsProperties.TestTag) to
+                            it.config.getOrNull(SemanticsProperties.StateDescription)
+                    }
+                    android.util.Log.e("P10ArchiveFilter", controls.toString())
+                    throw failure
+                }
                 fun selectFilter(name: String) {
                     list.performScrollToIndex(0)
                     val selector = hasTestTag("memory.archive.filter/" + name)
                     awaitNode(selector)
                     compose.onNode(selector).performSemanticsAction(SemanticsActions.OnClick)
+                    awaitNode(selector and isSelected())
                 }
                 selectFilter("dormant")
                 val dormantRow = hasTestTag("memory.archive.atom/" + dormantId)

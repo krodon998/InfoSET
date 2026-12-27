@@ -29,6 +29,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import me.rerere.rikkahub.ui.pages.memory.universe.ArchiveFilter
@@ -45,9 +46,17 @@ private val additional = listOf(ArchiveFilter.DORMANT, ArchiveFilter.REVIEW_GALA
 
 @Composable
 internal fun ArchiveFilterStrip(selected: ArchiveFilter, scoped: Boolean, select: (ArchiveFilter) -> Unit) {
+    val disclosure = rememberSaveable(scoped) { mutableStateOf(!scoped && selected in additional) }
+    ArchiveFilterStrip(selected, scoped, disclosure, select)
+}
+
+/** The archive owns disclosure outside its virtualized filter item. */
+@Composable
+internal fun ArchiveFilterStrip(selected: ArchiveFilter, scoped: Boolean,
+    disclosure: MutableState<Boolean>, select: (ArchiveFilter) -> Unit) {
     val primary = if (scoped) withinGalaxy else everyday
     val extra = if (scoped) emptyList() else additional
-    var expanded by rememberSaveable(scoped) { mutableStateOf(selected in extra) }
+    var expanded by disclosure
     val motion = Infoset.env.atlasMotion
     val p = Infoset.palette
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
@@ -157,6 +166,7 @@ internal fun ArchiveFilterStrip(selected: ArchiveFilter, scoped: Boolean, select
                 .size(48.dp).testTag("memory.archive.more")
                 .clickable(press, indication = null, role = Role.Button) { expanded = !expanded }
                 .semantics {
+                    stateDescription = if (expanded) "已展开" else "已收起"
                     contentDescription = if (!expanded && selected in extra) {
                         label + "，当前为" + archiveFilterLabel(selected)
                     } else {
