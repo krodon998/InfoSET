@@ -91,8 +91,9 @@ class TaskModelProfileTest {
         assertEquals(configured.localTaskModelProfile(owner.id, TaskModelKey.CHAT).effort,
             savedDefault.localTaskModelProfile(owner.id, TaskModelKey.CHAT).effort)
         assertEquals(global.modelRoutingPolicy, savedDefault.modelRoutingPolicy)
-        assertEquals(refs.take(2).reversed(), savedDefault.routingForTaskProfile(owner.id,
-            ModelOperation.CHAT, TaskModelKey.CHAT.name, "").resolveModelCandidates(ModelOperation.CHAT).map { it.ref })
+        val route = savedDefault.routingForTaskProfile(owner.id, ModelOperation.CHAT, TaskModelKey.CHAT.name, "")
+        assertEquals(refs.take(2), route.resolveModelCandidates(ModelOperation.CHAT).map { it.ref })
+        assertEquals(refs.take(2).reversed(), route.effectiveModelPool(ModelOperation.CHAT)?.priority)
     }
 
     @Test fun explicitEmptyPoolNeverFallsBackAndSecretaryCannotInheritAireProfiles() {

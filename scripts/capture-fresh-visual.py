@@ -57,7 +57,7 @@ for theme in ("light", "dark"):
         ("chat", "chat", "叙说与玻璃", "04-narration",
          "dot-chat-01-narration dot-chat-02-model-picker dot-chat-03-message-actions dot-chat-04-reactions dot-chat-05-composer-draft"),
         ("shelf", "life", "书架与阅读", "10-reading",
-         "dot-life-01-bookshelf dot-life-01a-bookshelf-spine dot-life-02-book-detail dot-life-03-reader dot-life-04-reader-controls"),
+         "dot-life-01-bookshelf dot-life-01a-bookshelf-spine dot-life-02-book-detail dot-life-03-reader dot-life-04-reader-controls dot-life-05-reader-settings"),
         ("diary", "life", "日记", "11-diary",
          "dot-life-06-diary-curtain dot-life-07-diary-editor dot-life-08-diary-saved"),
         ("mail", "life", "信箱、信封和拆封", "16-mail",
@@ -66,6 +66,13 @@ for theme in ("light", "dark"):
         add(group, ident + "-" + theme, title, source[original]["method"], names.split(),
             theme=theme, level="component" if ident == "mail" else "route",
             note="静帧测试，不能证明真实动效。" + (" 真实生产信箱组件与本地内存数据库，非完整导航。" if ident == "mail" else ""))
+
+        if ident == "shelf":
+            CHAPTERS[-1]["motion_clock"] = "Android Choreographer / native input (unmodified stills only)"
+            for suffix in ("01a-spine-failure-before-grid","01a-spine-failure-before-menu",
+                           "01a-spine-failure-real-window","bookshelf-native-missing-target"):
+                name="dot-life-"+suffix
+                CHAPTERS[-1]["optional"][name+".png"] = name
 
 for theme in ("light", "dark"):
     add("chat", "checkpoint-" + theme, "已存压缩检查点、光带与返回位置", prefix + "DotPreviewChatJourneyTest#savedCheckpointOrbitReturnsToChat",
@@ -301,7 +308,7 @@ def compare(root, after_sha):
                     if shot.get("file") and (parent / shot["file"]).is_file():
                         link = esc(rel + "/" + shot["file"])
                         parts.append(f'<figure><a href="{link}"><img src="{link}" loading="lazy"></a><figcaption>{esc(shot["expected"])}</figcaption></figure>')
-                    else:
+                    elif not shot.get("optional"):
                         parts.append(f'<p>缺帧：{esc(shot["expected"])}</p>')
                 for clip in rec.get("highlights", []):
                     if (parent / clip["file"]).is_file():

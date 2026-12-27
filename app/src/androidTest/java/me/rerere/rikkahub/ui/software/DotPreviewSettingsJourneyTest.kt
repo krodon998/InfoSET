@@ -12,6 +12,8 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.RouteActivity
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
 import me.rerere.rikkahub.data.repository.TaskRepository
+import me.rerere.rikkahub.data.repository.saveEvent
+import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.ui.pages.setting.SettingCatalog
 import me.rerere.rikkahub.ui.pages.setting.SettingDestination
 import org.junit.Rule
@@ -101,7 +103,7 @@ class DotPreviewSettingsJourneyTest {
                     waitFor(hasText("保存并重装"))
                     frame("context-force")
                     open(hasText("取消"))
-                    if (!baseline1246) {
+                    if (!baseline1246 || atlasFollowup) {
                         open(hasText("恢复默认"))
                         waitFor(hasText("恢复默认编排？"))
                         frame("context-default")
@@ -217,6 +219,27 @@ class DotPreviewSettingsJourneyTest {
                     open(hasText("完成") and hasAnyAncestor(isDialog()))
                 }
                 open(hasContentDescription("筛选和排序"))
+            }
+            if (atlasFollowup) {
+                val database = GlobalContext.get().get<AppDatabase>()
+                val eventTitle = "预览·此间日程"
+                val event = runBlocking {
+                    database.saveEvent(INFOSET_USER_ACTOR_ID, null, eventTitle, "合成日程",
+                        java.time.LocalDate.now().atTime(12, 0), java.time.ZoneId.systemDefault(), false, 0, null)
+                }
+                waitFor(hasText(eventTitle))
+                frame("calendar-delete-present")
+                open(hasText(eventTitle) and hasClickAction())
+                waitFor(hasText("编辑日程"))
+                open(hasText("删除") and hasAnyAncestor(isDialog()))
+                if (beforeFollowup) {
+                    waitFor(hasText("删除这条安排？"))
+                    open(hasText("删除") and hasAnyAncestor(isDialog()))
+                }
+                waitFor(isDialog(), visible = false)
+                waitFor(hasText(eventTitle), visible = false)
+                check(runBlocking { database.lifeDao().event(event) } == null)
+                frame("calendar-delete-absent")
             }
             activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             waitFor(expanded)

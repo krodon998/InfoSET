@@ -19,6 +19,7 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
@@ -129,15 +130,31 @@ class ChatTimelineJourneyTest {
         val chat = Conversation.ofId(Uuid.random(), assistantId = owner)
             .updateCurrentMessages(listOf(UIMessage.assistant("沿着河走。")))
         val service = GlobalContext.get().get<ChatService>()
-        withPrimaryChat(chat) {
+        withPrimaryChat(chat) { scenario ->
             fun open(matcher: SemanticsMatcher) {
                 awaitNode(matcher)
                 compose.onNode(matcher).performClick()
             }
             fun backTo(label: String) {
-                InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                // Hardware Back may be consumed by the keyboard after entering a duration.
+                // Exercise the real app toolbar on both historical and current builds.
+                val context = InstrumentationRegistry.getInstrumentation().targetContext
+                val back = hasContentDescription(context.getString(R.string.back)) and hasClickAction()
+                compose.waitForIdle()
+                awaitNode(back)
+                compose.onNode(back).assertIsDisplayed().performClick()
                 awaitNode(hasText(label))
                 compose.waitForIdle()
+            }
+            fun awaitKeyboardHidden() {
+                compose.waitUntil(10_000) {
+                    var visible = false
+                    scenario.onActivity { activity ->
+                        visible = ViewCompat.getRootWindowInsets(activity.window.decorView)
+                            ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+                    }
+                    !visible
+                }
             }
             fun frame(name: String) {
                 compose.awaitUniverseFrame()
@@ -196,7 +213,11 @@ class ChatTimelineJourneyTest {
                     open(hasTestTag("chat.cache.span.2"))
                     compose.onNode(hasTestTag("chat.cache.span.2")).assertIsSelected()
                     val editor = hasTestTag("chat.cache.span") and hasSetTextAction()
-                    compose.onNode(editor, useUnmergedTree = true).performTextReplacement("840")
+                    val input = compose.onNode(editor, useUnmergedTree = true)
+                    input.performTextReplacement("840")
+                    assertEquals("840", input.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+                    input.performImeAction()
+                    awaitKeyboardHidden()
                     compose.onNode(hasTestTag("chat.cache.span.2")).assertIsNotSelected()
                 }
                 compose.onNode(toggle).assertIsOff()

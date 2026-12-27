@@ -28,6 +28,7 @@ PICKS = [
     ("life","shelf-light","横向翻看书架","dot-life-01a-bookshelf-spine.png"),
     ("life","mail-dark","折好的信封 · 组件","InfoSET-Mail-envelope.png"),
     ("chat","chat-light","回到叙说","dot-chat-01-narration.png"),
+    ("chat","chat-dark","长按一条消息","dot-chat-03-message-actions.png"),
 ]
 
 def sha(path):
@@ -64,9 +65,15 @@ def curate(root, out, head):
             shots={s.get("expected"):s for s in row.get("images_done",[])}
             shot=shots.get(filename,{})
             known_duplicate=filename=="dot-chat-checkpoint-summary.png" and shot.get("sha256")==shots.get("dot-chat-checkpoint-parked.png",{}).get("sha256")
-            f=None if known_duplicate else copy(variant,folder,shot.get("file"),shot.get("sha256"))
+            # Real but rejected diagnostic frames belong in the full raw
+            # bundle, not under a headline claiming the intended result.
+            guarded=filename in ("dot-chat-checkpoint-summary.png","dot-chat-03-message-actions.png",
+                                 "dot-life-01a-bookshelf-spine.png","dot-memory-02-queue.png")
+            rejected=guarded and row.get("status")!="已采集，测试通过"
+            f=None if known_duplicate or rejected else copy(variant,folder,shot.get("file"),shot.get("sha256"))
             if not f:
-                msg="与未打开的帧完全相同，不作展开证据" if known_duplicate and shot else "未取得对应源的原图"
+                msg=("与未打开的帧完全相同，不作展开证据" if known_duplicate and shot
+                     else "此章证据未通过，诊断帧只在完整包" if rejected and shot else "未取得对应源的原图")
                 unavailable.append(f'{variant}/{ident} · {label}：{msg}')
                 parts.append(f'<figure><p>{msg}</p><figcaption>{title}</figcaption></figure>')
                 continue
@@ -80,10 +87,15 @@ def curate(root, out, head):
         return "".join(parts)+"</div></section>"
     cards=[card(*p,i) for i,p in enumerate(PICKS,1)]
     films=[]
-    for group,ident,title in (("memory","sky-dark","总图、唱片与镜头"),("habitat","room-light","工作桌的手持视角")):
+    for group,ident,title,anchor in (
+        ("memory","sky-dark","从总图进入一张唱片","fresh-disc.png"),
+        ("memory","sky-dark","亲手转动同一片星图","fresh-orbit.png"),
+        ("memory","sky-dark","抵达记忆原文再返回","fresh-passage-arrival.png"),
+        ("habitat","room-light","工作桌的手持视角","fresh-desk-orbit.png"),
+    ):
         folder,row=record("after",group,ident)
         clips = [v for v in row.get("highlights",[]) if 0 < v.get("seconds",0) <= 20 and v.get("verified_frames",0)>1]
-        original = next((v for v in clips if v.get("file") and v.get("source")),None)
+        original = next((v for v in clips if v.get("file") and v.get("source") and v.get("anchor")==anchor),None)
         f = copy("after",folder,original["file"],original.get("sha256")) if original else None
         if not f:
             unavailable.append(title+"：未取得经核对的20秒以内原生片段。")

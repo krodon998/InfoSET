@@ -153,6 +153,70 @@ class DotPreviewChatJourneyTest {
             runBlocking { store.update { prior } }
         }
     }
+    /** The radial menu is composed in the same real window as the blurred chat.
+     * A semantic action may exist while still scaled/translucent at the centre;
+     * prove the actual dispersed icons on the physical display, not only the blur. */
+    private fun captureOpenedMessageOrbit(before: Bitmap) {
+        val actions = listOf("Copy", "Quote", "React", "Fork", "Renew", "Edit", "Remove")
+        val minIcon = with(compose.density) { 14.dp.toPx() }
+        val minSeparation = with(compose.density) { 25.dp.toPx() }
+        val pad = with(compose.density) { 3.dp.toPx() }
+        data class OrbitProof(val geometry: Boolean, val ink: Set<String>, val detail: String) {
+            val valid get() = geometry && ink.size >= 6 && "Copy" in ink && "React" in ink
+        }
+        fun examine(frame: Bitmap): OrbitProof {
+            val rects = linkedMapOf<String, Rect>()
+            for (action in actions) {
+                val target = hasTestTag("chat.orbit.$action")
+                val icon = hasAnyAncestor(target) and SemanticsMatcher.keyIsDefined(SemanticsProperties.ContentDescription)
+                val node = compose.onAllNodes(icon, useUnmergedTree = true).fetchSemanticsNodes().singleOrNull()
+                    ?: continue
+                rects[action] = compose.runOnIdle {
+                    node.boundsInWindow.translate(node.positionOnScreen - node.positionInWindow)
+                }
+            }
+            val all = rects.values.toList()
+            val geometry = rects.size == actions.size && all.all {
+                it.width >= minIcon && it.height >= minIcon && it.left >= 0f && it.top >= 0f &&
+                    it.right <= frame.width && it.bottom <= frame.height
+            } && all.indices.all { i ->
+                (i + 1 until all.size).all { j -> (all[i].center - all[j].center).getDistance() >= minSeparation }
+            }
+            val ink = linkedSetOf<String>()
+            val detail = mutableListOf<String>()
+            if (geometry) for ((name, area) in rects) {
+                // Allow the actual 1.9dp idle drift between semantics and the next
+                // presented frame, but never include a whole glass lens or background.
+                val target = Rect(area.left - pad, area.top - pad, area.right + pad, area.bottom + pad)
+                val observed = checkpointTextInk(before, frame, target)
+                if (observed.total >= .025f && observed.fresh >= .012f && observed.fresh >= observed.total * .25f) {
+                    ink += name
+                }
+                detail += "$name:$observed"
+            }
+            return OrbitProof(geometry, ink, "bounds=$rects ink=$detail")
+        }
+        compose.mainClock.advanceTimeBy(1_500)
+        var frame = checkpointWindow()
+        try {
+            var proof = examine(frame)
+            repeat(3) {
+                if (!proof.valid) {
+                    frame.recycle()
+                    compose.mainClock.advanceTimeBy(400)
+                    frame = checkpointWindow()
+                    proof = examine(frame)
+                }
+            }
+            // Store the same physical window bitmap we measured, even on failure.
+            // The journey's failing assertion keeps it out of passing evidence.
+            checkpointEvidence("03-message-actions", frame)
+            Log.i("DotPreviewChat", "Message Orbit: geometry=${proof.geometry} visible=${proof.ink} ${proof.detail}")
+            assertTrue("Long-press menu remained transitional or actual action icons were not visible: " +
+                "geometry=${proof.geometry} visible=${proof.ink} ${proof.detail}", proof.valid)
+        } finally { if (!frame.isRecycled) frame.recycle() }
+    }
+
     @Test fun narrationAndModelPicker() = fixture(configurePicker = true) { chat ->
         withPrimaryChat(chat) {
             val bubble = hasText("把今夜的星光留在记忆里。", substring = true)
@@ -185,11 +249,14 @@ class DotPreviewChatJourneyTest {
             var captureStage = "03-message-actions"
             try {
                 awaitNode(bubble)
-                compose.onNode(bubble).assertIsDisplayed().performTouchInput { longClick() }
+                val beforeOrbit = checkpointWindow()
                 val react = hasTestTag("chat.orbit.React") and hasContentDescription("回应")
-                awaitNode(react)
-                compose.onNode(react).assertIsDisplayed()
-                screenshot(captureStage)
+                try {
+                    compose.onNode(bubble).assertIsDisplayed().performTouchInput { longClick() }
+                    awaitNode(react)
+                    compose.onNode(react).assertIsDisplayed()
+                    captureOpenedMessageOrbit(beforeOrbit)
+                } finally { beforeOrbit.recycle() }
                 captureStage = "04-reactions"
                 open(react)
                 awaitNode(hasText("💙") or hasContentDescription("💙"))
