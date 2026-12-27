@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelected
@@ -13,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -238,9 +240,22 @@ class MemoryUniverseP10JourneyTest {
                 }
                 screenshot("Memory-P10-archive-multi-membership")
                 val list = compose.onNodeWithTag("memory.archive.list")
-                fun position() = list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+                // The eighteen scroll fixtures are intentionally unassigned.
+                // The daily archive now folds drifting stars by design: reveal
+                // that real chapter before asserting physical lazy-list scrolling.
+                val drift = hasTestTag("memory.archive.drift.toggle")
+                list.performScrollToNode(drift)
+                awaitNode(drift and hasStateDescription("已收起"))
+                compose.onNode(drift).assertIsDisplayed().performClick()
+                awaitNode(drift and hasStateDescription("已展开"))
+                list.performScrollToIndex(0)
+                compose.waitForIdle()
+                fun axis() = list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+                fun position() = axis().value()
                 val initial = position()
-                list.performTouchInput { swipeUp() }
+                assertTrue("Expanded drifting chapter must provide actual scroll range", axis().maxValue() > initial)
+                // Start and end inside the reading surface, not the floating Dock.
+                list.performTouchInput { swipeUp(startY = height * .72f, endY = height * .30f) }
                 compose.waitForIdle()
                 assertTrue("A drag in the daily archive must move the list", position() > initial)
                 compose.onNodeWithTag("memory.archive.search.open").assertIsDisplayed()
