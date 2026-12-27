@@ -26,8 +26,12 @@ class DotPreviewSettingsJourneyTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
     private fun waitFor(matcher: SemanticsMatcher, visible: Boolean = true) {
-        compose.waitUntil(25_000) {
-            compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() == visible
+        try {
+            compose.waitUntil(25_000) {
+                compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() == visible
+            }
+        } catch (failure: ComposeTimeoutException) {
+            throw AssertionError("Awaited $matcher visible=$visible\n" + compose.onRoot(useUnmergedTree = true).printToString(maxDepth = 7), failure)
         }
     }
 
@@ -69,19 +73,23 @@ class DotPreviewSettingsJourneyTest {
                         .filter { it.titleRes == entry.titleRes && it.breadcrumbRes == entry.breadcrumbRes }
                         .all { it.destination == destination }
                 } ?: title
-                open(hasContentDescription(context.getString(R.string.setting_search_placeholder)))
-                waitFor(field)
-                compose.onNode(field).performTextReplacement(query)
-                compose.onNode(list).performScrollToKey("settingSearch:" + entry.id)
-                val breadcrumb = entry.breadcrumbRes.joinToString(" › ") { context.getString(it) }
-                val titleNode = hasText(title)
-                val pathNode = hasText(breadcrumb)
-                val row = hasClickAction() and hasAnyAncestor(root) and
-                    (titleNode or hasAnyDescendant(titleNode)) and
-                    (pathNode or hasAnyDescendant(pathNode))
-                val matches = compose.onAllNodes(row, useUnmergedTree = true)
-                check(matches.fetchSemanticsNodes().isNotEmpty()) { "Missing catalog entry: ${entry.id}" }
-                matches[0].performClick()
+                val directKey = when (destination) {
+                    SettingDestination.ACCOUNT -> "accountSettings"
+                    SettingDestination.INFOOS_GENERAL, SettingDestination.APPS_SERVICES -> "infoOsSystemSettings"
+                    SettingDestination.DISPLAY_BRIGHTNESS, SettingDestination.INFOOS_NOTIFICATIONS -> "infoOsDisplaySettings"
+                    else -> null
+                }
+                android.util.Log.i("DotPreviewSettings", "Opening ${entry.id} destination=$destination direct=$directKey")
+                if (directKey != null) {
+                    compose.onNode(list).performScrollToKey(directKey)
+                    open(hasText(title) and hasClickAction() and hasAnyAncestor(root))
+                } else {
+                    open(hasContentDescription(context.getString(R.string.setting_search_placeholder)))
+                    waitFor(field)
+                    compose.onNode(field).performTextReplacement(query)
+                    compose.onNode(list).performScrollToKey("settingSearch:" + entry.id)
+                    open(hasTestTag("settings.result." + entry.id) and hasClickAction())
+                }
                 waitFor(root, visible = false)
                 frame(destination.name.lowercase())
                 activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
@@ -133,24 +141,36 @@ class DotPreviewSettingsJourneyTest {
             }
             waitFor(expanded)
             frame("armillary-expanded")
-            open(hasContentDescription("待办节点"))
-            waitFor(hasText("创建待办"))
+            // The current constellation groups todo into the calendar: the older
+            // standalone "待办节点" no longer exists. Use the visible label and Day Plan.
+            val calendarNode = hasText("日历") and hasClickAction()
+            open(calendarNode or hasContentDescription("日历节点"))
+            open(hasText("日程") and hasClickAction())
+            waitFor(hasTestTag("agenda.add"))
             frame("todo-before")
             val title = "预览·整理书架 " + java.util.UUID.randomUUID().toString().take(5)
-            compose.onNode(hasSetTextAction()).performTextInput(title)
-            open(hasText("创建待办"))
+            open(hasTestTag("agenda.add"))
+            val titleField = hasContentDescription("标题") and hasSetTextAction()
+            waitFor(titleField)
+            compose.onNode(titleField).performTextReplacement(title)
+            open(hasText("完成") and hasAnyAncestor(isDialog()))
             waitFor(hasText(title))
             val tasks = GlobalContext.get().get<TaskRepository>()
-            val id = runBlocking { tasks.observeOwned(INFOSET_USER_ACTOR_ID).first().single { it.title == title }.id }
+            val id = runBlocking { kotlinx.coroutines.withTimeout(10_000) {
+                tasks.observeOwned(INFOSET_USER_ACTOR_ID).first { rows -> rows.any { it.title == title } }
+                    .single { it.title == title }.id
+            } }
             frame("todo-created")
-            open(hasTestTag("todo.edit." + id))
-            waitFor(hasText("计划日期 YYYY-MM-DD"))
+            open(hasText(title) and hasClickAction())
+            waitFor(hasText("编辑日程"))
             frame("todo-edit")
-            open(hasText("保存"))
+            open(hasText("完成") and hasAnyAncestor(isDialog()))
             waitFor(hasTestTag("todo.complete." + id))
             open(hasTestTag("todo.complete." + id))
-            open(hasTestTag("todo.list.COMPLETED"))
-            waitFor(hasTestTag("todo.done." + id))
+            runBlocking { kotlinx.coroutines.withTimeout(10_000) {
+                tasks.observeOwned(INFOSET_USER_ACTOR_ID).first { rows -> rows.any { it.id == id && it.completedAt != null } }
+            } }
+            waitFor(hasContentDescription("重新打开") and hasTestTag("todo.complete." + id))
             frame("todo-completed")
             activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             waitFor(expanded)

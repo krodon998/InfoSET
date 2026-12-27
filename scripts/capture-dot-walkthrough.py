@@ -307,9 +307,9 @@ def write_index(root, chapters, title):
         "\n\n未覆盖：\n" + "\n".join(f"{a} {b}: {c}" for a, b, c in SPEC["gaps"]), encoding="utf-8")
 
 
-def report(root):
+def report(root, selected):
     chapters = []
-    for ch in SPEC["chapters"]:
+    for ch in selected:
         groupdir = root / ("dot-walkthrough-part-" + ch["group"])
         rel = groupdir.name + "/" + ch["id"]
         evidence = root / rel / "证据.json"
@@ -318,21 +318,29 @@ def report(root):
         else:
             record = {**ch, "status": "未取得证据（构建/模拟器/章节未执行）"}
         chapters.append((record, rel))
-    write_index(root, chapters, "InfoSET 真实界面与操作 · 完整分章预览")
+    write_index(root, chapters, "InfoSET 真实界面与操作 · " + ("完整分章预览" if len(selected) == len(SPEC["chapters"]) else "本轮补拍"))
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("group", choices=["memory", "chat", "life", "settings", "report"])
     parser.add_argument("--out", type=Path, default=Path("build/walkthrough"))
+    parser.add_argument("--only", default="all", help="all or comma-separated exact chapter IDs")
     args = parser.parse_args()
+    known = {x["id"] for x in SPEC["chapters"]}
+    ids = known if args.only == "all" else {x.strip() for x in args.only.split(",") if x.strip()}
+    if not ids or ids - known:
+        parser.error("Unknown or empty chapter selection: " + str(ids - known))
+    selected = [x for x in SPEC["chapters"] if x["id"] in ids]
     if args.group == "report":
-        report(args.out)
+        report(args.out, selected)
         return
     root = args.out / args.group
     root.mkdir(parents=True, exist_ok=True)
     revision = command(["git", "rev-parse", "HEAD"]).stdout.strip()
-    selected = [x for x in SPEC["chapters"] if x["group"] == args.group]
+    selected = [x for x in selected if x["group"] == args.group]
+    if not selected:
+        parser.error("No selected chapters in group " + args.group)
     results = []
     try:
         fixture_only()

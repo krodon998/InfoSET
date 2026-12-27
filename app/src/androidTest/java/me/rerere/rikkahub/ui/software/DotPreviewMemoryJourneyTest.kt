@@ -7,6 +7,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDisplayed
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -40,20 +43,48 @@ class DotPreviewMemoryJourneyTest {
         val galaxy = hasTestTag("memory.universe.semantic.galaxy/" + fixture.galaxy)
         await(canvas)
         await(galaxy)
+        // Semantic nodes may publish before the native renderer has presented
+        // its first frame. Match Atlas' verified six-galaxy overview handshake.
+        compose.assertGalaxyOverview(6)
+        compose.awaitUniverseFrame()
+        Thread.sleep(900L)
         frame("01-overview")
         compose.onNode(galaxy).performSemanticsAction(SemanticsActions.OnClick)
         settle()
         await(hasTestTag("memory.galaxy.focused.info"))
+        compose.awaitUniverseFrame()
         frame("02-galaxy")
-        open(hasTestTag("memory.mode.archive"))
-        settle()
-        await(hasTestTag("memory.archive.galaxy/" + fixture.galaxy))
+        // In player mode the total archive switch belongs only to the
+        // overview (GalaxyRecordSurface: focused == null). Do not wait for
+        // that absent control while looking at a single galaxy.
+        val mode = hasTestTag("memory.mode.archive") and hasClickAction()
+        val list = hasTestTag("memory.archive.list")
+        val group = hasTestTag("memory.archive.galaxy/" + fixture.galaxy)
         val atom = hasTestTag("memory.archive.atom/" + fixture.atom)
-        await(atom)
-        frame("03-galaxy-archive")
-        open(atom)
-        await(hasTestTag("memory.atom.details/" + fixture.atom))
-        frame("04-atom")
+        compose.mainClock.autoAdvance = false
+        try {
+            archiveStep("return to total sky", hasContentDescription("返回全部星系") and hasClickAction(), mode)
+            archiveStep("open total archive", mode, list)
+            boundedArchiveWait("archive list", list)
+            // The new total archive folds galaxy chapters by default. It is
+            // a real lazy list, so reveal this fixture's exact galaxy first.
+            if (compose.onAllNodes(group).fetchSemanticsNodes().isEmpty()) {
+                compose.onNode(list).performScrollToNode(group)
+                compose.mainClock.advanceTimeBy(400L)
+            }
+            boundedArchiveWait("fixture galaxy header", group)
+            if (compose.onAllNodes(atom).fetchSemanticsNodes().isEmpty()) {
+                archiveStep("expand fixture galaxy", group and hasClickAction(), atom)
+            }
+            boundedArchiveWait("fixture atom row", atom)
+            compose.onNode(atom).assertIsDisplayed()
+            frame("03-galaxy-archive")
+            archiveStep("open exact atom", atom and hasClickAction(),
+                hasTestTag("memory.atom.details/" + fixture.atom))
+            frame("04-atom")
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
     }
 
     @Test fun processingFolders() = withMemory { scenario, fixture ->
@@ -68,11 +99,18 @@ class DotPreviewMemoryJourneyTest {
         await(folder("organize"))
         frame("12-atom-folder")
         open(folder("windows"))
+        // The folder's old semantics can vanish before the nav animation
+        // reveals the actual AtomQueueSettings screen.
+        val queue = hasTestTag("memory.windows")
+        await(queue)
+        compose.onNode(queue).assertIsDisplayed()
         absent(folder("windows"))
         frame("13-extraction")
         back(scenario, folder("organize"))
         open(folder("organize"))
-        await(hasTestTag("memory.atom." + fixture.atom))
+        val fixtureAtom = hasTestTag("memory.atom." + fixture.atom)
+        await(fixtureAtom)
+        compose.onNode(fixtureAtom).assertIsDisplayed()
         frame("14-atom-archive")
         back(scenario, folder("organize"))
         back(scenario, folder("galaxies"))
@@ -190,14 +228,39 @@ class DotPreviewMemoryJourneyTest {
         await(expected)
         compose.waitForIdle()
     }
+    // With the sky's continuously rendered background, let Compose advance
+    // explicitly only while the route/accordion animation settles. Fail with
+    // a named step instead of waiting for a nonexistent semantic action.
+    private fun boundedArchiveWait(step: String, matcher: SemanticsMatcher) {
+        android.util.Log.i("DotMemoryPreview", "Await " + step)
+        try {
+            compose.waitUntil(12_000) {
+                compose.mainClock.advanceTimeBy(160L)
+                compose.onAllNodes(matcher).fetchSemanticsNodes().size == 1
+            }
+        } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
+            throw AssertionError("Archive preview did not reach " + step + ": " + matcher, failure)
+        }
+    }
+    private fun archiveStep(step: String, action: SemanticsMatcher, destination: SemanticsMatcher) {
+        boundedArchiveWait("action: " + step, action)
+        compose.onNode(action).performSemanticsAction(SemanticsActions.OnClick)
+        compose.mainClock.advanceTimeBy(1_200L)
+        boundedArchiveWait(step, destination)
+    }
     private fun settle() {
         compose.mainClock.advanceTimeBy(1_200L)
         compose.waitForIdle()
     }
     private fun frame(name: String) {
+        // A successful semantics assertion does not prove a new Android
+        // surface/GL buffer is already visible to screencap. Allow actual
+        // presentation and then capture, instead of delaying only afterwards.
+        compose.mainClock.advanceTimeBy(700L)
         compose.waitForIdle()
-        // Capture the real full device, including current top bar and dock.
+        Thread.sleep(750L)
+        compose.waitForIdle()
         captureJourneyWindow("dot-memory-$name.png")
-        Thread.sleep(350)
+        Thread.sleep(350L)
     }
 }

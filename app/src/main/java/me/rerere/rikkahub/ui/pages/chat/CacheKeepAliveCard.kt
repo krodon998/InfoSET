@@ -88,6 +88,7 @@ internal fun CacheKeepAliveCard(window: Uuid) {
         CardGroup {
             switchItem(
                 modifier = Modifier.testTag("chat.cache.switch"),
+                controlTestTag = "chat.cache.switch.control",
                 checked = active,
                 enabled = !working && (active || valid),
                 onCheckedChange = { enable ->

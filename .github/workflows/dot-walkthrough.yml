@@ -2,10 +2,18 @@ name: InfoSET · Real UI walkthrough
 on:
   push:
     branches: [preview/dot-full-walkthrough-1227]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Full capture or only the current follow-up chapters
+        type: choice
+        options: [full, follow-up]
+        default: full
 permissions:
   contents: read
 env:
   INFOSET_CENTRAL_MIRROR: google
+  WALKTHROUGH_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'full' && 'all' || '01-archive,02-processing,04-narration,18-system-menu,19-todo,21-cache-consent' }}
 jobs:
   build-debug-capture:
     if: github.repository == 'krodon998/InfoSET'
@@ -47,7 +55,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [memory, chat, life, settings]
+        group: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.mode == 'full' && '["memory", "chat", "life", "settings"]' || '["memory", "chat", "settings"]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 65
     steps:
@@ -92,7 +100,7 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: false
-          script: python3 scripts/capture-dot-walkthrough.py ${{ matrix.group }}
+          script: python3 scripts/capture-dot-walkthrough.py ${{ matrix.group }} --only "$WALKTHROUGH_ONLY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -117,7 +125,7 @@ jobs:
           path: build/walkthrough-all
           merge-multiple: false
       - name: Build index from actual files; mark any uncaptured chapter
-        run: python3 scripts/capture-dot-walkthrough.py report --out build/walkthrough-all
+        run: python3 scripts/capture-dot-walkthrough.py report --out build/walkthrough-all --only "$WALKTHROUGH_ONLY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

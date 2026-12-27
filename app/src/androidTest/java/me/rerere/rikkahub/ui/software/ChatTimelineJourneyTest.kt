@@ -164,12 +164,26 @@ class ChatTimelineJourneyTest {
             limit.performTextReplacement("1.01")
             compose.onNode(toggle).assertIsNotEnabled()
             limit.performTextReplacement("0.01")
-            compose.onNode(toggle).assertIsEnabled().assertIsOff().performClick()
+            // Row labels remain accessible, but a normal pointer touch only
+            // toggles the switch itself. A valid budget is not consent.
+            compose.onNode(toggle).assertIsEnabled().assertIsOff()
+                .performTouchInput { click() }
+            compose.waitForIdle()
+            compose.onNode(toggle).assertIsOff()
+            compose.onNode(hasText("确认开启")).assertDoesNotExist()
+            val control = hasTestTag("chat.cache.switch.control")
+            compose.waitUntil(25_000) {
+                compose.onAllNodes(control, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNode(control, useUnmergedTree = true).assertIsDisplayed()
+                .performTouchInput { click() }
             awaitNode(hasText("确认开启"))
+            frame("confirm")
             open(hasText("取消"))
             compose.waitForIdle()
             compose.onNode(toggle).assertIsOff()
             assertTrue(chat.id !in service.getCacheKeepWarmDisplay().value)
+            frame("cancelled")
             backTo("压缩设置")
             compose.onNode(toggle).assertDoesNotExist()
             backTo("窗口与档案")

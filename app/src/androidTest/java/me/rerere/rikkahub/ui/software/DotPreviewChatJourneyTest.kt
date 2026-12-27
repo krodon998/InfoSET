@@ -87,6 +87,10 @@ import kotlin.uuid.Uuid
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.printToString
+import me.rerere.rikkahub.data.datastore.ModelCandidateRef
+import me.rerere.rikkahub.data.datastore.ModelOperation
 
 @RunWith(AndroidJUnit4::class)
 class DotPreviewChatJourneyTest {
@@ -108,7 +112,7 @@ class DotPreviewChatJourneyTest {
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         compose.waitForIdle()
     }
-    private fun fixture(block: (Conversation) -> Unit) {
+    private fun fixture(configurePicker: Boolean = false, block: (Conversation) -> Unit) {
         val store = GlobalContext.get().get<SettingsStore>()
         val prior = runBlocking { store.awaitLoaded() }
         val a = Model(modelId = "gpt-preview", displayName = "预览 · 模型 A")
@@ -116,8 +120,14 @@ class DotPreviewChatJourneyTest {
         val provider = ProviderSetting.OpenAI(name = "本地演示（不发送）", models = listOf(a,b),
             apiKey = "fixture", baseUrl = "http://127.0.0.1:18645/v1")
         try {
-            runBlocking { store.update { it.copy(providers = listOf(provider), chatModelId = a.id,
-                enableAutoTitle = false, enableSuggestion = false) } }
+            runBlocking { store.update { settings ->
+                val configured = settings.copy(providers = listOf(provider), chatModelId = a.id,
+                    enableAutoTitle = false, enableSuggestion = false)
+                if (configurePicker) {
+                    val pool = listOf(ModelCandidateRef(provider.id, a.id), ModelCandidateRef(provider.id, b.id))
+                    configured.copy(favoriteModels = emptyList()).withOrderedPool(ModelOperation.CHAT, pool, pool)
+                } else configured
+            } }
             block(Conversation.ofId(Uuid.random(), assistantId = prior.assistantId)
                 .copy(title = "预览 · 一封星光来信", config = ConversationConfig(chatModelId = a.id))
                 .updateCurrentMessages(listOf(
@@ -128,15 +138,32 @@ class DotPreviewChatJourneyTest {
             runBlocking { store.update { prior } }
         }
     }
-    @Test fun narrationAndModelPicker() = fixture { chat ->
+    @Test fun narrationAndModelPicker() = fixture(configurePicker = true) { chat ->
         withPrimaryChat(chat) {
             val bubble = hasText("把今夜的星光留在记忆里。", substring = true)
             awaitNode(bubble)
             screenshot("01-narration")
-            compose.onNode(hasTestTag("chat.modelPicker"), useUnmergedTree = true).performTouchInput { click() }
-            awaitNode(hasText("预览 · 模型 B"))
+            val picker = compose.onNode(hasTestTag("chat.modelPicker"), useUnmergedTree = true)
+            // The production button explicitly exposes an accessibility OnClick
+            // which opens the exact same model selector as the pointer gesture.
+            picker.assertIsDisplayed().performClick()
+            try {
+                awaitNode(hasText("预览 · 模型 B"))
+            } catch (failure: Throwable) {
+                runCatching { screenshot("02-model-picker-diagnostic") }
+                runCatching {
+                    Log.e("DotPreviewChat", "Model selector after real button click:\n" +
+                        compose.onRoot(useUnmergedTree = true).printToString())
+                }
+                throw failure
+            }
             screenshot("02-model-picker")
             open(hasText("预览 · 模型 B"))
+            compose.waitUntil(10_000) {
+                runBlocking { GlobalContext.get().get<ConversationRepository>().getConversationById(chat.id) }
+                    ?.config?.chatModelId == runBlocking { GlobalContext.get().get<SettingsStore>().awaitLoaded() }
+                    .providers.single().models.last().id
+            }
             awaitNode(bubble)
             compose.onNode(bubble).performTouchInput { longClick() }
             awaitNode(hasText("回应"))

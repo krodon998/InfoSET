@@ -8,13 +8,13 @@
       "group": "memory",
       "id": "01-archive",
       "title": "总星图、单星系与原子档案",
-      "entry": "底栏记忆之宇 → 星系 → 档案 → 原子",
+      "entry": "底栏记忆之宇 → 独立星系 → 总星图 → 总档案 → 原子",
       "ids": "F20 F22",
       "method": "me.rerere.rikkahub.ui.software.DotPreviewMemoryJourneyTest#archiveAndAtom",
       "images": {
         "dot-memory-01-overview.png": "总星图",
         "dot-memory-02-galaxy.png": "进入独立星系",
-        "dot-memory-03-galaxy-archive.png": "星系档案",
+        "dot-memory-03-galaxy-archive.png": "总档案中的星系章节",
         "dot-memory-04-atom.png": "原子详情"
       },
       "optional": {},
@@ -159,12 +159,12 @@
     {
       "group": "chat",
       "id": "09-draft",
-      "title": "展开长输入、光标透镜、窗口和档案",
-      "entry": "叙说草稿 → 扩展编辑 → 光标拖动 → 窗口/档案",
+      "title": "长草稿、光标透镜、窗口和档案",
+      "entry": "叙说草稿 → 长草稿编辑 → 光标拖动 → 窗口/档案",
       "ids": "F00 F30 F31",
       "method": "me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#scrubDraftWithGlassAndVisitArchive",
       "images": {
-        "software74-1-editor.png": "全屏草稿",
+        "software74-1-editor.png": "长草稿编辑",
         "software74-2-lens.png": "触点透镜",
         "software74-3-caret.png": "光标终点",
         "software74-4-windows.png": "窗口选择",
@@ -335,7 +335,7 @@
       "group": "settings",
       "id": "19-todo",
       "title": "万象形态和待办创建、编辑、完成",
-      "entry": "此间 → 万象 → 待办",
+      "entry": "此间 → 万象 → 日历 → 日程／待办",
       "ids": "F00 F50 F60",
       "method": "me.rerere.rikkahub.ui.software.DotPreviewSettingsJourneyTest#directoryAndTodoJourney",
       "images": {
@@ -367,6 +367,22 @@
       "optional": {},
       "level": "route",
       "note": ""
+    },
+    {
+      "group": "chat",
+      "id": "21-cache-consent",
+      "title": "缓存保活：金额校验、开关、明确同意与取消",
+      "entry": "叙说 → 设置 → 缓存设置 → 填写上限 → 实体开关 → 取消",
+      "ids": "F60",
+      "method": "me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#cacheSettingsAreScopedToTheCurrentChatAndNeedExplicitConsent",
+      "images": {
+        "cache-detail.png": "缓存设置初始状态",
+        "cache-confirm.png": "明确开启确认",
+        "cache-cancelled.png": "取消后关闭"
+      },
+      "optional": {},
+      "level": "route",
+      "note": "使用本地合成测试：仅验证真实实体开关与取消，不执行保活，不产生费用。可访问性定位标签来自独立审核的 Atlas 缓存修正，无行为/视觉改造。"
     }
   ],
   "gaps": [
