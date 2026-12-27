@@ -53,7 +53,7 @@ class ModelSelectionPageTest {
             up()
         }
         compose.waitForIdle()
-        compose.onNodeWithText(save).assertIsDisplayed().performClick()
+        compose.onNode(hasContentDescription(save) and hasClickAction()).assertIsDisplayed().performClick()
         compose.runOnIdle {
             val order = listOf(109, 1).map { ModelCandidateRef(provider.id, models[it].id) }
             assertEquals(order, saved.effectiveModelPool(operation)?.priority)

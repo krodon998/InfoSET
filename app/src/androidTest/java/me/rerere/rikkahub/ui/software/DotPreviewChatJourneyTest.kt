@@ -265,9 +265,23 @@ class DotPreviewChatJourneyTest {
                             awaitNode(hasText("恢复继承？"))
                             screenshot("14-pool-reset")
                             open(hasText("取消"))
+                            compose.waitUntil(15_000) {
+                                compose.onAllNodes(hasText("恢复继承？")).fetchSemanticsNodes().isEmpty()
+                            }
                         }
-                        back()
+                        // The picker search can leave the IME active after canceling
+                        // the reset dialog. Use the visible picker navigation action,
+                        // not hardware Back (which may be consumed by the keyboard).
+                        val picker = hasTestTag("routing.picker")
+                        val pickerBack = hasContentDescription(context.getString(R.string.back)) and
+                            hasClickAction() and hasAnyAncestor(picker)
+                        compose.onNode(pickerBack).assertIsDisplayed()
+                        open(pickerBack)
+                        compose.waitUntil(15_000) {
+                            compose.onAllNodes(picker).fetchSemanticsNodes().isEmpty()
+                        }
                         awaitNode(modelRow)
+                        compose.onNode(modelRow).assertIsDisplayed()
                     }
                     val promptTab = hasText("提示词") and hasClickAction()
                     open(promptTab)
