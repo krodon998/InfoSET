@@ -39,7 +39,7 @@ def diagnostic(out):
     streams = [
         ["logcat", "-b", "crash", "-d", "-t", "240", "-v", "threadtime"],
         ["logcat", "-b", "main", "-b", "system", "-d", "-t", "1600", "-v", "threadtime",
-         "AndroidRuntime:E", "TestRunner:E", "ActivityManager:W", "ActivityTaskManager:W", "libc:F", "DEBUG:F", "*:S"],
+         "AndroidRuntime:E", "TestRunner:E", "DotMemoryPreview:I", "ActivityManager:W", "ActivityTaskManager:W", "libc:F", "DEBUG:F", "*:S"],
         ["logcat", "-b", "events", "-d", "-t", "1200", "-v", "threadtime",
          "am_crash:I", "am_proc_died:I", "am_kill:I", "am_anr:I", "*:S"],
     ]
@@ -215,6 +215,15 @@ def capture(chapter, root, revision):
         # Every method gets a fresh debug application instance and synthetic
         # database; do NOT clear any non-debug package.
         adb("shell", "pm", "clear", APP, timeout=30)
+        # Public Downloads can survive pm clear. Never reuse stale expected
+        # images from a prior chapter, first failed attempt or retry.
+        expected = set(chapter["images"]) | set(chapter["optional"])
+        if chapter.get("clip"):
+            expected.add(chapter["clip"] + ".png")
+        for filename in sorted(expected):
+            if not re.fullmatch(r"[A-Za-z0-9_-]+\.png", filename):
+                raise ValueError("Unexpected screenshot filename: " + filename)
+            adb("shell", "rm", "-f", f"{REMOTE}/{filename}")
         adb("shell", "wm", "size", "720x1560")
         compact = chapter["id"] == "28-compact"
         adb("shell", "wm", "density", "360" if compact else "280")
@@ -300,6 +309,58 @@ def capture(chapter, root, revision):
         result["wall_seconds"] = round(time.monotonic() - start, 2)
         (out / "证据.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     return result
+
+
+def retry_system_launcher(chapter, root, revision, result):
+    """One genuine retake after a proven external Quickstep input blocker.
+    The guard in fixture_only() already restricts this to the synthetic CI AVD.
+    Keep the complete failed attempt; never retry an ordinary app assertion.
+    """
+    if not os.environ.get("ATLAS_VARIANT") or result["test_passed"]:
+        return result
+    if os.environ.get("GITHUB_ACTIONS") != "true" or not any(
+            adb("shell", "getprop", key, check=False).stdout.strip() == "1"
+            for key in ("ro.kernel.qemu", "ro.boot.qemu")):
+        return result
+    out = root / chapter["id"]
+    raw = (out / "真实测试记录.txt").read_text(encoding="utf-8")
+    if not re.search(r"Tests run: 1,\s+Failures: 1", raw):
+        return result
+    if not re.search(r"Targeted input event injection .* was not directed at a window owned by uid|Atlas system launcher ANR overlay", raw):
+        return result
+    events = adb("logcat", "-b", "events", "-d", "-t", "1200", "-v", "threadtime",
+                 "am_anr:I", "*:S", check=False).stdout
+    windows = adb("shell", "dumpsys", "-t", "5", "window", "windows", check=False).stdout
+    pattern = r"Application Not Responding.*com\.android\.launcher3|com\.android\.launcher3.*Application Not Responding|Quickstep isn.t responding"
+    if not re.search(r"am_anr.*com\.android\.launcher3.*Input dispatching timed out", events):
+        return result
+    if not re.search(pattern, windows, re.I):
+        return result
+    (out / "系统ANR证据.txt").write_text(secure(events + "\n" + "\n".join(
+        line for line in windows.splitlines() if re.search(pattern, line, re.I))), encoding="utf-8")
+    print("Stock Quickstep ANR overlay confirmed; retake chapter once:", chapter["id"], flush=True)
+    adb("shell", "am", "force-stop", "com.android.launcher3")
+    for _ in range(10):
+        windows = adb("shell", "dumpsys", "-t", "5", "window", "windows").stdout
+        if not re.search(pattern, windows, re.I):
+            break
+        time.sleep(1)
+    else:
+        print("Stock launcher ANR modal did not disappear; chapter remains failed.", flush=True)
+        return result
+    first = root / (chapter["id"] + "-first-failed")
+    out.rename(first)
+    try:
+        retake = capture(chapter, root, revision)
+    finally:
+        out.mkdir(parents=True, exist_ok=True)
+        first.rename(out / "首次系统故障")
+    retake["retry"] = {
+        "reason": "confirmed synthetic Quickstep input ANR; complete capture repeated once",
+        "prior_attempt": "首次系统故障/证据.json",
+    }
+    (out / "证据.json").write_text(json.dumps(retake, ensure_ascii=False, indent=2), encoding="utf-8")
+    return retake
 
 
 def esc(value):
@@ -396,6 +457,7 @@ def main():
         for ch in selected:
             print("Starting", ch["id"], ch["method"], flush=True)
             result = capture(ch, root, revision)
+            result = retry_system_launcher(ch, root, revision, result)
             results.append(result)
             print(ch["id"], result["status"], flush=True)
     except Exception as exc:

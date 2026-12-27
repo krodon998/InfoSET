@@ -502,12 +502,26 @@ internal fun captureJourneyWindow(name: String) {
     } catch (_: java.util.concurrent.TimeoutException) {
         // An animated cursor can keep dispatching accessibility events.
     }
+    fun launcherAnrVisible(): Boolean {
+        if (InstrumentationRegistry.getArguments().getString("captureAtlas") != "true") return false
+        val windows = android.os.ParcelFileDescriptor.AutoCloseInputStream(
+            automation.executeShellCommand("dumpsys -t 5 window windows")
+        ).bufferedReader().use { it.readText() }
+        return Regex(
+            "Application Not Responding.*com\\.android\\.launcher3|com\\.android\\.launcher3.*Application Not Responding|Quickstep isn.t responding",
+            RegexOption.IGNORE_CASE,
+        ).containsMatchIn(windows)
+    }
+    val blockedBefore = launcherAnrVisible()
     val image = requireNotNull(automation.takeScreenshot())
     try {
+        // Keep the real bad frame as diagnostic evidence, never count it as
+        // a passed image if the system launcher ANR overlays the app.
         writeJourneyFrame(name, image)
     } finally {
         image.recycle()
     }
+    check(!blockedBefore && !launcherAnrVisible()) { "Atlas system launcher ANR overlay on " + name }
 }
 
 private fun writeJourneyFrame(name: String, image: Bitmap) {

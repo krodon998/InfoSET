@@ -109,29 +109,38 @@ class DotPreviewMemoryJourneyTest {
         frame("02-lyrics")
         open(hasTestTag("memory.record.face"))
         settle()
-        open(hasContentDescription("切换星系") and hasClickAction())
         val queue = hasTestTag("memory.record.queue")
-        await(queue)
-        settle()
-        frame("02-queue")
-        compose.onNode(queue).performTouchInput {
-            swipe(androidx.compose.ui.geometry.Offset(width * .5f, height * .42f),
-                androidx.compose.ui.geometry.Offset(width * .5f, height * .06f), 400)
-        }
-        settle()
-        frame("02-expanded")
-        open(hasText(fixture.name) and hasAnyAncestor(queue))
-        settle()
-        absent(queue)
-        // In player mode the total archive switch belongs only to the
-        // overview (GalaxyRecordSurface: focused == null). Do not wait for
-        // that absent control while looking at a single galaxy.
+        // A modal sheet over an animated sky can keep registering frame work.
+        // Advance finite clock steps from entry through drag, dismissal and
+        // archive transition, rather than waiting for every animation to end.
         val mode = hasTestTag("memory.mode.archive") and hasClickAction()
         val list = hasTestTag("memory.archive.list")
         val group = hasTestTag("memory.archive.galaxy/" + fixture.galaxy)
         val atom = hasTestTag("memory.archive.atom/" + fixture.atom)
         compose.mainClock.autoAdvance = false
         try {
+            archiveStep("open record queue", hasContentDescription("切换星系") and hasClickAction(), queue)
+            val expand = SemanticsMatcher.keyIsDefined(SemanticsActions.Expand)
+            val collapse = SemanticsMatcher.keyIsDefined(SemanticsActions.Collapse)
+            boundedArchiveWait("partially expanded queue handle", expand)
+            frame("02-queue")
+            // Drag the actual sheet handle upward, not inside the nested
+            // LazyColumn where a list scroll can consume the pointer movement.
+            val queueNode = compose.onNode(queue).fetchSemanticsNode()
+            val dragDistance = compose.runOnIdle { queueNode.boundsInRoot.height * .8f }
+            check(dragDistance > 0f) { "Queue must have laid-out content to expand" }
+            android.util.Log.i("DotMemoryPreview", "Drag queue handle to expanded state")
+            compose.onNode(expand).performTouchInput {
+                swipe(center, center - androidx.compose.ui.geometry.Offset(0f, dragDistance), 500)
+            }
+            compose.mainClock.advanceTimeBy(1_200L)
+            boundedArchiveWait("fully expanded queue handle", collapse)
+            frame("02-expanded")
+            archiveStep("select fixture galaxy", hasText(fixture.name) and hasAnyAncestor(queue) and hasClickAction(),
+                hasTestTag("memory.galaxy.focused.info"))
+            boundedArchiveAbsent("record queue dismissed", queue)
+            // In player mode the total archive switch belongs only to the
+            // overview (GalaxyRecordSurface: focused == null).
             archiveStep("return to total sky", hasContentDescription("返回全部星系") and hasClickAction(), mode)
             archiveStep("open total archive", mode, list)
             boundedArchiveWait("archive list", list)
@@ -174,13 +183,14 @@ class DotPreviewMemoryJourneyTest {
         compose.onNode(fixtureAtom).assertIsDisplayed()
         frame("14-atom-archive")
         if (!baseline1246) {
-            open(hasContentDescription("搜索原子"))
-            val field = hasTestTag("memory.tags.search")
+            val searchToggle = hasContentDescription("搜索原子") and hasClickAction() and !hasSetTextAction()
+            open(searchToggle)
+            val field = hasTestTag("memory.tags.search") and hasSetTextAction()
             await(field)
-            compose.onNode(field).performTextReplacement("海边")
+            compose.onNode(field).assertIsDisplayed().performTextReplacement("海边")
             compose.onNode(fixtureAtom).assertIsDisplayed()
             frame("14-search")
-            open(hasContentDescription("搜索原子"))
+            open(searchToggle)
             absent(field)
         }
         back(scenario, folder("organize"))
@@ -354,6 +364,17 @@ class DotPreviewMemoryJourneyTest {
             throw AssertionError("Archive preview did not reach " + step + ": " + matcher, failure)
         }
     }
+    private fun boundedArchiveAbsent(step: String, matcher: SemanticsMatcher) {
+        android.util.Log.i("DotMemoryPreview", "Await " + step)
+        try {
+            compose.waitUntil(12_000) {
+                compose.mainClock.advanceTimeBy(160L)
+                compose.onAllNodes(matcher).fetchSemanticsNodes().isEmpty()
+            }
+        } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
+            throw AssertionError("Archive preview did not leave " + step + ": " + matcher, failure)
+        }
+    }
     private fun archiveStep(step: String, action: SemanticsMatcher, destination: SemanticsMatcher) {
         boundedArchiveWait("action: " + step, action)
         compose.onNode(action).performSemanticsAction(SemanticsActions.OnClick)
@@ -372,7 +393,9 @@ class DotPreviewMemoryJourneyTest {
         compose.waitForIdle()
         Thread.sleep(750L)
         compose.waitForIdle()
+        android.util.Log.i("DotMemoryPreview", "Capture " + name)
         captureJourneyWindow("dot-memory-$name.png")
+        android.util.Log.i("DotMemoryPreview", "Captured " + name)
         Thread.sleep(350L)
     }
 }

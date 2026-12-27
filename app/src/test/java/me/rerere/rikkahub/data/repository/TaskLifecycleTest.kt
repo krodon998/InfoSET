@@ -196,6 +196,9 @@ class TaskLifecycleTest {
         override suspend fun children(actor: String, parent: String) = tasks.values.filter {
             it.ownerId == actor && it.parentTaskId == parent && it.archivedAt == null && it.deletedAt == null
         }
+        override suspend fun retainedChildren(actor: String, id: String) = tasks.values.count {
+            it.ownerId == actor && it.parentTaskId == id && it.deletedAt == null
+        }
     }
 
     @Test fun manualAndDerivedTransitionsPreserveSiblingsDatesAndHistory() = runBlocking {
@@ -251,6 +254,41 @@ class TaskLifecycleTest {
         assertNotNull(db.tasks.getValue("child").archivedAt)
         assertEquals(listOf("rollback", "rollback"), db.history.takeLast(2).map { it.action })
         assertTrue(runCatching { db.restoreOwnerSnapshot("a", restored, archived, 8) }.isFailure)
+    }
+
+    @Test fun recentlyRemovedParentCannotBePurgedWhileItsChildIsRecoverable() = runBlocking {
+        val db = Rows()
+        val root = TaskEntity("root", "a", "Root", 1,
+            details = "root detail", dueAt = 42, scheduledFor = "2026-12-01")
+        val child = TaskEntity("child", "a", "Child", 2,
+            parentTaskId = root.id, details = "child detail")
+        val other = TaskEntity("foreign", "b", "Other owner", 3)
+        listOf(root, child, other).forEach { db.createTask(it) }
+
+        db.retireBatch("a", listOf(root.id, child.id), false, 4)
+        val archived = db.allOwned("a")
+        val history = db.history.toList()
+        assertTrue(runCatching { db.purgeRetired("a", root.id, 5) }.isFailure)
+        assertTrue(runCatching { db.purgeRetired("b", child.id, 5) }.isFailure)
+        assertEquals(archived, db.allOwned("a"))
+        assertEquals(history, db.history)
+        assertTrue(runCatching { db.restoreArchived("a", child.id, 5) }.isFailure)
+
+        // Restoring the parent and then child recovers their exact original rows.
+        db.restoreArchivedBatch("a", listOf(child.id, root.id), 6)
+        assertEquals(root, db.tasks.getValue(root.id))
+        assertEquals(child, db.tasks.getValue(child.id))
+
+        db.retireBatch("a", listOf(root.id, child.id), false, 7)
+        db.purgeRetired("a", child.id, 8)
+        db.purgeRetired("a", root.id, 9)
+        assertEquals(8L, db.tasks.getValue(child.id).deletedAt)
+        assertEquals(9L, db.tasks.getValue(root.id).deletedAt)
+        assertEquals("", db.tasks.getValue(root.id).title)
+        assertNull(db.tasks.getValue(root.id).details)
+        assertNull(db.tasks.getValue(root.id).dueAt)
+        assertTrue(runCatching { db.restoreArchived("a", child.id, 10) }.isFailure)
+        assertEquals(other, db.tasks.getValue(other.id))
     }
 
     @Test fun retiredAndForeignReferencesHaveNoTaskContent() = runBlocking {

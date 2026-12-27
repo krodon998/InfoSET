@@ -116,6 +116,8 @@ if [[ "$shard" == all || "$shard" == 1 ]]; then
     run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#readingToolsCommitRealMembershipAndRejectEmptyOrPartialSeries' both
     run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#newBookAndEditsAreSearchableWithoutOpeningOrSyncing' both
     run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#readingAnOpenSeriesSeesEveryCommittedChapterChange' both
+    run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#appendedChapterRetainsBothCollectionsAndSharedBookFavorite' both
+    run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#sharedGroupsUseOneIdentityAcrossActors' both
     # P30 additions; retain the R16 stateful sequences above.
     run_case me.rerere.rikkahub.ui.software.DiscountReviewChoiceTest both
     run_case me.rerere.rikkahub.data.repository.AtomWorkHandoffRoomTest both
@@ -149,10 +151,11 @@ if [[ "$shard" == all || "$shard" == 2 ]]; then
     timeout 30s adb shell am force-stop com.infoset.app.debug
     run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#projectSurvivesProcessRestart' read
     # P30 additions; retain the R16 stateful sequences above.
-    run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#humanVisiblePartnerAdministrationRemovesLinksOnlyAndRejectsAgentOrForeignGroup' both
-    run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#wholeBookClassificationEditMovesOnlyMyLinksEvenWhenAnotherChapterCarriesMembership' both
+    run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#sharedAdministrationRemovesOnlySelectedLinksAndPreservesIndependentNotes' both
+    run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#wholeBookClassificationIncludesCrossChapterSharedLinks' both
     run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#readingToolSourcesUseSameMaterializedPathsAsShelfAndNeverConfusePersonalGroups' both
-    run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#copyingPartnerClassificationKeepsSourceMembershipAndBothReadingPositions' both
+    run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#legacySharedMigrationPreservesCollisionsBothPositionsAndTrash' both
+    run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#batchesKeepOrderAndRejectReservedGroupsOrUnknownBooksAtomically' both
     run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#chatBookReferenceRevalidatesEditionAndBothRemovedScopes' both
     run_case me.rerere.rikkahub.ui.pages.reading.ReaderMarkInteractionTest both
     run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#archiveSearchOpensOlderUnselectedMessage' both
@@ -207,6 +210,8 @@ if [[ "$shard" == all || "$shard" == 4 ]]; then
     run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#datedBoxUsesOriginalScheduleOnFirstImportAndRetry' both
     run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#prizeRequestIsIdempotentAndIsolated' both
     run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#repairTwoImportedVolumesOnceAndNeverIncludeIndexes' both
+    run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#removalAndRestorePreserveBothReadersAndOriginalNoteVersions' both
+    run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#recentlyRemovedEventKeepsOwnerCompletionAndReminderUntilPurged' both
     run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#pendingFutureLetterRemainsUnreadAfterMigration' both
     run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#readPagedWindowAndDeleteSelectedWindows' both
     run_case me.rerere.rikkahub.ui.pages.mailbox.ImmersiveLetterReaderTest both

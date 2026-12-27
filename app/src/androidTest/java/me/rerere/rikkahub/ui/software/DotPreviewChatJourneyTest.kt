@@ -249,10 +249,17 @@ class DotPreviewChatJourneyTest {
                         awaitNode(hasTestTag("routing.picker"))
                         screenshot("14-agent-model-pool")
                         if (!baseline1246) {
-                            open(hasContentDescription("查找模型或供应商"))
-                            awaitNode(hasSetTextAction())
+                            val searchToggle = hasContentDescription("查找模型或供应商") and
+                                hasClickAction() and !hasSetTextAction()
+                            val searchField = hasContentDescription("查找模型或供应商") and hasSetTextAction()
+                            open(searchToggle)
+                            awaitNode(searchField)
+                            compose.onNode(searchField).assertIsDisplayed()
                             screenshot("14-pool-search")
-                            open(hasContentDescription("查找模型或供应商"))
+                            open(searchToggle)
+                            compose.waitUntil(15_000) {
+                                compose.onAllNodes(searchField).fetchSemanticsNodes().isEmpty()
+                            }
                             open(hasContentDescription("模型池设置"))
                             open(hasText("恢复继承"))
                             awaitNode(hasText("恢复继承？"))
