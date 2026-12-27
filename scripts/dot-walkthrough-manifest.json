@@ -394,12 +394,13 @@
       "images": {
         "dot-chat-53-closed.png": "收起 · 两个按时序归属的气泡",
         "dot-chat-53-success.png": "展开 · 相邻两次查看与实测字段的合成样本",
+        "dot-chat-53-held.png": "展开 · 实际手指持续按住，未释放",
         "dot-chat-53-failed-secretary.png": "展开 · 失败与秘书已返回"
       },
       "optional": {},
       "record": false,
       "level": "route",
-      "note": "真实软件叙说与点击，Room 本地样本回执；不触发模型、执行工具或授予权限。"
+      "note": "真实软件叙说与点击，Room 本地样本回执。真实持续按压截图，取消不得改变展开状态；不触发模型、执行工具或授予权限。"
     },
     {
       "group": "chat",

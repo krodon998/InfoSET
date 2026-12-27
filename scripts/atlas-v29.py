@@ -43,7 +43,7 @@ rows = [
     ('50','17','重装确认','dot-settings-context-force',''),
     ('51','19','删除与恢复','dot-settings-todo-edit','dot-settings-todo-trash'),
     ('52','20','栖所','dot-habitat-01-atelier dot-habitat-01-desk dot-habitat-01-desk-orbit dot-habitat-02-collection',''),
-    ('53','22','叙说 · 气泡行动回执','dot-chat-53-closed dot-chat-53-success dot-chat-53-failed-secretary',''),
+    ('53','22','叙说 · 气泡行动回执','dot-chat-53-closed dot-chat-53-success dot-chat-53-held dot-chat-53-failed-secretary',''),
     ('53','23','进行中 · 生产组件','dot-chat-53-running-day dot-chat-53-running-night-large',''),
 ]
 assert {int(r[0]) for r in rows} == set(range(33,54))

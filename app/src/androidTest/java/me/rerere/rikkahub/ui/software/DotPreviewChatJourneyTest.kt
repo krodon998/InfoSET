@@ -6,6 +6,7 @@ import android.util.Log
 import android.view.ViewConfiguration
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -224,6 +225,11 @@ class DotPreviewChatJourneyTest {
             val inOrder = rows.fetchSemanticsNodes().sortedBy { it.boundsInRoot.top }
             val a = textTop(first)
             val b = textTop(second)
+            if (!atlasBefore) {
+                val lineHeight = with(compose.density) { 36.dp.toPx() }
+                assertTrue("action line should breathe like a single-line bubble",
+                    inOrder.all { it.boundsInRoot.height + 1f >= lineHeight })
+            }
             assertTrue("each action run must precede its own text",
                 inOrder[0].boundsInRoot.center.y < a && a < inOrder[1].boundsInRoot.center.y && inOrder[1].boundsInRoot.center.y < b)
             val details = hasTestTag("chat.toolBlock")
@@ -238,6 +244,20 @@ class DotPreviewChatJourneyTest {
             val success = hasTestTag("chat.tool.Succeeded")
             assertEquals(2, compose.onAllNodes(success, useUnmergedTree = true).fetchSemanticsNodes().size)
             screenshot("53-success")
+            // Keep a real finger down through the platform long-press interval.
+            // Capture while held, then cancel without triggering a second toggle.
+            val held = compose.onNode(tag and hasAnyDescendant(hasContentDescription("2 次", substring = true)),
+                useUnmergedTree = true)
+            held.assertIsDisplayed().performTouchInput { down(center) }
+            try {
+                Thread.sleep(ViewConfiguration.getLongPressTimeout().toLong() + 150L)
+                assertEquals(2, compose.onAllNodes(success, useUnmergedTree = true).fetchSemanticsNodes().size)
+                screenshot("53-held")
+            } finally {
+                compose.onRoot(useUnmergedTree = true).performTouchInput { cancel() }
+            }
+            compose.waitForIdle()
+            assertEquals(2, compose.onAllNodes(success, useUnmergedTree = true).fetchSemanticsNodes().size)
             toggle("2 次")
             toggle("秘书")
             val failed = compose.onNode(hasTestTag("chat.tool.Failed"), useUnmergedTree = true)

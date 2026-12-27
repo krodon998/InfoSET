@@ -3,6 +3,9 @@ package me.rerere.rikkahub.ui.components.message
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -10,6 +13,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Path
@@ -138,11 +143,50 @@ internal fun CompactChatActionBadges(
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val warn = MaterialTheme.colorScheme.error
     val description = if (expanded) "收起动作回执" else "查看动作回执"
+    val env = Infoset.env
+    val still = env.reducedMotion || env.lowGpu || env.thermalSevere || !env.active
+    val touches = remember { MutableInteractionSource() }
+    val pressed by touches.collectIsPressedAsState()
+    val focused by touches.collectIsFocusedAsState()
+    val pressure = animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = if (still) snap() else spring(dampingRatio = .78f, stiffness = 440f),
+        label = "Receipt touch",
+    )
+    val light = MaterialTheme.colorScheme.primary
     Row(
+        // A compact stamp is not a separate glass button. Keep the ordinary
+        // click recognizer (including focus, cancellation and minimum touch
+        // target), but give just this control its own optical response.
         modifier = modifier.testTag("chat.actionBadges")
-            .clickable(role = Role.Button, onClickLabel = description, onClick = onToggle)
+            .clickable(interactionSource = touches, indication = null,
+                role = Role.Button, onClickLabel = description, onClick = onToggle)
             .semantics { contentDescription = description; stateDescription = if (expanded) "已展开" else "已收起" }
-            .widthIn(min = 48.dp).heightIn(min = 30.dp).padding(start = 3.dp, end = 3.dp),
+            // Reserve one unpainted chat line, comparable to a single-line
+            // bubble; the 16dp pictograms remain centered instead of clinging
+            // to the edge of the text below.
+            .widthIn(min = 48.dp).heightIn(min = 36.dp)
+            .drawWithContent {
+                val depth = pressure.value.coerceIn(-.08f, 1f)
+                val amount = depth.coerceAtLeast(0f)
+                val glow = max(amount * .17f, if (focused) .22f else 0f)
+                if (glow > .001f && size.minDimension > 0f) {
+                    // A rimless, feathered pool of light behind the glyphs.
+                    // It fades to zero before reaching the touch bounds;
+                    // counters and labels are never overpainted or clipped.
+                    val radius = size.height * .49f
+                    scale(scaleX = size.width / size.height, scaleY = 1f, pivot = center) {
+                        drawCircle(
+                            Brush.radialGradient(listOf(light.copy(alpha = glow), Color.Transparent),
+                                center = center, radius = radius),
+                            radius = radius,
+                        )
+                    }
+                }
+                val lift = if (still) 1f else 1f - .025f * depth
+                scale(scale = lift, pivot = center) { this@drawWithContent.drawContent() }
+            }
+            .padding(horizontal = 7.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         val shown = badges.take(4)
