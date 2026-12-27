@@ -75,21 +75,25 @@ class V1249HabitatAndSpineTest {
         if (!device.hasObject(entry)) device.swipe(device.displayWidth/2, (device.displayHeight*.30f).toInt(),
             device.displayWidth/2, (device.displayHeight*.80f).toInt(), 25)
         tap(entry)
-        val scene = By.res("habitat.desk.scene")
-        val tasks = By.res("habitat.desk.tasks")
-        frame("76-desk",tasks)
-        val bounds = await(scene).visibleBounds
-        // Physical tabletop drag (outside the paper hit region).
-        device.swipe((bounds.left+bounds.width()*.20f).toInt(), (bounds.top+bounds.height()*.24f).toInt(),
-            (bounds.left+bounds.width()*.58f).toInt(), (bounds.top+bounds.height()*.24f).toInt(), 22)
-        frame("76-desk-return-ready",tasks)
-        tap(By.text("回到栖所"))
-        check(device.wait(Until.gone(scene), 10_000))
+        // Separate Compose Dialog window: R and current do not inherit
+        // RouteActivity's testTagsAsResourceId there. Use actual visible controls.
+        val close = By.text("回到栖所")
+        val tasks = By.textContains("翻开待办").enabled(true)
+        frame("76-desk",close)
+        val width = device.displayWidth
+        val height = device.displayHeight
+        // Physical tabletop drag outside the paper hit region.
+        device.swipe((width*.20f).toInt(), (height*.24f).toInt(),
+            (width*.58f).toInt(), (height*.24f).toInt(), 22)
+        frame("76-desk-return-ready",close)
+        tap(close)
+        check(device.wait(Until.gone(close), 10_000))
         frame("76-atelier-return",entry)
-        // The paper still invokes the real task route after camera navigation.
+        // The actual paper action after the real open/return round trip.
         tap(entry)
-        tap(By.res("habitat.desk.tasks").enabled(true))
-        check(device.wait(Until.gone(scene), 10_000))
+        frame("76-desk-task-entry",close)
+        tap(tasks)
+        check(device.wait(Until.gone(close), 10_000))
         await(By.desc("搜索待办"))
     }
 

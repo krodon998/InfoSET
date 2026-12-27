@@ -160,8 +160,8 @@ internal fun DrawScope.AtelierPerspective(
     val paper = if (night) Color(0xFFDCD8C9) else Color(0xFFFFF8EA)
     val ink = Color(0xFF302D2B)
     val backdrop = if (night) Color(0xFF171B23) else Color(0xFFD9D4C8)
-    val tabletop = if (night) Color(0xFF575052) else Color(0xFFB8AA95)
-    val shade = if (night) Color(0xFF25242A) else Color(0xFF80766D)
+    val tabletop = if (night) Color(0xFF575052) else Color(0xFFD0C3AD)
+    val shade = if (night) Color(0xFF25242A) else Color(0xFFA99B85)
     val cosy = cos(yaw)
     val siny = sin(yaw)
     val ct = cos(tilt)
@@ -186,10 +186,10 @@ internal fun DrawScope.AtelierPerspective(
     val metal = if (night) Color(0xFF444A4D) else Color(0xFF515C59)
     val metalDark = Color(0xFF242B2D)
     val shadowInk = Color(0xFF211C1B)
-    val oak = if (night) Color(0xFF544D4B) else Color(0xFF94816C)
-    val lampX = -.73f
+    val oak = if (night) Color(0xFF44434A) else Color(0xFFA89A89)
+    val lampX = -1.13f
     val lampZ = -1.04f
-    val headX = -.43f
+    val headX = -.82f
     val headZ = -.91f
     val headY = .61f
     val light = at(headX, headY, headZ)
@@ -197,7 +197,7 @@ internal fun DrawScope.AtelierPerspective(
         lerp(if(night) Color(0xff101420) else Color(0xfff3f0eb),
             if (night) Color(0xFF383A37) else Color(0xFFF0E7D5), near),
         lerp(if(night) Color(0xff101420) else Color(0xfff3f0eb), backdrop, near)
-    ), light, scale * 2.1f))
+    ), light, scale * 2.1f), alpha = near.coerceIn(0f, 1f))
 
     // Every object, grain ridge and shadow uses the same perspective camera.
     // Paths are recycled; only the small fixed lists of bands vary with quality.
@@ -228,11 +228,13 @@ internal fun DrawScope.AtelierPerspective(
         val plaster = if (night) Color(0xff343943) else Color(0xffe6e0d5)
         val floor = if (night) Color(0xff45444b) else Color(0xffe1d9c7)
         val trim = if (night) Color(0xff30323a) else Color(0xff575756)
-        val roomX = 2.13f
+        // Match the adopted cut-away composition: whole framed opening
+        // inside the card, roof peak at the top, no empty beige margin.
+        val roomX = 1.96f
         val roomBack = -1.72f
         val roomFront = 1.64f
-        val floorY = -.69f
-        val ceiling = 1.31f
+        val floorY = -.55f
+        val ceiling = 1.70f
         run {
             face(at(-roomX, floorY, roomBack), at(roomX, floorY, roomBack),
                 at(roomX, ceiling, roomBack), at(-roomX, ceiling, roomBack), plaster, lerp(plaster, trim, .18f))
@@ -247,6 +249,26 @@ internal fun DrawScope.AtelierPerspective(
                 at(roomX,ceiling,roomFront),at(roomX,ceiling,roomFront),plaster,trim)
             drawLine(trim, at(-roomX,ceiling,roomFront),at(0f,ceiling+.27f,roomFront),density*2f)
             drawLine(brass, at(0f,ceiling+.27f,roomFront),at(roomX,ceiling,roomFront),density*1.5f)
+            // The room retains a physical front rim and visible wall panels.
+            val frameWidth = density * 4.2f
+            drawLine(trim, at(-roomX,ceiling,roomFront), at(roomX,ceiling,roomFront), frameWidth)
+            drawLine(trim, at(-roomX,floorY,roomFront), at(-roomX,ceiling,roomFront), frameWidth)
+            drawLine(trim, at(roomX,floorY,roomFront), at(roomX,ceiling,roomFront), frameWidth)
+            drawLine(trim, at(-roomX,floorY,roomFront), at(roomX,floorY,roomFront), frameWidth)
+            val panelTop = .31f
+            val panelZ = roomBack + .007f
+            val panel = if (night) Color(0xff535158) else Color(0xffc4bcae)
+            face(at(-roomX,floorY,panelZ),at(roomX,floorY,panelZ),at(roomX,panelTop,panelZ),at(-roomX,panelTop,panelZ),
+                panel,lerp(panel,trim,.13f))
+            for(i in 0..10) {
+                val x = -roomX+roomX*2*i/10f
+                drawLine(trim.copy(.18f),at(x,floorY,panelZ+.001f),at(x,panelTop,panelZ+.001f),density*.7f)
+            }
+            for(i in 1..4) {
+                val z = roomBack+(roomFront-roomBack)*i/5
+                for(x in listOf(-roomX+.002f,roomX-.002f))
+                    drawLine(trim.copy(.15f), at(x,floorY,z), at(x,ceiling,z), density*.6f)
+            }
             for(i in 0..10) {
                 val x = -roomX+roomX*2*i/10f
                 drawLine(trim.copy(.19f),at(x,floorY,roomBack),at(x,floorY,roomFront),density*.6f)
@@ -255,37 +277,57 @@ internal fun DrawScope.AtelierPerspective(
                 val z = roomBack+(roomFront-roomBack)*i/5
                 drawLine(trim.copy(.2f),at(-roomX,floorY,z),at(roomX,floorY,z),density*.6f)
             }
-            // Window is a fixed vertical plane; the camera moves, the window does not.
+            // Generous four-pane window and distinct light rays are fixed
+            // in the same room coordinates; the camera never swaps scenery.
             val z = roomBack+.012f
-            face(at(.18f,.20f,z),at(1.70f,.20f,z),at(1.70f,1.13f,z),at(.18f,1.13f,z),
+            val wl = .10f
+            val wr = 1.85f
+            val wb = .21f
+            val wt = 1.45f
+            val light = lerp(Color(0xffa5cdff), Color(0xffffe9b6), dayLight(skyTime))
+            face(at(wl-.043f,wb-.043f,z),at(wr+.043f,wb-.043f,z),at(wr+.043f,wt+.043f,z),at(wl-.043f,wt+.043f,z),
+                trim,lerp(trim,oak,.20f))
+            face(at(wl,wb,z+.002f),at(wr,wb,z+.002f),at(wr,wt,z+.002f),at(wl,wt,z+.002f),
                 lerp(Color(0xff2d3b60),Color(0xffbcd7eb),dayLight(skyTime)),
                 lerp(Color(0xff14243f),Color(0xff7eadd7),dayLight(skyTime)))
-            val moon = at(1.39f,.44f+.35f*skyTrack(skyTime),z+.002f)
-            drawCircle(lerp(Color(0xffeeeaf4),Color(0xfffff4cb),dayLight(skyTime)),scale*.105f,moon)
+            val moon = at(1.48f,.66f+.46f*skyTrack(skyTime),z+.004f)
+            drawCircle(lerp(Color(0xffeeeaf4),Color(0xfffff4cb),dayLight(skyTime)),scale*.112f,moon)
+            val span = (wr-wl)/4f
             for(i in 0..3) {
-                val x = .18f+i*.43f
-                face(at(x,.20f,z+.003f),at((x+.43f).coerceAtMost(1.70f),.20f,z+.003f),
-                    at((x+.30f).coerceAtMost(1.7f),.27f+(i%2)*.08f,z+.003f),
-                    at(x+.11f,.33f,z+.003f),Color(0xff828796),Color(0xff677b98))
+                val x = wl+i*span
+                face(at(x,wb,z+.005f),at(x+span,wb,z+.005f),
+                    at(x+span*.73f,wb+.09f+(i%2)*.07f,z+.005f),
+                    at(x+span*.24f,wb+.15f,z+.005f),Color(0xff828796),Color(0xff677b98))
             }
-            val edge = listOf(.18f, .94f, 1.70f)
-            edge.forEach { x -> drawLine(trim,at(x,.20f,z+.02f),at(x,1.13f,z+.02f),scale*.018f) }
-            listOf(.20f,.66f,1.13f).forEach { y -> drawLine(trim,at(.18f,y,z+.02f),at(1.70f,y,z+.02f),scale*.018f) }
-            face(at(.18f,1.13f,z+.023f),at(1.70f,.20f,z+.023f),at(.18f,.20f,z+.023f),at(.18f,.20f,z+.023f),
-                Color.White.copy(.12f),Color.Transparent)
+            listOf(wl,(wl+wr)*.5f,wr).forEach { x ->
+                drawLine(trim,at(x,wb,z+.02f),at(x,wt,z+.02f),scale*.023f)
+            }
+            listOf(wb,(wb+wt)*.5f,wt).forEach { y ->
+                drawLine(trim,at(wl,y,z+.02f),at(wr,y,z+.02f),scale*.023f)
+            }
+            face(at(wl,wt,z+.023f),at(wr,wb,z+.023f),at(wl,wb,z+.023f),at(wl,wb,z+.023f),
+                Color.White.copy(.18f),Color.Transparent)
             for(i in 0..6) {
                 val x = -1.57f + .20f*i
                 val tint = listOf(Color(0xff365466),Color(0xff984f3f),Color(0xffcaa777),Color(0xff363049))[i%4]
-                face(at(x,.57f,z+.02f),at(x+.14f,.57f,z+.02f),at(x+.14f,.87f+.04f*(i%3),z+.02f),
-                    at(x,.87f+.04f*(i%3),z+.02f),tint,lerp(tint,trim,.25f))
+                face(at(x,.83f,z+.02f),at(x+.14f,.83f,z+.02f),at(x+.14f,1.13f+.04f*(i%3),z+.02f),
+                    at(x,1.13f+.04f*(i%3),z+.02f),tint,lerp(tint,trim,.25f))
             }
-            face(at(-1.66f,.55f,z+.2f),at(-.12f,.55f,z+.2f),at(-.12f,.58f,z),at(-1.66f,.58f,z),oak,shade)
-            // Window's long rake across the floor.
+            face(at(-1.66f,.81f,z+.2f),at(-.12f,.81f,z+.2f),at(-.12f,.84f,z),at(-1.66f,.84f,z),oak,shade)
+            // Diagonal, projected illumination and jamb shadows, not a
+            // foreground overlay detached from the floor and furniture.
+            face(at(wl,wt,z+.028f),at(wr,wb,z+.028f),at(.16f,floorY+.004f,roomFront),
+                at(-1.56f,floorY+.004f,roomFront),light.copy(if (night) .22f else .42f),Color.Transparent)
             for(i in 0..2) {
-                val x = .18f+i*.56f
+                val x = wl+(wr-wl)*i/2f
+                val tip = -1.55f+i*.78f
+                drawLine(trim.copy(.16f),at(x,wb,z+.028f),at(tip,floorY+.006f,roomFront),density*1.6f)
+            }
+            for(i in 0..2) {
+                val x = wl+i*.55f
                 face(at(x,floorY+.004f,roomBack),at(x+.29f,floorY+.004f,roomBack),
                     at(x-.9f,floorY+.004f,roomFront),at(x-1.19f,floorY+.004f,roomFront),
-                    Color(0xfff5e6ca).copy(.30f),Color.Transparent)
+                    light.copy(.30f),Color.Transparent)
             }
             // Desk legs and floor shadow are fixed below the board.
             disk(0f,floorY+.005f,-.1f,1.53f,.90f,shadowInk.copy(.18f))

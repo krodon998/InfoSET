@@ -234,11 +234,31 @@ class MixedShelfTest {
                 bounds.center + target.positionOnScreen - target.positionInWindow
             }
             val inst = InstrumentationRegistry.getInstrumentation()
+            val automation = inst.uiAutomation
+            // createComposeRule uses a test-host window. Android 15's
+            // Instrumentation.sendPointerSync targets only the caller's UID,
+            // which is not necessarily the active test host in an entire shard.
+            // Wait for the actual fixture package and bounds, then dispatch a
+            // genuine touchscreen gesture through UiAutomation (not a semantics shortcut).
+            val owners = setOf(inst.targetContext.packageName, inst.context.packageName)
+            compose.waitUntil(15_000) {
+                val active = automation.rootInActiveWindow ?: return@waitUntil false
+                val bounds = android.graphics.Rect()
+                try {
+                    active.getBoundsInScreen(bounds)
+                    active.packageName?.toString() in owners &&
+                        bounds.contains(center.x.toInt(), center.y.toInt())
+                } finally {
+                    active.recycle()
+                }
+            }
             val down = SystemClock.uptimeMillis()
             fun send(action: Int) {
                 val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, center.x, center.y, 0)
                 event.source = InputDevice.SOURCE_TOUCHSCREEN
-                try { inst.sendPointerSync(event) } finally { event.recycle() }
+                try {
+                    assertTrue("Real shelf input rejected by the fixture window", automation.injectInputEvent(event, true))
+                } finally { event.recycle() }
             }
             send(MotionEvent.ACTION_DOWN)
             try {
