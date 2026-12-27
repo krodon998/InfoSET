@@ -57,8 +57,33 @@ class GalaxyLedgerRoomTest {
             assertEquals(listOf("a", "b"), stored.map { it.atomId })
             assertEquals(listOf(1, 2), stored.map { it.rank })
             assertTrue(stored.single { it.injected }.sourceSummary.orEmpty().contains("星系账本"))
+
+            // Ranking/replay are only preparation. The completed provider step
+            // confirms the real projected atoms through the repository, once.
+            assertEquals("PASSIVE_SURFACE_PENDING", w.dao.getTrace(result.traceId)?.destination)
+            assertEquals(0, w.dao.getAtom("a")?.surfaceCount)
+            assertEquals(0, w.dao.getAtom("b")?.surfaceCount)
+            assertFalse(w.repository.confirmPassiveUse(result.traceId, emptyMap()))
+            assertFalse(w.repository.confirmPassiveUse(result.traceId, mapOf("b" to 1)))
+            assertEquals("PASSIVE_SURFACE_PENDING", w.dao.getTrace(result.traceId)?.destination)
+            assertEquals(0, w.dao.getAtom("a")?.surfaceCount)
+            assertEquals(0, w.dao.getAtom("b")?.surfaceCount)
+
+            val actual = result.projectedAtomCosts()
+            assertEquals(setOf("a"), actual.keys)
+            assertTrue(actual.values.all { it > 0 })
+            assertEquals(actual, replay.projectedAtomCosts())
+            assertTrue(w.repository.confirmPassiveUse(result.traceId, actual))
+            assertFalse(w.repository.confirmPassiveUse(replay.traceId, replay.projectedAtomCosts()))
+            val confirmed = w.dao.getTrace(result.traceId)!!
+            assertEquals("PASSIVE_SURFACE", confirmed.destination)
+            assertEquals(actual.values.sum(), confirmed.injectedTokens)
+            assertEquals(w.first.statement, confirmed.injectedContent)
+            assertEquals(listOf("a"), w.dao.getCandidates(result.traceId).filter { it.injected }.map { it.atomId })
             assertEquals(1, w.dao.getAtom("a")?.surfaceCount)
             assertEquals(0, w.dao.getAtom("b")?.surfaceCount)
+            assertEquals(0, w.dao.getAtom("a")?.recallCount)
+            assertEquals(0, w.dao.getAtom("b")?.recallCount)
         }
     }
 
@@ -69,10 +94,24 @@ class GalaxyLedgerRoomTest {
             val files = listOf(w.report(w.first, w.second))
             val result = w.recall(files, query = "待办提醒", topK = 1, decision = "- " + w.first.statement)
             assertEquals(setOf("b"), result.hits())
+            assertEquals("PASSIVE_SURFACE_PENDING", w.dao.getTrace(result.traceId)?.destination)
+            assertEquals(0, w.dao.getAtom("a")?.surfaceCount)
+            assertEquals(0, w.dao.getAtom("b")?.surfaceCount)
+            val actual = result.projectedAtomCosts()
+            assertEquals(setOf("b"), actual.keys)
+            assertTrue(actual.values.all { it > 0 })
+            assertTrue(w.repository.confirmPassiveUse(result.traceId, actual))
+            assertEquals("PASSIVE_SURFACE", w.dao.getTrace(result.traceId)?.destination)
+            assertEquals(w.second.statement, w.dao.getTrace(result.traceId)?.injectedContent)
             assertEquals(0, w.dao.getAtom("a")?.surfaceCount)
             assertEquals(1, w.dao.getAtom("b")?.surfaceCount)
             val withoutDecision = w.recall(files, query = "待办提醒", topK = 1)
             assertEquals(setOf("a"), withoutDecision.hits())
+            assertNotEquals(result.traceId, withoutDecision.traceId)
+            // An independent preview must not count the suppressed standing fact.
+            assertEquals("PASSIVE_SURFACE_PENDING", w.dao.getTrace(withoutDecision.traceId)?.destination)
+            assertEquals(0, w.dao.getAtom("a")?.surfaceCount)
+            assertEquals(1, w.dao.getAtom("b")?.surfaceCount)
         }
     }
 
@@ -147,6 +186,12 @@ class GalaxyLedgerRoomTest {
     }
 
     private fun MemoryRecallResult.hits() = candidates.filter { it.injected }.map { it.atom.id }.toSet()
+
+    // These Room fixtures project every selected candidate. In a live request,
+    // ChatRequestFactory.onStepCommitted supplies only actual enabled/mapped
+    // memory items from the successfully committed request, not all candidates.
+    private fun MemoryRecallResult.projectedAtomCosts(): Map<String, Int> =
+        candidates.filter { it.injected }.associate { it.atom.id to it.tokenCost }
 
     private class World : Closeable {
         val db = Room.inMemoryDatabaseBuilder(

@@ -81,8 +81,9 @@ class IntentTaskRoomTest {
             )
             val simple = formal("""{"action":"create","title":"最简待办"}""")
             assertEquals("最简待办", tasks.readOwned(owner, simple.field("taskId"))?.title)
-            val planned = formal("""{"action":"create","scope":"self","taskId":"plan","title":"公开计划","details":"公开说明","scheduledFor":"2026-12-25","dueLocal":"2026-12-25T18:30","zone":"Asia/Shanghai","repeatDays":0,"remindMinutes":30}""")
-            assertEquals("公开说明", planned.field("details"))
+            val publicDetails = "公开说明" + "x".repeat(200) + "public-only-tail"
+            val planned = formal("""{"action":"create","scope":"self","taskId":"plan","title":"公开计划","details":"$publicDetails","scheduledFor":"2026-12-25","dueLocal":"2026-12-25T18:30","zone":"Asia/Shanghai","repeatDays":0,"remindMinutes":30}""")
+            assertEquals(publicDetails, planned.field("details"))
             assertEquals("30", planned.field("remindMinutes"))
             assertEquals("UNLINKED", parse(intent("status")).field("state"))
             assertEquals("私密操作暂不可用", intent("link", 1))
@@ -128,7 +129,15 @@ class IntentTaskRoomTest {
             assertEquals("1", public.field("completedSteps"))
             assertEquals("2", public.field("totalSteps"))
             val filtered = formal("""{"action":"list","query":"公开计划","limit":1}""")
-            assertEquals(public, filtered.getValue("tasks").jsonArray.single())
+            val listed = filtered.getValue("tasks").jsonArray.single().jsonObject
+            // The list is a bounded projection; read alone carries the complete details.
+            // Compare all other fields, while keeping the original privacy and progress checks.
+            assertEquals(publicDetails, public.field("details"))
+            assertFalse("preview" in public)
+            assertFalse("details" in listed)
+            assertEquals(publicDetails.take(160) + "…", listed.field("preview"))
+            assertFalse("public-only-tail" in listed.toString())
+            assertEquals(JsonObject(public - "details"), JsonObject(listed - "preview"))
             assertEquals("DONE", parse(intent("complete", 2)).field("state"))
             assertNotNull(tasks.readOwned(owner, "plan")?.completedAt)
             tasks.reopen(owner, "b")
@@ -136,7 +145,7 @@ class IntentTaskRoomTest {
             assertEquals("UNLINKED", parse(intent("unlink", 2)).field("state"))
             assertEquals("STALE_VERSION", parse(intent("complete", 2)).field("code"))
             assertNull(tasks.readOwned(owner, "plan")?.completedAt)
-            assertEquals("公开说明", tasks.readOwned(owner, "plan")?.details)
+            assertEquals(publicDetails, tasks.readOwned(owner, "plan")?.details)
             assertEquals(marker, local.inspect(ref))
             assertEquals("short-lived", local.inspect(handoff))
             val initialIds = tasks.snapshotAll(owner).map { it.id }.toSet()

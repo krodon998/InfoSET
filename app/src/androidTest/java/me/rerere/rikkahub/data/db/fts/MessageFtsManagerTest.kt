@@ -128,10 +128,24 @@ class MessageFtsManagerTest {
             home,
             File(directory, "favorite-revisions"),
         )
-        suspend fun invoke(input: JsonObject): JsonObject {
-            val part = tool.execute(input).single() as UIMessagePart.Text
+        suspend fun invoke(input: JsonObject, using: Tool = tool): JsonObject {
+            val part = using.execute(input).single() as UIMessagePart.Text
             return Json.parseToJsonElement(part.text).jsonObject
         }
+
+        val foreignTool = favoriteTool(
+            otherAssistant,
+            FavoriteRepository(database.favoriteDao()),
+            repository,
+            home,
+            File(directory, "foreign-favorite-revisions"),
+        )
+        val foreignFavorite = invoke(buildJsonObject {
+            put("action", "add")
+            put("conversationId", foreign.id.toString())
+            put("nodeId", foreign.messageNodes.single().id.toString())
+        }, foreignTool).getValue("favorites").jsonArray.single()
+        val foreignRefKey = foreignFavorite.jsonObject.getValue("refKey").jsonPrimitive.content
 
         val add = invoke(buildJsonObject {
             put("action", "add")
@@ -151,6 +165,9 @@ class MessageFtsManagerTest {
         val directory = invoke(buildJsonObject { put("action", "list") })
         assertEquals(own.id.toString(), directory.getValue("folders").jsonArray.single().jsonObject.getValue("conversationId").jsonPrimitive.content)
         assertTrue("favorites" !in directory)
+        assertEquals("directory", directory.getValue("scope").jsonPrimitive.content)
+        assertEquals(1, directory.getValue("favorite_total").jsonPrimitive.int)
+        assertFalse(directory.getValue("has_more").jsonPrimitive.boolean)
         val scoped = invoke(buildJsonObject { put("action", "list"); put("conversationId", own.id.toString()) })
         assertEquals(1, scoped.getValue("favorites").jsonArray.size)
         val foreignScope = invoke(buildJsonObject { put("action", "list"); put("conversationId", foreign.id.toString()) })
@@ -187,10 +204,67 @@ class MessageFtsManagerTest {
         assertEquals(1, undoRemove.getValue("favorites").jsonArray.size)
 
         val listed = invoke(buildJsonObject { put("action", "list") })
+        assertEquals("directory", listed.getValue("scope").jsonPrimitive.content)
         assertEquals(1, listed.getValue("count").jsonPrimitive.int)
+        assertTrue("favorites" !in listed)
+        assertEquals(1, listed.getValue("favorite_total").jsonPrimitive.int)
         assertEquals(
             own.id.toString(),
-            listed.getValue("favorites").jsonArray.single().jsonObject.getValue("conversationId").jsonPrimitive.content
+            listed.getValue("folders").jsonArray.single().jsonObject.getValue("conversationId").jsonPrimitive.content
+        )
+
+        val all = invoke(buildJsonObject { put("action", "list"); put("scope", "all") })
+        assertEquals(1, all.getValue("total").jsonPrimitive.int)
+        assertEquals(refKey, all.getValue("favorites").jsonArray.single().jsonObject.getValue("refKey").jsonPrimitive.content)
+        val exact = invoke(buildJsonObject { put("action", "list"); put("refKey", refKey) })
+        assertEquals(add.getValue("favorites"), exact.getValue("favorites"))
+        val foreignExact = invoke(buildJsonObject { put("action", "list"); put("refKey", foreignRefKey) })
+        assertTrue(foreignExact.getValue("favorites").jsonArray.isEmpty())
+        assertEquals(
+            foreignFavorite,
+            invoke(buildJsonObject { put("action", "list"); put("refKey", foreignRefKey) }, foreignTool)
+                .getValue("favorites").jsonArray.single()
+        )
+
+        // A second owned favorite exercises continuation and a stale rollback receipt.
+        val second = conversation("favorite-own-second", UIMessage.user("second favorite fixture"))
+        repository.insertConversation(second)
+        val secondAdd = invoke(buildJsonObject {
+            put("action", "add")
+            put("conversationId", second.id.toString())
+            put("nodeId", second.messageNodes.single().id.toString())
+        })
+        val firstPage = invoke(buildJsonObject { put("action", "list"); put("scope", "all"); put("limit", 1) })
+        assertEquals(2, firstPage.getValue("total").jsonPrimitive.int)
+        assertEquals(1, firstPage.getValue("count").jsonPrimitive.int)
+        assertTrue(firstPage.getValue("has_more").jsonPrimitive.boolean)
+        val next = firstPage.getValue("next_offset").jsonPrimitive.int
+        val lastPage = invoke(buildJsonObject {
+            put("action", "list"); put("scope", "all"); put("limit", 1); put("offset", next)
+        })
+        assertEquals(2, lastPage.getValue("total").jsonPrimitive.int)
+        assertEquals(1, lastPage.getValue("count").jsonPrimitive.int)
+        assertFalse(lastPage.getValue("has_more").jsonPrimitive.boolean)
+        assertTrue("next_offset" !in lastPage)
+        assertEquals(
+            secondAdd.getValue("favorites").jsonArray.map { it.jsonObject.getValue("refKey") },
+            (firstPage.getValue("favorites").jsonArray + lastPage.getValue("favorites").jsonArray)
+                .map { it.jsonObject.getValue("refKey") }
+        )
+        assertTrue(runCatching {
+            invoke(buildJsonObject { put("action", "rollback"); put("receipt", importReceipt) })
+        }.isFailure)
+        assertEquals(2, invoke(buildJsonObject { put("action", "list"); put("scope", "all") })
+            .getValue("total").jsonPrimitive.int)
+        val restored = invoke(buildJsonObject {
+            put("action", "rollback"); put("receipt", secondAdd.getValue("receipt"))
+        })
+        assertEquals(1, restored.getValue("favorites").jsonArray.size)
+        assertEquals(refKey, restored.getValue("favorites").jsonArray.single().jsonObject.getValue("refKey").jsonPrimitive.content)
+        assertEquals(
+            foreignFavorite,
+            invoke(buildJsonObject { put("action", "list"); put("refKey", foreignRefKey) }, foreignTool)
+                .getValue("favorites").jsonArray.single()
         )
     }
 

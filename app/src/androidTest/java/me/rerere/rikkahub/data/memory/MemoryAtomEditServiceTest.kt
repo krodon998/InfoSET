@@ -243,12 +243,32 @@ class MemoryAtomEditServiceTest {
             val gid = requireNotNull(galaxies.create(owner, me.rerere.rikkahub.data.memory.universe.UniverseActor.User,
                 "Handwritten").galaxyId)
             val rev = requireNotNull(database.memoryGalaxyDao().getGalaxy(gid)).revision
+            // The existing privacy policy rejects private source evidence even if the
+            // statement itself is harmless. Test rejection separately from the
+            // successful manual creation and recycle lifecycle.
+            val idsBefore = repository.getAtoms(owner).map { it.id }.toSet()
+            val membersBefore = database.memoryGalaxyDao().getMembershipsForGalaxy(gid)
+            val deniedNote = runCatching {
+                service.createManual(owner, owner, "I remember a walk", 1_600_000_000_000L,
+                    "A note I wrote privately", gid, rev, galaxies)
+            }.exceptionOrNull()
+            assertTrue(deniedNote is IllegalArgumentException)
+            assertEquals("此内容不适合写入可召回的记忆", deniedNote?.message)
+            val deniedStatement = runCatching {
+                service.createManual(owner, owner, "A private journal entry", null,
+                    "Travel notebook", gid, rev, galaxies)
+            }.exceptionOrNull()
+            assertTrue(deniedStatement is IllegalArgumentException)
+            assertEquals("此内容不适合写入可召回的记忆", deniedStatement?.message)
+            assertEquals(idsBefore, repository.getAtoms(owner).map { it.id }.toSet())
+            assertEquals(membersBefore, database.memoryGalaxyDao().getMembershipsForGalaxy(gid))
+            assertEquals(rev, requireNotNull(database.memoryGalaxyDao().getGalaxy(gid)).revision)
             val atom = service.createManual(owner, owner, "I remember a walk", 1_600_000_000_000L,
-                "A note I wrote privately", gid, rev, galaxies)
+                "A note from my travel notebook", gid, rev, galaxies)
             assertEquals(1_600_000_000_000L, atom.occurredAt)
             assertEquals("MANUAL", atom.sourceKind)
             assertEquals(atom.id, atom.sourceRef)
-            assertEquals("A note I wrote privately", atom.sourceExcerpt)
+            assertEquals("A note from my travel notebook", atom.sourceExcerpt)
             assertEquals(listOf(gid), database.memoryGalaxyDao().getMembershipsForAtom(atom.id).map { it.galaxyId })
             assertTrue(runCatching { service.createManual(owner, kotlin.uuid.Uuid.random().toString(), "Wrong owner",
                 null, null, null, null, galaxies) }.isFailure)
