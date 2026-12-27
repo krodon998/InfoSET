@@ -120,6 +120,7 @@ internal fun MemoryWorkbench(library: String, settings: Settings, owner: String,
         ModalBottomSheet(onDismissRequest = { editStage = null; budgetStage = null }) {
             val route = settings.routingForTaskProfile(actor, stage.operation, stage.name, "")
             ModelSelectionPage(stage.operation, route,
+                defaultSelected = settings.localTaskModelProfile(actor, stage).pool == null,
                 onDismiss = { editStage = null },
                 onReset = { update { it.withTaskProfilePool(actor, stage, null) }; editStage = null },
                 onSave = { refs -> update { it.withTaskProfilePool(actor, stage, refs) }; editStage = null },

@@ -237,6 +237,7 @@ def capture(chapter, root, revision):
                 ["adb", "shell", "am", "instrument", "-w", "-e", "class", chapter["method"],
                  "-e", "captureSoftwareHome", "true", "-e", "captureAtlas", "true",
                  "-e", "atlasVariant", os.environ.get("ATLAS_VARIANT", "after"),
+                 "-e", "atlasFollowup", os.environ.get("ATLAS_FOLLOWUP", "0"),
                  "-e", "captureWalkthrough", "true", "-e", "deliveryPhase", "both", RUNNER],
                 stdout=sink, stderr=subprocess.STDOUT, text=True)
             end = time.monotonic() + 415
@@ -296,6 +297,10 @@ def capture(chapter, root, revision):
                 shot = {"expected": filename, "label": label, "missing": True, "optional": filename in chapter["optional"]}
                 result["diagnostic_errors"].append(f"{filename}: {exc}")
             result["images_done"].append(shot)
+        if chapter["id"] == "22-action-receipts":
+            frames = {shot["expected"]: shot.get("sha256") for shot in result["images_done"]}
+            if frames.get("dot-chat-53-success.png") and frames.get("dot-chat-53-held.png") == frames["dot-chat-53-success.png"]:
+                result["diagnostic_errors"].append("held screenshot equals the resting screenshot; pressed frame not verified")
         if chapter.get("clip"):
             raw, result["videos"] = result["videos"], []
             try:

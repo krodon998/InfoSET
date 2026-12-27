@@ -339,7 +339,7 @@ internal fun BoxScope.GalaxyRecordSurface(
         }
     }
     if (choosing) {
-        GalaxyQueue(rows, id, record.playing && track != null,
+        GalaxyQueue(rows, snapshot.driftingAtoms.size, id, record.playing && track != null,
             dismiss = { choosing = false },
             select = { choosing = false; onGalaxy(it) },
             manage = { choosing = false; onManage(it) })
@@ -350,6 +350,7 @@ internal fun BoxScope.GalaxyRecordSurface(
 @Composable
 private fun GalaxyQueue(
     rows: List<UniverseGalaxy>,
+    driftingCount: Int,
     current: String?,
     playing: Boolean,
     dismiss: () -> Unit,
@@ -359,7 +360,14 @@ private fun GalaxyQueue(
     val p = Infoset.palette
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     ModalBottomSheet(onDismissRequest = dismiss, sheetState = sheetState, containerColor = p.base,
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp)) {
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp),
+        dragHandle = {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 22.dp), contentAlignment = Alignment.Center) {
+                androidx.compose.material3.BottomSheetDefaults.DragHandle()
+                IText("${rows.size} 星系", Infoset.type.label, Modifier.align(Alignment.CenterStart).testTag("memory.record.queue.galaxyCount"), color = p.ink2)
+                IText("$driftingCount 漂流星", Infoset.type.label, Modifier.align(Alignment.CenterEnd).testTag("memory.record.queue.driftCount"), color = p.ink2)
+            }
+        }) {
         LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(.92f).testTag("memory.record.queue"),
             contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp)) {
             items(rows, key = { it.id }) { row ->

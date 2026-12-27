@@ -34,10 +34,10 @@ internal fun noticeLens(source: HazeState?): Modifier {
     val env = Infoset.env
     val optics = source != null && Build.VERSION.SDK_INT >= 33 && !env.lowGpu && !env.thermalSevere
     val lens = if (optics) Modifier.chatSurfaceGlass(checkNotNull(source), base, shape,
-        GlassSurface.Lens, remember { GlassLab().resolve(GlassSurface.Lens) }) else Modifier
+        GlassSurface.Lens, remember { GlassLab().resolve(GlassSurface.Lens).copy(blur = 14f, tint = .19f, displacement = 4f, dispersion = .025f).bounded() }) else Modifier
     return lens.background(Brush.verticalGradient(listOf(
-        base.copy(alpha = if (optics) .60f else .97f),
-        base.copy(alpha = if (optics) .38f else .94f))), shape)
+        base.copy(alpha = if (optics) .68f else .99f),
+        base.copy(alpha = if (optics) .56f else .97f))), shape)
         .border(.8.dp, Brush.linearGradient(listOf(Color.White.copy(.84f), base.copy(.2f),
             MaterialTheme.colorScheme.primary.copy(.32f))), shape)
 }

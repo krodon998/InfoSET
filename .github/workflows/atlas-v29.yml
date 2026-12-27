@@ -1,7 +1,7 @@
 name: InfoSET · Atlas visual evidence
 on:
   push:
-    branches: [design/atlas-v29-1227, fix/tool-efficiency-reliability, preview/v53-action-receipts]
+    branches: [design/atlas-v29-1227, fix/tool-efficiency-reliability, preview/v53-action-receipts, preview/v54-v65-followup]
     # The workflow-only signing gate does not change visuals.
     paths-ignore: ['.github/workflows/migration-recovery.yml']
 permissions:
@@ -9,7 +9,8 @@ permissions:
 env:
   INFOSET_CENTRAL_MIRROR: google
   ATLAS_RECEIPTS_ONLY: ${{ github.ref == 'refs/heads/preview/v53-action-receipts' && '1' || '0' }}
-  ATLAS_BASE: ${{ github.ref == 'refs/heads/preview/v53-action-receipts' && 'b8b331599ed93ae1d134d5851fa7f782dd63f953' || 'dd56f22e109eb8786d48554321e4447663c3f5f7' }}
+  ATLAS_FOLLOWUP: ${{ github.ref == 'refs/heads/preview/v54-v65-followup' && '1' || '0' }}
+  ATLAS_BASE: ${{ github.ref == 'refs/heads/preview/v53-action-receipts' && 'b8b331599ed93ae1d134d5851fa7f782dd63f953' || (github.ref == 'refs/heads/preview/v54-v65-followup' && 'c743f81aadc42fa479b5058c840b647ef82156f6' || 'dd56f22e109eb8786d48554321e4447663c3f5f7') }}
 jobs:
   build-debug-capture:
     if: github.repository == 'krodon998/InfoSET'
@@ -62,7 +63,7 @@ jobs:
         if: matrix.variant == 'after'
         run: |
           bash scripts/verify-tool-recovery.sh :app:testGithubDebugUnitTest \
-            --tests '*ChatActionBadgesTest' --tests '*DelegatedActionBadgeTest'
+            --tests '*ChatActionBadgesTest' --tests '*DelegatedActionBadgeTest' --tests '*VaultMessageBoundaryTest'
       - name: Run the related unit regressions on the new source
         if: matrix.variant == 'after' && env.ATLAS_RECEIPTS_ONLY != '1'
         run: |

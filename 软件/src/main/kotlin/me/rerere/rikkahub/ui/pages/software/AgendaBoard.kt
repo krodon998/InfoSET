@@ -144,13 +144,6 @@ internal fun AgendaBoard(
         }
     }
     BackHandler(enabled = reveal != null) { reveal = null }
-    fun show(row: AgendaRow?, operation: AgendaAction) {
-        if (busy) return
-        reveal = null
-        target = row
-        failed = false
-        action = operation
-    }
     fun dismiss() { if (!busy) { action = null; failed = false; target = null } }
     fun submit(notifying: Boolean = false, block: suspend () -> Unit) {
         if (busy) return
@@ -174,6 +167,26 @@ internal fun AgendaBoard(
             }
             finally { busy = false }
         }
+    }
+    fun show(row: AgendaRow?, operation: AgendaAction) {
+        if (busy) return
+        reveal = null
+        if (operation == AgendaAction.REMOVE && row != null) {
+            if (row.task != null && !children[row.id].isNullOrEmpty()) {
+                toaster.show("请先处理子项")
+                return
+            }
+            action = null
+            target = null
+            submit {
+                if (row.task != null) repo.retire(row.owner, row.id, true)
+                else check(db.lifeDao().removeActiveEvent(row.id, row.owner) == 1)
+            }
+            return
+        }
+        target = row
+        failed = false
+        action = operation
     }
     val current = target
     val which = action
@@ -221,22 +234,6 @@ internal fun AgendaBoard(
                     }
                     if (failed) Text("颜色保存失败")
                 }, confirmButton = { TextButton(onClick = ::dismiss) { Text("取消") } })
-            AgendaAction.REMOVE -> {
-                val label = "删除"
-                val hasChildren = row.task != null && !children[row.id].isNullOrEmpty()
-                SoftwareAlertDialog(onDismissRequest = ::dismiss,
-                    title = { Text(if (hasChildren) "请先处理子项" else label + if (row.repeat > 0) "整项重复安排？" else "这条安排？") },
-                    text = { Text(if (failed) "操作失败，请检查子项或重新打开" else row.title + "\n可从最近删除中恢复。") },
-                    dismissButton = { TextButton(onClick = ::dismiss) { Text("取消") } },
-                    confirmButton = {
-                        if (!hasChildren) TextButton(enabled = !busy, onClick = {
-                            submit {
-                                if (row.task != null) repo.retire(row.owner, row.id, false)
-                                else check(db.lifeDao().trashEvent(row.id, row.owner, System.currentTimeMillis()) == 1)
-                            }
-                        }) { Text(label) }
-                    })
-            }
             else -> Unit
         }
     }

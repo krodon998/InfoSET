@@ -194,20 +194,28 @@ class DotPreviewSettingsJourneyTest {
                 tasks.observeOwned(INFOSET_USER_ACTOR_ID).first { rows -> rows.any { it.id == id && it.completedAt == null } }
             } }
             frame("todo-reopened")
-            if (!baseline1246) {
+            if (!baseline1246 || atlasFollowup) {
                 open(hasText(title) and hasClickAction())
                 open(hasText("删除") and hasAnyAncestor(isDialog()))
-                waitFor(hasText("删除这条安排？"))
-                open(hasText("删除") and hasAnyAncestor(isDialog()))
+                if (beforeFollowup) {
+                    waitFor(hasText("删除这条安排？"))
+                    open(hasText("删除") and hasAnyAncestor(isDialog()))
+                }
                 waitFor(isDialog(), visible = false)
+                runBlocking { kotlinx.coroutines.withTimeout(10_000) {
+                    tasks.observeOwned(INFOSET_USER_ACTOR_ID).first { rows -> rows.none { it.id == id } }
+                } }
                 open(hasContentDescription("筛选和排序"))
-                open(hasText("最近删除"))
-                waitFor(hasText("恢复"))
+                if (beforeFollowup) {
+                    open(hasText("最近删除"))
+                    waitFor(hasText("恢复"))
+                } else compose.onNode(hasText("最近删除")).assertDoesNotExist()
                 frame("todo-trash")
-                open(hasText("恢复"))
-                waitFor(hasText("没有已删除的安排"))
-                open(hasText("完成") and hasAnyAncestor(isDialog()))
-                waitFor(hasTestTag("todo.complete." + id))
+                if (beforeFollowup) {
+                    open(hasText("恢复"))
+                    waitFor(hasText("没有已删除的安排"))
+                    open(hasText("完成") and hasAnyAncestor(isDialog()))
+                }
                 open(hasContentDescription("筛选和排序"))
             }
             activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }

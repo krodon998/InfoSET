@@ -1333,7 +1333,8 @@ fun MemoryUniverseScreen(
                                     { view, front ->
                                         val turn = record.drag ?: record.position
                                         if (turn < 1f) record.rig.draw(this, view, currentScene.focusedGalaxyId.orEmpty(),
-                                            front, 1f - me.rerere.rikkahub.ui.pages.software.visual.smooth(turn), record.playing, env.lowGpu || jank.degraded)
+                                            front, 1f - me.rerere.rikkahub.ui.pages.software.visual.smooth(turn), record.playing, env.lowGpu || jank.degraded,
+                                            galaxyColor(currentScene.galaxyColorBuckets.firstOrNull()?.toInt() ?: 0, palette.toUniverseRenderPalette()))
                                     } else null,
                                 hitIndex = hitIndex,
                                 palette = palette.toUniverseRenderPalette(),

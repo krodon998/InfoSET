@@ -9,6 +9,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import me.rerere.hugeicons.stroke.Tick01
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -78,7 +83,7 @@ private fun MemoryTile(title: String, detail: String, selected: Boolean, tag: St
     val p = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(20.dp)
     val ink = if (selected) p.primary else p.onSurfaceVariant
-    Row(Modifier.fillMaxWidth().testTag(tag).clip(shape)
+    Row(Modifier.fillMaxWidth().testTag(tag).semantics { this.selected = selected }.clip(shape)
         .background(Brush.linearGradient(listOf(
             if (selected) p.primaryContainer else p.surfaceContainerHigh, p.surfaceContainer)))
         .border(1.dp, ink.copy(alpha = if (selected) .54f else .14f), shape)
@@ -93,7 +98,8 @@ private fun MemoryTile(title: String, detail: String, selected: Boolean, tag: St
         .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Box(Modifier.size(18.dp).border(1.dp, ink, CircleShape), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(if (selected) 12.dp else 5.dp).background(ink, CircleShape))
+            if (selected) Icon(HugeIcons.Tick01, "已选中", Modifier.size(16.dp), tint = ink)
+            else Box(Modifier.size(5.dp).background(ink, CircleShape))
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(title, style = MaterialTheme.typography.bodyMedium, color = p.onSurface,
@@ -438,27 +444,52 @@ internal fun AtomWorkspace(header: ArchiveActions, library: String, atoms: List<
             }
         }
 
-        TextButton({ selected = if (picked.size == rows.size) emptySet() else rows.mapTo(hashSetOf()) { it.id } },
-            enabled = rows.isNotEmpty() && !busy) { Text(if (picked.size == rows.size && rows.isNotEmpty()) "取消全选" else "全选") }
+        if (picked.isEmpty()) TextButton({ selected = rows.mapTo(hashSetOf()) { it.id } },
+            enabled = rows.isNotEmpty() && !busy) { Text("全选") }
     }
-    if (picked.isNotEmpty()) {
-        Text("已选 ${picked.size}/${rows.size}", style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (ledgerPicked) Text("账本星可标记重要和归类。合并或删除原文请到来源账本。", style = MaterialTheme.typography.bodySmall)
-        listOf("归属", "归类", "合并", "重要", "删除").chunked(3).forEach { line ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                line.forEach { op ->
-                    TextButton({ start(op) }, enabled = !busy && when (op) {
-                        "合并" -> picked.size > 1 && !ledgerPicked
-                        "删除" -> !ledgerPicked
-                        "归类" -> enabled && !running
-                        "归属" -> galaxies.isNotEmpty()
-                        else -> true
-                    }) { Text(op, color = if (op == "删除") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary) }
+    // The same selection lifecycle and floating control surface as All Windows.
+    val allSelected = rows.isNotEmpty() && picked.size == rows.size
+    val toggleAll by rememberUpdatedState<() -> Unit>({ selected = if (allSelected) emptySet() else rows.mapTo(hashSetOf()) { it.id } })
+    val clearSelection by rememberUpdatedState<() -> Unit>({ selected = emptySet() })
+    val selectionControls by rememberUpdatedState<@Composable () -> Unit>({
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically) {
+            listOf("归属", "归类", "合并", "重要", "删除").forEach { op ->
+                TextButton({ start(op) }, enabled = !busy && when (op) {
+                    "合并" -> picked.size > 1 && !ledgerPicked
+                    "删除" -> !ledgerPicked
+                    "归类" -> enabled && !running
+                    "归属" -> galaxies.isNotEmpty()
+                    else -> true
+                }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Text(op, color = if (op == "删除") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                        maxLines = 1)
                 }
             }
         }
+    })
+    SideEffect {
+        header.selectedCount = picked.size
+        header.allSelected = allSelected
     }
+    DisposableEffect(header) {
+        header.onToggleAll = { toggleAll() }
+        header.onCancelSelection = { clearSelection() }
+        header.selectionActions = { selectionControls() }
+        onDispose {
+            header.selectedCount = 0
+            header.allSelected = false
+            header.onToggleAll = null
+            header.onCancelSelection = null
+            header.selectionActions = null
+        }
+    }
+    BackHandler(enabled = picked.isNotEmpty() && action.isEmpty() && !busy) { clearSelection() }
+    LaunchedEffect(rows, selected) {
+        val actual = selected.intersect(rows.mapTo(hashSetOf()) { it.id })
+        if (selected != actual) selected = actual
+    }
+    if (picked.isNotEmpty() && ledgerPicked) Text("账本星可标记重要和归类。合并或删除原文请到来源账本。", style = MaterialTheme.typography.bodySmall)
     var createManual by remember(library) { mutableStateOf(false) }
     ArchiveBindings(header, enabled && !busy, { showRemoved = true }, { createManual = true })
     if (createManual) {
@@ -1373,6 +1404,11 @@ internal fun MemoryResult(label: String, file: MemoryFile?, tag: String, expande
 
 internal class ArchiveActions {
     var searchOpen by mutableStateOf(false)
+    var selectedCount by mutableIntStateOf(0)
+    var allSelected by mutableStateOf(false)
+    var onToggleAll by mutableStateOf<(() -> Unit)?>(null)
+    var onCancelSelection by mutableStateOf<(() -> Unit)?>(null)
+    var selectionActions by mutableStateOf<(@Composable () -> Unit)?>(null)
     var actions by mutableStateOf<Pair<() -> Unit, () -> Unit>?>(null)
 }
 

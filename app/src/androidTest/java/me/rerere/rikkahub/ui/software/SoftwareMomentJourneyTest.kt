@@ -121,20 +121,25 @@ class SoftwareMomentJourneyTest {
         )
         val nav = me.rerere.rikkahub.ui.context.Navigator(stack)
         compose.setJourneyContent {
-            CompositionLocalProvider(
-                me.rerere.rikkahub.ui.context.LocalNavController provides nav,
-                me.rerere.rikkahub.ui.context.LocalToaster provides me.rerere.ui.toast.rememberToasterState(),
-            ) {
-                val route = stack.last()
-                if (route is me.rerere.rikkahub.Screen.MailboxLetter) {
-                    me.rerere.rikkahub.ui.pages.mailbox.MailboxLetterPage(route.id, dao = mailbox)
-                } else {
-                    me.rerere.rikkahub.ui.pages.mailbox.MailboxPage(
-                        onOpenLetter = { nav.navigate(me.rerere.rikkahub.Screen.MailboxLetter(it)) },
-                        dao = mailbox,
-                        drafts = mailboxDrafts,
-                        outgoingRecipientId = "synthetic-recipient",
-                    )
+            // A bare component rule defaults to a light Material palette even under OS night.
+            // Use the same application theme provider as a live route on both sides.
+            me.rerere.rikkahub.ui.theme.RikkahubTheme(me.rerere.rikkahub.ui.theme.ColorMode.SYSTEM) {
+                check(me.rerere.rikkahub.ui.theme.LocalDarkMode.current == androidx.compose.foundation.isSystemInDarkTheme())
+                CompositionLocalProvider(
+                    me.rerere.rikkahub.ui.context.LocalNavController provides nav,
+                    me.rerere.rikkahub.ui.context.LocalToaster provides me.rerere.ui.toast.rememberToasterState(),
+                ) {
+                    val route = stack.last()
+                    if (route is me.rerere.rikkahub.Screen.MailboxLetter) {
+                        me.rerere.rikkahub.ui.pages.mailbox.MailboxLetterPage(route.id, dao = mailbox)
+                    } else {
+                        me.rerere.rikkahub.ui.pages.mailbox.MailboxPage(
+                            onOpenLetter = { nav.navigate(me.rerere.rikkahub.Screen.MailboxLetter(it)) },
+                            dao = mailbox,
+                            drafts = mailboxDrafts,
+                            outgoingRecipientId = "synthetic-recipient",
+                        )
+                    }
                 }
             }
         }

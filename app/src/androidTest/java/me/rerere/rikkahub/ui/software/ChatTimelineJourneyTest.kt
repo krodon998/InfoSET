@@ -184,10 +184,10 @@ class ChatTimelineJourneyTest {
             compose.onNode(toggle).assertIsOff()
             assertTrue(chat.id !in service.getCacheKeepWarmDisplay().value)
             frame("cancelled")
-            if (!baseline1246) {
+            if (!baseline1246 || atlasFollowup) {
                 open(hasText("持续"))
                 awaitNode(hasTestTag("chat.cache.span"))
-                open(hasText("8 小时"))
+                open(hasText(if (beforeFollowup) "8 小时" else "12 小时"))
                 compose.onNode(toggle).assertIsOff()
                 frame("continuous")
                 open(hasText("单次"))

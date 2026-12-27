@@ -13,6 +13,8 @@ import me.rerere.rikkahub.data.datastore.routingForAssistant
 import me.rerere.rikkahub.data.datastore.withAssistantPool
 import me.rerere.rikkahub.data.datastore.withAssistantEffort
 import me.rerere.rikkahub.ui.pages.setting.ModelSelectionPage
+import me.rerere.rikkahub.ui.pages.setting.ContextWorkbenchInfo
+import me.rerere.rikkahub.data.datastore.promptView
 import me.rerere.rikkahub.ui.pages.setting.EffortDialog
 import me.rerere.rikkahub.ui.pages.setting.label
 import me.rerere.rikkahub.ui.pages.setting.labelText
@@ -186,6 +188,7 @@ private fun AgentModelPromptPage(id: String, compressionOnly: Boolean) {
     var poolOperation by rememberSaveable(id) { mutableStateOf<ModelOperation?>(null) }
     var effortOperation by rememberSaveable(id) { mutableStateOf<ModelOperation?>(null) }
     var budgetOperation by rememberSaveable(id) { mutableStateOf<ModelOperation?>(null) }
+    var contextInfoVisible by remember(id) { mutableStateOf(false) }
     fun taskKey(operation: ModelOperation) = TaskModelKey.forRequest(operation, secretary = assistant.isSecretary)
     Box(Modifier.fillMaxSize().localPageTravel(poolOperation, if (poolOperation == null) 0 else 1)) {
     if (!settings.init && assistant.id.toString() == id) {
@@ -193,6 +196,8 @@ private fun AgentModelPromptPage(id: String, compressionOnly: Boolean) {
             val key = taskKey(operation)
             BackHandler { poolOperation = null }
             ModelSelectionPage(operation, settings.routingForTaskProfile(assistant.id, operation, key.name, ""),
+                defaultSelected = assistant.taskRouting.pools.none { it.operation == operation } &&
+                    settings.localTaskModelProfile(assistant.id, key).pool == null,
                 onDismiss = { poolOperation = null },
                 onReset = { vm.updateSettings { it.withAssistantPool(assistant.id, operation, null)
                     .withTaskProfilePool(assistant.id, key, null) }; poolOperation = null },
@@ -227,6 +232,10 @@ private fun AgentModelPromptPage(id: String, compressionOnly: Boolean) {
                 },
                 navigationIcon = {
                     BackButton()
+                },
+                actions = {
+                    if (!compressionOnly && !settings.init && pager.currentPage == AssistantConfigurationTab.PROMPT.ordinal && contextInfoVisible)
+                        ContextWorkbenchInfo(true, settings.promptView(assistant.id).contextConfiguration)
                 },
                 scrollBehavior = scrollBehavior,
                 colors = CustomColors.topBarColors,
@@ -319,7 +328,8 @@ private fun AgentModelPromptPage(id: String, compressionOnly: Boolean) {
                     AssistantConfigurationTab.PROMPT -> key(assistant.id) {
                         if (compressionOnly) {
                             CompressionTaskPromptEditor(assistant, settings, vm)
-                        } else AssistantPromptStudio(assistant, settings, vm, active = pager.currentPage == AssistantConfigurationTab.PROMPT.ordinal) {
+                        } else AssistantPromptStudio(assistant, settings, vm, active = pager.currentPage == AssistantConfigurationTab.PROMPT.ordinal,
+                            onContextVisible = { contextInfoVisible = it }) {
                             AssistantPromptContent(
                             innerPadding = PaddingValues(0.dp),
                             assistant = assistant,

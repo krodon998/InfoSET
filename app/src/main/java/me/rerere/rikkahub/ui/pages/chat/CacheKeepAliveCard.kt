@@ -156,9 +156,14 @@ internal fun CacheKeepAliveCard(window: Uuid) {
                             if (spanMinutes == null) "至少覆盖预计时间，最长 1440 分钟" else null,
                             Modifier.testTag("chat.cache.span"), enabled = !working) })
                     formItem {
-                        androidx.compose.foundation.layout.Row {
-                            listOf(2, 8).forEach { hours ->
-                                TextButton({ span = (hours * 60).toString() }) { Text("$hours 小时") }
+                        androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(2, 12, 24).forEach { hours ->
+                                androidx.compose.material3.FilterChip(
+                                    selected = spanMinutes == hours * 60, enabled = !working,
+                                    onClick = { span = (hours * 60).toString() },
+                                    label = { Text("$hours 小时") },
+                                    modifier = Modifier.weight(1f).testTag("chat.cache.span.$hours"),
+                                )
                             }
                         }
                     }

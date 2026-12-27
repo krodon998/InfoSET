@@ -50,6 +50,24 @@ assert {int(r[0]) for r in rows} == set(range(33,54))
 receipts_only = os.environ.get('ATLAS_RECEIPTS_ONLY') == '1'
 if receipts_only:
     rows = [r for r in rows if r[0] == '53']
+followup = os.environ.get('ATLAS_FOLLOWUP') == '1'
+if followup:
+    rows = [
+        ('54','17','共用编排','dot-settings-context_workbench dot-settings-context-guide dot-settings-context-scrolled',''),
+        ('54','06','Agent 编排','dot-chat-14-agent-context',''),
+        ('55','01','小唱片','dot-memory-02-lyrics',''),
+        ('56','01','星系支点、标题','dot-memory-02-galaxy dot-memory-02-orbit',''),
+        ('57','01','列表半屏','dot-memory-02-queue dot-memory-02-expanded',''),
+        ('58','02','原子多选','dot-memory-14-atom-archive dot-memory-14-selected-all dot-memory-14-selection-cleared',''),
+        ('59','21','持续缓存时长','cache-detail cache-confirm cache-continuous',''),
+        ('60','06','候选搜索','dot-chat-14-pool-search',''),
+        ('61','06','默认模型候选','dot-chat-14-pool-reset',''),
+        ('62','14','共享书架','dot-life-13-shelf-own-groups dot-life-13-shelf-classify dot-life-14-shelf-partner-group',''),
+        ('63','11','轻提示及撤销','atlas-notice-day atlas-notice-night',''),
+        ('64','16','装信封','InfoSET-Mail-envelope',''),
+        ('65','19','待办删除','dot-settings-todo-edit dot-settings-todo-trash',''),
+    ]
+
 
 def chapters(variant):
     selected = {}
@@ -76,6 +94,7 @@ def install_and_check():
                  'wholeBookClassificationIncludesCrossChapterSharedLinks',
                  'sharedAdministrationRemovesOnlySelectedLinksAndPreservesIndependentNotes',
                  'recentlyRemovedEventKeepsOwnerCompletionAndReminderUntilPurged']
+        if followup: cases.append('activeCalendarDeleteDoesNotExposeOrChangeExistingTombstone')
         run = walk.adb('shell','am','instrument','-w','-e','class',
                        ','.join(suite + case for case in cases), walk.RUNNER, timeout=180)
         print(walk.secure(run.stdout), flush=True)

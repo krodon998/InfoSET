@@ -89,6 +89,135 @@ for group, ident, title, method in [
         note="仅改后执行仪器化断言，证据为 JUnit 记录；不伪造截图。")
     CHAPTERS[-1]["after_only"] = True
 
+# Record Android wall-clock seconds at recorder launch and PNG write.
+# Shortened previews are encoded from a single original segment with
+# passthrough timestamps and a verified frame count. No transition is
+# manufactured, speed/order are unchanged, originals are retained, and
+# segment gaps stay separate.
+original_start_recorder = walk.start_recorder
+recording_starts = {}
+
+def start_recorder(chapter, part):
+    if part == 1:
+        recording_starts.clear()
+    mark = int(walk.adb("shell", "date", "+%s").stdout.strip())
+    recorder = original_start_recorder(chapter, part)
+    recording_starts[f"{chapter}-{part:02d}-真实操作.mp4"] = mark
+    return recorder
+
+walk.start_recorder = start_recorder
+
+def frame_times(path):
+    result = walk.command(["ffprobe","-v","error","-select_streams","v:0","-show_frames",
+        "-show_entries","frame=best_effort_timestamp_time","-of","json",str(path)], timeout=60)
+    return [float(frame["best_effort_timestamp_time"]) for frame in json.loads(result.stdout)["frames"]
+            if "best_effort_timestamp_time" in frame]
+
+def verified_trim(source, target, begin, finish):
+    # Some screenrecord encoders emit very sparse keyframes, so stream-copy
+    # seeking may unexpectedly retain the entire lead-in. Decode only the
+    # selected interval, re-encode with original variable timestamps, then
+    # verify every selected source frame survives and timing is unchanged.
+    source_times = frame_times(source)
+    if not source_times:
+        raise ValueError("Source recording has no timestamps")
+    origin = source_times[0]
+    selected = [t for t in source_times if begin <= t-origin < finish]
+    if not selected:
+        raise ValueError("No source frames in selected interval")
+    walk.command(["ffmpeg","-v","error","-y","-i",str(source),"-map","0:v:0",
+        "-vf",f"setpts=PTS-STARTPTS,trim=start={begin}:end={finish},setpts=PTS-STARTPTS",
+        "-fps_mode","passthrough","-c:v","libx264","-preset","veryfast","-crf","18",
+        "-movflags","+faststart",str(target)], timeout=180)
+    actual = frame_times(target)
+    if len(actual) != len(selected):
+        raise ValueError(f"Trim changed frame count: {len(selected)} -> {len(actual)}")
+    if max(abs((a-actual[0])-(b-selected[0])) for a,b in zip(actual,selected)) > .035:
+        raise ValueError("Trim changed frame timing")
+    return len(actual)
+
+def short_previews(ch, rec, out):
+    if not ch.get("record") or not rec.get("videos"):
+        return
+    rec["recording_start_android_epoch_s"] = dict(recording_starts)
+    rec["native_state_times"] = []
+    rec["previews"] = []
+    rec["highlights"] = []
+    rec["preview_errors"] = []
+    for shot in rec.get("images_done", []):
+        if shot.get("missing") or not shot.get("file"):
+            continue
+        marker = shot["expected"]
+        try:
+            stamp = int(walk.adb("shell", "stat", "-c", "%Y", f"{walk.REMOTE}/{marker}").stdout.strip())
+        except Exception as exc:
+            rec["preview_errors"].append(f"{marker}: {exc}")
+            continue
+        hit = None
+        for v in rec["videos"]:
+            start = recording_starts.get(v["file"])
+            if start is not None and 0 <= stamp-start <= v["seconds"] + 2:
+                hit = dict(marker=marker, video=v["file"], seconds=round(stamp-start,2),
+                           android_epoch_s=stamp, tolerance_seconds=2)
+        if hit:
+            rec["native_state_times"].append(hit)
+        else:
+            rec["preview_errors"].append(f"No original segment matches Android PNG time: {marker}")
+    if not rec["native_state_times"]:
+        return
+    times = rec["native_state_times"]
+    first, last = times[0], times[-1]
+    complete = (first["marker"] == next(iter(ch["images"])) and
+                last["marker"] == list(ch["images"])[-1] and
+                len(times) == len(ch["images"]))
+    rec["preview_complete_endpoints"] = complete
+    first_index = next(i for i,v in enumerate(rec["videos"]) if v["file"] == first["video"])
+    last_index = next(i for i,v in enumerate(rec["videos"]) if v["file"] == last["video"])
+    for i in range(first_index,last_index+1):
+        v = rec["videos"][i]
+        # Preserve unbroken material between first and last real markers;
+        # do not join the recorded segments or hide gaps.
+        begin = max(0, first["seconds"] - 3) if i == first_index else 0
+        finish = min(v["seconds"], last["seconds"] + 3) if i == last_index else v["seconds"]
+        if finish - begin <= .2:
+            continue
+        target = out / f"{ch['id']}-preview-{i+1:02d}.mp4"
+        try:
+            frames = verified_trim(out/v["file"], target, begin, finish)
+            rec["previews"].append({**walk.inspect_video(target), "source":v["file"],
+                "requested_source_start_seconds":begin, "requested_source_end_seconds":finish,
+                "verified_frames":frames, "complete_endpoints":complete})
+        except Exception as exc:
+            target.unlink(missing_ok=True)
+            rec["preview_errors"].append(f"{v['file']}: {exc}")
+    # Phone highlight reels are not montages. Every clip comes from one
+    # contiguous original recording segment around an actual PNG anchor.
+    anchors = [("fresh-desk-orbit.png",5,5)] if ch["id"].startswith("room-") else [
+        ("fresh-disc.png",7,3), ("fresh-orbit.png",10,3), ("fresh-passage-arrival.png",4,9)]
+    by_marker = {t["marker"]:t for t in times}
+    by_video = {v["file"]:v for v in rec["videos"]}
+    for marker, before, after in anchors:
+        anchor = by_marker.get(marker)
+        if not anchor:
+            continue
+        v = by_video[anchor["video"]]
+        begin=max(0,anchor["seconds"]-before)
+        finish=min(v["seconds"],anchor["seconds"]+after)
+        if finish-begin <= .2 or finish-begin > 15:
+            continue
+        target=out / f"{ch['id']}-highlight-{marker.removeprefix('fresh-').removesuffix('.png')}.mp4"
+        try:
+            count=verified_trim(out / v["file"],target,begin,finish)
+            info=walk.inspect_video(target)
+            if info["seconds"] > 15.1:
+                raise ValueError("Phone highlight exceeds 15 seconds")
+            rec["highlights"].append({**info,"source":v["file"],"anchor":marker,
+                "requested_source_start_seconds":begin,"requested_source_end_seconds":finish,
+                "verified_frames":count})
+        except Exception as exc:
+            target.unlink(missing_ok=True)
+            rec["preview_errors"].append(f"Highlight {marker}: {exc}")
+
 def capture_group(group, variant, revision):
     root = Path("build/fresh-visual") / group
     root.mkdir(parents=True, exist_ok=True)
@@ -120,6 +249,7 @@ def capture_group(group, variant, revision):
                     os.environ.pop("ATLAS_VARIANT", None)
                 else:
                     os.environ["ATLAS_VARIANT"] = prior_variant
+            short_previews(ch, rec, root / ch["id"])
             rec["variant"] = variant
             rec["theme_os_observed"] = observed.strip()
             (root / ch["id"] / "证据.json").write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -154,6 +284,19 @@ def compare(root, after_sha):
                         parts.append(f'<figure><a href="{link}"><img src="{link}" loading="lazy"></a><figcaption>{esc(shot["expected"])}</figcaption></figure>')
                     else:
                         parts.append(f'<p>缺帧：{esc(shot["expected"])}</p>')
+                for clip in rec.get("highlights", []):
+                    if (parent / clip["file"]).is_file():
+                        link=esc(rel + "/" + clip["file"])
+                        parts.append(f'<video controls playsinline preload="metadata" src="{link}"></video><p><a href="{link}">15 秒内真实状态精选 · {esc(clip["anchor"])} · {clip["seconds"]} 秒 · {clip["verified_frames"]} 帧</a></p>')
+                for clip in rec.get("previews", []):
+                    if (parent / clip["file"]).is_file():
+                        link = esc(rel + "/" + clip["file"])
+                        label = "全部所需端点" if clip.get("complete_endpoints") else "仅已取得端点"
+                        parts.append(f'<video controls playsinline preload="metadata" src="{link}"></video><p><a href="{link}">手机短预览 · {label} · {clip["seconds"]} 秒</a>（原录屏逐帧校验无变速裁切；保留原片）</p>')
+                if rec.get("native_state_times"):
+                    parts.append("<ul>"+"".join(f'<li>{esc(t["marker"])}：{esc(t["video"])} · {t["seconds"]} 秒（±2 秒）</li>' for t in rec["native_state_times"])+"</ul>")
+                if rec.get("preview_errors"):
+                    parts.append("<p>短预览定位缺项："+esc("; ".join(rec["preview_errors"]))+"；原录屏仍在。</p>")
                 for video in rec.get("videos", []):
                     if (parent / video["file"]).is_file():
                         link = esc(rel + "/" + video["file"])

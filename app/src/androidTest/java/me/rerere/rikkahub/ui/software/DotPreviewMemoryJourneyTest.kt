@@ -123,6 +123,12 @@ class DotPreviewMemoryJourneyTest {
             val expand = SemanticsMatcher.keyIsDefined(SemanticsActions.Expand)
             val collapse = SemanticsMatcher.keyIsDefined(SemanticsActions.Collapse)
             boundedArchiveWait("partially expanded queue handle", expand)
+            if (atlasFollowup && !beforeFollowup) {
+                boundedArchiveWait("count of real galaxies", hasTestTag("memory.record.queue.galaxyCount"))
+                boundedArchiveWait("drifting count", hasTestTag("memory.record.queue.driftCount"))
+                compose.onNode(hasTestTag("memory.record.queue.galaxyCount")).assertIsDisplayed()
+                compose.onNode(hasTestTag("memory.record.queue.driftCount")).assertIsDisplayed()
+            }
             frame("02-queue")
             // Drag the actual sheet handle upward, not inside the nested
             // LazyColumn where a list scroll can consume the pointer movement.
@@ -182,7 +188,16 @@ class DotPreviewMemoryJourneyTest {
         await(fixtureAtom)
         compose.onNode(fixtureAtom).assertIsDisplayed()
         frame("14-atom-archive")
-        if (!baseline1246) {
+        if (atlasFollowup) {
+            open(hasText("全选"))
+            await(hasText("取消全选"))
+            frame("14-selected-all")
+            if (beforeFollowup) open(hasText("取消全选"))
+            else open(hasContentDescription("取消多选"))
+            await(hasText("全选"))
+            frame("14-selection-cleared")
+        }
+        if (!baseline1246 || atlasFollowup) {
             val searchToggle = hasContentDescription("搜索原子") and hasClickAction() and !hasSetTextAction()
             open(searchToggle)
             val field = hasTestTag("memory.tags.search") and hasSetTextAction()

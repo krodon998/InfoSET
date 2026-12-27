@@ -3,11 +3,15 @@ package me.rerere.rikkahub.ui.software
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.SystemClock
+import android.os.Handler
+import android.os.Looper
 import android.view.MotionEvent
 import android.view.InputDevice
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.Configurator
@@ -21,6 +25,8 @@ import me.rerere.rikkahub.data.ai.galaxyLedgerPath
 import me.rerere.rikkahub.data.ai.ledgerDocument
 import me.rerere.rikkahub.data.ai.ledgerFact
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
+import me.rerere.rikkahub.data.memory.universe.UniverseActor
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
@@ -29,6 +35,8 @@ import me.rerere.rikkahub.ui.pages.software.SkyRenderHealth
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.koin.core.context.GlobalContext
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** No Compose test rule or test frame clock. UIAutomator injects ordinary physical
  *  taps and swipes, including sky targets located by accessibility bounds;
@@ -73,6 +81,7 @@ class FreshVisualRealtimeTest {
         android.util.Log.i("DotMemoryPreview", "Native capture: $name")
         SystemClock.sleep(1500)
         captureJourneyWindow("fresh-$name.png")
+        android.util.Log.i("DotMemoryPreview", "Native screenshot committed: $name")
         SystemClock.sleep(700)
     }
 
@@ -92,16 +101,50 @@ class FreshVisualRealtimeTest {
         val previousIdleWait = automation.getWaitForIdleTimeout()
         automation.setWaitForIdleTimeout(1_000L)
         try {
+            // Each capture method owns a freshly pm-cleared CI debug process.
+            // ActivityScenario.close synchronously awaits DESTROYED; two
+            // successful held-desk endpoint journeys on CI stalled there for
+            // >6 minutes after all assertions and screenshots. Do not wait
+            // indefinitely for an animation-heavy activity lifecycle.
             ActivityScenario.launch<RouteActivity>(
                 Intent(context, RouteActivity::class.java).setAction(Intent.ACTION_VIEW)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            ).use {
-                assertTheme(expected)
-                tap(By.text("打开 Infoset 软件"))
-                block()
-            }
+            )
+            assertTheme(expected)
+            tap(By.text("打开 Infoset 软件"))
+            block()
+            android.util.Log.i("DotMemoryPreview", "All native route endpoint assertions finished")
         } finally {
-            automation.setWaitForIdleTimeout(previousIdleWait)
+            // This is still an actual Android finish on the UI thread. A
+            // bounded latch verifies the request really ran. The runner
+            // handles process teardown and the capture script clears only
+            // this synthetic debug package before the next method.
+            val finished = CountDownLatch(1)
+            val invoked = java.util.concurrent.atomic.AtomicBoolean()
+            android.util.Log.i("DotMemoryPreview", "Posting native activity finish")
+            Handler(Looper.getMainLooper()).post {
+                try {
+                    val monitor = ActivityLifecycleMonitorRegistry.getInstance()
+                    val activity = (monitor.getActivitiesInStage(Stage.RESUMED) +
+                        monitor.getActivitiesInStage(Stage.STARTED) +
+                        monitor.getActivitiesInStage(Stage.PAUSED))
+                        .filterIsInstance<RouteActivity>().firstOrNull()
+                    if (activity != null) {
+                        activity.finish()
+                        invoked.set(true)
+                    }
+                } finally {
+                    finished.countDown()
+                }
+            }
+            try {
+                check(finished.await(5, TimeUnit.SECONDS) && invoked.get()) {
+                    "Actual native Activity.finish request did not run"
+                }
+                android.util.Log.i("DotMemoryPreview", "Native activity finish requested; runner owns remaining cleanup")
+            } finally {
+                automation.setWaitForIdleTimeout(previousIdleWait)
+            }
         }
     }
 
@@ -123,13 +166,34 @@ class FreshVisualRealtimeTest {
         val owner = assistant.id.toString()
         var demoPath: String? = null
         try {
-            val (galaxy, atom) = runBlocking {
+            val (galaxy, atom, starIds) = runBlocking {
                 store.update {
                     it.copy(assistants = it.assistants + assistant, assistantId = assistant.id,
                         memoryUniverseV2 = true)
                 }
                 galaxies.ensurePrimaryGalaxies(owner)
-                val target = galaxies.observe(owner).first().first { it.seedKey == "about_yin" }
+                val seeded = galaxies.observe(owner).first()
+                val target = seeded.first { it.seedKey == "about_yin" }
+                // Populate two independently shaped real catalogue galaxies,
+                // through the same service/repository as production. The
+                // remaining three empty folders must stay empty.
+                val service = koin.get<MemoryGalaxyService>()
+                for ((key, form, notes) in listOf(
+                    Triple("about_aire", "spiral", listOf("合成：晨间整理书架。", "合成：抄录一页天气。", "合成：记录木桌尺寸。", "合成：收好一张素描。", "合成：整理一盒旧书签。")),
+                    Triple("us", "ring", listOf("合成：沿河步行。", "合成：记下窗外的云。", "合成：查看远处的塔。", "合成：翻阅地图。", "合成：给纸页编号。"))
+                )) {
+                    val other = seeded.first { it.seedKey == key }
+                    service.setVisual(library = owner, actor = UniverseActor.User,
+                        galaxyId = other.id, colorKey = other.colorKey, formHint = form,
+                        expectedRevision = other.revision, reason = "synthetic native visual fixture")
+                    for ((i, note) in notes.withIndex()) {
+                        val row = atoms.create(memoryId = owner, statement = note,
+                            occurredAt = 1_899_500_000_000L - i * 30_000L,
+                            topic = "合成展示", importance = .55)
+                        @Suppress("DEPRECATION")
+                        galaxies.addAtomToGalaxy(row.id, other.id, owner)
+                    }
+                }
                 val members = listOf("示例：晴日读书，记录海边的微光。", "潮水退去时，沿着沙洲往东走。",
                     "旧灯塔旁有一家蓝色的小书店。", "从窗边望出去，帆影正经过礁石。",
                     "在书页里夹一张渡船票。", "回程的风带着海盐的气味。").mapIndexed { index, statement ->
@@ -145,7 +209,7 @@ class FreshVisualRealtimeTest {
                 check(files.getFile(owner, path) == null)
                 files.writeFile(owner, path, ledgerDocument(target.name, "fresh-visual", facts))
                 demoPath = path
-                target.id to members.first().id
+                Triple(target.id, members.first().id, members.map { it.id })
             }
             SkyRenderHealth(context).clearForRetry()
             launch(expected) {
@@ -157,10 +221,36 @@ class FreshVisualRealtimeTest {
                 frame("sky", target)
                 activateSky("memory.universe.semantic.galaxy/$galaxy")
                 frame("disc", focus)
-                // Rotate the visible canvas using real input, not a direct camera mutation.
+                // Rotate the real canvas with a sustained vertical gesture,
+                // away from the lower record lyrics/control region. Verify a
+                // stable star's projected accessibility geometry actually
+                // changed, rather than relying on changing light/ambient pixels.
                 val canvas = await(By.res("memory.galaxy.canvas")).visibleBounds
-                device.swipe(canvas.left + canvas.width() * 56 / 100, canvas.top + canvas.height() * 35 / 100,
-                    canvas.left + canvas.width() * 34 / 100, canvas.top + canvas.height() * 28 / 100, 60)
+                val witnesses = starIds.mapNotNull { id ->
+                    val tag = "memory.universe.semantic.atom/$id"
+                    device.findObject(By.res(tag))?.visibleBounds?.takeIf { !it.isEmpty &&
+                        it.centerX() in (canvas.left + canvas.width() / 8)..(canvas.right - canvas.width() / 8) &&
+                        it.centerY() in (canvas.top + canvas.height() / 8)..(canvas.bottom - canvas.height() / 8)
+                    }?.let { tag to it }
+                }
+                val (witnessTag, originalBounds) = checkNotNull(witnesses.maxByOrNull { (_, b) ->
+                    kotlin.math.abs(b.centerX() - canvas.centerX()) + kotlin.math.abs(b.centerY() - canvas.centerY())
+                }) { "No stable visible star geometry to verify native orbit" }
+                val beforeX = originalBounds.centerX()
+                val beforeY = originalBounds.centerY()
+                android.util.Log.i("DotMemoryPreview", "Native orbit witness $witnessTag before=$beforeX,$beforeY")
+                check(device.swipe(canvas.left + canvas.width() * 65 / 100,
+                    canvas.top + canvas.height() * 30 / 100,
+                    canvas.left + canvas.width() * 65 / 100,
+                    canvas.top + canvas.height() * 60 / 100, 76)) { "Native sky orbit drag rejected" }
+                SystemClock.sleep(450)
+                val afterBounds = await(By.res(witnessTag)).visibleBounds
+                val dx = afterBounds.centerX() - beforeX
+                val dy = afterBounds.centerY() - beforeY
+                val moved = kotlin.math.sqrt((dx*dx+dy*dy).toDouble())
+                val threshold = (canvas.width() * .025).coerceAtLeast(14.0)
+                android.util.Log.i("DotMemoryPreview", "Native orbit witness $witnessTag movement=$moved threshold=$threshold")
+                check(moved >= threshold) { "Native drag did not substantially move the same projected star ($moved px < $threshold)" }
                 frame("orbit", focus)
                 tap(face)
                 frame("lyrics", By.res("memory.record.lyrics"))
@@ -176,12 +266,14 @@ class FreshVisualRealtimeTest {
                 frame("passage-return", focus)
             }
         } finally {
+            android.util.Log.i("DotMemoryPreview", "Native synthetic memory fixture cleanup begin")
             runBlocking {
                 demoPath?.let { files.deleteFile(owner, it) }
                 atoms.deleteAll(owner)
                 galaxies.deleteAll(owner)
                 store.update { previous }
             }
+            android.util.Log.i("DotMemoryPreview", "Native synthetic memory fixture cleanup end")
         }
     }
 

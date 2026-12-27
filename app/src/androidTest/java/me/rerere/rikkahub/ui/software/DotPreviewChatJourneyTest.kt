@@ -1,11 +1,15 @@
 package me.rerere.rikkahub.ui.software
 
 import android.content.Intent
+import android.content.ContentValues
+import android.graphics.Bitmap
+import android.provider.MediaStore
 import android.os.SystemClock
 import android.util.Log
 import android.view.ViewConfiguration
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -17,6 +21,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
@@ -211,8 +216,9 @@ class DotPreviewChatJourneyTest {
             receipt("fixture-r2", "infoset_reading", """{"action":"read_section"}""", """{"ok":true}"""),
             UIMessagePart.Text(first),
             receipt("fixture-w", "workspace_write_file", "{}", """{"status":"failed","error":"fixture-only"}"""),
-            receipt("fixture-s", "infoset_tool_directory", """{"action":"delegate_read"}""",
-                """{"actor":"secretary","results":[{"status":"returned"}]}"""),
+            receipt("fixture-s", "infoset_tool_directory",
+                """{"action":"delegate_read","calls":[{"tool_name":"infoset_reading","arguments":{"action":"list_sections","item_id":"fixture-book"}}]}""",
+                """{"actor":"secretary","results":[{"tool_name":"infoset_reading","status":"returned","preview":"fixture-only"}]}"""),
             UIMessagePart.Text(second),
         )
         val chat = seed.copy(messageNodes = emptyList()).updateCurrentMessages(listOf(UIMessage.user("请检查本地样例。"),
@@ -226,7 +232,7 @@ class DotPreviewChatJourneyTest {
             val inOrder = rows.fetchSemanticsNodes().sortedBy { it.boundsInRoot.top }
             val a = textTop(first)
             val b = textTop(second)
-            if (!atlasBefore) {
+            if (!baseline1246) {
                 val lineHeight = with(compose.density) { 36.dp.toPx() }
                 assertTrue("action line should breathe like a single-line bubble",
                     inOrder.all { it.boundsInRoot.height + 1f >= lineHeight })
@@ -239,7 +245,9 @@ class DotPreviewChatJourneyTest {
             // Use the actual badge owning each actor, not the long-press emoji menu.
             fun toggle(actor: String) {
                 val target = tag and hasAnyDescendant(hasContentDescription(actor, substring = true))
-                compose.onNode(target, useUnmergedTree = true).assertIsDisplayed().performClick()
+                val row = compose.onNode(target, useUnmergedTree = true)
+                row.performScrollTo().assertIsDisplayed().performClick()
+                compose.waitForIdle()
             }
             toggle("2 次")
             val success = hasTestTag("chat.tool.Succeeded")
@@ -249,10 +257,21 @@ class DotPreviewChatJourneyTest {
             // Capture while held, then cancel without triggering a second toggle.
             val held = compose.onNode(tag and hasAnyDescendant(hasContentDescription("2 次", substring = true)),
                 useUnmergedTree = true)
-            held.assertIsDisplayed().performTouchInput { down(center) }
+            held.assertIsDisplayed()
+            compose.awaitUniverseFrame()
+            val resting = held.captureToImage().asAndroidBitmap()
+            held.performTouchInput { down(center) }
             try {
-                Thread.sleep(ViewConfiguration.getLongPressTimeout().toLong() + 150L)
+                val holdMs = ViewConfiguration.getLongPressTimeout().toLong() + 350L
+                // Advance Compose's clock as well as real Android time: the
+                // scroll container delays PressInteraction emission until tap
+                // timeout, and screenshots must see a committed pressed frame.
+                compose.mainClock.advanceTimeBy(holdMs)
+                Thread.sleep(holdMs)
+                compose.awaitUniverseFrame()
                 assertEquals(2, compose.onAllNodes(success, useUnmergedTree = true).fetchSemanticsNodes().size)
+                val pressed = held.captureToImage().asAndroidBitmap()
+                assertTrue("holding must change pixels in the action row", !resting.sameAs(pressed))
                 screenshot("53-held")
             } finally {
                 compose.onRoot(useUnmergedTree = true).performTouchInput { cancel() }
@@ -260,10 +279,20 @@ class DotPreviewChatJourneyTest {
             compose.waitForIdle()
             assertEquals(2, compose.onAllNodes(success, useUnmergedTree = true).fetchSemanticsNodes().size)
             toggle("2 次")
-            toggle("秘书")
+            if (baseline1246) {
+                // Honest before-evidence: the old mailbox privacy bridge
+                // incorrectly turns the secretary directory receipt into a
+                // future-letter placeholder. Do not invent a secretary badge.
+                compose.onNode(hasText("未来信 · 请前往信箱查看", substring = true)).assertIsDisplayed()
+                toggle("写入／创作")
+            } else {
+                // Identical persisted fixture must now expose both real statuses.
+                toggle("秘书")
+                compose.onNode(hasTestTag("chat.tool.Returned"), useUnmergedTree = true).assertIsDisplayed()
+                compose.onNode(hasText("未来信 · 请前往信箱查看", substring = true)).assertDoesNotExist()
+            }
             val failed = compose.onNode(hasTestTag("chat.tool.Failed"), useUnmergedTree = true)
-            failed.assertIsDisplayed()
-            compose.onNode(hasTestTag("chat.tool.Returned"), useUnmergedTree = true).assertIsDisplayed()
+            failed.performScrollTo().assertIsDisplayed()
             screenshot("53-failed-secretary")
             failed.performTouchInput { click() }
             // Verify the underlying sheet really opened; no raw provider result is put into a badge.
@@ -274,9 +303,78 @@ class DotPreviewChatJourneyTest {
         }
     }
 
+    /** Read the actual app window after a SurfaceFlinger-presented frame. Semantics can exist
+     * before the translucent checkpoint layer has been physically composited. */
+    private fun checkpointWindow(): Bitmap {
+        compose.awaitUniverseFrame()
+        Thread.sleep(180)
+        val captured = requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+        if (captured.config != Bitmap.Config.HARDWARE) return captured
+        return requireNotNull(captured.copy(Bitmap.Config.ARGB_8888, false)).also { captured.recycle() }
+    }
+
+    /** Save exactly the bitmap whose pixels were verified; never take a second screenshot. */
+    private fun checkpointEvidence(name: String, frame: Bitmap) {
+        if (InstrumentationRegistry.getArguments().getString("captureSoftwareHome") != "true") return
+        val resolver = InstrumentationRegistry.getInstrumentation().targetContext.contentResolver
+        val uri = requireNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, "dot-chat-$name.png")
+                put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/InfoSET-native-preview")
+            }))
+        requireNotNull(resolver.openOutputStream(uri)).use {
+            check(frame.compress(Bitmap.CompressFormat.PNG, 100, it))
+        }
+    }
+
+    private fun checkpointDelta(a: Bitmap, b: Bitmap, area: Rect): Float {
+        require(a.width == b.width && a.height == b.height)
+        val left = area.left.toInt().coerceIn(0, a.width - 1)
+        val right = area.right.toInt().coerceIn(left + 1, a.width)
+        val top = area.top.toInt().coerceIn(0, a.height - 1)
+        val bottom = area.bottom.toInt().coerceIn(top + 1, a.height)
+        val width = right - left
+        val height = bottom - top
+        val x = IntArray(width * height)
+        val y = IntArray(width * height)
+        a.getPixels(x, 0, width, left, top, width, height)
+        b.getPixels(y, 0, width, left, top, width, height)
+        var different = 0
+        for (i in x.indices) {
+            if ((0..16 step 8).any { shift ->
+                    kotlin.math.abs(((x[i] ushr shift) and 255) - ((y[i] ushr shift) and 255)) >= 18
+                }) different++
+        }
+        return different.toFloat() / x.size
+    }
+
+    /** Require high-contrast ink within the real text node, not just a window dimmer.
+     * A histogram is theme-neutral and counts both light-on-dark and dark-on-light text. */
+    private fun checkpointTextInk(frame: Bitmap, area: Rect): Float {
+        val x = area.left.toInt().coerceIn(0, frame.width - 1)
+        val y = area.top.toInt().coerceIn(0, frame.height - 1)
+        val w = area.right.toInt().coerceIn(x + 1, frame.width) - x
+        val h = area.bottom.toInt().coerceIn(y + 1, frame.height) - y
+        val pixels = IntArray(w * h)
+        frame.getPixels(pixels, 0, w, x, y, w, h)
+        val histogram = IntArray(256)
+        for (px in pixels) {
+            val luma = (((px ushr 16 and 255) * 77) + ((px ushr 8 and 255) * 150) + ((px and 255) * 29)) ushr 8
+            histogram[luma]++
+        }
+        var accumulated = 0
+        val median = histogram.indices.first { i ->
+            accumulated += histogram[i]
+            accumulated >= pixels.size / 2
+        }
+        return histogram.indices.filter { kotlin.math.abs(it - median) >= 60 }
+            .sumOf { histogram[it] }.toFloat() / pixels.size
+    }
+
     /** Saved checkpoint via the same repository and real chat route as normal messages.
-     * Endpoint stills only: Compose synchronizes animations before screenshots. No inference,
-     * compression request, provider call or generated checkpoint is made in this fixture. */
+     * Endpoint stills only: explicitly settle animation and wait for compositor presentation.
+     * No inference, compression request, provider call or generated checkpoint is made. */
     @Test fun savedCheckpointOrbitReturnsToChat() = fixture { seed ->
         val summary = "本地预览摘要：今晚看过星光，约好明日沿河散步。"
         val following = "明天见，我们带上那本书。"
@@ -294,22 +392,70 @@ class DotPreviewChatJourneyTest {
             val parked = compose.onNode(marker, useUnmergedTree = true)
             parked.assertIsDisplayed()
             val y = parked.fetchSemanticsNode().boundsInRoot.center.y
-            screenshot("checkpoint-parked")
-            parked.performTouchInput { click() }
-            awaitNode(panel)
-            awaitNode(hasText(summary, substring = true))
-            compose.onNode(panel, useUnmergedTree = true).assertIsDisplayed()
-            screenshot("checkpoint-summary")
-            compose.onNode(close, useUnmergedTree = true).assertIsDisplayed().performTouchInput { click() }
-            compose.waitUntil(15_000) {
-                compose.onAllNodes(panel, useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
-            }
-            awaitNode(marker)
-            parked.assertIsDisplayed()
-            compose.onNode(hasText(following, substring = true)).assertIsDisplayed()
-            assertEquals("The parked checkpoint must return to its actual chat anchor",
-                y, parked.fetchSemanticsNode().boundsInRoot.center.y, 1.5f)
-            screenshot("checkpoint-restored")
+            val before = checkpointWindow()
+            try {
+                checkpointEvidence("checkpoint-parked", before)
+                parked.performTouchInput { click() }
+                awaitNode(panel)
+                awaitNode(hasText(summary, substring = true))
+                val summaryPanel = compose.onNode(panel, useUnmergedTree = true)
+                summaryPanel.assertIsDisplayed()
+                // The reading layer's production animation is 820ms. Never capture the
+                // semantic-but-transparent intermediate frame as proof of an opened summary.
+                compose.mainClock.advanceTimeBy(1_200)
+                compose.waitForIdle()
+                val panelNode = summaryPanel.fetchSemanticsNode()
+                val textNode = compose.onNode(hasText(summary, substring = true)).assertIsDisplayed().fetchSemanticsNode()
+                val (region, textRegion) = compose.runOnIdle {
+                    panelNode.boundsInWindow.translate(panelNode.positionOnScreen - panelNode.positionInWindow) to
+                        textNode.boundsInWindow.translate(textNode.positionOnScreen - textNode.positionInWindow)
+                }
+                assertTrue("Summary text must have a real laid-out screen region", textRegion.width > 12f && textRegion.height > 8f)
+                val interior = Rect(before.width * .08f, before.height * .10f,
+                    before.width * .92f, before.height * .88f)
+                var opened = checkpointWindow()
+                try {
+                    repeat(3) {
+                        if (checkpointDelta(before, opened, interior) < .035f ||
+                            checkpointDelta(before, opened, region) < .12f ||
+                            checkpointDelta(before, opened, textRegion) < .10f ||
+                            checkpointTextInk(opened, textRegion) < .015f) {
+                            opened.recycle()
+                            compose.mainClock.advanceTimeBy(400)
+                            opened = checkpointWindow()
+                        }
+                    }
+                    val bodyChange = checkpointDelta(before, opened, region)
+                    val windowChange = checkpointDelta(before, opened, interior)
+                    val textChange = checkpointDelta(before, opened, textRegion)
+                    val textInk = checkpointTextInk(opened, textRegion)
+                    Log.i("DotPreviewChat", "Checkpoint opened: interior=$windowChange panel=$bodyChange area=$region text=$textChange ink=$textInk")
+                    val visible = windowChange >= .035f && bodyChange >= .12f && textChange >= .10f && textInk >= .015f
+                    checkpointEvidence(if (visible) "checkpoint-summary" else "checkpoint-summary-diagnostic", opened)
+                    assertTrue("Summary semantics existed but no physically presented optical panel: " +
+                        "interior=$windowChange panel=$bodyChange text=$textChange ink=$textInk", visible)
+                    compose.onNode(close, useUnmergedTree = true).assertIsDisplayed().performTouchInput { click() }
+                    compose.waitUntil(15_000) {
+                        compose.onAllNodes(panel, useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+                    }
+                    awaitNode(marker)
+                    parked.assertIsDisplayed()
+                    compose.onNode(hasText(following, substring = true)).assertIsDisplayed()
+                    assertEquals("The parked checkpoint must return to its actual chat anchor",
+                        y, parked.fetchSemanticsNode().boundsInRoot.center.y, 1.5f)
+                    compose.mainClock.advanceTimeBy(800)
+                    val restored = checkpointWindow()
+                    try {
+                        val collapseChange = checkpointDelta(opened, restored, interior)
+                        val restoration = checkpointDelta(before, restored, interior)
+                        Log.i("DotPreviewChat", "Checkpoint restored: collapse=$collapseChange parked=$restoration")
+                        val restoredVisible = collapseChange >= .035f && restoration < windowChange * .5f
+                        checkpointEvidence(if (restoredVisible) "checkpoint-restored" else "checkpoint-restored-diagnostic", restored)
+                        assertTrue("Summary did not physically collapse back to the parked chat: " +
+                            "collapse=$collapseChange parked=$restoration opened=$windowChange", restoredVisible)
+                    } finally { restored.recycle() }
+                } finally { if (!opened.isRecycled) opened.recycle() }
+            } finally { before.recycle() }
             val persisted = runBlocking {
                 GlobalContext.get().get<ConversationRepository>().getConversationById(chat.id)
             }
@@ -370,7 +516,7 @@ class DotPreviewChatJourneyTest {
                         open(modelRow)
                         awaitNode(hasTestTag("routing.picker"))
                         screenshot("14-agent-model-pool")
-                        if (!baseline1246) {
+                        if (!baseline1246 || atlasFollowup) {
                             val searchToggle = hasContentDescription("查找模型或供应商") and
                                 hasClickAction() and !hasSetTextAction()
                             val searchField = hasContentDescription("查找模型或供应商") and hasSetTextAction()
@@ -378,17 +524,24 @@ class DotPreviewChatJourneyTest {
                             awaitNode(searchField)
                             compose.onNode(searchField).assertIsDisplayed()
                             screenshot("14-pool-search")
-                            open(searchToggle)
+                            if (beforeFollowup) open(searchToggle)
+                            else open(hasContentDescription("收起搜索"))
                             compose.waitUntil(15_000) {
                                 compose.onAllNodes(searchField).fetchSemanticsNodes().isEmpty()
                             }
-                            open(hasContentDescription("模型池设置"))
-                            open(hasText("恢复继承"))
-                            awaitNode(hasText("恢复继承？"))
-                            screenshot("14-pool-reset")
-                            open(hasText("取消"))
-                            compose.waitUntil(15_000) {
-                                compose.onAllNodes(hasText("恢复继承？")).fetchSemanticsNodes().isEmpty()
+                            if (beforeFollowup) {
+                                open(hasContentDescription("模型池设置"))
+                                open(hasText("恢复继承"))
+                                awaitNode(hasText("恢复继承？"))
+                                screenshot("14-pool-reset")
+                                open(hasText("取消"))
+                            } else {
+                                val default = hasTestTag("routing.default")
+                                awaitNode(default)
+                                open(default)
+                                compose.onNode(default).assertIsDisplayed()
+                                screenshot("14-pool-reset")
+                                compose.onNode(hasText("恢复继承")).assertDoesNotExist()
                             }
                         }
                         // The picker search can leave the IME active after canceling

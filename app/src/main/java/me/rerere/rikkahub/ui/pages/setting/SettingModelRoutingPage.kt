@@ -117,6 +117,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
 import me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost
 import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
+import me.rerere.rikkahub.ui.pages.software.visual.SearchHeader
+import me.rerere.rikkahub.ui.pages.software.visual.SearchCapsule
+import androidx.activity.compose.BackHandler
 import me.rerere.rikkahub.ui.components.ui.LiftReorderList
 import me.rerere.rikkahub.ui.components.ui.liftedCardBorder
 import me.rerere.rikkahub.ui.components.ui.previewLiftOrder
@@ -238,6 +241,7 @@ internal fun ModelSelectionPage(
     onReset: () -> Unit,
     onSave: (List<ModelCandidateRef>) -> Unit,
     onAdvanced: (() -> Unit)? = null,
+    defaultSelected: Boolean = settings.modelRoutingPolicy.pools.none { it.operation == operation },
 ) {
     val availability = koinInject<ProviderAvailabilityRepository>()
     val explicit = settings.effectiveModelPool(operation)
@@ -261,24 +265,22 @@ internal fun ModelSelectionPage(
         )
     }
     var selected by rememberSaveable(operation, stateSaver = orderSaver) {
-        mutableStateOf(initialOrder.distinct())
+        mutableStateOf(if (defaultSelected) emptyList() else initialOrder.distinct())
     }
-    val selectedSet = remember(selected) { selected.toSet() }
+    var followsDefault by rememberSaveable(operation) { mutableStateOf(defaultSelected) }
+    val selectedSet = remember(selected, followsDefault) { if (followsDefault) emptySet() else selected.toSet() }
     var searching by rememberSaveable(operation) { mutableStateOf(false) }
     var more by remember(operation) { mutableStateOf(false) }
-    var confirmInheritance by remember(operation) { mutableStateOf(false) }
-    if (confirmInheritance) me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
-        onDismissRequest = { confirmInheritance = false },
-        title = { Text("恢复继承？") },
-        text = { Text("清除此用途的候选顺序，重新使用默认模型配置。") },
-        confirmButton = { TextButton({ confirmInheritance = false; onReset() }) { Text("恢复继承") } },
-        dismissButton = { TextButton({ confirmInheritance = false }) { Text("取消") } })
     var query by rememberSaveable(operation) { mutableStateOf("") }
-    val rows = remember(options, selected, query) {
+    fun closeSearch() { searching = false; query = "" }
+    BackHandler(enabled = searching) { closeSearch() }
+    val rows = remember(options, selected, query, followsDefault) {
         val needle = query.trim()
-        selected + options.filter { (provider, model, ref) -> ref !in selectedSet &&
-            (needle.isBlank() || listOf(provider.name, model.modelId, model.displayName).any { it.contains(needle, ignoreCase = true) })
-        }.map { it.third }
+        val ordered = if (followsDefault) emptyList() else selected
+        val matches = options.filter { (provider, model, _) ->
+            needle.isBlank() || listOf(provider.name, model.modelId, model.displayName).any { it.contains(needle, ignoreCase = true) }
+        }.map { it.third }.toSet()
+        (ordered.filter { needle.isBlank() || it in matches } + options.map { it.third }.filter { it !in selectedSet && it in matches }).distinct()
     }
     val list = rememberLazyListState()
     fun keyOf(ref: ModelCandidateRef) = "candidate:${ref.providerId}:${ref.modelId}"
@@ -286,35 +288,34 @@ internal fun ModelSelectionPage(
     Scaffold(
         modifier = Modifier.fillMaxSize().testTag("routing.picker"),
         topBar = {
-            Column {
-            TopAppBar(
-                title = { Text("选择模型", maxLines = 1) },
-                navigationIcon = {
-                    SoftwareVisualHost { RoundBack(onDismiss, stringResource(R.string.back)) }
-                },
-                actions = {
-                    IconButton({ searching = !searching; if (!searching) query = "" }) {
-                        Icon(HugeIcons.Search01, "查找模型或供应商")
-                    }
-                    Box {
-                        IconButton({ more = true }) { Icon(HugeIcons.MoreVertical, "模型池设置") }
-                        DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
-                            if (onAdvanced != null) DropdownMenuItem(text = { Text("预算") },
-                                onClick = { more = false; onAdvanced() })
-                            DropdownMenuItem(text = { Text("恢复继承") },
-                                onClick = { more = false; confirmInheritance = true })
+            SearchHeader(active = searching, iconFromEnd = if (onAdvanced != null) 120.dp else 76.dp) { open ->
+                TopAppBar(
+                    title = {
+                        if (open) SoftwareVisualHost {
+                            SearchCapsule(query, { query = it }, "查找模型或供应商", { closeSearch() },
+                                clearLabel = "清除搜索", closeLabel = "收起搜索")
+                        } else Text("选择模型", maxLines = 1)
+                    },
+                    navigationIcon = {
+                        SoftwareVisualHost {
+                            RoundBack(if (open) ({ closeSearch() }) else onDismiss, stringResource(R.string.back))
                         }
-                    }
-                    IconButton({ onSave(selected) }) {
-                        Icon(HugeIcons.FloppyDisk, stringResource(R.string.setting_model_routing_save))
-                    }
-                },
-            )
-            if (searching) SoftwareVisualHost {
-                me.rerere.rikkahub.ui.pages.software.visual.SearchCapsule(query, { query = it },
-                    "查找模型或供应商", { searching = false; query = "" }, Modifier.padding(horizontal = 18.dp),
-                    clearLabel = "清除搜索")
-            }
+                    },
+                    actions = {
+                        if (!open) IconButton({ searching = true }) {
+                            Icon(HugeIcons.Search01, "查找模型或供应商")
+                        }
+                        if (!open && onAdvanced != null) Box {
+                            IconButton({ more = true }) { Icon(HugeIcons.MoreVertical, "模型池设置") }
+                            DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                                DropdownMenuItem(text = { Text("预算") }, onClick = { more = false; onAdvanced() })
+                            }
+                        }
+                        IconButton({ if (followsDefault) onReset() else onSave(selected) }) {
+                            Icon(HugeIcons.FloppyDisk, stringResource(R.string.setting_model_routing_save))
+                        }
+                    },
+                )
             }
         },
     ) { padding ->
@@ -324,7 +325,7 @@ internal fun ModelSelectionPage(
             rows = rows,
             rowKey = ::keyOf,
             gestureKey = operation,
-            canSort = selected.size > 1,
+            canSort = !followsDefault && query.isBlank() && selected.size > 1,
             canLift = { it in selectedSet },
             sameGroup = { _, target -> target in selectedSet },
             inset = 18.dp,
@@ -354,7 +355,8 @@ internal fun ModelSelectionPage(
                                 onValueChange = { enabled ->
                                     // Pin the viewport even when its first visible model moves to the top group.
                                     list.requestScrollToItem(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset)
-                                    selected = if (enabled) selected + ref else selected - ref
+                                    selected = if (followsDefault) listOf(ref) else if (enabled) selected + ref else selected - ref
+                                    followsDefault = false
                                 },
                             ).padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -397,7 +399,29 @@ internal fun ModelSelectionPage(
                     }
                 }
             },
-            header = {},
+            header = {
+                item("routing.default") {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+                        shape = MaterialTheme.shapes.extraLarge,
+                        color = if (followsDefault) MaterialTheme.colorScheme.primary.copy(.075f) else MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(.56f)),
+                    ) {
+                        Row(Modifier.fillMaxWidth().testTag("routing.default").toggleable(
+                            value = followsDefault, role = Role.Checkbox,
+                            onValueChange = { followsDefault = it; if (!it) selected = emptyList() }
+                        ).padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("默认")
+                                Text("随默认模型配置", style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Checkbox(checked = followsDefault, onCheckedChange = null, modifier = Modifier.size(48.dp))
+                        }
+                    }
+                }
+            },
         )
     }
 }

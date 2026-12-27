@@ -56,7 +56,7 @@ jobs:
             --tests '*GalaxyRecordTest' --tests '*GlassMotionTest' --tests '*GravityBeatTest' --tests '*DiskProjectionTest' \
             --tests '*DiaryGestureTest' --tests '*HabitatCollectionBackupScopeTest' \
             --tests '*ReadingShelfPolicyTest' --tests '*ReadingShelfActionsTest' --tests '*SkyMotionTest' \
-            --tests '*VaultMessageBoundaryTest'
+            --tests '*VaultMessageBoundaryTest' --tests '*ChatActionBadgesTest' --tests '*DelegatedActionBadgeTest'
       - uses: actions/upload-artifact@v4
         if: always() && matrix.variant == 'after'
         with:
@@ -83,6 +83,7 @@ jobs:
         variant: [before, after]
     env:
       FRESH_VARIANT: ${{ matrix.variant }}
+      ATLAS_FOLLOWUP: ${{ matrix.variant == 'after' && '1' || '0' }}
       FRESH_SOURCE: ${{ matrix.variant == 'before' && '446b7a5fc782a018e943f498c582d274b4b643b9' || github.sha }}
     runs-on: ubuntu-latest
     timeout-minutes: 65
@@ -159,6 +160,17 @@ jobs:
         with:
           name: InfoSET-Fresh-Visual-Android-Comparison
           path: build/fresh-visual-all
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0
+      - name: Curate unchanged native PNGs and verified short clips for phones
+        if: always()
+        run: python3 scripts/curate-fresh-native.py --root build/fresh-visual-all --out build/fresh-phone --revision "$GITHUB_SHA"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: InfoSET-Fresh-Visual-Phone-Review
+          path: build/fresh-phone
           retention-days: 7
           if-no-files-found: error
           compression-level: 0

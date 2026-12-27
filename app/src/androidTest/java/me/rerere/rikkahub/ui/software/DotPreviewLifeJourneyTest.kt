@@ -80,8 +80,21 @@ class DotPreviewLifeJourneyTest {
             frame("01-bookshelf")
             open(hasTestTag("reading.view"))
             open(hasTestTag("reading.view.Spine"))
-            await(hasTestTag("reading.spines"))
-            frame("01a-bookshelf-spine")
+            val spines = hasTestTag("reading.spines")
+            await(spines)
+            compose.onNode(spines).assertIsDisplayed()
+            // The outgoing platform menu destroys its drawing surface. In day
+            // mode PixelCopy on that departing root timed out on both A and B.
+            // Wait for the menu to be gone, then capture the actual surface stack
+            // instead of asking a disposed Compose root to force a redraw.
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasTestTag("reading.view.Spine")).fetchSemanticsNodes().isEmpty()
+            }
+            compose.mainClock.advanceTimeBy(800)
+            compose.waitForIdle()
+            Thread.sleep(350)
+            captureJourneyWindow("dot-life-01a-bookshelf-spine.png")
+            compose.onNode(spines).assertIsDisplayed()
             open(hasTestTag("reading.view"))
             open(hasTestTag("reading.view.Flat"))
             await(volume)

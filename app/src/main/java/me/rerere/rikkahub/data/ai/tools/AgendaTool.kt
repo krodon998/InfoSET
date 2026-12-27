@@ -11,7 +11,7 @@ import me.rerere.rikkahub.data.repository.*
 
 internal fun agendaTool(actor:String, db:AppDatabase, scheduler:RecoverySchedulerRepository, home:DaddyHomeRepository) = Tool(
     name="infoset_agenda",
-    description="内部日历，独立于设备系统日历。list 默认按日程原始开始月份列目录；传 month (YYYY-MM)、day (YYYY-MM-DD，含该日重复发生的日程)、id（精确详情）或 view=all 查看有界分页，目录续页用 view=directory，固定筛选与 next_offset。create/edit 用 title、dateTime (YYYY-MM-DDTHH:mm)、zone、details、allDay、repeatDays、remindMinutes（-1 取消）。edit/delete 传 id，delete 移入最近删除，list_removed 分页查看，restore 按原 id 恢复。complete/reopen 传 id 和 day，重复日程完成本次后进入下次。color 传 swatch 0..4，set_notice 传 dateTime、noticeDays(0 仅一次，1 每天，7 每周)、alarmTone(bool)，clear_notice 关闭。后三种操作传 id 和 kind=event/task。scope 默认 self，user 需另行授权。",
+    description="内部日历，独立于设备系统日历。list 默认按日程原始开始月份列目录；传 month (YYYY-MM)、day (YYYY-MM-DD，含该日重复发生的日程)、id（精确详情）或 view=all 查看有界分页，目录续页用 view=directory，固定筛选与 next_offset。create/edit 用 title、dateTime (YYYY-MM-DDTHH:mm)、zone、details、allDay、repeatDays、remindMinutes（-1 取消）。edit/delete 传 id，delete 直接删除日程并取消关联提醒。complete/reopen 传 id 和 day，重复日程完成本次后进入下次。color 传 swatch 0..4，set_notice 传 dateTime、noticeDays(0 仅一次，1 每天，7 每周)、alarmTone(bool)，clear_notice 关闭。后三种操作传 id 和 kind=event/task。scope 默认 self，user 需另行授权。",
     needsApproval={true},
     parameters={InputSchema.Obj(buildJsonObject {
         for(k in listOf("scope","action","id","dateTime","day","month","view","zone","title","details","kind"))
@@ -99,15 +99,11 @@ internal fun agendaTool(actor:String, db:AppDatabase, scheduler:RecoverySchedule
                     changeNotice = action != "color", notice = notice, zone = zone)
                 id
             }
-            "list_removed" -> boundedToolPage("events", dao.removedEvents(listOf(owner)).first().map { e ->
-                buildJsonObject { put("id", e.id); put("title", e.title.nowPreview(120)) }
-            }, arg("offset")?.toInt(), arg("limit")?.toInt()) { put("view", "removed") }.toString()
-            "delete" -> { check(dao.trashEvent(requireNotNull(arg("id")), owner, System.currentTimeMillis()) == 1); "已移入最近删除" }
-            "restore" -> { check(dao.restoreEvent(requireNotNull(arg("id")), owner) == 1); "已恢复" }
+            "delete" -> { check(dao.removeActiveEvent(requireNotNull(arg("id")), owner) == 1); "已删除" }
             else -> error("action")
         }
-        if(action !in setOf("list", "list_removed")) scheduler.reconcile(RecoveryReconcileReason.APP_START)
-        home.recordInstantActivity(ActivityCategory.WORK,if(action in setOf("list", "list_removed")) "查看日历" else "更新日程",executionSource="infoset_agenda")
+        if(action != "list") scheduler.reconcile(RecoveryReconcileReason.APP_START)
+        home.recordInstantActivity(ActivityCategory.WORK,if(action == "list") "查看日历" else "更新日程",executionSource="infoset_agenda")
         listOf(UIMessagePart.Text(result))
     }
 )

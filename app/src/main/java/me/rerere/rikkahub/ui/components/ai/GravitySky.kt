@@ -77,6 +77,23 @@ private val iris = Color(0xffa4b1d1)
 private val midnight = Color(0xff131629)
 private val porcelain = Color(0xfffdf6e9)
 
+/** Image of the far side of the gas sheet: light climbs above the silhouette
+ * and joins the same returning wings rather than circling it like a planet ring.
+ * The unequal limbs give the small, stationary checkpoint one readable exposure. */
+private fun bentGas(at: Offset, r: Float, span: Float, sheet: Float): Path = Path().apply {
+    fun x(v: Float) = at.x + r * v
+    fun y(v: Float) = at.y + r * v
+    val reach = span / r
+    val shoulder = .13f + .13f * sheet
+    val crest = 1.04f + sheet * .19f
+    moveTo(x(-reach), y(-.016f))
+    cubicTo(x(-1.64f),y(-.14f - shoulder), x(-1.28f),y(-.21f - shoulder), x(-1.06f),y(-.45f - shoulder))
+    cubicTo(x(-.86f),y(-.88f - shoulder), x(-.53f),y(-crest), x(-.17f),y(-crest))
+    cubicTo(x(.37f),y(-crest), x(.76f),y(-.88f - shoulder), x(1.01f),y(-.47f - shoulder))
+    cubicTo(x(1.25f),y(-.16f - shoulder), x(1.66f),y(-.08f - shoulder), x(reach),y(-.012f))
+}
+
+
 /** A tilted disk in two depth passes, with a separate lensed image above the horizon.
  * All coordinates are derived from the real checkpoint radius and orientation. */
 internal fun DrawScope.accretion(
@@ -136,6 +153,25 @@ internal fun DrawScope.accretion(
             drawArc(back, 180f, 180f, false, at - Offset(w, h), Size(w * 2f, h * 2f),
                 alpha = (.82f - i * .067f) * opacity,
                 style = Stroke(max(hair, r * if (resolved) .018f else .046f)))
+        }
+        // At 10dp the previous thin returning ellipses collapsed into a Saturn
+        // outline. Give the receding sheet a broad lensed shoulder: cool-white
+        // approach at the left, warm, less luminous gas returning at the right.
+        val gasTone = Brush.horizontalGradient(
+            0f to steel.copy(0f), .16f to steel.copy(.68f),
+            .32f to (if (palePaper) Color(0xff697996) else Color(0xffc4d4ff)),
+            .45f to (if (palePaper) Color(0xffa28b80) else Color(0xfffff1d6)),
+            .66f to copper, .87f to copper.copy(.61f), 1f to copper.copy(0f),
+            startX = at.x - span, endX = at.x + span,
+        )
+        val arch = bentGas(at, r, span, .32f)
+        drawPath(arch, gasTone, .21f * opacity, style = Stroke(max(hair * 2.5f, r * .25f)))
+        drawPath(arch, gasTone, .74f * opacity, style = Stroke(max(hair * 1.5f, r * .097f)))
+        val bands = if (resolved) 4 else 2
+        for (i in 0..bands) {
+            val sheet = i.toFloat() / bands
+            drawPath(bentGas(at, r, span, sheet), gasTone, (.74f - .36f * sheet) * opacity,
+                style = Stroke(max(hair * .8f, r * .016f)))
         }
         val echo = r * 1.075f
         drawArc(lens, 191f, 148f, false, at - Offset(echo, echo), Size(echo * 2, echo * 2),
