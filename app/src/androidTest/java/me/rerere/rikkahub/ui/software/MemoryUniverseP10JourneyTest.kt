@@ -261,23 +261,37 @@ class MemoryUniverseP10JourneyTest {
                 compose.onNodeWithTag("memory.archive.search.open").assertIsDisplayed()
                 list.performScrollToIndex(0)
 
+                // The daily player index is intentionally compact. Open the
+                // existing archive search surface to reveal its filter strip.
+                compose.onNodeWithTag("memory.archive.more").assertDoesNotExist()
+                compose.onNodeWithTag("memory.archive.search.open").performClick()
+                awaitNode(hasTestTag("memory.archive.search"))
+                awaitNode(hasTestTag("memory.archive.more"))
                 compose.onNodeWithTag("memory.archive.more").performClick()
-                compose
-                    .onNodeWithTag("memory.archive.filter/dormant")
-                    .performSemanticsAction(SemanticsActions.OnClick)
-                awaitNode(hasTestTag("memory.archive.atom/" + dormantId))
+                fun selectFilter(name: String) {
+                    list.performScrollToIndex(0)
+                    val selector = hasTestTag("memory.archive.filter/" + name)
+                    awaitNode(selector)
+                    compose.onNode(selector).performSemanticsAction(SemanticsActions.OnClick)
+                }
+                selectFilter("dormant")
+                val dormantRow = hasTestTag("memory.archive.atom/" + dormantId)
+                list.performScrollToNode(dormantRow)
+                awaitNode(dormantRow)
+                compose.onNode(dormantRow).assertIsDisplayed()
 
-
-                compose
-                    .onNodeWithTag("memory.archive.filter/review_galaxies")
-                    .performSemanticsAction(SemanticsActions.OnClick)
-                awaitNode(hasTestTag("memory.archive.review/" + reviewGalaxyId))
+                selectFilter("review_galaxies")
+                val reviewRow = hasTestTag("memory.archive.review/" + reviewGalaxyId)
+                list.performScrollToNode(reviewRow)
+                awaitNode(reviewRow)
+                compose.onNode(reviewRow).assertIsDisplayed()
                 screenshot("Memory-P10-review-read-only")
 
-                compose
-                    .onNodeWithTag("memory.archive.filter/archived_galaxies")
-                    .performSemanticsAction(SemanticsActions.OnClick)
-                awaitNode(hasTestTag("memory.archive.archived/" + archivedSeedId))
+                selectFilter("archived_galaxies")
+                val archivedRow = hasTestTag("memory.archive.archived/" + archivedSeedId)
+                list.performScrollToNode(archivedRow)
+                awaitNode(archivedRow)
+                compose.onNode(archivedRow).assertIsDisplayed()
                 awaitNode(hasText("默认 Galaxy"))
                 compose
                     .onNodeWithTag("memory.archive.archived.restore/" + archivedSeedId)
@@ -298,10 +312,9 @@ class MemoryUniverseP10JourneyTest {
                     },
                 )
 
-                compose
-                    .onNodeWithTag("memory.archive.filter/all")
-                    .performSemanticsAction(SemanticsActions.OnClick)
-                compose.onNodeWithTag("memory.archive.search.open").performClick()
+                selectFilter("all")
+                // Search is already open: continue typing into the same field.
+                awaitNode(hasTestTag("memory.archive.search"))
                 compose
                     .onNodeWithTag("memory.archive.search")
                     .performTextInput("P10 SEARCHABLE MULTI")
