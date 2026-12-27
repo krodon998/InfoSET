@@ -10,6 +10,25 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GalaxyRecordTest {
+    @Test fun aNewRecordHasAReadableFaceWithoutChangingScaleOrThePinchBearing() {
+        for (i in 0 until 150) {
+            val plane = GalaxyPlane("galaxy-$i")
+            val start = CameraPose(.21f*i, .19f*i, 1.3f, 0f, 0f, 0f)
+            val manual = GalaxyLens(0f,0f,0f,.5f,0f)
+            val selected = GalaxyLens(0f,0f,0f,.5f,0f,plane)
+            val exact = manual.closeUp(start)
+            val end = selected.closeUp(start)
+            assertEquals(start.yaw, exact.yaw, 0f)
+            assertEquals(start.pitch, exact.pitch, 0f)
+            assertEquals(exact.zoom, end.zoom, 0f)
+            val frame = DiscFrame()
+            frame.update(plane, end.yaw, end.pitch, 0f, 0f, 0f)
+            assertTrue(kotlin.math.abs(frame.n[2]) >= .879f)
+            frame.update(plane, start.yaw, start.pitch, 0f, 0f, 0f)
+            if (kotlin.math.abs(frame.n[2]) >= .88f) assertEquals(exact, end)
+        }
+    }
+
     @Test fun skyDepthTracksCrossingsWithoutAllocatingOrReindexingAtoms() {
         val depth = SkyDepth(3)
         val ids = depth.backToFront(floatArrayOf(.2f, -.5f, .1f))

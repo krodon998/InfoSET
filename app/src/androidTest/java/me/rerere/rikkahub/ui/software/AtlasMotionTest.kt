@@ -42,6 +42,7 @@ import me.rerere.rikkahub.ui.pages.software.visual.TraceUi
 import androidx.compose.ui.unit.dp
 import kotlin.uuid.Uuid
 import me.rerere.rikkahub.ui.pages.software.universe.GalaxyRecord
+import me.rerere.rikkahub.ui.pages.software.universe.GalaxyLens
 import me.rerere.rikkahub.ui.pages.software.universe.GalaxyRecordSurface
 import me.rerere.rikkahub.ui.pages.software.universe.RecordViewportPolicy
 import me.rerere.rikkahub.ui.pages.software.universe.UniverseCamera
@@ -65,7 +66,8 @@ class AtlasMotionTest {
         }
         val model = P14Fixture.snapshot(1369, focused = true)
         val scene = P14Fixture.scene(model, w, focus = true)
-        val camera = UniverseCamera()
+        val camera = UniverseCamera(initialZoom = .84f)
+        camera.applyPose(checkNotNull(GalaxyLens.from(sky, "g0")).closeUp(camera.pose()))
         val record = GalaxyRecord("g0", playing = false)
         val actor = Uuid.random()
         val requester = FocusRequester()
@@ -113,7 +115,7 @@ class AtlasMotionTest {
         compose.runOnIdle { check(!record.lyrics) }
         shots.frame("Returned", "memory.record.face")
         repeat(18) {
-            compose.runOnIdle { camera.orbit(7f, 5f, focused = true, viewportPx = w.widthPx) }
+            compose.runOnIdle { camera.orbit(-7f, -5f, focused = true, viewportPx = w.widthPx) }
             compose.awaitUniverseFrame()
         }
         shots.frame("Inclination")

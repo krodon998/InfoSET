@@ -509,7 +509,7 @@ fun MemoryUniverseScreen(
                     }
                     // Switch coordinate systems and camera in the same frame as the new scene.
                     if (built.localDisc && entering != null) {
-                        // Keep the same bearing. The disc already carries its own physical inclination.
+                        // Both views start with the same bearing; only the destination may turn.
                         val lens = focusLens
                         val end = lens?.closeUp(entering) ?: entering
                         val start = lens?.let { it.inside(it.focused(entering)) } ?: end
@@ -917,7 +917,7 @@ fun MemoryUniverseScreen(
                 selectedId = atomId
             }
 
-            fun startGalaxyEntry(galaxyId: String) {
+            fun startGalaxyEntry(galaxyId: String, pinch: Boolean = false) {
                 if (focused != null) {
                     pendingGalaxyEntryId = galaxyId
                     returnToOverview()
@@ -931,7 +931,7 @@ fun MemoryUniverseScreen(
                 val index = current.galaxyIds.indexOf(galaxyId)
                 if (index < 0) return
                 pendingGalaxyEntryId = null
-                val lens = GalaxyLens.from(current, galaxyId) ?: return
+                val lens = GalaxyLens.from(current, galaxyId, presentRecord = player && !pinch) ?: return
                 stopFlight()
                 interruptEventForCamera()
                 overviewReturnPose = camera.pose()
@@ -1276,7 +1276,7 @@ fun MemoryUniverseScreen(
                                 gestureTopPx = if (recordAperture) toolbarHeight.toFloat() - sceneShiftY else 0f,
                                 gestureBottomPx = if (recordAperture) (height - recordDetailFooterHeight).coerceAtLeast(toolbarHeight).toFloat() - sceneShiftY else height.toFloat(),
                                 onGalaxyHit = { index ->
-                                    currentScene.galaxyIds.getOrNull(index)?.let(::startGalaxyEntry)
+                                    currentScene.galaxyIds.getOrNull(index)?.let { startGalaxyEntry(it) }
                                 },
                                 onGalaxyLongPress = { index ->
                                     currentScene.galaxyIds.getOrNull(index)?.let {
@@ -1285,7 +1285,7 @@ fun MemoryUniverseScreen(
                                     }
                                 },
                                 onZoomEnterGalaxy = { index ->
-                                    currentScene.galaxyIds.getOrNull(index)?.let(::startGalaxyEntry)
+                                    currentScene.galaxyIds.getOrNull(index)?.let { startGalaxyEntry(it, pinch = true) }
                                 },
                                 onStarPress = { index ->
                                     pressedStar.value = currentScene.starAtomIds.getOrNull(index)

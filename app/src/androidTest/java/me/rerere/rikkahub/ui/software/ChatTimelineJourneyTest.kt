@@ -136,7 +136,10 @@ class ChatTimelineJourneyTest {
             val track = compose.onNode(hasTestTag("chat.cursor.track"), useUnmergedTree = true)
             val lens = hasTestTag("chat.cursor.lens")
             fun frame(name: String) {
-                if (capture) captureJourneyWindow("software74-$name.png")
+                if (capture) {
+                    compose.awaitUniverseFrame()
+                    captureJourneyWindow("software74-$name.png")
+                }
             }
             frame("1-editor")
             track.performTouchInput {
