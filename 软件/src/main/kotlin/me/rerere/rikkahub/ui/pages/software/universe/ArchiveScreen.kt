@@ -181,6 +181,12 @@ internal fun ArchiveScreen(
         }
     }
     val selectionMode = state.selectedAtomIds.isNotEmpty()
+    // Keep More open across lazy-list movement, but not across a different
+    // archive/galaxy or between compact index and expanded search.
+    val filterDisclosure = rememberSaveable(state.memoryId, state.scopeGalaxyId, compactIndex) {
+        mutableStateOf(state.scopeGalaxyId == null && state.currentFilter in setOf(
+            ArchiveFilter.DORMANT, ArchiveFilter.REVIEW_GALAXIES, ArchiveFilter.ARCHIVED_GALAXIES))
+    }
     val foldDrift = compactIndex && state.currentFilter == ArchiveFilter.ALL
     val showDrift = !foldDrift || DRIFT_CHAPTER in opened
     val focus = LocalFocusManager.current
@@ -227,7 +233,7 @@ internal fun ArchiveScreen(
             ) {
                 if (!compactIndex || state.currentFilter != ArchiveFilter.ALL) {
                     item("archive-filters") {
-                        ArchiveFilterStrip(state.currentFilter, state.scopeGalaxyId != null, onFilterChange)
+                        ArchiveFilterStrip(state.currentFilter, state.scopeGalaxyId != null, filterDisclosure, onFilterChange)
                     }
                 }
 
