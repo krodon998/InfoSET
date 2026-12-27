@@ -358,8 +358,13 @@ class MemoryUniverseP10JourneyTest {
                 screenshot("Memory-P10-detail")
 
                 captureLocatedStar(multiId)
-                awaitNode(hasTestTag("memory.galaxy.canvas"))
+                // The helper has already checked the real sky and then
+                // pressed its Back control. The expected destination is the
+                // same archive detail, not a second sky canvas.
                 awaitNode(hasTestTag("memory.atom.details/" + multiId))
+                compose.onNodeWithTag("memory.atom.details/" + multiId).assertIsDisplayed()
+                compose.onNode(hasTestTag("memory.universe.semantic.atom/" + multiId) and isSelected())
+                    .assertDoesNotExist()
 
                 assertTrue(
                     compose
@@ -391,7 +396,15 @@ class MemoryUniverseP10JourneyTest {
             }
             compose.onNodeWithTag("memory.atom.details/" + atomId).assertDoesNotExist()
             val star = compose.onNode(target).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-            val sky = compose.onNodeWithTag("memory.galaxy.canvas").fetchSemanticsNode().boundsInRoot
+            val sky = compose.onNodeWithTag("memory.galaxy.canvas").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            // Atom semantics exist only inside a focused galaxy. The total map
+            // exposes galaxies, never atom entry points.
+            val overviewGalaxies = SemanticsMatcher("total map galaxy nodes") { node ->
+                node.config.getOrNull(SemanticsProperties.TestTag)
+                    ?.startsWith("memory.universe.semantic.galaxy/") == true
+            }
+            assertTrue("Locate must target a single galaxy, not the total map",
+                compose.onAllNodes(overviewGalaxies).fetchSemanticsNodes().isEmpty())
             assertTrue("Located star is off centre: $star in $sky", (star.center - sky.center).getDistance() <= 2f)
             screenshot("Memory-P10-locate")
         } finally {
