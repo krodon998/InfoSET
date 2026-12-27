@@ -315,6 +315,7 @@ internal fun AtelierFloor(
     val clock by rememberAmbientSeconds(0f, paused = !rich)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         // Pin paper edges to the lamp and glass drawn in the same coordinate space.
+        val objectInset = maxWidth * .08f
         val lampEnd = maxWidth * .24f + 44.dp
         val glassInset = maxWidth * .28f + 6.dp
         val room = (maxWidth - lampEnd - glassInset + 4.dp).coerceAtLeast(0.dp)
@@ -400,7 +401,7 @@ internal fun AtelierFloor(
                     val pressed by source.collectIsPressedAsState()
                     val focused by source.collectIsFocusedAsState()
                     Box(Modifier.align(if (index == 0) Alignment.BottomStart else Alignment.BottomEnd)
-                        .padding(bottom = 68.dp, start = maxWidth*.08f, end = maxWidth*.08f)
+                        .padding(bottom = 68.dp, start = objectInset, end = objectInset)
                         .size(54.dp, 50.dp)
                         .testTag("habitat.workbench." + item.id)
                         .focusRing(focused, RoundedCornerShape(4.dp))
