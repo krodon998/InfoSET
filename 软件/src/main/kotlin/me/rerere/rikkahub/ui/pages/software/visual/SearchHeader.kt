@@ -206,21 +206,26 @@ internal fun SearchCapsule(
                 }
             },
         )
-        if (clearLabel != null && (value.isNotEmpty() || collapseOnEmpty)) {
-            val clear = remember { MutableInteractionSource() }
+        extra?.invoke()
+        val canClear = clearLabel != null && value.isNotEmpty()
+        val canClose = showClose || collapseOnEmpty
+        // A single right-hand cross; clearing real text retains focus, an empty cross
+        // collapses the full-width bar. No embedded back arrow or duplicate control.
+        if (canClear || canClose) {
+            val closeInteraction = remember { MutableInteractionSource() }
             Box(
-                Modifier.size(48.dp).clickable(clear, null, role = Role.Button) {
-                    if (value.isEmpty() && collapseOnEmpty) {
-                        manager.clearFocus()
-                        close()
-                    } else {
+                Modifier.size(48.dp).clickable(closeInteraction, null, role = Role.Button) {
+                    if (canClear) {
                         edit("")
                         focus.requestFocus()
+                    } else {
+                        manager.clearFocus()
+                        close()
                     }
-                }.semantics { contentDescription = if (value.isEmpty()) closeLabel else clearLabel },
+                }.then(back).semantics { contentDescription = if (canClear) checkNotNull(clearLabel) else closeLabel },
                 contentAlignment = Alignment.Center,
             ) {
-                ToolFace(clear, 40.dp) {
+                ToolFace(closeInteraction, 40.dp) {
                     Canvas(Modifier.size(16.dp)) {
                         val d = size.width * .28f
                         for (sign in listOf(-1f, 1f)) {
@@ -230,13 +235,6 @@ internal fun SearchCapsule(
                     }
                 }
             }
-        }
-        extra?.invoke()
-        if (showClose) {
-            RoundBack({
-                manager.clearFocus()
-                close()
-            }, closeLabel, back)
         }
     }
 }

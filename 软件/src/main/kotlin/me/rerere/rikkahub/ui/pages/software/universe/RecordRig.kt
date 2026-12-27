@@ -10,6 +10,8 @@ import kotlin.math.*
  * its target, so moving through a pole also moves the arm to the far side of the disc. */
 internal class RecordRig {
     private var anchor: String? = null
+    private var plane = GalaxyPlane("")
+    private val mounting = DiscFrame()
     private var yaw = 0f
     private var pitch = 0f
     private val points = Array(387) { Offset.Zero }
@@ -20,62 +22,73 @@ internal class RecordRig {
     internal fun project(view: UniverseCamera, id: String, width: Float, height: Float, playing: Boolean) {
         if (id != anchor) {
             anchor = id
-            yaw = view.yaw
-            pitch = view.pitch
+            plane = GalaxyPlane(id)
+            val face = view.pose().frontDisc(plane)
+            yaw = face.yaw
+            pitch = face.pitch
+            mounting.update(plane, yaw, pitch, 0f, 0f, 0f)
         }
-        val a = cos(yaw)
-        val b = sin(yaw)
-        val c = cos(pitch)
-        val d = sin(pitch)
         val cy = cos(view.yaw)
         val sy = sin(view.yaw)
         val cp = cos(view.pitch)
         val sp = sin(view.pitch)
         val focal = min(width, height) * .43f * view.zoom * 2.75f
         fun place(i: Int, u: Float, v: Float, w: Float) {
-            val local = w*c - v*d
-            val x = u*a - local*b - view.targetX
-            val y = v*c + w*d - view.targetY
-            val z = local*a + u*b - view.targetZ
+            // Screen-composed right/lower arrangement is mounted once in *the
+            // actual galaxy plane*, not in the screen-facing plane at entry.
+            // u/v are the two dimensions of that plane; w is thickness.
+            val localU = u * mounting.u[0] + v * mounting.u[1]
+            val localV = u * mounting.v[0] + v * mounting.v[1]
+            val localN = w * if (mounting.n[2] >= 0f) 1f else -1f
+            val x = plane.x(localU, localN, localV) - view.targetX
+            val y = plane.y(localN, localV) - view.targetY
+            val z = plane.z(localU, localN, localV) - view.targetZ
             val z1 = z*cy - x*sy
             depths[i] = y*sp + z1*cp
             val scale = focal / (2.75f - depths[i]).coerceAtLeast(.15f)
             points[i] = Offset(width*.5f + (x*cy + z*sy)*scale, height*.5f + (y*cp - z1*sp)*scale)
         }
-        val x = .773f
-        val y = -.604f
-        val z = .206f
+        // The pivot occupies the upper-right margin; the long leg follows the
+        // right rim, then bends inwards to the groove in the lower-right.
+        val x = .57f
+        val y = -.78f
+        val z = .036f
+        val bendX = .81f
+        val bendY = .19f
+        val bendZ = .036f
+        val endX = if (playing) .66f else .76f
+        val endY = .50f
+        val endZ = if (playing) .016f else .072f
         place(0, x, y, z)
-        place(1, .403f, .142f, .185f)
-        place(2, if (playing) .164f else .296f, .323f, if (playing) .062f else .24f)
+        place(1, bendX, bendY, bendZ)
+        place(2, endX, endY, endZ)
         radius = .067f * focal / (2.75f - depths[0]).coerceAtLeast(.15f)
         light = .62f + .34f * cos(view.yaw - yaw + .54f) * cos(view.pitch - pitch)
-        // The bearing is a luminous dust knot, not an independent painted object.
-        // Each white stylus star uses exactly the same world-to-camera projection.
+        // The bearing is a luminous knot in this same disc. A tiny finite
+        // thickness retains its nature as clustered stars at grazing angles.
         for (i in 0 until 192) {
             val t = i * 2.39996323f
-            val r = .145f * sqrt((i + .5f) / 192f)
-            val zJitter = .064f * sin(i * 1.319f)
+            val r = .105f * sqrt((i + .5f) / 192f)
+            val zJitter = .012f * sin(i * 1.319f)
             place(3+i, x+r*cos(t), y+r*sin(t), z+zJitter)
         }
-        val endX = if (playing) .164f else .296f
-        val endZ = if (playing) .062f else .24f
         for (i in 0 until 192) {
             val section = i / 96
             val t = (i % 96 + .5f) / 96f
-            val aX = if (section == 0) x else .403f
-            val aY = if (section == 0) y else .142f
-            val aZ = if (section == 0) z else .185f
-            val bX = if (section == 0) .403f else endX
-            val bY = if (section == 0) .142f else .323f
-            val bZ = if (section == 0) .185f else endZ
-            val spread = if (section == 1 && t > .78f) .025f else .014f
+            val aX = if (section == 0) x else bendX
+            val aY = if (section == 0) y else bendY
+            val aZ = if (section == 0) z else bendZ
+            val bX = if (section == 0) bendX else endX
+            val bY = if (section == 0) bendY else endY
+            val bZ = if (section == 0) bendZ else endZ
+            val spread = if (section == 1 && t > .78f) .022f else .012f
             place(195+i, aX+(bX-aX)*t+spread*sin(i*2.39996323f),
-                aY+(bY-aY)*t+spread*cos(i*1.71f), aZ+(bZ-aZ)*t+spread*sin(i*1.319f))
+                aY+(bY-aY)*t+spread*cos(i*1.71f), aZ+(bZ-aZ)*t+.006f*sin(i*1.319f))
         }
     }
 
     internal fun hubDepth() = depths[0]
+    internal fun armLandmarks() = points.take(3)
 
     fun draw(scope: DrawScope, view: UniverseCamera, id: String, front: Boolean, opacity: Float,
              playing: Boolean, economy: Boolean, tint: Color) = with(scope) {

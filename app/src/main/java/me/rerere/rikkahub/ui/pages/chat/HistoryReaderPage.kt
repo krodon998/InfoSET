@@ -797,7 +797,7 @@ internal fun WindowFloatingActions(backdrop: HazeState?, inline: Boolean = false
         if (still) entrance.snapTo(1f) else entrance.animateTo(1f, spring(.82f, 430f))
     }
     Box(
-        Modifier.fillMaxWidth().then(if (inline) Modifier else Modifier.navigationBarsPadding()).padding(
+        Modifier.fillMaxWidth().testTag("window.actionCapsule").then(if (inline) Modifier else Modifier.navigationBarsPadding()).padding(
             start = 10.dp,
             end = 10.dp,
             top = 10.dp,
@@ -807,7 +807,7 @@ internal fun WindowFloatingActions(backdrop: HazeState?, inline: Boolean = false
     ) {
         val shape = RoundedCornerShape(32.dp)
         Surface(
-            modifier = Modifier.widthIn(max = 368.dp).graphicsLayer {
+            modifier = Modifier.widthIn(max = 368.dp).testTag("window.actionCapsule.surface").graphicsLayer {
                 translationY = (1f - entrance.value) * 14.dp.toPx()
                 alpha = entrance.value.coerceIn(0f, 1f)
             },

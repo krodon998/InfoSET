@@ -18,7 +18,7 @@ import me.rerere.rikkahub.data.repository.shelfKey
 
 internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,actorId:String)=Tool(
     name="infoset_reading",
-    description="共读书架同源工具。list_items 默认只返回真实共享分组、连载目录及未分组书籍数量，不展开章节；来源文件夹是另一种只读结构，list_items scope=source 查看真实来源根（继续翻页需保留 scope=source），传 query（来源目录名称/完整路径）查找目录 ID，source_folder_id 展开下级目录与直接章节；搜索结果中的 source_folder_id 可直接打开。共享 group_id 只表示可编辑书架分组，不能用于来源路径，不要为已有来源文件夹创建同名共享分组。传 group_id、series_id 或 item_id 查看指定范围，scope=loose 仅未分组书籍，scope=all 显式查看全部分页，scope=directory 分页查看目录。固定筛选，沿用 next_offset；旧调用传 limit/offset 仍分页列条目。列表只返回元数据，正文用 read_original。同步已迁入来源、浏览章节、读取指定章节、按书名/章名/正文搜索、收藏、按 item_id 或 item_ids 批量归类、从自己的书架移除和还原、协助维护共享分组与当前读者的独立进度、稳定批注、多轮回复与永久连载系列。创建小说用 new_book，传 series_title、title（第一章）、body、request_id（稳定英文数字短键，重试沿用）。续写用 write_chapter，传 series_id、title、body、request_id。编辑 edit_chapter 传 series_id、item_id、document_version 及新 title 或完整 body。单次写章上限 $MAX_CHAPTER_UNITS 个 UTF-16 代码单元。用 read_original 传 item_id 无损读回 Markdown/TXT，续读沿用 document_version 和 next_offset 作为 offset，按顺序直接拼接 text，勿加分隔符。reorder_chapters 给 series_id 和全书有序 item_ids。remove_book / restore_book 操作整本，remove_chapter / restore_chapter 另传 item_id，均须 series_id，单章仅操作自己的创作，混合书不能整本移除，移除后进共享已移除。用 list_shared_removed 直接查共享已移除，按 next_offset 继续，authored_by_me 为真的条目可用上述恢复动作。list_removed 只查个人移除，用 restore_to_shelf 恢复。给导入连载续写沿用原 series_id。add_to_series 传目标 series_id 和已有 item_id，可将自己的单章书无损改挂，默认追加，勿重写或先删书。create_series 新建需 series_title 和 item_id 或 item_ids；更名传原 series_id 和 series_title。shared_progress 只查两位共读者的当前版本进度和批注计数；shared_annotations 分页查看同一共享作品的实际批注，传 item_id、document_version、可选 section_id、offset、limit。",
+    description="共读书架同源工具。list_groups 只列出隐本人已在书架创建的真实文件夹；无另一套共同或私人分类，来源路径只作各书原始出处，不是可浏览的文件夹。不得另建文件夹或按来源路径建同名组；经授权可使用现有 group_id 将书籍移入或移出。list_items 默认列出这些文件夹、连载目录及未分组书籍数量，不展开章节。传 group_id、series_id 或 item_id 查看指定范围，scope=loose 仅未分组书籍，scope=all 显式查看全部分页，scope=directory 分页查看目录。固定筛选，沿用 next_offset；旧调用传 limit/offset 仍分页列条目。列表只返回元数据，正文用 read_original。同步已迁入来源、浏览章节、读取指定章节、按书名/章名/正文搜索、收藏、按 item_id 或 item_ids 批量归类、从自己的书架移除和还原、协助维护隐已有文件夹与当前读者的独立进度、稳定批注、多轮回复与永久连载系列。创建小说用 new_book，传 series_title、title（第一章）、body、request_id（稳定英文数字短键，重试沿用）。续写用 write_chapter，传 series_id、title、body、request_id。编辑 edit_chapter 传 series_id、item_id、document_version 及新 title 或完整 body。单次写章上限 $MAX_CHAPTER_UNITS 个 UTF-16 代码单元。用 read_original 传 item_id 无损读回 Markdown/TXT，续读沿用 document_version 和 next_offset 作为 offset，按顺序直接拼接 text，勿加分隔符。reorder_chapters 给 series_id 和全书有序 item_ids。remove_book / restore_book 操作整本，remove_chapter / restore_chapter 另传 item_id，均须 series_id，单章仅操作自己的创作，混合书不能整本移除，移除后进共享已移除。用 list_shared_removed 直接查共享已移除，按 next_offset 继续，authored_by_me 为真的条目可用上述恢复动作。list_removed 只查个人移除，用 restore_to_shelf 恢复。给导入连载续写沿用原 series_id。add_to_series 传目标 series_id 和已有 item_id，可将自己的单章书无损改挂，默认追加，勿重写或先删书。create_series 新建需 series_title 和 item_id 或 item_ids；更名传原 series_id 和 series_title。shared_progress 只查两位共读者的当前版本进度和批注计数；shared_annotations 分页查看同一共享作品的实际批注，传 item_id、document_version、可选 section_id、offset、limit。",
     needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("delete_annotation","remove_from_shelf", "delete_group", "remove_chapter", "remove_book") },
     parameters={
         InputSchema.Obj(properties=buildJsonObject{
@@ -32,9 +32,9 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
                 put("minItems", 1)
                 put("description", "For group and shelf edits, supply item_ids instead of item_id. Removing only hides items on your own shelf. Use list_removed and restore_to_shelf to undo.")
             })
-            for(k in listOf("title","author","request_id","item_id","query","group_id","group_name","source_folder_id","section_id","quote","note","annotation_id","body","series_id","series_title"))put(k,buildJsonObject{put("type","string")})
+            for(k in listOf("title","author","request_id","item_id","query","group_id","group_name","section_id","quote","note","annotation_id","body","series_id","series_title"))put(k,buildJsonObject{put("type","string")})
             for(k in listOf("document_version","anchor_offset","start_offset","end_offset","order_index"))put(k,buildJsonObject{put("type","integer")})
-            put("scope", buildJsonObject { put("type", "string"); put("enum", JsonArray(listOf("directory","all","loose","source").map(::JsonPrimitive))) })
+            put("scope", buildJsonObject { put("type", "string"); put("enum", JsonArray(listOf("directory","all","loose").map(::JsonPrimitive))) })
             put("offset", buildJsonObject {
                 put("type", "integer")
                 put("description", "默认 0。read_original 用返回的 UTF-16 next_offset，list_shared_removed 用条目位置。")
@@ -65,7 +65,7 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
         fun pageValue(key: String): Int? = if (key !in a) null else requireNotNull(int(key)) { "$key 应为整数" }
 
         require("actor_id" !in a && "owner_actor_id" !in a)
-        require("source_folder_id" !in a || action in setOf("list_items", "list_removed")) { "只读来源路径不可作为共享分组操作参数" }
+        require("source_folder_id" !in a && t("scope") != "source") { "书架仅使用隐的现有文件夹，不提供来源目录分类；使用 item_id 查原文" }
         suspend fun sharedItem(): me.rerere.rikkahub.data.db.entity.ReadingItemEntity {
             val id = req("item_id")
             val item = requireNotNull(repository.getItem(id)) { "找不到共读作品" }
@@ -128,15 +128,12 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
                 val groupBooks = membership.mapValues { (_, ids) -> shelfBookKeys(rows, ids) }
                 val grouped = groupBooks.values.flatten().toSet()
                 val requestedScope = t("scope")
-                require(requestedScope == null || requestedScope in setOf("directory", "all", "loose", "source"))
+                require(requestedScope == null || requestedScope in setOf("directory", "all", "loose"))
                 val itemId = t("item_id")
                 val seriesId = t("series_id")
-                val folderId = t("source_folder_id")
-                val scope = requestedScope ?: if (folderId != null) "source" else if (groupId != null || seriesId != null || itemId != null || "offset" in a || "limit" in a)
+                val scope = requestedScope ?: if (groupId != null || seriesId != null || itemId != null || "offset" in a || "limit" in a)
                     "all" else "directory"
                 require(scope != "directory" || (seriesId == null && itemId == null))
-                require(folderId == null || scope == "source")
-                require(scope != "source" || (groupId == null && seriesId == null && itemId == null)) { "来源文件夹与共享分组/连载筛选应分别使用" }
                 require(scope != "loose" || (seriesId == null && groupId == null))
                 val scoped = rows.filter {
                     (groupId == null || it.shelfKey in groupBooks[groupId].orEmpty()) &&
@@ -149,14 +146,11 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
                     item.seriesId?.let { put("series_id", it); titles[it]?.let { title -> put("series_title", title.nowPreview(120)) }; put("order_index", item.seriesOrder) }
                     put("shared_trash", item.readingItemId in trash); put("favorite", item.favorite)
                 } }
-                if (scope == "source") {
-                    val locations = repository.sourceLocations(scoped)
-                    readingSourcePage(locations, folderId, t("query"), itemRows(scoped, locations).associateBy { it.getValue("item_id").jsonPrimitive.content }, pageValue("offset"), pageValue("limit"))
-                } else if (scope == "directory") {
+                if (scope == "directory") {
                     val folders = buildList {
                         if (groupId == null) groups.forEach { group ->
                             add(buildJsonObject {
-                                put("kind", "group"); put("group_id", group.groupId); put("group_type", "shared_group"); put("name", group.name.nowPreview(120)); put("read_only", false)
+                                put("kind", "group"); put("group_id", group.groupId); put("group_type", "user_folder"); put("name", group.name.nowPreview(120)); put("read_only", false)
                                 val groupRows = scoped.filter { it.shelfKey in groupBooks[group.groupId].orEmpty() }
                                 put("count", groupRows.size); put("book_count", groupRows.distinctBy { it.shelfKey }.size)
                             })
@@ -175,8 +169,7 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
                     boundedToolPage("folders", folders, pageValue("offset"), pageValue("limit")) {
                         put("scope", "directory")
                         put("item_total", scoped.size)
-                        put("source_directory", "list_items scope=source")
-                        put("hint", "共享分组与连载可重叠。指定 group_id / series_id 展开；来源路径另用 scope=source（只读，不创建同名共享分组）。未分组书籍用 scope=loose；继续目录须保留 scope=directory。")
+                        put("hint", "只列隐的现有文件夹与连载，可用 group_id / series_id 展开；未分组书籍用 scope=loose；继续目录须保留 scope=directory。")
                     }
                 } else {
                     val itemsInScope = if (scope == "loose") scoped.filter {
@@ -189,9 +182,9 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
                 val groups = repository.observeGroups().first()
                     .sortedWith(compareBy({ it.sortIndex }, { it.groupId }))
                 boundedToolPage("groups", groups.map { group -> buildJsonObject {
-                    put("group_id", group.groupId); put("name", group.name.nowPreview(120)); put("kind", "shared_group"); put("read_only", false)
+                    put("group_id", group.groupId); put("name", group.name.nowPreview(120)); put("kind", "user_folder"); put("read_only", false)
                 } }, pageValue("offset"), pageValue("limit")) {
-                    put("scope", "shared_groups"); put("hint", "列出书架的共享分组。查已迁入来源目录用 list_items scope=source，可附 query 查名称。")
+                    put("scope", "user_folders"); put("hint", "只列隐本人已创建的文件夹。可按现有 group_id 归入书籍，不另建分类。")
                 }
             }
             "sync_imported_sources"->{val s=repository.syncImportedSources();buildJsonObject{put("imported",s.imported);put("updated",s.updated);put("skipped",s.skipped)}}
@@ -221,7 +214,7 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
                                 hit.anchorOffset?.let { put("anchor_offset", it) }
                                 hit.excerpt?.let { put("excerpt", it.nowPreview(160)) }
                     } }, pageValue("offset"), pageValue("limit")) {
-                    put("hint", "source_folder_id 只读来源，使用 list_items 展开；来源文件夹名称搜索用 list_items scope=source query。")
+                    put("hint", "通过 item_id 查对应书籍和原文；来源路径仅供确认出处，不作为分类。")
                 }
             }
             "shared_progress", "shared_annotations" -> {
@@ -276,7 +269,7 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
                 repository.deleteGroup(actorId, req("group_id"))
                 buildJsonObject { put("deleted", req("group_id")); put("books_retained", true) }
             }
-            "create_group"->{val g=repository.createGroup(actorId,req("group_name"));buildJsonObject{put("group_id",g.groupId);put("name",g.name)}}
+            "create_group" -> error("只能由隐在书架中创建文件夹；请使用 list_groups 返回的现有文件夹")
             "add_to_group", "remove_from_group", "remove_from_shelf", "restore_to_shelf" -> {
                 val selection = a.readingSelection()
                 val changed = when (action) {

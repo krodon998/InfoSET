@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -222,6 +223,20 @@ class ChatTimelineJourneyTest {
                 }
                 compose.onNode(toggle).assertIsOff()
                 frame("continuous")
+                if (after1249) {
+                    val chips = listOf(2, 12, 24).map { hours ->
+                        val target = hasTestTag("chat.cache.span.$hours")
+                        val chip = compose.onNode(target, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+                        val label = compose.onNode(hasText("$hours 小时") and hasAnyAncestor(target),
+                            useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+                        check(kotlin.math.abs(chip.center.x-label.center.x) <= 2f)
+                        check(chip.width <= with(compose.density) { 83.dp.toPx() })
+                        chip
+                    }
+                    check(chips.all { kotlin.math.abs(it.width-chips.first().width) <= 1.5f })
+                    check(kotlin.math.abs((chips[1].center.x-chips[0].center.x) -
+                        (chips[2].center.x-chips[1].center.x)) <= 2f)
+                }
                 open(hasText("单次"))
             }
             backTo("压缩设置")

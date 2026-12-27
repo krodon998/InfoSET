@@ -118,6 +118,9 @@ import me.rerere.rikkahub.ui.pages.software.universe.GovernanceEntry
 import me.rerere.rikkahub.ui.pages.software.universe.MemoryUniverseEntry
 import me.rerere.rikkahub.ui.pages.software.visual.NightPalette
 import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
+import me.rerere.rikkahub.ui.pages.software.visual.SearchHeader
+import me.rerere.rikkahub.ui.pages.software.visual.SearchTopBar
+import me.rerere.rikkahub.ui.pages.software.visual.SearchCapsule
 import me.rerere.rikkahub.ui.pages.software.visual.SurfaceSettingsButton
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.ui.components.RikkaConfirmDialog
@@ -352,10 +355,17 @@ fun AssistantMemoryPage(
     }
 
     val header = remember(vm.memoryId, selectedSection) { ArchiveActions() }
+    val atomSearch = management && selectedSection == "organize" && header.searchOpen && header.selectedCount == 0
+    androidx.activity.compose.BackHandler(enabled = atomSearch) { header.closeSearch() }
     Scaffold(
         topBar = {
-            if (management) {
-                androidx.compose.material3.TopAppBar(
+            if (management) SearchHeader(active = atomSearch, iconFromEnd = 120.dp) { expanded ->
+                if (expanded) SearchTopBar {
+                    SearchCapsule(header.searchQuery, { header.searchQuery = it },
+                        if (sourceWindow == null) "搜索原子" else "搜索全部原子 · 当前窗口优先",
+                        header::closeSearch, active = atomSearch, field = Modifier.testTag("memory.tags.search"),
+                        clearLabel = "清除搜索", closeLabel = "收起搜索")
+                } else androidx.compose.material3.TopAppBar(
                     title = {
                         Text(if (selectedSection == "organize" && header.selectedCount > 0) "已选 ${header.selectedCount}"
                             else if (selectedSection == "galaxies") "星系 · " + memoryGalaxies.count { it.status == "ACTIVE" }
@@ -400,7 +410,7 @@ fun AssistantMemoryPage(
         bottomBar = {
             if (management && selectedSection == "organize" && header.selectedCount > 0) {
                 val controls = header.selectionActions
-                if (controls != null) WindowFloatingActions(backdrop = null, inline = true, actions = controls)
+                if (controls != null) WindowFloatingActions(backdrop = null, actions = controls)
             }
         },
         // The V2 surface paints the current sky / paper all the way through the system bars.

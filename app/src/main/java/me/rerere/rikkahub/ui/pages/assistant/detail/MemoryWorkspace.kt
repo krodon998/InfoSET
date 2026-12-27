@@ -396,7 +396,7 @@ internal fun AtomWorkspace(header: ArchiveActions, library: String, atoms: List<
     val service = koinInject<MemoryGalaxyService>()
     val scope = rememberCoroutineScope()
     var filter by remember(library, initial) { mutableStateOf(initial ?: "all") }
-    var query by remember(library) { mutableStateOf("") }
+    val query = header.searchQuery
     var duplicates by remember(library) { mutableStateOf(false) }
     var selected by remember(library, filter, query, duplicates) { mutableStateOf(emptySet<String>()) }
     var count by remember(filter, query, duplicates) { mutableIntStateOf(12) }
@@ -427,12 +427,6 @@ internal fun AtomWorkspace(header: ArchiveActions, library: String, atoms: List<
         }
         note = ""
         action = op
-    }
-    androidx.compose.runtime.LaunchedEffect(header.searchOpen) { if (!header.searchOpen) query = "" }
-    if (header.searchOpen) me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost {
-        me.rerere.rikkahub.ui.pages.software.visual.SearchCapsule(query, { query = it },
-            if (source == null) "搜索原子" else "搜索全部原子 · 当前窗口优先",
-            { query = ""; header.searchOpen = false }, field = Modifier.testTag("memory.tags.search"), clearLabel = "清除搜索")
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) {
@@ -535,7 +529,7 @@ internal fun AtomWorkspace(header: ArchiveActions, library: String, atoms: List<
                         }
                         createManual = false
                         filter = chosen?.id ?: "drifting"
-                        query = ""
+                        header.searchQuery = ""
                         note = "已添加记忆"
                         openAtom?.invoke(created.id)
                     } catch (e: CancellationException) { throw e }
@@ -1404,6 +1398,8 @@ internal fun MemoryResult(label: String, file: MemoryFile?, tag: String, expande
 
 internal class ArchiveActions {
     var searchOpen by mutableStateOf(false)
+    var searchQuery by mutableStateOf("")
+    fun closeSearch() { searchQuery = ""; searchOpen = false }
     var selectedCount by mutableIntStateOf(0)
     var allSelected by mutableStateOf(false)
     var onToggleAll by mutableStateOf<(() -> Unit)?>(null)

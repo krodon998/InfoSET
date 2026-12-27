@@ -3,6 +3,9 @@ package me.rerere.rikkahub.ui.pages.chat
 import me.rerere.rikkahub.ui.components.ui.NumberValue
 import me.rerere.rikkahub.ui.components.ui.SettingInfo
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -156,13 +159,15 @@ internal fun CacheKeepAliveCard(window: Uuid) {
                             if (spanMinutes == null) "至少覆盖预计时间，最长 1440 分钟" else null,
                             Modifier.testTag("chat.cache.span"), enabled = !working) })
                     formItem {
-                        androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically) {
                             listOf(2, 12, 24).forEach { hours ->
                                 androidx.compose.material3.FilterChip(
                                     selected = spanMinutes == hours * 60, enabled = !working,
                                     onClick = { span = (hours * 60).toString() },
-                                    label = { Text("$hours 小时") },
-                                    modifier = Modifier.weight(1f).testTag("chat.cache.span.$hours"),
+                                    label = { Text("$hours 小时", Modifier.fillMaxWidth(), textAlign = TextAlign.Center, maxLines = 2) },
+                                    modifier = Modifier.weight(1f, fill = false).widthIn(max = (82f * androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)).dp)
+                                        .testTag("chat.cache.span.$hours"),
                                 )
                             }
                         }

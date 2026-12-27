@@ -175,9 +175,9 @@ def screen_image(filename, label, n, out, optional):
             "sha256": sha256(target), "optional": optional}
 
 
-def keep_gesture_clip(out, videos, starts, marker):
+def keep_gesture_clip(out, videos, starts, marker, target_name="gesture.mp4", cleanup=True):
     # Screenshot mtimes and recorder launch times come from the same Android clock.
-    target = out / "gesture.mp4"
+    target = out / target_name
     try:
         frame = int(adb("shell", "stat", "-c", "%Y", f"{REMOTE}/{marker}.png").stdout.strip())
         for video in reversed(videos):
@@ -192,8 +192,9 @@ def keep_gesture_clip(out, videos, starts, marker):
         target.unlink(missing_ok=True)
         raise
     finally:
-        for video in videos:
-            (out / video["file"]).unlink(missing_ok=True)
+        if cleanup:
+            for video in videos:
+                (out / video["file"]).unlink(missing_ok=True)
 
 
 def capture(chapter, root, revision):
@@ -209,12 +210,27 @@ def capture(chapter, root, revision):
         if chapter.get("clip"):
             starts[f"{chapter['id']}-{part:02d}-真实操作.mp4"] = int(adb("shell", "date", "+%s").stdout.strip())
         return start_recorder(chapter["id"], part)
+    nav_package = None
+    restore_nav = None
     start = time.monotonic()
     rawlog = out / ".raw-test.txt"
     try:
         # Every method gets a fresh debug application instance and synthetic
         # database; do NOT clear any non-debug package.
         adb("shell", "pm", "clear", APP, timeout=30)
+        if chapter.get("nav_mode"):
+            prefix = "com.android.internal.systemui.navbar."
+            nav_package = prefix + chapter["nav_mode"]
+            old = adb("shell", "cmd", "overlay", "list", "--user", "0").stdout
+            prior = re.search(r"^\[x\] (" + re.escape(prefix) + r"\S+)$", old, re.M)
+            restore_nav = prior.group(1) if prior else None
+            assert re.search(r"^\[[ x]\] " + re.escape(nav_package) + r"$", old, re.M), "Expected native navigation overlay unavailable"
+            if restore_nav != nav_package:
+                adb("shell", "cmd", "overlay", "enable-exclusive", "--user", "0", "--category", nav_package)
+                time.sleep(2)
+            active = adb("shell", "cmd", "overlay", "list", "--user", "0").stdout
+            assert re.search(r"^\[x\] " + re.escape(nav_package) + r"$", active, re.M), "Navigation overlay did not activate"
+            result["navigation_overlay"] = nav_package
         # Public Downloads can survive pm clear. Never reuse stale expected
         # images from a prior chapter, first failed attempt or retry.
         expected = set(chapter["images"]) | set(chapter["optional"])
@@ -238,6 +254,7 @@ def capture(chapter, root, revision):
                  "-e", "captureSoftwareHome", "true", "-e", "captureAtlas", "true",
                  "-e", "atlasVariant", os.environ.get("ATLAS_VARIANT", "after"),
                  "-e", "atlasFollowup", os.environ.get("ATLAS_FOLLOWUP", "0"),
+                 "-e", "atlas1249", os.environ.get("ATLAS_1249", "0"),
                  "-e", "captureWalkthrough", "true", "-e", "deliveryPhase", "both", RUNNER],
                 stdout=sink, stderr=subprocess.STDOUT, text=True)
             end = time.monotonic() + 415
@@ -303,10 +320,18 @@ def capture(chapter, root, revision):
                 result["diagnostic_errors"].append("held screenshot equals the resting screenshot; pressed frame not verified")
         if chapter.get("clip"):
             raw, result["videos"] = result["videos"], []
+            markers = chapter.get("clip_markers", [chapter["clip"]])
             try:
-                result["videos"] = keep_gesture_clip(out, raw, starts, chapter["clip"])
+                for i, marker in enumerate(markers):
+                    name = "gesture.mp4" if len(markers) == 1 else f"gesture-{i+1}.mp4"
+                    result["videos"].extend(keep_gesture_clip(out, raw, starts, marker, name, cleanup=False))
             except Exception as exc:
                 result["diagnostic_errors"].append(str(exc))
+            finally:
+                for video in raw:
+                    (out / video["file"]).unlink(missing_ok=True)
+        if restore_nav and restore_nav != nav_package:
+            adb("shell", "cmd", "overlay", "enable-exclusive", "--user", "0", "--category", restore_nav, check=False)
         if not passed or result["diagnostic_errors"]:
             diagnostic(out / "失败诊断.txt")
         mandatory_missing = any(x.get("missing") and not x["optional"] for x in result["images_done"])

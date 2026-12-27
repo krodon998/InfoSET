@@ -31,7 +31,7 @@ private val createBook = setOf(
 )
 private val arrangeShelf = setOf(
     "list_items", "list_groups", "list_removed", "list_shared_removed", "set_favorite",
-    "create_group", "rename_group", "delete_group", "add_to_group", "remove_from_group",
+    "rename_group", "delete_group", "add_to_group", "remove_from_group",
     "remove_from_shelf", "restore_to_shelf",
 )
 private val organize = setOf(

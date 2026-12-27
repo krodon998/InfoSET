@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -51,6 +52,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -298,12 +301,14 @@ internal fun AtelierFloor(
     val t = Infoset.type
     val rich = !Infoset.env.lowGpu && !Infoset.env.thermalSevere
     var studying by rememberSaveable { mutableStateOf(false) }
-    if (studying && tasks != null) DeskView(taskTitles, taskCount, { studying = false }) {
+    var roomBounds by remember { mutableStateOf(Rect.Zero) }
+    var initialPose by remember { mutableStateOf(SectionPose.Rest) }
+    val skyTime = rememberDaylight()
+    val clock by rememberAmbientSeconds(0f, paused = !rich)
+    if (studying && tasks != null) DeskView(taskTitles, taskCount, roomBounds, initialPose, skyTime, { studying = false }) {
         studying = false
         tasks()
     }
-    val skyTime = rememberDaylight()
-    val clock by rememberAmbientSeconds(0f, paused = !rich)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         // Pin paper edges to the lamp and glass drawn in the same coordinate space.
         val lampEnd = maxWidth * .24f + 44.dp
@@ -312,12 +317,16 @@ internal fun AtelierFloor(
         val papers = if (LocalDensity.current.fontScale > 1.4f) 0 else (room / 52.dp).toInt().coerceIn(0, 3)
         Column(Modifier.fillMaxWidth().padding(top = 18.dp)) {
             FloorLabel("L1", "工作室", "ATELIER · 正在做的事")
-            Box(Modifier.fillMaxWidth().height(250.dp)) {
+            Box(Modifier.fillMaxWidth().height(250.dp).onGloballyPositioned { roomBounds = it.boundsInWindow() }) {
                 Ornament(Modifier.fillMaxSize()) {
                     val w = size.width
                     val h = size.height
-                    if (rich && w >= 240.dp.toPx()) {
-                        SectionRoom(this, p, pose(), mesh).atelier(skyTime, clock)
+                    if (w >= 240.dp.toPx()) {
+                        val roomPose = pose()
+                        AtelierPerspective(p.night, !rich, mesh,
+                            origin = Offset(size.width*.5f,size.height*.70f),
+                            scale = roomScale(size.width,size.height),
+                            yaw = atelierYaw(roomPose), tilt = atelierTilt(roomPose), near = 0f, skyTime = skyTime)
                         return@Ornament
                     }
                     val wall = 18.dp.toPx()
@@ -333,7 +342,7 @@ internal fun AtelierFloor(
                     hatch(Rect(w - 10.dp.toPx() - wall * .6f, 34.dp.toPx(), w - 10.dp.toPx(), h - slab), p.line)
                     hatch(Rect(0f, h - slab, w, h), p.line)
                     // window with the life-surface sky, the moon fragment outside
-                    val win = Rect(w * .62f, 52.dp.toPx(), w * .88f, 128.dp.toPx())
+                    val win = Rect(w * .54f, 39.dp.toPx(), w * .92f, 162.dp.toPx())
                     observatoryWindow(win, h - slab - 58.dp.toPx(), skyTime, clock, rich)
                     drawRect(p.line2, win.topLeft, win.size, style = Stroke(1.dp.toPx()))
                     drawLine(p.line2, Offset(win.center.x, win.top), Offset(win.center.x, win.bottom), .75.dp.toPx())
@@ -383,7 +392,7 @@ internal fun AtelierFloor(
                 if (tasks != null) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 36.dp)
                     .fillMaxWidth(.68f).height(58.dp).testTag("habitat.desk.open")
                     .semantics { contentDescription = "查看桌面，待办 $taskCount 项" }
-                    .clickable(role = Role.Button) { studying = true })
+                    .clickable(role = Role.Button) { initialPose = pose(); studying = true })
                 Row(
                     Modifier.align(Alignment.BottomCenter)
                         .fillMaxWidth()
@@ -408,11 +417,17 @@ internal fun AtelierFloor(
                     .testTag("software.habitat.activity-summary"),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                if (activitySummaries.isNotEmpty()) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        IText("活动统计", t.bodySmall.copy(color = p.ink2), Modifier.weight(1f))
-                        Mono("ACTIVE TIME · COMPLETED", micro = true)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    IText("活动统计", t.bodySmall.copy(color = p.ink2))
+                    Box(Modifier.testTag("habitat.activity.all").heightIn(min = 44.dp)
+                        .clickable(role = Role.Button, onClick = onJournal), contentAlignment = Alignment.Center) {
+                        IText("全部痕迹", t.action, color = p.accent)
                     }
+                    Spacer(Modifier.weight(1f))
+                    if (LocalDensity.current.fontScale <= 1.2f) Mono("ACTIVE TIME · COMPLETED", micro = true)
+                }
+                if (activitySummaries.isNotEmpty()) {
                     activitySummaries.forEach { summary ->
                         Row(
                             Modifier.fillMaxWidth().padding(vertical = 2.dp),
@@ -450,7 +465,6 @@ internal fun AtelierFloor(
                         onClick = { onOpen(tr.id) }
                     )
                 }
-                QuietAction("活动账本 · 全部痕迹", onJournal)
             }
         }
     }

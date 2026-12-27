@@ -53,6 +53,7 @@ import java.time.format.DateTimeFormatter
 import kotlin.math.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.first
 import me.rerere.rikkahub.data.db.entity.*
 import me.rerere.rikkahub.data.repository.*
 import me.rerere.rikkahub.ui.pages.software.visual.*
@@ -104,9 +105,10 @@ internal fun ShelfScene(
         ownMemberships.groupBy { it.groupId }.mapValues { (_, rows) -> rows.mapTo(hashSetOf()) { it.readingItemId } }
     }
     var showGroups by rememberSaveable { mutableStateOf(false) }
-    val availableGroups by remember(repository) { repository.observeGroups() }.collectAsState(emptyList())
-    val groups = availableGroups
-    val series by remember(repository) { repository.observeSeries() }.collectAsState(emptyList())
+    val availableGroups by remember(repository) { repository.observeGroups() }.collectAsState(null)
+    val groups = availableGroups.orEmpty()
+    val seriesSnapshot by remember(repository) { repository.observeSeries() }.collectAsState(null)
+    val series = seriesSnapshot.orEmpty()
     val titles = remember(series) { series.associate { it.seriesId to it.title } }
     val activity by remember(repository) { repository.observeSeriesActivity() }.collectAsState(emptyList())
     val labels = remember(activity) {
@@ -133,53 +135,6 @@ internal fun ShelfScene(
     val position = rememberLazyListState()
     val group = groups.find { it.groupId == tab }
     var category by remember { mutableStateOf<ReadingGroupEntity?>(null) }
-
-    var sourceBrowser by rememberSaveable { mutableStateOf(false) }
-    // Same immutable origin keys and directory membership used by infoset_reading.
-    var sourceFolderId by rememberSaveable { mutableStateOf<String?>(null) }
-    val visibleSources by produceState(emptyMap<String, ReadingSourceLocation>(), repository, all, removed, sourceBrowser) {
-        value = if (sourceBrowser) repository.sourceLocations(all.filterNot { it.readingItemId in removed }) else emptyMap()
-    }
-    val sourceFolders = remember(visibleSources) { readingSourceFolders(visibleSources.values) }
-    if (sourceBrowser) {
-        val folder = sourceFolders.keys.firstOrNull { it.id == sourceFolderId }
-        val children = sourceFolders.entries.filter { it.key.parent() == folder }
-            .sortedWith(compareBy({ it.key.repository }, { it.key.path }, { it.key.bindingId }))
-        val direct = if (folder == null) emptyList() else all.filter {
-            visibleSources[it.readingItemId]?.parentFolder() == folder && it.readingItemId !in removed
-        }.sortedBy { it.sourcePath }
-        me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
-            onDismissRequest = { sourceBrowser = false; sourceFolderId = null },
-            title = { Text(folder?.name ?: "来源文件夹") },
-            text = {
-                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
-                    item {
-                        Text(if (folder == null) "已迁入书籍的原始目录 · 只读" else folder.repository + "/" + folder.path,
-                            style = MaterialTheme.typography.bodySmall, color = p.ink2)
-                    }
-                    if (folder != null) item {
-                        TextButton(onClick = { sourceFolderId = folder.parent()?.id }) { Text("上一级") }
-                    }
-                    items(children, key = { it.key.id }) { entry ->
-                        Row(Modifier.fillMaxWidth().testTag("reading.source.${entry.key.id}")
-                            .clickable { sourceFolderId = entry.key.id }.padding(vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Text(entry.key.name, Modifier.weight(1f), color = p.ink)
-                            Text("${entry.value} 项", color = p.ink2, fontSize = 12.sp)
-                        }
-                    }
-                    items(direct, key = { it.readingItemId }) { item ->
-                        Text(item.title, Modifier.fillMaxWidth().testTag("reading.source.item.${item.readingItemId}")
-                            .clickable {
-                                sourceBrowser = false; sourceFolderId = null
-                                onOpenBook(item.readingItemId, item.documentVersion, null, null)
-                            }.padding(vertical = 12.dp), color = p.ink)
-                    }
-                }
-            },
-            confirmButton = { TextButton({ sourceBrowser = false; sourceFolderId = null }) { Text("关闭") } },
-        )
-    }
 
     val mine = groups.filter { it.ownerActorId == owner }
     val inside by
@@ -264,6 +219,17 @@ internal fun ShelfScene(
         tab = key
         finish()
         scope.launch { position.scrollToItem(0) }
+    }
+    // A saved selection from an older version may point to a now-hidden actor folder.
+    // Wait for both real snapshots and only then return to the ordinary shelf.
+    LaunchedEffect(availableGroups, seriesSnapshot, tab) {
+        if (availableGroups != null && seriesSnapshot != null &&
+            tab !in setOf("all", "star", "loose", "recent", "removed") &&
+            groups.none { it.groupId == tab } && series.none { it.seriesId == tab } &&
+            repository.observeGroups().first().none { it.groupId == tab } &&
+            repository.observeSeries().first().none { it.seriesId == tab }) {
+            select("all")
+        }
     }
     fun update(task: suspend () -> Unit) {
         panel = ""
@@ -555,8 +521,6 @@ internal fun ShelfScene(
                             .verticalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             choice("recent", "最近阅读")
                             groups.forEach { choice(it.groupId, it.name) }
-                            TextButton(enabled = !edit, onClick = { sourceFolderId = null; sourceBrowser = true },
-                                modifier = Modifier.testTag("reading.source.directory")) { Text("来源文件夹") }
                             ShelfButton(ShelfTool.Group, enabled = !edit, name = "新建分组") {
                                 name = ""
                                 panel = "new"

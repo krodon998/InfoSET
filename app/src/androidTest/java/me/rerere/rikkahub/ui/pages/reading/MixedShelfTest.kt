@@ -134,10 +134,14 @@ class MixedShelfTest {
     }
 
     private val baseline1246 get() = androidx.test.platform.app.InstrumentationRegistry.getArguments().let {
-        it.getString("atlasVariant") == "before" && it.getString("atlasFollowup") != "1"
+        it.getString("atlasVariant") == "before" && it.getString("atlasFollowup") != "1" && it.getString("atlas1249") != "1"
     }
     private val followup get() = androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("atlasFollowup") == "1"
     private val followupAfter get() = followup && androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("atlasVariant") != "before"
+    private val before1249 get() = InstrumentationRegistry.getArguments().getString("atlas1249") == "1" &&
+        InstrumentationRegistry.getArguments().getString("atlasVariant") == "before"
+    private val legacyComparison get() = baseline1246 || before1249 ||
+        (followup && InstrumentationRegistry.getArguments().getString("atlasVariant") == "before")
 
     @Test fun longPressOwnAndPartnerFoldersUsesTheirRealPermissions() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -148,12 +152,28 @@ class MixedShelfTest {
         val book = runBlocking { books.writeChapter(partner, "group-fixture", null, "一本书", "第一章", "正文", "Aire") }
         val mine = runBlocking { books.createGroup(owner, "自己的分类") }
         val other = runBlocking {
-            books.createGroup(partner, if (followup) "共同新建" else "伙伴分类").also {
-                books.addToGroup(partner, it.groupId, book.readingItemId)
-                books.saveProgress(partner, book.readingItemId, 1, "text:0", 1, .5f)
+            books.saveProgress(partner, book.readingItemId, 1, "text:0", 1, .5f)
+            if (legacyComparison) {
+                books.createGroup(partner, if (followup || before1249) "共同新建" else "伙伴分类").also {
+                    books.addToGroup(partner, it.groupId, book.readingItemId)
+                }
+            } else {
+                assertTrue(runCatching { books.createGroup(partner, "共同新建") }.isFailure)
+                mine.copy(groupId = "actor-private", ownerActorId = partner, name = "旧私人文件夹").also {
+                    db.readingDao().upsertGroup(it)
+                    db.readingDao().upsertGroupMembership(
+                        me.rerere.rikkahub.data.db.entity.ReadingGroupMembershipEntity(it.groupId, book.readingItemId, 0))
+                }
             }
         }
-        val privateLegacy = if (followup) runBlocking {
+        val userBook = if (!legacyComparison || before1249) runBlocking {
+            val data = "隐的合成测试书正文".toByteArray()
+            SourceMigrationStore(db).importSnapshot(SourceSnapshotInput(
+                "local-legacy-source", "test", "test/repo", "档案/来源文件夹/我的书.md", "v1", "blob",
+                data, "markdown", "reading", SourceIdentityKinds.SIDECAR, sourceSha256(data)))
+            books.materializeSourceObject("local-legacy-source")
+        } else null
+        val privateLegacy = if (legacyComparison && (followup || before1249)) runBlocking {
             val old = other.copy(groupId = "legacy-private", ownerActorId = partner, name = "旧私人文件夹")
             db.readingDao().upsertGroup(old)
             db.readingDao().upsertGroupMembership(db.readingDao().groupMembers(other.groupId).single().copy(groupId = old.groupId))
@@ -233,6 +253,58 @@ class MixedShelfTest {
         waitFor(hasContentDescription("展开分组"))
         click(compose.onNodeWithContentDescription("展开分组"))
         waitFor(hasTestTag("reading.group." + mine.groupId))
+        if (!legacyComparison) {
+            // Prove actual historical actor groups/source paths remain stored but are
+            // not another editable classification or entry point on the user's shelf.
+            compose.onNodeWithTag("reading.group." + other.groupId).assertDoesNotExist()
+            compose.onNodeWithText("旧私人文件夹").assertDoesNotExist()
+            compose.onNodeWithText("共同新建").assertDoesNotExist()
+            compose.onNodeWithText("来源文件夹").assertDoesNotExist()
+            compose.onNodeWithTag("reading.source.directory").assertDoesNotExist()
+            compose.onNodeWithText("整理伙伴分类").assertDoesNotExist()
+            val bookCard = hasTestTag("reading.book." + book.readingItemId)
+            val ownCard = hasTestTag("reading.book." + requireNotNull(userBook).readingItemId)
+            waitFor(bookCard)
+            waitFor(ownCard)
+            captureJourneyWindow("dot-life-13-shelf-own-groups.png")
+            longPress(compose.onNodeWithTag("reading.group." + mine.groupId))
+            visible(compose.onNodeWithText("编辑分类"))
+            captureJourneyWindow("dot-life-12-shelf-group-menu.png")
+            captureJourneyWindow("dot-life-14-shelf-partner-group.png")
+            click(compose.onNodeWithText("取消"))
+            longPress(compose.onNode(bookCard))
+            click(compose.onNodeWithContentDescription("归类"))
+            compose.onNodeWithText("移出 旧私人文件夹").assertDoesNotExist()
+            scrollToAction(compose.onNodeWithText("加入 自己的分类"), "dot-life-13-shelf-classify.png")
+            waitFor(hasTestTag("reading.group." + mine.groupId) and isSelected())
+            waitFor(bookCard)
+            runBlocking {
+                assertEquals(listOf(book.readingItemId), books.groupMembers(mine.groupId).map { it.readingItemId })
+                assertEquals(other, db.readingDao().getGroup(other.groupId))
+                assertEquals(listOf(book.readingItemId), db.readingDao().groupMembers(other.groupId).map { it.readingItemId })
+                assertEquals(listOf(mine), books.observeGroups().first())
+            }
+            longPress(compose.onNode(bookCard))
+            click(compose.onNodeWithContentDescription("归类"))
+            scrollToAction(compose.onNodeWithText("移出 自己的分类"))
+            compose.waitUntil(15_000) { compose.onAllNodes(bookCard).fetchSemanticsNodes().isEmpty() }
+            longPress(compose.onNodeWithTag("reading.group." + mine.groupId))
+            click(compose.onNodeWithContentDescription("删除分类"))
+            click(compose.onNodeWithText("确认删除"))
+            waitFor(hasText("分类已删除，书籍保留"))
+            Thread.sleep(340)
+            captureJourneyWindow("dot-life-15-shelf-notice.png")
+            runBlocking {
+                assertTrue(books.observeGroups().first().isEmpty())
+                assertEquals(other, db.readingDao().getGroup(other.groupId))
+                assertEquals(listOf(book.readingItemId), db.readingDao().groupMembers(other.groupId).map { it.readingItemId })
+                assertEquals(2, books.allItems().size)
+                assertEquals(1, books.progress(partner, book.readingItemId, 1)?.anchorOffset)
+            }
+            waitFor(bookCard)
+            waitFor(ownCard)
+            return
+        }
         if (baseline1246) {
             waitFor(hasText("整理伙伴分类"))
             compose.onNode(hasTestTag("reading.group." + other.groupId)).assertDoesNotExist()
@@ -287,10 +359,13 @@ class MixedShelfTest {
                     assertEquals(listOf(mine), visible)
                     assertEquals(privateLegacy, db.readingDao().getGroup("legacy-private"))
                     assertEquals(listOf(book.readingItemId), db.readingDao().groupMembers("legacy-private").map { it.readingItemId })
+                } else if (before1249) {
+                    assertEquals(listOf(mine), visible)
+                    assertEquals(privateLegacy, db.readingDao().getGroup("legacy-private"))
                 } else if (followup) {
                     assertEquals(setOf(mine.groupId, "legacy-private"), visible.map { it.groupId }.toSet())
                 } else assertEquals(listOf(mine), visible)
-                assertEquals(1, books.allItems().size)
+                assertEquals(if (before1249) 2 else 1, books.allItems().size)
                 assertEquals(1, books.progress(partner, book.readingItemId, 1)?.anchorOffset)
             }
             return

@@ -119,6 +119,7 @@ import me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost
 import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
 import me.rerere.rikkahub.ui.pages.software.visual.SearchHeader
 import me.rerere.rikkahub.ui.pages.software.visual.SearchCapsule
+import me.rerere.rikkahub.ui.pages.software.visual.SearchTopBar
 import androidx.activity.compose.BackHandler
 import me.rerere.rikkahub.ui.components.ui.LiftReorderList
 import me.rerere.rikkahub.ui.components.ui.liftedCardBorder
@@ -289,23 +290,22 @@ internal fun ModelSelectionPage(
         modifier = Modifier.fillMaxSize().testTag("routing.picker"),
         topBar = {
             SearchHeader(active = searching, iconFromEnd = if (onAdvanced != null) 120.dp else 76.dp) { open ->
-                TopAppBar(
-                    title = {
-                        if (open) SoftwareVisualHost {
-                            SearchCapsule(query, { query = it }, "查找模型或供应商", { closeSearch() },
-                                clearLabel = "清除搜索", closeLabel = "收起搜索")
-                        } else Text("选择模型", maxLines = 1)
-                    },
+                if (open) SearchTopBar {
+                    SearchCapsule(query, { query = it }, "查找模型或供应商", { closeSearch() },
+                        field = Modifier.testTag("routing.search.field"),
+                        clearLabel = "清除搜索", closeLabel = "收起搜索")
+                } else TopAppBar(
+                    title = { Text("选择模型", maxLines = 1) },
                     navigationIcon = {
                         SoftwareVisualHost {
-                            RoundBack(if (open) ({ closeSearch() }) else onDismiss, stringResource(R.string.back))
+                            RoundBack(onDismiss, stringResource(R.string.back))
                         }
                     },
                     actions = {
-                        if (!open) IconButton({ searching = true }) {
+                        IconButton({ searching = true }) {
                             Icon(HugeIcons.Search01, "查找模型或供应商")
                         }
-                        if (!open && onAdvanced != null) Box {
+                        if (onAdvanced != null) Box {
                             IconButton({ more = true }) { Icon(HugeIcons.MoreVertical, "模型池设置") }
                             DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
                                 DropdownMenuItem(text = { Text("预算") }, onClick = { more = false; onAdvanced() })

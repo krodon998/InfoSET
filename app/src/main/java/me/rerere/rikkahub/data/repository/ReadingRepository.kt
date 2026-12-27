@@ -137,10 +137,10 @@ class ReadingRepository(
     fun observeSeries(): Flow<List<ReadingSeriesEntity>> = dao.observeSeries()
     internal fun observeSeriesActivity() =
         dao.observeSeriesActivity(removedReadingGroupId(INFOSET_USER_ACTOR_ID)).distinctUntilChanged()
-    // New shared groups already use the canonical user owner; both authorized
-    // participants see and edit those stable IDs. Historical private groups retain
-    // their original names and memberships, and are never silently projected or rewritten.
-    private suspend fun sharedGroups(): List<ReadingGroupEntity> =
+    // Only the user's existing folders are a bookshelf classification. Keep older
+    // actor-private groups and their memberships intact, but never project them into
+    // the user's shelf (or manufacture another set of folders for an actor).
+    private suspend fun userFolders(): List<ReadingGroupEntity> =
         dao.groupsNow().filter { it.ownerActorId == INFOSET_USER_ACTOR_ID }
 
     fun observeGroups(): Flow<List<ReadingGroupEntity>> =
@@ -167,10 +167,10 @@ class ReadingRepository(
 
     internal suspend fun bookClassifications(itemId: String): BookClassificationSnapshot = db.withTransaction {
         val ids = classifiableBookIds(itemId).toSet()
-        val groups = sharedGroups()
+        val groups = userFolders()
         val selected = groups.filter { group -> dao.groupMembers(group.groupId).any { it.readingItemId in ids } }
         BookClassificationSnapshot(
-            ownGroups = groups.map { it.copy(ownerActorId = INFOSET_USER_ACTOR_ID) },
+            ownGroups = groups,
             selected = selected.mapTo(hashSetOf()) { it.groupId },
         )
     }
@@ -181,7 +181,7 @@ class ReadingRepository(
 
     private suspend fun changeMyBookClassifications(itemId: String, before: Set<String>, after: Set<String>) {
         val ids = classifiableBookIds(itemId)
-        val groups = sharedGroups()
+        val groups = userFolders()
         val allowed = groups.mapTo(hashSetOf()) { it.groupId }
         require(allowed.containsAll(before) && allowed.containsAll(after)) { "分类已变动，请重新打开" }
         val idSet = ids.toSet()
@@ -589,11 +589,11 @@ class ReadingRepository(
 
     suspend fun createGroup(actorId: String, name: String, now: Long = System.currentTimeMillis()): ReadingGroupEntity =
         db.withTransaction {
-            require(actorId.isNotBlank())
+            require(actorId == INFOSET_USER_ACTOR_ID) { "只能由隐在书架中创建文件夹；请使用已有文件夹" }
             val clean = name.trim()
             require(clean.isNotEmpty())
-            val existing = sharedGroups().firstOrNull { it.name.equals(clean, ignoreCase = true) }
-            if (existing != null) return@withTransaction existing.copy(ownerActorId = INFOSET_USER_ACTOR_ID)
+            val existing = userFolders().firstOrNull { it.name.equals(clean, ignoreCase = true) }
+            if (existing != null) return@withTransaction existing
             val group = ReadingGroupEntity(UUID.randomUUID().toString(), INFOSET_USER_ACTOR_ID, clean,
                 dao.nextGroupSortIndex(INFOSET_USER_ACTOR_ID), now, now)
             dao.upsertGroup(group)
@@ -605,7 +605,7 @@ class ReadingRepository(
         require(actorId.isNotBlank())
         require(group.ownerActorId == INFOSET_USER_ACTOR_ID) { "分类不可用" }
         require(name.isNotBlank())
-        require(sharedGroups().none { it.groupId != groupId && it.name.equals(name.trim(), true) }) { "已有同名分类" }
+        require(userFolders().none { it.groupId != groupId && it.name.equals(name.trim(), true) }) { "已有同名分类" }
         dao.upsertGroup(group.copy(name = name.trim(), updatedAt = System.currentTimeMillis()))
     }
 

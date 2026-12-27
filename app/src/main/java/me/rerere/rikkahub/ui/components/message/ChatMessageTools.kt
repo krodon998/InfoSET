@@ -119,12 +119,12 @@ private fun ToolCaption(
         // Keep status and measured duration readable when a larger font needs a second line.
         FlowRow(Modifier.testTag("chat.tool." + line.phase.name),
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
-            Text(line.status, style = MaterialTheme.typography.labelSmall, color = ink)
+            Text(title, Modifier.alignByBaseline(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
+            Text(line.status, Modifier.alignByBaseline(), style = MaterialTheme.typography.labelSmall, color = ink)
             if (tool != null) {
                 val elapsed = rememberToolDuration(tool, line.phase == ToolPhase.Running)
                 if (elapsed != null && elapsed >= Duration.ZERO) Text(
-                    elapsed.toString(DurationUnit.SECONDS, 1), style = MaterialTheme.typography.labelSmall,
+                    elapsed.toString(DurationUnit.SECONDS, 1), Modifier.alignByBaseline(), style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

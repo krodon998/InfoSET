@@ -359,23 +359,24 @@ private fun GalaxyQueue(
 ) {
     val p = Infoset.palette
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    val queueInset = 32.dp
     ModalBottomSheet(onDismissRequest = dismiss, sheetState = sheetState, containerColor = p.base,
         shape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp),
         dragHandle = {
-            Box(Modifier.fillMaxWidth().padding(horizontal = 22.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = queueInset), contentAlignment = Alignment.Center) {
                 androidx.compose.material3.BottomSheetDefaults.DragHandle()
                 IText("${rows.size} 星系", Infoset.type.label, Modifier.align(Alignment.CenterStart).testTag("memory.record.queue.galaxyCount"), color = p.ink2)
                 IText("$driftingCount 漂流星", Infoset.type.label, Modifier.align(Alignment.CenterEnd).testTag("memory.record.queue.driftCount"), color = p.ink2)
             }
         }) {
         LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(.92f).testTag("memory.record.queue"),
-            contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp)) {
+            contentPadding = PaddingValues(horizontal = queueInset, vertical = 8.dp)) {
             items(rows, key = { it.id }) { row ->
                 Row(Modifier.fillMaxWidth().heightIn(min = 54.dp)
                     .combinedClickable(onLongClickLabel = "管理星系", onLongClick = { manage(row.id) },
                         onClick = { select(row.id) }).padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    IText(row.name, Infoset.type.bodyLong, Modifier.weight(1f),
+                    IText(row.name, Infoset.type.bodyLong, Modifier.weight(1f).testTag("memory.record.queue.name"),
                         color = if (current == row.id) p.accent else p.ink)
                     if (current == row.id) RecordWave(false, playing)
                 }

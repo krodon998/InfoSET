@@ -267,7 +267,11 @@ private fun RecordArm(
         if (motion) spring(.83f, 340f) else snap(), label = "抬针")
     val tint = galaxyColor(galaxyColorBucket(galaxy.colorKey, galaxy.id).toInt(), p.toUniverseRenderPalette())
     val miniLight = remember(galaxy.id, tint) { FocusedGalaxyLight(true, galaxy.id, tint.toArgb()) }
-    val miniCamera = remember { UniverseCamera(initialYaw = .25f, initialPitch = -.13f, initialZoom = 1.2f) }
+    val miniCamera = remember(galaxy.id) {
+        UniverseCamera(initialYaw = 0f, initialPitch = 0f, initialZoom = 1.2f).also { view ->
+            view.applyPose(view.pose().frontDisc(GalaxyPlane(galaxy.id)))
+        }
+    }
     val groove by animateFloatAsState(progress,
         if (motion) spring(1f, 180f) else snap(), label = "循轨")
     Canvas(modifier) {

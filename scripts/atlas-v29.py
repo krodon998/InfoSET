@@ -16,11 +16,17 @@ source = {item['id'][:2]: item for item in walk.SPEC['chapters']}
 for name, group, title, method in [
     ('28-compact', 'memory', '紧凑档案与星图', 'DotPreviewMemoryJourneyTest#compactScreens'),
     ('11-notice', 'life', '深浅色、撤销与连续轻提示', 'AtlasNoticeJourneyTest#contrastAndQueue'),
+    ('29-atom-gesture', 'memory', '手势导航的原子多选安全区', 'DotPreviewMemoryJourneyTest#processingFolders'),
+    ('30-habitat-flight', 'settings', '实际栖所、活动入口与双向桌面镜头', 'V1249HabitatAndSpineTest#actualHabitatDeskFlight'),
+    ('31-spines', 'life', '实际书脊、选择、阅读与返回', 'V1249HabitatAndSpineTest#actualBookshelfSpines'),
 ]:
     source[name[:2]] = dict(id=name, group=group, title=title, level='component',
                             method='me.rerere.rikkahub.ui.software.' + method,
                             entry='生产组件直接运行', note='合成数据，仅测组件。', ids=name[:2])
 source['28'].update(level='route', entry='记忆之宇', note='320dp、系统字号 200%，真实总星图与档案路由。')
+source['29'].update(level='route', entry='记忆之宇 → 工作台 → 原子档案', note='实际 Android 手势导航模式；以系统 WindowInsets 校验动作区。', nav_mode='gestural')
+source['30'].update(level='route', entry='底栏栖所 → 活动统计 → 桌面 → 返回及实际待办', note='本地合成数据，采纳的工作室与统一镜头。')
+source['31'].update(level='route', entry='万象 → 书架 → 书脊 → 选书/阅读/返回', note='本地合成的实体书籍。')
 rows = [
     ('33','01','唱片、歌词、总星图、总档案与星系切换','dot-memory-02-galaxy dot-memory-02-lyrics dot-memory-01-overview dot-memory-03-folded dot-memory-02-queue dot-memory-02-expanded',''),
     ('34','02','原子档案','dot-memory-14-atom-archive','dot-memory-14-search'),
@@ -69,6 +75,27 @@ if followup:
     ]
 
 
+v1249 = os.environ.get('ATLAS_1249') == '1'
+if v1249:
+    rows = [
+        ('66','22','展开行动基线','dot-chat-53-success',''),
+        ('67','01','正面小唱片','dot-memory-02-lyrics',''),
+        ('68','01','空间唱臂','dot-memory-02-galaxy dot-memory-02-orbit',''),
+        ('69','01','星系列表统一边距','dot-memory-02-queue dot-memory-02-expanded',''),
+        ('70','02','三键导航安全区','dot-memory-14-selected-all',''),
+        ('70','29','手势导航安全区','dot-memory-14-selected-all',''),
+        ('71','21','缓存时长按钮','cache-continuous',''),
+        ('72','06','全宽候选搜索','dot-chat-14-pool-search','dot-chat-14-pool-search-filtered'),
+        ('72','02','原子档案全宽搜索','dot-memory-14-search',''),
+        ('73','14','隐的唯一文件夹体系','dot-life-13-shelf-own-groups dot-life-13-shelf-classify dot-life-14-shelf-partner-group',''),
+        ('74','11','深色提示关闭','atlas-notice-night',''),
+        ('75','30','工作室与全部痕迹','v1249-75-atelier',''),
+        ('76','30','桌面正反镜头','v1249-76-desk v1249-76-desk-return-ready v1249-76-atelier-return',''),
+        ('77','31','实体书脊与阅读','v1249-77-spines v1249-77-spine-selected v1249-77-spine-read v1249-77-spine-return',''),
+    ]
+    assert {int(r[0]) for r in rows} == set(range(66,78))
+
+
 def chapters(variant):
     selected = {}
     for number, key, title, common, extra in rows:
@@ -77,6 +104,16 @@ def chapters(variant):
                         '11': 'atlas-notice-night', '14': 'dot-life-15-shelf-notice',
                         '17': 'dot-settings-context-scrolled', '19': 'dot-settings-todo-completed',
                         '20': 'dot-habitat-01-desk-orbit'}.get(key)
+        if v1249:
+            # Only gestures that changed need a short native recording.
+            spec['clip'] = {'01': 'dot-memory-02-orbit',
+                            '30': 'v1249-76-atelier-return',
+                            '31': 'v1249-77-spine-selected'}.get(key)
+            if key == '02': spec['nav_mode'] = 'threebutton'
+            if key == '30':
+                spec['clip_markers'] = ['v1249-76-desk', 'v1249-76-atelier-return',]
+            if key == '31':
+                spec['clip_markers'] = ['v1249-77-spine-selected', 'v1249-77-spine-return']
         spec['record'] = bool(spec['clip'])
         spec['ids'] += ' V' + number
         for name in (common + (' ' + extra if variant == 'after' else '')).split():
@@ -95,6 +132,7 @@ def install_and_check():
                  'sharedAdministrationRemovesOnlySelectedLinksAndPreservesIndependentNotes',
                  'recentlyRemovedEventKeepsOwnerCompletionAndReminderUntilPurged']
         if followup: cases.append('activeCalendarDeleteDoesNotExposeOrChangeExistingTombstone')
+        if v1249: cases.append('readingToolSourcesUseSameMaterializedPathsAsShelfAndNeverConfusePersonalGroups')
         run = walk.adb('shell','am','instrument','-w','-e','class',
                        ','.join(suite + case for case in cases), walk.RUNNER, timeout=180)
         print(walk.secure(run.stdout), flush=True)
@@ -161,7 +199,10 @@ nav{display:flex;flex-wrap:wrap}a{color:#96ccff;display:inline-block;margin:4px 
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:16px}article{min-width:0}section{margin-top:42px;border-top:1px solid #344055}
 small,code{display:block;overflow-wrap:anywhere;color:#adc1dc}.bad{color:#ffac97}</style><h1>InfoSET　Android 视觉对照</h1>
 <p>Android 35 · Pixel 6 AVD · x86_64 · 720×1560 · 280 dpi（V37 为 360 dpi、字号 200%）· 软件渲染。合成数据，共用测试脚本。模拟器离线，无模型推理、付费预热、真实同步或签名发行。星图使用同一初始视角与同一组样例内容，数据库自动分配的原子 ID、时间与动态相位会变化。组件直入另标。真机触感、帧率与不同厂商的光学效果未验。</p>"""
-    head += '<p>V53：叙说路由使用本地合成回执；运行中与深色大字为生产组件样例。均是静帧，不作为动态流畅度或真实调用证明。</p>'
+    if v1249:
+        head += '<p>V66–V77 仅本轮改动。V70 两种实际系统导航模式；V73 改前仍可见 1248 的错误组机制，改后只验证真实用户文件夹与原书。V76/V77 短片来自实际运行路径。</p>'
+    else:
+        head += '<p>V53：叙说路由使用本地合成回执；运行中与深色大字为生产组件样例。均是静帧，不作为动态流畅度或真实调用证明。</p>'
     head += '<code>改前 ' + BASE + '</code><code>改后 ' + esc(os.environ.get('GITHUB_SHA','未标识')) + '</code>'
     if bad:
         head += '<p class="bad">缺项或待复核　' + esc('，'.join(bad)) + '</p>'

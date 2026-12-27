@@ -29,3 +29,19 @@ internal fun CameraPose.presentDisc(plane: GalaxyPlane): CameraPose {
     return if (cos(delta) >= 0f) copy(yaw = bearing, pitch = elevation)
     else copy(yaw = bearing + PI.toFloat(), pitch = PI.toFloat() - elevation)
 }
+
+/** A fixed front-on photograph of the actual plane, also used to mount the
+ * instrument in that plane. Unlike presentDisc this is exactly normal-aligned. */
+internal fun CameraPose.frontDisc(plane: GalaxyPlane): CameraPose {
+    val vx = -sin(yaw) * cos(pitch)
+    val vy = sin(pitch)
+    val vz = cos(yaw) * cos(pitch)
+    val nx = plane.x(0f, 1f, 0f)
+    val ny = plane.y(1f, 0f)
+    val nz = plane.z(0f, 1f, 0f)
+    val side = if (vx * nx + vy * ny + vz * nz < 0f) -1f else 1f
+    val bearing = atan2(-nx * side, nz * side)
+    val elevation = atan2(ny * side, hypot(nx, nz))
+    return if (cos(bearing - yaw) >= 0f) copy(yaw = bearing, pitch = elevation)
+    else copy(yaw = bearing + PI.toFloat(), pitch = PI.toFloat() - elevation)
+}

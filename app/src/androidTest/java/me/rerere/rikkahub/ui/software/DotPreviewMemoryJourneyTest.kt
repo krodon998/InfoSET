@@ -12,6 +12,9 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.isEnabled
 import android.content.Intent
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.unit.dp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
@@ -141,6 +144,15 @@ class DotPreviewMemoryJourneyTest {
                 check(l.right < r.left && kotlin.math.abs(l.center.y-r.center.y) < maxOf(l.height,r.height)*.5f) {
                     "Counts do not flank the same real playlist handle: $l $r"
                 }
+                if (after1249) {
+                    val inset = with(compose.density) { 30.dp.toPx() }
+                    val width = compose.onNode(queue).fetchSemanticsNode().boundsInRoot.width
+                    val name = compose.onAllNodes(hasTestTag("memory.record.queue.name"), useUnmergedTree = true)
+                        .fetchSemanticsNodes().first().boundsInRoot
+                    check(l.left >= inset && width-r.right >= inset && kotlin.math.abs(l.left-name.left) <= 2f) {
+                        "Queue labels do not align on the safe side margins"
+                    }
+                }
             }
             // Drag the actual sheet handle upward, not inside the nested
             // LazyColumn where a list scroll can consume the pointer movement.
@@ -205,6 +217,21 @@ class DotPreviewMemoryJourneyTest {
             await(hasText("取消全选"))
             if (!beforeFollowup) compose.onNode(fixtureAtom).assertIsSelected()
             frame("14-selected-all")
+            if (after1249) {
+                val selected = compose.onNode(hasTestTag("window.actionCapsule.surface"), useUnmergedTree = true)
+                    .assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+                var screenBottom = 0
+                var systemBottom = 0
+                scenario.onActivity { host ->
+                    val decor = host.window.decorView
+                    screenBottom = decor.height
+                    systemBottom = requireNotNull(ViewCompat.getRootWindowInsets(decor))
+                        .getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+                }
+                check(systemBottom > 0 && selected.bottom <= screenBottom-systemBottom+1f) {
+                    "Real selection capsule covers the system navigation bar: $selected / $screenBottom / $systemBottom"
+                }
+            }
             if (beforeFollowup) open(hasText("取消全选"))
             else open(hasContentDescription("取消多选"))
             await(hasText("全选"))
@@ -218,7 +245,10 @@ class DotPreviewMemoryJourneyTest {
             compose.onNode(field).assertIsDisplayed().performTextReplacement("海边")
             compose.onNode(fixtureAtom).assertIsDisplayed()
             frame("14-search")
-            open(searchToggle)
+            if (after1249) {
+                open(hasContentDescription("清除搜索"))
+                open(hasContentDescription("收起搜索"))
+            } else open(searchToggle)
             absent(field)
         }
         back(scenario, folder("organize"))

@@ -56,7 +56,7 @@ internal fun GlassNotice(state: SnackbarHostState, source: HazeState?, modifier:
                 TextButton(onClick = { data.performAction() }) { Text(label, color = colors.primary) }
             }
             if (data.visuals.withDismissAction) IconButton(onClick = { data.dismiss() },
-                modifier = Modifier.semantics { contentDescription = "关闭提示" }) { Text("×") }
+                modifier = Modifier.semantics { contentDescription = "关闭提示" }) { Text("×", color = colors.onSurface) }
         }
     }
 }

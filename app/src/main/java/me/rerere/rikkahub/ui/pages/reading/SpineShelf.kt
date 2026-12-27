@@ -205,10 +205,10 @@ internal fun SpineShelf(
         val other = progress.find { it.actorId != INFOSET_USER_ACTOR_ID }
         Canvas(Modifier.fillMaxSize()) {
             val at = Offset(size.width * .5f, head.toPx() + unit * .46f)
-            val neutral = lerp(accent, if (p.night) Color(0xff9ca6b7) else Color.White, .39f)
+            val neutral = lerp(accent, if (p.night) Color(0xff9fa5af) else Color(0xfff3eee2), .76f)
             drawRect(
                 Brush.radialGradient(
-                    listOf(neutral.copy(if (p.night) .26f else .43f), Color.Transparent),
+                    listOf(neutral.copy(if (p.night) .15f else .62f), Color.Transparent),
                     at,
                     unit * .86f,
                 )
@@ -326,7 +326,7 @@ internal fun SpineShelf(
                                     item,
                                     0f,
                                     Modifier.fillMaxSize()
-                                        .graphicsLayer { alpha = 1f - .13f * window(z, 1f, 4.5f) }
+                                        .graphicsLayer { alpha = 1f - .34f * window(z, .7f, 3.8f) }
                                         .drawWithContent {
                                             if (!quiet && z < 2.7f) {
                                                 val floor = size.height * .968f
@@ -404,8 +404,8 @@ internal fun SpineShelf(
                     }
                     .clickable { choose(nearest) },
                 color = p.ink,
-                fontSize = 22.sp,
-                lineHeight = 29.sp,
+                fontSize = 25.sp,
+                lineHeight = 32.sp,
                 fontFamily = FontFamily.Serif,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,

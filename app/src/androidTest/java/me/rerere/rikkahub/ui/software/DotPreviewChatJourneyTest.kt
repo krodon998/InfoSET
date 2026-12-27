@@ -9,6 +9,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
@@ -256,6 +258,25 @@ class DotPreviewChatJourneyTest {
             val success = hasTestTag("chat.tool.Succeeded")
             assertEquals(2, compose.onAllNodes(success, useUnmergedTree = true).fetchSemanticsNodes().size)
             screenshot("53-success")
+            if (after1249) {
+                fun baselines(label: String): List<Float> {
+                    val matches = compose.onAllNodes(hasText(label) and hasAnyAncestor(success), useUnmergedTree = true)
+                    return matches.fetchSemanticsNodes().indices.map { i ->
+                        val node = matches[i]
+                        val textLayouts = mutableListOf<TextLayoutResult>()
+                        node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(textLayouts) }
+                        node.fetchSemanticsNode().boundsInRoot.top + textLayouts.single().firstBaseline
+                    }.sorted()
+                }
+                val names = baselines("查看目录") + baselines("阅读章节")
+                val states = baselines("完成")
+                val times = baselines("1.4s")
+                check(names.size == 2 && states.size == 2 && times.size == 2)
+                names.sorted().zip(states).zip(times).forEach { (pair, elapsed) ->
+                    check(kotlin.math.abs(pair.first-pair.second) <= 1.5f &&
+                        kotlin.math.abs(pair.first-elapsed) <= 1.5f) { "receipt text baselines are not aligned" }
+                }
+            }
             // Keep a real finger down through the platform long-press interval.
             // Capture while held, then cancel without triggering a second toggle.
             val held = compose.onNode(tag and hasAnyDescendant(hasContentDescription("2 次", substring = true)),
@@ -367,10 +388,25 @@ class DotPreviewChatJourneyTest {
                             awaitNode(searchField)
                             compose.onNode(searchField).assertIsDisplayed()
                             screenshot("14-pool-search")
+                            if (after1249) {
+                                val close = hasContentDescription("收起搜索") and hasClickAction()
+                                val clear = hasContentDescription("清除搜索")
+                                compose.onNode(close, useUnmergedTree = true).assertIsDisplayed()
+                                compose.onNode(clear).assertDoesNotExist()
+                                compose.onNode(hasContentDescription(context.getString(R.string.back))).assertDoesNotExist()
+                                compose.onNode(hasContentDescription(context.getString(R.string.setting_model_routing_save))).assertDoesNotExist()
+                                val fieldBounds = compose.onNode(searchField, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+                                val pickerBounds = compose.onNode(hasTestTag("routing.picker"), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+                                check(fieldBounds.width >= pickerBounds.width * .55f)
+                            }
                             if (!beforeFollowup) {
                                 compose.onNode(searchField).performTextReplacement("模型 B")
                                 compose.onNode(hasText("预览 · 模型 B")).assertIsDisplayed()
                                 compose.onNode(hasText("预览 · 模型 A")).assertDoesNotExist()
+                                if (after1249) {
+                                    compose.onNode(hasContentDescription("收起搜索")).assertDoesNotExist()
+                                    screenshot("14-pool-search-filtered")
+                                }
                                 open(hasContentDescription("清除搜索"))
                                 awaitNode(hasText("预览 · 模型 A"))
                             }

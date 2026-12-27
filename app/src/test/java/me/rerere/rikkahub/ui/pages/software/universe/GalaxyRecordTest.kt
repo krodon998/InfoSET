@@ -12,11 +12,37 @@ import org.junit.Test
 class GalaxyRecordTest {
     @Test fun pivotMovesBehindTheDustOnTheSameCameraOrbit() {
         val rig = RecordRig()
-        rig.project(UniverseCamera(0f, 0f), "one", 720f, 720f, false)
+        val view = UniverseCamera(0f, 0f)
+        val face = view.pose().frontDisc(GalaxyPlane("one"))
+        view.applyPose(face)
+        rig.project(view, "one", 720f, 720f, false)
         val front = rig.hubDepth()
         assertTrue(front > 0f)
-        rig.project(UniverseCamera(Math.PI.toFloat(), 0f), "one", 720f, 720f, true)
-        assertEquals(-front, rig.hubDepth(), .001f)
+        val (pivot,bend,tip) = rig.armLandmarks()
+        assertTrue(pivot.x > 360f && pivot.y < 360f)
+        assertTrue(bend.x > pivot.x && bend.y > 360f)
+        assertTrue(tip.x < bend.x && tip.y > bend.y)
+        view.applyPose(face.copy(pitch = face.pitch + Math.PI.toFloat() / 2f))
+        rig.project(view, "one", 720f, 720f, true)
+        val side = rig.armLandmarks()
+        // The stylus and bearing have finite but small thickness; their
+        // actual projections collapse along the same line as the disc.
+        assertTrue(side.maxOf { it.y } - side.minOf { it.y } < 32f)
+        view.applyPose(face.copy(yaw = face.yaw + Math.PI.toFloat(), pitch = -face.pitch))
+        rig.project(view, "one", 720f, 720f, true)
+        assertEquals(-front, rig.hubDepth(), .002f)
+    }
+
+    @Test fun miniatureDiscIsActuallyFaceOnForEveryGalaxy() {
+        for (i in 0 until 150) {
+            val plane = GalaxyPlane("galaxy-$i")
+            val face = CameraPose(0f, 0f, 1.2f, 0f, 0f, 0f).frontDisc(plane)
+            val frame = DiscFrame()
+            frame.update(plane, face.yaw, face.pitch, 0f, 0f, 0f)
+            assertEquals(1f, kotlin.math.abs(frame.n[2]), .0001f)
+            assertEquals(0f, frame.n[0], .0001f)
+            assertEquals(0f, frame.n[1], .0001f)
+        }
     }
 
     @Test fun aNewRecordHasAReadableFaceWithoutChangingScaleOrThePinchBearing() {

@@ -40,6 +40,15 @@ class ReadingRepositoryTest {
     @After
     fun tearDown() { db.close() }
 
+    private suspend fun seedPrivateGroup(actor: String, id: String, name: String, items: List<String>) =
+        me.rerere.rikkahub.data.db.entity.ReadingGroupEntity(id, actor, name, 0, 1, 1).also { g ->
+            db.readingDao().upsertGroup(g)
+            items.forEachIndexed { index, item ->
+                db.readingDao().upsertGroupMembership(
+                    me.rerere.rikkahub.data.db.entity.ReadingGroupMembershipEntity(g.groupId, item, index))
+            }
+        }
+
 
     @Test fun recentlyRemovedEventKeepsOwnerCompletionAndReminderUntilPurged() = runBlocking {
         val dao = db.lifeDao()
@@ -234,9 +243,8 @@ class ReadingRepositoryTest {
         val sid = requireNotNull(a.seriesId)
         val owner = INFOSET_USER_ACTOR_ID
         val mine = reading.createGroup(owner, "我的")
-        val partner = reading.createGroup("writer", "对方的")
+        val partner = seedPrivateGroup("writer", "old-writer", "对方的", listOf(a.readingItemId))
         reading.addToGroup(owner, mine.groupId, a.readingItemId)
-        reading.addToGroup("writer", partner.groupId, a.readingItemId)
         reading.setFavorite(a.readingItemId, true)
         reading.saveProgress(owner, a.readingItemId, 1, "section", 1, .5f)
         val b = reading.writeChapter("writer", "favorite2", sid, null, "第二章", "继续", "Aire")
@@ -244,7 +252,7 @@ class ReadingRepositoryTest {
         assertEquals(1, readingShelfCards(rows, mapOf(sid to "测试书")).size)
         assertTrue(readingShelfCards(rows, emptyMap()).single().favorite)
         assertEquals(listOf(a.readingItemId), reading.groupMembers(mine.groupId).map { it.readingItemId })
-        assertEquals(listOf(a.readingItemId), reading.groupMembers(partner.groupId).map { it.readingItemId })
+        assertEquals(listOf(a.readingItemId), db.readingDao().groupMembers(partner.groupId).map { it.readingItemId })
         reading.setFavorite(b.readingItemId, false)
         assertTrue(reading.allItems().none { it.favorite })
         reading.setFavorite(b.readingItemId, true)
@@ -499,31 +507,31 @@ class ReadingRepositoryTest {
         val b = reading.materializeSourceObject("origin-b")
         val hidden = reading.materializeSourceObject("origin-hidden")
         reading.setShelfRemoved(INFOSET_USER_ACTOR_ID, listOf(hidden.readingItemId), true)
-        val group = reading.createGroup(actor, "同名目录")
+        val group = reading.createGroup(INFOSET_USER_ACTOR_ID, "我手建的文件夹")
+        val legacy = seedPrivateGroup("writer", "old-writer", "共同新建", listOf(a.readingItemId))
         reading.setGroupMembers(actor, group.groupId, listOf(b.readingItemId), true)
-        reading.createGroup("other", "同名目录")
-        val removed = reading.observeRemovedIds(INFOSET_USER_ACTOR_ID).first()
-        val uiVisible = reading.observeItems().first().filterNot { it.readingItemId in removed }
-        val uiLocations = reading.sourceLocations(uiVisible)
-        val uiFolder = readingSourceFolders(uiLocations.values).entries.single { it.key.path == "档案/同名目录" }
-        val match = call("list_items", "scope" to "source", "query" to "同名目录")
-            .getValue("entries").jsonArray.single().jsonObject
-        assertEquals(uiFolder.key.id, match.getValue("source_folder_id").jsonPrimitive.content)
-        assertEquals(2, match.getValue("count").jsonPrimitive.int)
-        assertTrue(match.getValue("read_only").jsonPrimitive.boolean)
-        val direct = call("list_items", "source_folder_id" to uiFolder.key.id).getValue("entries").jsonArray
-        assertTrue(direct.any { it.jsonObject["item_id"]?.jsonPrimitive?.content == a.readingItemId })
-        val child = direct.single { it.jsonObject["kind"]!!.jsonPrimitive.content == "source_folder" }.jsonObject
-        assertEquals("档案/同名目录/子目录", child.getValue("source_path").jsonPrimitive.content)
+        val groups = call("list_groups").getValue("groups").jsonArray
+        assertEquals(group.groupId, groups.single().jsonObject.getValue("group_id").jsonPrimitive.content)
+        assertEquals("user_folder", groups.single().jsonObject.getValue("kind").jsonPrimitive.content)
+        assertFalse(call("list_items", "scope" to "source").getValue("ok").jsonPrimitive.boolean)
+        assertFalse(call("create_group", "group_name" to "another").getValue("ok").jsonPrimitive.boolean)
+        assertFalse(call("list_items", "group_id" to legacy.groupId).getValue("ok").jsonPrimitive.boolean)
+        val directory = call("list_items")
+        assertFalse("source_directory" in directory)
+        assertTrue(directory.getValue("folders").jsonArray.none {
+            it.jsonObject["group_id"]?.jsonPrimitive?.content == legacy.groupId
+        })
         val members = call("list_items", "group_id" to group.groupId).getValue("items").jsonArray
         assertEquals(b.readingItemId, members.single().jsonObject.getValue("item_id").jsonPrimitive.content)
-        assertEquals(1, call("list_groups").getValue("groups").jsonArray.size)
         val hits = call("search", "query" to "同名目录").getValue("hits").jsonArray
         assertEquals(setOf(a.readingItemId, b.readingItemId), hits.map { it.jsonObject.getValue("item_id").jsonPrimitive.content }.toSet())
-        assertTrue(hits.all { "source_folder_id" in it.jsonObject })
-        assertFalse(call("create_group", "source_folder_id" to uiFolder.key.id, "group_name" to "another")
-            .getValue("ok").jsonPrimitive.boolean)
+        assertTrue(hits.all { "source_path" in it.jsonObject && "source_folder_id" !in it.jsonObject })
+        assertEquals("合成正文 A", call("read_original", "item_id" to a.readingItemId).getValue("text").jsonPrimitive.content)
+        assertEquals("合成正文 B", call("read_original", "item_id" to b.readingItemId).getValue("text").jsonPrimitive.content)
+        assertEquals(legacy, db.readingDao().getGroup(legacy.groupId))
+        assertEquals(listOf(a.readingItemId), db.readingDao().groupMembers(legacy.groupId).map { it.readingItemId })
         assertEquals(1, call("list_groups").getValue("groups").jsonArray.size)
+
     }
 
     private suspend fun import(
@@ -672,15 +680,17 @@ class ReadingRepositoryTest {
         import("book", "书.md", "# 书\n正文")
         val item = reading.materializeSourceObject("book")
         val mine = reading.createGroup(INFOSET_USER_ACTOR_ID, "我的")
-        val aire = reading.createGroup("assistant:aire", "Aire 的")
-
-        assertEquals(mine.groupId, reading.createGroup("assistant:aire", " 我的 ").groupId)
+        val aire = seedPrivateGroup("assistant:aire", "old-aire", "Aire 的", listOf(item.readingItemId))
+        assertTrue(runCatching { reading.createGroup("assistant:aire", "共同新建") }.isFailure)
+        assertTrue(runCatching { reading.createGroup("assistant:aire", " 我的 ") }.isFailure)
         reading.addToGroup("assistant:aire", mine.groupId, item.readingItemId)
-        reading.addToGroup(INFOSET_USER_ACTOR_ID, aire.groupId, item.readingItemId)
         reading.addToGroup(INFOSET_USER_ACTOR_ID, mine.groupId, item.readingItemId)
-        reading.addToGroup("assistant:aire", aire.groupId, item.readingItemId)
         assertEquals(1, reading.groupMembers(mine.groupId).size)
-        assertEquals(1, reading.groupMembers(aire.groupId).size)
+        assertEquals(listOf(mine), reading.observeGroups().first())
+        assertEquals(aire, db.readingDao().getGroup(aire.groupId))
+        assertEquals(1, db.readingDao().groupMembers(aire.groupId).size)
+        assertTrue(runCatching { reading.addToGroup(INFOSET_USER_ACTOR_ID, aire.groupId, item.readingItemId) }.isFailure)
+
     }
 
     @Test
@@ -691,7 +701,7 @@ class ReadingRepositoryTest {
             import(it, "$it.txt", "测试正文")
             reading.materializeSourceObject(it).readingItemId
         }
-        val original = reading.createGroup(partner, "Aire 的")
+        val original = reading.createGroup(owner, "手建文件夹")
         reading.setGroupMembers(partner, original.groupId, ids, true)
         reading.saveProgress(owner, ids.first(), 1, "text:0", 1, .25f)
         reading.saveProgress(partner, ids.first(), 1, "text:0", 2, .50f)
@@ -731,27 +741,26 @@ class ReadingRepositoryTest {
         val partner = "assistant:aire"
         val first = reading.writeChapter(partner, "groups-first", null, "连载", "第一章", "正文一", "Aire")
         val second = reading.writeChapter(partner, "groups-second", requireNotNull(first.seriesId), null, "第二章", "正文二", "Aire")
-        val partnerGroup = reading.createGroup(partner, "Aire 的")
+        val partnerGroup = seedPrivateGroup(partner, "old-aire", "Aire 的", listOf(first.readingItemId))
         val from = reading.createGroup(owner, "我的旧分类")
         val to = reading.createGroup(owner, "我的新分类")
-        reading.addToGroup(partner, partnerGroup.groupId, first.readingItemId)
         reading.addToGroup(owner, from.groupId, second.readingItemId)
         reading.saveProgress(owner, first.readingItemId, 1, "text:0", 1, .5f)
         val snapshot = reading.bookClassifications(first.readingItemId)
-        assertEquals(setOf(from.groupId, partnerGroup.groupId), snapshot.selected)
+        assertEquals(setOf(from.groupId), snapshot.selected)
         assertTrue(runCatching { reading.updateMyBookClassifications(first.readingItemId, setOf(from.groupId),
             setOf(partnerGroup.groupId)) }.isFailure)
         reading.updateMyBookClassifications(first.readingItemId, snapshot.selected, setOf(to.groupId))
         assertTrue(reading.groupMembers(from.groupId).isEmpty())
         assertEquals(listOf(first.readingItemId, second.readingItemId), reading.groupMembers(to.groupId).map { it.readingItemId })
-        assertTrue(reading.groupMembers(partnerGroup.groupId).isEmpty())
+        assertEquals(listOf(first.readingItemId), db.readingDao().groupMembers(partnerGroup.groupId).map { it.readingItemId })
         assertEquals(1, reading.progress(owner, first.readingItemId, 1)?.anchorOffset)
         assertEquals(1, reading.getItem(first.readingItemId)?.documentVersion)
         assertEquals(2, reading.allItems().size)
         assertEquals(setOf(to.groupId), reading.bookClassifications(second.readingItemId).selected)
         reading.updateMyBookClassifications(second.readingItemId, setOf(to.groupId), emptySet())
         assertTrue(reading.observeOwnedGroupMemberships(owner).first().isEmpty())
-        assertTrue(reading.groupMembers(partnerGroup.groupId).isEmpty())
+        assertEquals(listOf(first.readingItemId), db.readingDao().groupMembers(partnerGroup.groupId).map { it.readingItemId })
     }
 
     @Test
@@ -761,22 +770,23 @@ class ReadingRepositoryTest {
         import("admin-a", "一本.txt", "测试正文")
         val item = reading.materializeSourceObject("admin-a")
         val mine = reading.createGroup(owner, "我的")
-        val partnerGroup = reading.createGroup(partner, "误分")
-        val foreign = reading.createGroup("other", "其他")
+        val partnerGroup = seedPrivateGroup(partner, "old-aire", "误分", listOf(item.readingItemId))
+        val foreign = seedPrivateGroup("other", "old-other", "其他", listOf(item.readingItemId))
         reading.addToGroup(owner, mine.groupId, item.readingItemId)
-        reading.addToGroup(partner, partnerGroup.groupId, item.readingItemId)
-        reading.addToGroup("other", foreign.groupId, item.readingItemId)
         reading.saveProgress(owner, item.readingItemId, 1, "text:0", 1, .25f)
         reading.saveProgress(partner, item.readingItemId, 1, "text:0", 2, .5f)
         reading.addAnnotation(partner, item.readingItemId, 1, "text:0", 0, 2, "测试", "保留")
         assertTrue(runCatching { reading.deleteGroup(partner, mine.groupId, removeBooks = true) }.isFailure)
-        assertEquals(1, reading.setGroupMembers(owner, partnerGroup.groupId, listOf(item.readingItemId), false))
-        assertTrue(reading.groupMembers(partnerGroup.groupId).isEmpty())
-        assertTrue(reading.observeGroups().first().any { it.groupId == partnerGroup.groupId })
-        reading.deleteGroup(owner, partnerGroup.groupId)
-        assertTrue(reading.observeGroups().first().none { it.groupId == partnerGroup.groupId })
-        assertEquals(listOf(item.readingItemId), reading.groupMembers(mine.groupId).map { it.readingItemId })
-        assertEquals(listOf(item.readingItemId), reading.groupMembers(foreign.groupId).map { it.readingItemId })
+        assertTrue(runCatching { reading.setGroupMembers(owner, partnerGroup.groupId, listOf(item.readingItemId), false) }.isFailure)
+        assertTrue(runCatching { reading.deleteGroup(owner, partnerGroup.groupId) }.isFailure)
+        assertEquals(listOf(mine), reading.observeGroups().first())
+        assertEquals(1, reading.setGroupMembers(owner, mine.groupId, listOf(item.readingItemId), false))
+        reading.deleteGroup(owner, mine.groupId)
+        assertTrue(reading.observeGroups().first().isEmpty())
+        assertEquals(partnerGroup, db.readingDao().getGroup(partnerGroup.groupId))
+        assertEquals(foreign, db.readingDao().getGroup(foreign.groupId))
+        assertEquals(listOf(item.readingItemId), db.readingDao().groupMembers(partnerGroup.groupId).map { it.readingItemId })
+        assertEquals(listOf(item.readingItemId), db.readingDao().groupMembers(foreign.groupId).map { it.readingItemId })
         assertEquals("测试正文", reading.readOriginal(item.readingItemId).text)
         assertEquals(1, reading.progress(owner, item.readingItemId, 1)?.anchorOffset)
         assertEquals(2, reading.progress(partner, item.readingItemId, 1)?.anchorOffset)
