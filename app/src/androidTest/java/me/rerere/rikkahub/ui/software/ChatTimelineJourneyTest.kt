@@ -1282,18 +1282,18 @@ class ChatTimelineJourneyTest {
                 lateinit var clearSearchLabel: String
                 lateinit var searchTitle: String
                 lateinit var searchHint: String
+                lateinit var blankQueryHint: String
                 activity.onActivity { host ->
                     clearSearchLabel = host.getString(R.string.skills_page_clear_search)
                     searchTitle = host.getString(R.string.search_page_title)
                     searchHint = host.getString(R.string.search_page_placeholder)
+                    blankQueryHint = host.getString(R.string.search_page_hint)
                 }
                 val search = hasSetTextAction() and hasContentDescription(searchHint)
                 val clearSearch = hasContentDescription(clearSearchLabel)
                 val collapse = hasContentDescription("收起搜索")
                 val magnifier = hasContentDescription(searchTitle)
-                val emptyEditor = search and SemanticsMatcher.expectValue(
-                    SemanticsProperties.EditableText, androidx.compose.ui.text.AnnotatedString(""),
-                )
+                val blankQueryPrompt = hasText(blankQueryHint)
                 fun awaitArchiveStep(step: String, matcher: SemanticsMatcher) {
                     try {
                         compose.waitUntil(25_000) {
@@ -1313,12 +1313,17 @@ class ChatTimelineJourneyTest {
                             "clear($clearSearchLabel)" to clearSearch,
                             "collapse" to collapse,
                             "magnifier($searchTitle)" to magnifier,
+                            "blankQueryPrompt" to blankQueryPrompt,
                             "targetVersion" to hasTestTag("history.message.${target.messages.last().id}"),
                         ).joinToString { (label, node) ->
                             val count = runCatching { compose.onAllNodes(node).fetchSemanticsNodes().size }.getOrNull()
                             "$label=${count ?: "unavailable"}"
                         }
-                        throw AssertionError("Archive search failed at $step; $routes", failure)
+                        val editableLength = runCatching {
+                            compose.onAllNodes(search).fetchSemanticsNodes().singleOrNull()
+                                ?.config?.getOrNull(SemanticsProperties.EditableText)?.text?.length
+                        }.getOrNull()
+                        throw AssertionError("Archive search failed at $step; $routes, editableLength=${editableLength ?: "unexposed"}", failure)
                     }
                 }
                 // Check the real source-aware paging query independently of UI
@@ -1373,20 +1378,29 @@ class ChatTimelineJourneyTest {
                 awaitArchiveStep("forwarded query", seededField)
                 val hit = hasText(history.title) and hasText(keyword, substring = true) and hasText("版本 2/2 · 历史")
                 awaitArchiveStep("historical version result", hit)
+                fun awaitEmptyMessageSearch(step: String) {
+                    // Observe the actual user-facing state, not the Compose
+                    // decoration's EditableText representation of an empty field.
+                    // SearchCapsule shows this collapse action ONLY for value.isEmpty(),
+                    // and SearchPage shows this prompt ONLY for a blank VM query.
+                    awaitArchiveStep("$step editor remains open", search)
+                    awaitArchiveStep("$step empty-only collapse control", collapse)
+                    awaitArchiveStep("$step blank-query prompt", blankQueryPrompt)
+                    compose.onNode(clearSearch).assertDoesNotExist()
+                    compose.onNode(search and hasText(keyword)).assertDoesNotExist()
+                    compose.waitUntil(25_000) { compose.onAllNodes(hit).fetchSemanticsNodes().isEmpty() }
+                    compose.onNode(hit).assertDoesNotExist()
+                }
                 awaitArchiveStep("clear search", clearSearch)
                 compose.onNode(clearSearch).performClick()
-                awaitArchiveStep("empty editor after clear", emptyEditor)
-                compose.onNode(search).assertIsDisplayed()
-                compose.onNode(clearSearch).assertDoesNotExist()
-                compose.waitUntil(25_000) { compose.onAllNodes(hit).fetchSemanticsNodes().isEmpty() }
-                compose.onNode(hit).assertDoesNotExist()
+                awaitEmptyMessageSearch("after clear")
                 awaitArchiveStep("collapse empty search", collapse)
                 compose.onNode(collapse).performClick()
                 awaitArchiveStep("collapsed search", magnifier)
                 compose.waitUntil(25_000) { compose.onAllNodes(search).fetchSemanticsNodes().isEmpty() }
                 compose.onNode(search).assertDoesNotExist()
                 compose.onNode(magnifier).performClick()
-                awaitArchiveStep("reopened empty search", emptyEditor)
+                awaitEmptyMessageSearch("after reopen")
                 compose.onNode(search).performTextReplacement(keyword)
                 compose.onNode(search).performImeAction()
                 awaitArchiveStep("same historical result after reopening", hit)
