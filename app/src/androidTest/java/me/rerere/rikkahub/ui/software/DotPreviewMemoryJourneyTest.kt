@@ -14,6 +14,10 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performImeAction
+import me.rerere.rikkahub.data.runtime.MemoryMeter
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.performClick
@@ -151,6 +155,27 @@ class DotPreviewMemoryJourneyTest {
         open(folder("settings"))
         await(folder("base"))
         frame("20-settings")
+        open(folder("base"))
+        await(hasText("记忆费用"))
+        if (atlasBefore) {
+            open(hasText("记忆费用"))
+        } else {
+            await(hasText("本机记忆模型请求"))
+            absent(hasText("保存每日预算和当前单价"))
+            absent(hasText("每百万 token 的最高单价（¥），缓存留空按输入价"))
+        }
+        frame("21-base")
+        if (!atlasBefore) {
+            val goal = hasContentDescription("每日目标") and hasSetTextAction()
+            val editor = compose.onNode(goal, useUnmergedTree = true)
+            editor.performScrollTo().performTouchInput { click() }
+            editor.performTextReplacement("1.25")
+            editor.performImeAction()
+            val meter = GlobalContext.get().get<MemoryMeter>()
+            compose.waitUntil(15_000) { meter.state.value?.limits?.dailyGoal == 1_250_000L }
+            frame("21-base-budget")
+        }
+        back(scenario, folder("base"))
         open(folder("process-settings"))
         await(folder("atom-settings"))
         frame("22-processing-settings")

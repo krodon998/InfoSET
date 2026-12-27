@@ -126,6 +126,7 @@ import me.rerere.rikkahub.ui.components.ai.reasoningLabel
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
 import me.rerere.rikkahub.ui.components.ui.CardGroup
+import me.rerere.rikkahub.ui.pages.assistant.detail.MemoryModelPriceEditor
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
 import me.rerere.rikkahub.ui.components.ui.ConnectedMultiChoiceButtons
@@ -821,6 +822,12 @@ private fun ModelSettingsForm(
                             pricing = model.pricing,
                             onUpdate = { onModelChange(model.copy(pricing = it)) },
                         )
+
+                        // Memory-meter CNY prices belong to this exact saved model, not the memory workbench.
+                        if (isEdit && parentProvider != null &&
+                            parentProvider.models.any { it.id == model.id && it.modelId == model.modelId }) {
+                            MemoryModelPriceEditor("${parentProvider.id}/${model.id}/${model.modelId}")
+                        }
 
                         CustomHeaders(
                             headers = model.customHeaders,

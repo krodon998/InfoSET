@@ -74,6 +74,7 @@ import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.DaddyCapability
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import me.rerere.rikkahub.service.ChatService
+import me.rerere.rikkahub.data.runtime.MemoryMeter
 import me.rerere.rikkahub.ui.hooks.readStringPreference
 import me.rerere.rikkahub.ui.hooks.writeStringPreference
 import org.junit.Assert.assertEquals
@@ -378,6 +379,23 @@ class DotPreviewChatJourneyTest {
                 open(tier)
                 screenshot("21-flex-selected")
                 open(hasText("不指定"))
+                if (!atlasBefore) {
+                    fun price(label: String, value: String) {
+                        val field = hasContentDescription(label) and hasSetTextAction()
+                        val editor = compose.onNode(field, useUnmergedTree = true)
+                        editor.performScrollTo().performTouchInput { click() }
+                        editor.performTextReplacement(value)
+                        editor.performImeAction()
+                    }
+                    price("记忆输入单价", "2")
+                    price("记忆输出单价", "3")
+                    val meter = GlobalContext.get().get<MemoryMeter>()
+                    val priceKey = "${local.id}/${flex.id}/${flex.modelId}"
+                    compose.waitUntil(15_000) {
+                        meter.state.value?.limits?.prices?.get(priceKey)?.let { it.input == "2" && it.output == "3" } == true
+                    }
+                    screenshot("21-memory-price")
+                }
                 open(hasText(context.getString(R.string.cancel)))
             }
         } finally {
