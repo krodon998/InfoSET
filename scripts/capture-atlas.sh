@@ -42,6 +42,14 @@ stop_recording() {
     fi
     adb pull "$movie" "$out/" || status=1
 }
+if [[ "${ATLAS_VARIANT:-current}" == current ]]; then
+    record Cache
+    run_suite cache "$prefix.ChatTimelineJourneyTest#cacheSettingsAreScopedToTheCurrentChatAndNeedExplicitConsent" -e captureSoftwareHome true
+    stop_recording
+    for name in chat folder detail; do
+        adb pull "/sdcard/Download/InfoSET-native-preview/cache-$name.png" "$out/" || status=1
+    done
+fi
 record Atlas
 run_suite atlas "$prefix.AtlasMotionTest#skyAndRecord"
 stop_recording

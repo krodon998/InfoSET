@@ -49,6 +49,7 @@ import kotlin.uuid.Uuid
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.ChartColumn
+import me.rerere.hugeicons.stroke.Clock01
 import me.rerere.hugeicons.stroke.Image02
 import me.rerere.hugeicons.stroke.InLove
 import me.rerere.hugeicons.stroke.Folder01
@@ -135,13 +136,10 @@ fun ChatSettingsPage(assistantId: String, currentId: String? = null) {
                 }
             }
 
-            currentId?.let { id -> runCatching { Uuid.parse(id) }.getOrNull() }?.let { window ->
-                item { CacheKeepAliveCard(window) }
-            }
             item {
                 CardGroup {
                     item(
-                        onClick = { navController.navigate(Screen.ChatSettingsFolder(assistant.id.toString())) },
+                        onClick = { navController.navigate(Screen.ChatSettingsFolder(assistant.id.toString(), currentId)) },
                         leadingContent = { CardGroupIcon(HugeIcons.Folder01) },
                         trailingContent = { TrailingArrow() },
                         headlineContent = { Text("设置") },
@@ -186,7 +184,11 @@ private fun ChatSettingsScaffold(title: String, children: @Composable () -> Unit
 }
 
 @Composable
-fun ChatSettingsFolderPage(id: String, maintenance: SearchIndexMaintenanceVM = koinViewModel()) {
+fun ChatSettingsFolderPage(
+    id: String,
+    currentId: String? = null,
+    maintenance: SearchIndexMaintenanceVM = koinViewModel(),
+) {
     val nav = LocalNavController.current
     var confirmRebuild by remember { mutableStateOf(false) }
     if (confirmRebuild) {
@@ -203,6 +205,9 @@ fun ChatSettingsFolderPage(id: String, maintenance: SearchIndexMaintenanceVM = k
             item(onClick = { nav.navigate(Screen.ChatCompressionSettings(id)) },
                 leadingContent = { CardGroupIcon(HugeIcons.Folder01) },
                 headlineContent = { Text("压缩设置") }, trailingContent = { TrailingArrow() })
+            item(onClick = { nav.navigate(Screen.ChatCacheSettings(currentId)) },
+                leadingContent = { CardGroupIcon(HugeIcons.Clock01) },
+                headlineContent = { Text("缓存设置") }, trailingContent = { TrailingArrow() })
             item(onClick = { nav.navigate(Screen.ChatBackground(id)) },
                 leadingContent = { CardGroupIcon(HugeIcons.Image02) },
                 headlineContent = { Text("界面背景") }, trailingContent = { TrailingArrow() })
@@ -229,6 +234,18 @@ fun ChatSettingsFolderPage(id: String, maintenance: SearchIndexMaintenanceVM = k
                 },
                 trailingContent = { TrailingArrow() })
 
+        }
+    }
+}
+
+@Composable
+fun ChatCacheSettingsPage(currentId: String?) {
+    val window = remember(currentId) { currentId?.let { runCatching { Uuid.parse(it) }.getOrNull() } }
+    ChatSettingsScaffold("缓存设置") {
+        if (window == null) {
+            Text("请从准备继续聊天的窗口打开缓存设置。")
+        } else {
+            CacheKeepAliveCard(window)
         }
     }
 }

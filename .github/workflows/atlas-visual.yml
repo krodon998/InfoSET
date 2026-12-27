@@ -51,6 +51,7 @@ jobs:
             --tests '*BookLiftTest' --tests '*TimelineCompassTest' --tests '*UniverseAnalyzerTest' --tests '*ArmillaryMotionTest' \
             --tests '*PromptBookActivePresetTest' --tests '*GlassLabTest' --tests '*MessageHitActionsTest' \
             --tests '*ModelEffortSliderTest' --tests '*CompressionRecoveryTest' --tests '*TaskPromptTest' \
+            --tests '*CacheLimitTest' --tests '*CacheKeepAliveEvidenceTest' --tests '*CacheUsageTest' \
             --tests '*ChatInputStateTest' --tests '*ToolPresentationTest' --tests '*QuietInteractionHapticsTest' \
             :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
       - name: Release compiler memory before starting Android

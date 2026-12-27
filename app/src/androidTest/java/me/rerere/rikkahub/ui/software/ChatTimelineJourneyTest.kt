@@ -10,6 +10,9 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
@@ -116,6 +119,61 @@ class ChatTimelineJourneyTest {
             assertTrue(editor.fetchSemanticsNode().config[SemanticsProperties.Focused])
             assertTrue(editor.fetchSemanticsNode().boundsInRoot.height <= compactHeight + 8f)
             compose.onNode(hasTestTag("chat_send_button"), useUnmergedTree = true).assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun cacheSettingsAreScopedToTheCurrentChatAndNeedExplicitConsent() {
+        val owner = runBlocking { GlobalContext.get().get<SettingsStore>().awaitLoaded().assistantId }
+        val chat = Conversation.ofId(Uuid.random(), assistantId = owner)
+            .updateCurrentMessages(listOf(UIMessage.assistant("沿着河走。")))
+        val service = GlobalContext.get().get<ChatService>()
+        withPrimaryChat(chat) {
+            fun open(matcher: SemanticsMatcher) {
+                awaitNode(matcher)
+                compose.onNode(matcher).performClick()
+            }
+            fun backTo(label: String) {
+                InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                awaitNode(hasText(label))
+                compose.waitForIdle()
+            }
+            fun frame(name: String) {
+                compose.awaitUniverseFrame()
+                captureJourneyWindow("cache-$name.png")
+            }
+            val toggle = hasTestTag("chat.cache.switch")
+            open(hasContentDescription("聊天设置"))
+            awaitNode(hasText("窗口与档案"))
+            compose.onNode(hasText("设置")).performScrollTo()
+            compose.onNode(toggle).assertDoesNotExist()
+            compose.onNode(hasText("缓存保活")).assertDoesNotExist()
+            compose.onNode(hasText("缓存设置")).assertDoesNotExist()
+            frame("chat")
+            open(hasText("设置"))
+            awaitNode(hasText("界面背景"))
+            frame("folder")
+            fun top(label: String) = compose.onNode(hasText(label)).fetchSemanticsNode().boundsInRoot.top
+            assertTrue(top("压缩设置") < top("缓存设置") && top("缓存设置") < top("界面背景"))
+            compose.onNode(toggle).assertDoesNotExist()
+            open(hasText("缓存设置"))
+            awaitNode(toggle)
+            compose.onNode(toggle).assertIsOff().assertIsNotEnabled()
+            frame("detail")
+            val limit = compose.onNode(hasTestTag("chat.cache.limit"))
+            limit.performTextReplacement("1.01")
+            compose.onNode(toggle).assertIsNotEnabled()
+            limit.performTextReplacement("0.01")
+            compose.onNode(toggle).assertIsEnabled().assertIsOff().performClick()
+            awaitNode(hasText("确认开启"))
+            open(hasText("取消"))
+            compose.waitForIdle()
+            compose.onNode(toggle).assertIsOff()
+            assertTrue(chat.id !in service.getCacheKeepWarmDisplay().value)
+            backTo("压缩设置")
+            compose.onNode(toggle).assertDoesNotExist()
+            backTo("窗口与档案")
+            compose.onNode(hasText("缓存设置")).assertDoesNotExist()
         }
     }
 
