@@ -53,6 +53,16 @@ class SettingsFieldsTest {
         assertEquals(baseline.fastModelReasoningLevel, restored.fastModelReasoningLevel)
     }
 
+    @Test fun zeroCompressionRetentionSurvivesNormalizationAndPersistence() {
+        val baseline = emptyPreferences().toSettings()
+        val changed = baseline.copy(compressKeepRecentMessages = 0).normalized()
+        assertEquals(0, changed.compressKeepRecentMessages)
+        val restored = mutablePreferencesOf().apply { putSettings(changed) }.toSettings().normalized()
+        assertEquals(0, restored.compressKeepRecentMessages)
+        assertEquals(0, baseline.copy(compressKeepRecentMessages = -1).normalized().compressKeepRecentMessages)
+        assertEquals(6, baseline.compressKeepRecentMessages)
+    }
+
     @Test fun legacyPreferencesAndPartialWritesMaintainNewIndependentSettings() {
         val preferences = mutablePreferencesOf().apply { putSettings(SAMPLE) }
         val newKeys = setOf("vault_model_effort", "enable_proactive_compress", "auto_compress_headroom_tokens",

@@ -278,7 +278,7 @@ fun ChatCompressionSettingsPage(id: String, vm: SettingVM = koinViewModel()) {
                     }
                 })
                 item(headlineContent = { Text("默认保留原话条数") }, trailingContent = {
-                    IntegerValue("保留条数", settings.compressKeepRecentMessages, 2..1000) { value ->
+                    IntegerValue("保留条数", settings.compressKeepRecentMessages, 0..1000) { value ->
                         vm.updateSettings { it.copy(compressKeepRecentMessages = value) }
                     }
                 })

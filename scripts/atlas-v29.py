@@ -28,7 +28,7 @@ rows = [
     ('04','02','星系列表','dot-memory-15-galaxy-workbench',''),
     ('05','02','决策处理 · 关闭与启用','dot-memory-17-decisions dot-memory-17-ready',''),
     ('06','05','叙说设置目录','dot-chat-07-settings-folder',''),
-    ('07','05','压缩参数','dot-chat-08-compression',''),
+    ('07','05','压缩参数','dot-chat-08-compression','dot-chat-08-compression-zero'),
     ('08','05','保活说明','dot-chat-11-cache-settings','dot-chat-11-cache-info'),
     ('09','08','官方处理档位','dot-chat-20-flex-default dot-chat-21-flex-selected','dot-chat-20-flex-info'),
     ('10','14','折角分类弹窗','dot-life-12-shelf-group-menu',''),

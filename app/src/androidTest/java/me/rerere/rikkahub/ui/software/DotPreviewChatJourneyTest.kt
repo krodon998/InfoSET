@@ -206,6 +206,16 @@ class DotPreviewChatJourneyTest {
             open(hasText("压缩设置"))
             awaitNode(hasText("自动压缩"))
             screenshot("08-compression")
+            if (!atlasBefore) {
+                val keep = hasContentDescription("保留条数") and hasSetTextAction()
+                val editor = compose.onNode(keep, useUnmergedTree = true)
+                editor.performScrollTo().performTouchInput { click() }
+                editor.performTextReplacement("0")
+                editor.performImeAction()
+                val store = GlobalContext.get().get<SettingsStore>()
+                compose.waitUntil(10_000) { store.settingsFlow.value.compressKeepRecentMessages == 0 }
+                screenshot("08-compression-zero")
+            }
             back()
             awaitNode(hasText("缓存设置"))
             open(hasText("缓存设置"))

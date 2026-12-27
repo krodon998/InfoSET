@@ -47,9 +47,14 @@ internal fun proactiveCompressionThreshold(limit: Int, headroomTokens: Int? = nu
     if (headroomTokens == null) (limit.toLong() * 3L / 4L).toInt()
     else (limit - headroomTokens.coerceAtLeast(0)).coerceAtLeast(minOf(limit, 1_024))
 
-/** Keep at least six messages, extending back to a complete user turn. */
+/** Zero compresses the entire committed old segment; positive values retain whole user turns. */
 internal fun proactiveCompressionKeepRecent(messages: List<UIMessage>, requested: Int = 6): Int? {
     val checkpoint = messages.indexOfLast { it.isContextCheckpoint && !it.isPermanentlyDeleted }
+    if (requested == 0) {
+        // The compression lease binds this source snapshot, not future messages.
+        // Pending tools are still blocked at execution and new tail nodes stay untouched.
+        return 0.takeIf { messages.drop(checkpoint + 1).any { !it.isPermanentlyDeleted && !it.isContextCheckpoint } }
+    }
     val boundary = (messages.size - requested.coerceAtLeast(2) downTo checkpoint + 2)
         .firstOrNull { messages.getOrNull(it)?.let { message -> message.role == MessageRole.USER && !message.isContextCheckpoint && !message.isPermanentlyDeleted } == true } ?: return null
     return messages.size - boundary
