@@ -184,7 +184,10 @@ class MemoryGalaxyService(
                             runCatching {
                                 val before = codec.decode(change.beforeJson)
                                 val after = codec.decode(change.afterJson)
-                                before.memberships.any { it.atomId == atomId } || after.memberships.any { it.atomId == atomId }
+                                // Receipts can contain full or overlapping galaxy snapshots.
+                                // Only a changed membership belongs in an individual atom's
+                                // history; mere presence includes unrelated/no-op receipts.
+                                atomId in changedAtoms(before, after)
                             }.getOrDefault(false)
                     if (!matchesAtom) continue
                     val item = project(change) ?: continue

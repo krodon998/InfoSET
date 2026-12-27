@@ -1243,61 +1243,132 @@ class ChatTimelineJourneyTest {
 
     @Test
     fun archiveSearchOpensOlderUnselectedMessage() {
-        val owner = runBlocking { GlobalContext.get().get<SettingsStore>().awaitLoaded().assistantId }
+        val koin = GlobalContext.get()
+        val store = koin.get<SettingsStore>()
+        val repository = koin.get<ConversationRepository>()
+        val prior = runBlocking { store.awaitLoaded() }
+        // A real pinned Narration host is NOT an ordinary source window. Give
+        // this journey its own assistant and both roles so the ordinary window
+        // opens HistoryReader, while Narration still projects its old messages.
+        val assistant = Assistant(name = "跨页搜索验收助手")
         val keyword = "archivetimelineprobe"
         val original = "A saved $keyword from the older branch"
-        val target = MessageNode(messages = listOf(UIMessage.user("默认版本"), UIMessage.user(original)))
-        val nodes = (0 until 140).map { if (it == 4) target else MessageNode.of(UIMessage.user("历史消息 $it")) }
-        val chat = Conversation.ofId(Uuid.random(), assistantId = owner).copy(title = "跨页搜索验收", messageNodes = nodes)
-        withPrimaryChat(chat) { activity ->
-            val timeline = compose.onNode(hasTestTag("chat.timeline"))
-            awaitNode(hasTestTag("chat.node.${nodes.last().id}"))
-            val indexForKey = timeline.fetchSemanticsNode().config[SemanticsProperties.IndexForKey]
-            assertEquals(63, indexForKey(nodes.last().id))
-            assertEquals(-1, indexForKey(target.id))
+        val targetIndex = 40 // outside both the 64-row tail and the reader's first 32 rows
+        fun message(text: String, index: Int) = UIMessage.user(text).copy(
+            createdAt = kotlinx.datetime.LocalDateTime(2025, 1, 1, index / 60, index % 60, 0),
+        )
+        val target = MessageNode(messages = listOf(message("默认版本", targetIndex), message(original, targetIndex)))
+        val nodes = (0 until 140).map {
+            if (it == targetIndex) target else MessageNode.of(message("历史消息 $it", it))
+        }
+        val history = Conversation.ofId(Uuid.random(), assistantId = assistant.id)
+            .copy(title = "跨页搜索验收", messageNodes = nodes)
+        val primary = Conversation.ofId(Uuid.random(), assistantId = assistant.id)
+            .copy(title = "不可作为普通窗口的主线标题")
+            .updateCurrentMessages(listOf(UIMessage.user("主时间线末尾").copy(
+                createdAt = kotlinx.datetime.LocalDateTime(2025, 1, 2, 0, 0, 0),
+            )))
+        val tail = primary.messageNodes.single()
+        try {
+            runBlocking {
+                store.update { it.copy(assistants = it.assistants + assistant, assistantId = assistant.id) }
+                repository.insertConversation(history)
+                assertEquals(targetIndex, repository.readerOffset(history.id.toString(), target.id.toString()))
+            }
+            withPrimaryChat(primary) { activity ->
+                fun awaitArchiveStep(step: String, matcher: SemanticsMatcher) {
+                    try {
+                        compose.waitUntil(25_000) {
+                            compose.onAllNodes(matcher).fetchSemanticsNodes().size == 1 &&
+                                compose.onNode(matcher).isDisplayed()
+                        }
+                        compose.onNode(matcher).assertIsDisplayed()
+                    } catch (failure: Throwable) {
+                        // Bounded labels only, no message bodies; identify the live route that failed.
+                        val routes = listOf(
+                            "narration" to hasTestTag("chat.timeline"),
+                            "windows" to hasContentDescription("搜索窗口"),
+                            "sourceWindow" to hasText(history.title),
+                            "reader" to hasTestTag("history.reader"),
+                            "search" to hasSetTextAction(),
+                            "targetVersion" to hasTestTag("history.message.${target.messages.last().id}"),
+                        ).joinToString { (label, node) ->
+                            val count = runCatching { compose.onAllNodes(node).fetchSemanticsNodes().size }.getOrNull()
+                            "$label=${count ?: "unavailable"}"
+                        }
+                        throw AssertionError("Archive search failed at $step; $routes", failure)
+                    }
+                }
+                val timeline = compose.onNode(hasTestTag("chat.timeline"))
+                awaitArchiveStep("narration tail", hasTestTag("chat.node.${tail.id}"))
+                val indexForKey = timeline.fetchSemanticsNode().config[SemanticsProperties.IndexForKey]
+                assertEquals(63, indexForKey(tail.id))
+                assertEquals(62, indexForKey(nodes.last().id))
+                assertEquals(-1, indexForKey(target.id))
 
-            compose.onNode(hasContentDescription("聊天设置")).performClick()
-            awaitNode(hasText("窗口与档案"))
-            compose.onNode(hasText("窗口与档案")).performClick()
-            awaitNode(hasText(chat.title))
-            compose.onNode(hasText(chat.title)).performClick()
-            val firstBubble = hasText("历史消息 0") and hasAnyAncestor(hasTestTag("chat.bubble"))
-            awaitNode(firstBubble)
-            compose.onNode(firstBubble).assertIsDisplayed()
-            activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-            awaitNode(hasContentDescription("搜索窗口"))
-            compose.onNode(hasContentDescription("搜索窗口")).performClick()
-            val windowSearch = hasSetTextAction() and hasContentDescription("搜索窗口")
-            awaitNode(windowSearch)
-            compose.onNode(windowSearch).performTextReplacement(keyword)
-            val searchEntry = hasText("搜索消息正文")
-            awaitNode(searchEntry)
-            compose.onNode(searchEntry).performClick()
-            val search = hasSetTextAction()
-            val seededField = search and hasText(keyword)
-            awaitNode(seededField)
-            val hit = hasText(chat.title) and hasText(keyword, substring = true)
-            awaitNode(hit)
-            val clearSearch = hasContentDescription("清除")
-            awaitNode(clearSearch)
-            compose.onNode(clearSearch).performClick()
-            compose.onNode(search).assertIsDisplayed()
-            compose.onNode(clearSearch).assertDoesNotExist()
-            compose.onNode(hasContentDescription("收起搜索")).performClick()
-            val magnifier = hasContentDescription("搜索消息")
-            awaitNode(magnifier)
-            compose.onNode(magnifier).performClick()
-            awaitNode(search)
-            compose.onNode(search).performTextReplacement(keyword)
-            compose.onNode(search).performImeAction()
-            awaitNode(hit)
-            compose.onNode(hit).performClick()
+                compose.onNode(hasContentDescription("聊天设置")).performClick()
+                awaitArchiveStep("window settings", hasText("窗口与档案"))
+                compose.onNode(hasText("窗口与档案")).performClick()
+                awaitArchiveStep("window browser", hasContentDescription("搜索窗口"))
+                awaitArchiveStep("pinned narration row", hasText("主时间线"))
+                compose.onNode(hasText(primary.title)).assertDoesNotExist()
+                awaitArchiveStep("ordinary source window", hasText(history.title))
+                compose.onNode(hasText(history.title)).performClick()
+                awaitArchiveStep("history reader", hasTestTag("history.reader"))
+                val firstBubble = hasText("历史消息 0") and hasAnyAncestor(hasTestTag("chat.bubble"))
+                awaitArchiveStep("first source message", firstBubble)
+                compose.onNode(firstBubble).assertIsDisplayed()
+                activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                awaitArchiveStep("return to window search", hasContentDescription("搜索窗口"))
+                compose.onNode(hasContentDescription("搜索窗口")).performClick()
+                val windowSearch = hasSetTextAction() and hasContentDescription("搜索窗口")
+                awaitArchiveStep("window search input", windowSearch)
+                compose.onNode(windowSearch).performTextReplacement(keyword)
+                val searchEntry = hasText("搜索消息正文")
+                awaitArchiveStep("message search entry", searchEntry)
+                compose.onNode(searchEntry).performClick()
+                val search = hasSetTextAction()
+                val seededField = search and hasText(keyword)
+                awaitArchiveStep("forwarded query", seededField)
+                val hit = hasText(history.title) and hasText(keyword, substring = true) and hasText("版本 2/2 · 历史")
+                awaitArchiveStep("historical version result", hit)
+                val clearSearch = hasContentDescription("清除")
+                awaitArchiveStep("clear search", clearSearch)
+                compose.onNode(clearSearch).performClick()
+                compose.onNode(search).assertIsDisplayed()
+                compose.onNode(clearSearch).assertDoesNotExist()
+                compose.onNode(hasContentDescription("收起搜索")).performClick()
+                val magnifier = hasContentDescription("搜索消息")
+                awaitArchiveStep("collapsed search", magnifier)
+                compose.onNode(magnifier).performClick()
+                awaitArchiveStep("reopened search", search)
+                compose.onNode(search).performTextReplacement(keyword)
+                compose.onNode(search).performImeAction()
+                awaitArchiveStep("same historical result after reopening", hit)
+                compose.onNode(hit).performClick()
 
-            val originalInChat =
-                hasText(original) and hasAnyAncestor(hasTestTag("history.message.${target.messages.last().id}"))
-            awaitNode(originalInChat)
-            compose.onNode(originalInChat).assertIsDisplayed()
-            Log.i("ChatHistory", "Opened the older branch from Archive search outside the initial page")
+                val originalInChat =
+                    hasText(original) and hasAnyAncestor(hasTestTag("history.message.${target.messages.last().id}"))
+                awaitArchiveStep("exact original version in reader", originalInChat)
+                compose.onNode(originalInChat).assertIsDisplayed()
+                compose.onNode(hasTestTag("history.message.${target.currentMessage.id}")).assertDoesNotExist()
+                runBlocking {
+                    val saved = requireNotNull(repository.getConversationById(history.id))
+                        .messageNodes.single { it.id == target.id }
+                    assertEquals(0, saved.selectIndex)
+                    assertEquals(target.currentMessage.id, saved.currentMessage.id)
+                    assertEquals(target.messages.last().id, saved.messages.last().id)
+                }
+                Log.i("ChatHistory", "Opened the exact older unselected version from a paged ordinary source window")
+            }
+        } finally {
+            runBlocking {
+                try {
+                    koin.get<ChatService>().deleteConversation(history.id)
+                } finally {
+                    store.update { prior }
+                }
+            }
         }
     }
 

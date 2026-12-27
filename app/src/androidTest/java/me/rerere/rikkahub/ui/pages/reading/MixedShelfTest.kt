@@ -8,6 +8,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.SemanticsActions
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.room.Room
@@ -150,40 +155,100 @@ class MixedShelfTest {
         fun waitFor(match: SemanticsMatcher) {
             compose.waitUntil(15_000) { compose.onAllNodes(match).fetchSemanticsNodes().isNotEmpty() }
         }
+        // Compose UI test geometry helpers can read transformed LayoutCoordinates on the
+        // instrumentation thread (notably performScrollTo before dispatching ScrollBy).
+        // Keep all live layout reads and scroll semantics on main. Real pointer down/up
+        // below still exercises the production combinedClickable long-press recognizer.
+        fun visible(node: SemanticsNodeInteraction) {
+            val target = node.fetchSemanticsNode()
+            compose.runOnIdle {
+                val bounds = target.boundsInWindow
+                assertTrue("Expected a laid-out visible target", bounds.width > 0f && bounds.height > 0f)
+            }
+        }
+        fun click(node: SemanticsNodeInteraction) {
+            visible(node)
+            node.performSemanticsAction(SemanticsActions.OnClick)
+        }
+        fun scrollToAction(node: SemanticsNodeInteraction) {
+            val target = node.fetchSemanticsNode()
+            compose.runOnIdle {
+                val parent = generateSequence(target.parent) { it.parent }
+                    .first { it.config.contains(SemanticsActions.ScrollBy) }
+                val viewport = parent.boundsInRoot
+                val start = target.positionInRoot.x
+                val end = start + target.size.width
+                val delta = when {
+                    start < viewport.left -> start - viewport.left
+                    end > viewport.right -> end - viewport.right
+                    else -> 0f
+                }
+                if (delta != 0f) {
+                    assertTrue(parent.config[SemanticsActions.ScrollBy].action!!.invoke(delta, 0f))
+                }
+            }
+            compose.waitForIdle()
+            click(node)
+        }
+        fun longPress(node: SemanticsNodeInteraction) {
+            val target = node.fetchSemanticsNode()
+            val center = compose.runOnIdle {
+                val bounds = target.boundsInWindow
+                assertTrue(bounds.width > 0f && bounds.height > 0f)
+                // Convert the clipped window rect to the screen (including status bar/window offset).
+                bounds.center + target.positionOnScreen - target.positionInWindow
+            }
+            val inst = InstrumentationRegistry.getInstrumentation()
+            val down = SystemClock.uptimeMillis()
+            fun send(action: Int) {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, center.x, center.y, 0)
+                event.source = InputDevice.SOURCE_TOUCHSCREEN
+                try { inst.sendPointerSync(event) } finally { event.recycle() }
+            }
+            send(MotionEvent.ACTION_DOWN)
+            try {
+                val holdMillis = ViewConfiguration.getLongPressTimeout().toLong() + 100L
+                compose.mainClock.advanceTimeBy(holdMillis)
+                SystemClock.sleep(holdMillis)
+            } finally {
+                send(MotionEvent.ACTION_UP)
+            }
+            compose.waitForIdle()
+        }
         waitFor(hasContentDescription("展开分组"))
-        compose.onNodeWithContentDescription("展开分组").performClick()
+        click(compose.onNodeWithContentDescription("展开分组"))
         waitFor(hasTestTag("reading.group." + mine.groupId))
-        compose.onNodeWithTag("reading.group." + mine.groupId).performTouchInput { longClick(center) }
-        compose.onNodeWithText("编辑分类").assertIsDisplayed()
-        compose.onNodeWithText("删除分类").assertIsDisplayed()
-        compose.onNodeWithText("取消").performClick()
+        longPress(compose.onNodeWithTag("reading.group." + mine.groupId))
+        visible(compose.onNodeWithText("编辑分类"))
+        visible(compose.onNodeWithText("删除分类"))
+        click(compose.onNodeWithText("取消"))
         waitFor(hasTestTag("reading.group." + other.groupId))
-        compose.onNodeWithTag("reading.group." + other.groupId).performClick()
+        click(compose.onNodeWithTag("reading.group." + other.groupId))
         val bookCard = hasTestTag("reading.book." + book.readingItemId)
         waitFor(bookCard)
-        compose.onNode(bookCard).performTouchInput { longClick(center) }
-        compose.onNodeWithContentDescription("归类").performClick()
-        compose.onNodeWithText("加入 自己的分类").performScrollTo().performClick()
+        longPress(compose.onNode(bookCard))
+        click(compose.onNodeWithContentDescription("归类"))
+        scrollToAction(compose.onNodeWithText("加入 自己的分类"))
         waitFor(hasTestTag("reading.group." + mine.groupId) and isSelected())
         waitFor(bookCard)
         runBlocking {
             assertEquals(listOf(book.readingItemId), books.groupMembers(mine.groupId).map { it.readingItemId })
             assertEquals(listOf(book.readingItemId), books.groupMembers(other.groupId).map { it.readingItemId })
         }
-        compose.onNode(bookCard).performTouchInput { longClick(center) }
-        compose.onNodeWithContentDescription("归类").performClick()
-        compose.onNodeWithText("移出 自己的分类").performScrollTo().performClick()
+        longPress(compose.onNode(bookCard))
+        click(compose.onNodeWithContentDescription("归类"))
+        scrollToAction(compose.onNodeWithText("移出 自己的分类"))
         compose.waitUntil(15_000) { compose.onAllNodes(bookCard).fetchSemanticsNodes().isEmpty() }
         runBlocking {
             assertTrue(books.groupMembers(mine.groupId).isEmpty())
             assertEquals(listOf(book.readingItemId), books.groupMembers(other.groupId).map { it.readingItemId })
         }
-        compose.onNodeWithText("我的未分组").performClick()
+        click(compose.onNodeWithText("我的未分组"))
         waitFor(bookCard)
-        compose.onNodeWithTag("reading.group." + other.groupId).performTouchInput { longClick(center) }
-        compose.onNodeWithText("Aire 的分类").assertIsDisplayed()
-        compose.onNodeWithText("删除分类").assertIsDisplayed()
-        compose.onNodeWithText("复制为我的分类").performClick()
+        longPress(compose.onNodeWithTag("reading.group." + other.groupId))
+        visible(compose.onNodeWithText("Aire 的分类"))
+        visible(compose.onNodeWithText("删除分类"))
+        click(compose.onNodeWithText("复制为我的分类"))
         waitFor(hasText("已复制为我的分类，原分类未改动"))
         waitFor(hasText("伙伴分类（我的副本）"))
         runBlocking {
@@ -197,17 +262,17 @@ class MixedShelfTest {
             assertEquals(1, books.allItems().size)
         }
         // Unlink the selected book from Aire's group, then delete only the empty relation.
-        compose.onNodeWithTag("reading.group." + other.groupId).performClick()
+        click(compose.onNodeWithTag("reading.group." + other.groupId))
         waitFor(bookCard)
-        compose.onNode(bookCard).performTouchInput { longClick(center) }
-        compose.onNodeWithContentDescription("归类").performClick()
-        compose.onNodeWithText("移出 Aire 的分类").performScrollTo().performClick()
-        compose.onNodeWithText("确认移出").performClick()
+        longPress(compose.onNode(bookCard))
+        click(compose.onNodeWithContentDescription("归类"))
+        scrollToAction(compose.onNodeWithText("移出 Aire 的分类"))
+        click(compose.onNodeWithText("确认移出"))
         waitFor(hasText("已移出此分类，书籍与阅读记录保留"))
         compose.waitUntil(15_000) { compose.onAllNodes(bookCard).fetchSemanticsNodes().isEmpty() }
-        compose.onNodeWithTag("reading.group." + other.groupId).performTouchInput { longClick(center) }
-        compose.onNodeWithText("删除分类").performClick()
-        compose.onNodeWithText("确认删除分类（保留书籍）").performClick()
+        longPress(compose.onNodeWithTag("reading.group." + other.groupId))
+        click(compose.onNodeWithText("删除分类"))
+        click(compose.onNodeWithText("确认删除分类（保留书籍）"))
         waitFor(hasText("分类已删除，全部书籍和阅读记录保留"))
         runBlocking {
             assertTrue(books.observeGroups().first().none { it.groupId == other.groupId })

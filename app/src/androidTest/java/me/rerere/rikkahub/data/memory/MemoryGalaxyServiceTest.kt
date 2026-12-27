@@ -895,7 +895,7 @@ class MemoryGalaxyServiceTest {
                 kind = "ASSIGN", beforeJson = seed.afterJson, affectedAtomCount = 0, createdAt = now++,
             ))
         }
-        service.assign(library, auto, listOf(blocked.id, fresh.id), "g")
+        val freshAssignment = service.assign(library, auto, listOf(blocked.id, fresh.id), "g")
         assertEquals("home", dao.getMembershipsForAtom(blocked.id).single().galaxyId)
         assertEquals("g", dao.getMembershipsForAtom(fresh.id).single().galaxyId)
         assertEquals(listOf(removal.changeId), universe.recentStructureIds(library, 500))
@@ -907,6 +907,20 @@ class MemoryGalaxyServiceTest {
         val first = service.history(library, atomId = blocked.id, pageSize = 1)
         assertEquals(removal.changeId, first.single().id)
         assertEquals(seed.beforeJson, first.single().beforeJson)
+        assertEquals(freshAssignment.changeId, service.history(library, atomId = fresh.id, pageSize = 1).single().id)
+        assertTrue(service.history(library, atomId = blocked.id, pageSize = 10).none { it.id.startsWith("newer-") })
+        assertEquals("newer-131", service.history(library, galaxyId = "g", pageSize = 10)
+            .first { it.id.startsWith("newer-") }.id)
+        // A role-only update and a real transfer must still be discoverable
+        // even though the atom existed in both snapshots.
+        service.assign(library, user, listOf(fresh.id), "home", anchor = true)
+        val anchor = service.setAnchor(library, user, fresh.id, "g")
+        assertEquals(anchor.changeId, service.history(library, atomId = fresh.id, pageSize = 1).single().id)
+        val moved = service.transferMemberships(library, user, listOf(fresh.id), "g", "home",
+            row("g").revision, row("home").revision, "Manual move")
+        assertEquals(moved.changeId, service.history(library, atomId = fresh.id, pageSize = 1).single().id)
+        assertEquals(listOf("home"), dao.getMembershipsForAtom(fresh.id).map { it.galaxyId })
+        assertEquals(removal.changeId, service.history(library, atomId = blocked.id, pageSize = 1).single().id)
     }
 
     @Test
