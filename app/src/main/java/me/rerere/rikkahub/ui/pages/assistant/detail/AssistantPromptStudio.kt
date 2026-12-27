@@ -120,6 +120,7 @@ private fun TaskPrompts(actor: Assistant, settings: Settings, vm: AssistantDetai
                 rows.forEach { task ->
                     val custom = task.name in book.values
                     item(
+                        modifier = Modifier.testTag("agent.task-prompt." + task.name),
                         headlineContent = { Text(task.title) },
                         trailingContent = {
                             Text(if (custom) "已自定义" else "沿用默认", style = MaterialTheme.typography.labelMedium,

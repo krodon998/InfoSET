@@ -1420,11 +1420,25 @@ class ChatTimelineJourneyTest {
                 }
                 val timeline = compose.onNode(hasTestTag("chat.timeline"))
                 awaitArchiveStep("narration tail", hasTestTag("chat.node.${tail.id}"))
-                val indexForKey = timeline.fetchSemanticsNode().config[SemanticsProperties.IndexForKey]
+                // The writable live tail can be visible before the asynchronous
+                // imported-history Paging refresh publishes its initial page.
+                // That one-row interim projection is not evidence of the 64-row
+                // narration page. Wait for the actual source-qualified row key,
+                // without waiting for the expected numeric indices or scrolling.
+                // IndexForKey is a semantics snapshot; reacquire it after refresh.
+                fun sourceKey(node: MessageNode) = "archive-${history.id}-${node.id}"
+                fun currentIndexForKey() =
+                    timeline.fetchSemanticsNode().config[SemanticsProperties.IndexForKey]
+                compose.waitUntil(25_000) {
+                    runCatching {
+                        currentIndexForKey()(sourceKey(nodes.last())) >= 0
+                    }.getOrDefault(false)
+                }
+                awaitArchiveStep("narration tail after projected page load", hasTestTag("chat.node.${tail.id}"))
+                val indexForKey = currentIndexForKey()
                 // ChatList uses bare UUID keys for the writable primary, but
                 // source-qualified keys for projected ordinary windows. Verify
                 // that the last ordinary row really is in the same 64-row tail.
-                fun sourceKey(node: MessageNode) = "archive-${history.id}-${node.id}"
                 assertEquals(63, indexForKey(tail.id))
                 assertEquals(62, indexForKey(sourceKey(nodes.last())))
                 assertEquals(-1, indexForKey(nodes.last().id))
