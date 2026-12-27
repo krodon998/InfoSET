@@ -53,7 +53,7 @@ if receipts_only:
 followup = os.environ.get('ATLAS_FOLLOWUP') == '1'
 if followup:
     rows = [
-        ('54','17','共用编排','dot-settings-context_workbench dot-settings-context-guide dot-settings-context-scrolled',''),
+        ('54','17','共用编排','dot-settings-context_workbench dot-settings-context-guide dot-settings-context-default dot-settings-context-scrolled',''),
         ('54','06','Agent 编排','dot-chat-14-agent-context',''),
         ('55','01','小唱片','dot-memory-02-lyrics',''),
         ('56','01','星系支点、标题','dot-memory-02-galaxy dot-memory-02-orbit',''),
@@ -65,7 +65,7 @@ if followup:
         ('62','14','共享书架','dot-life-13-shelf-own-groups dot-life-13-shelf-classify dot-life-14-shelf-partner-group',''),
         ('63','11','轻提示及撤销','atlas-notice-day atlas-notice-night',''),
         ('64','16','装信封','InfoSET-Mail-envelope',''),
-        ('65','19','待办删除','dot-settings-todo-edit dot-settings-todo-trash',''),
+        ('65','19','日程及待办删除','dot-settings-todo-edit dot-settings-todo-trash dot-settings-calendar-delete-present dot-settings-calendar-delete-absent',''),
     ]
 
 

@@ -51,7 +51,7 @@ import org.koin.core.context.GlobalContext
 class DotPreviewMemoryJourneyTest {
     @get:Rule val compose = createEmptyComposeRule()
 
-    private data class Fixture(val galaxy: String, val name: String, val atom: String)
+    private data class Fixture(val galaxy: String, val name: String, val atom: String, val galaxyCount: Int)
 
     @Test fun compactScreens() = withMemory { _, fixture ->
         val configuration = InstrumentationRegistry.getInstrumentation().targetContext.resources.configuration
@@ -124,13 +124,24 @@ class DotPreviewMemoryJourneyTest {
             val expand = SemanticsMatcher.keyIsDefined(SemanticsActions.Expand)
             val collapse = SemanticsMatcher.keyIsDefined(SemanticsActions.Collapse)
             boundedArchiveWait("partially expanded queue handle", expand)
-            if (atlasFollowup && !beforeFollowup) {
-                boundedArchiveWait("count of real galaxies", hasTestTag("memory.record.queue.galaxyCount"))
-                boundedArchiveWait("drifting count", hasTestTag("memory.record.queue.driftCount"))
-                compose.onNode(hasTestTag("memory.record.queue.galaxyCount")).assertIsDisplayed()
-                compose.onNode(hasTestTag("memory.record.queue.driftCount")).assertIsDisplayed()
-            }
+            // The sheet handle is one expandable accessibility target. Its two
+            // printed counts are real *children* merged by Material's semantics.
+            // Capture first even on failure so a bad count can be inspected.
             frame("02-queue")
+            if (atlasFollowup && !beforeFollowup) {
+                val left = hasTestTag("memory.record.queue.galaxyCount") and hasText("${fixture.galaxyCount} 星系")
+                val right = hasTestTag("memory.record.queue.driftCount") and hasText("1 漂流星")
+                val unmerged = true
+                compose.waitUntil(12_000) {
+                    compose.mainClock.advanceTimeBy(160L)
+                    listOf(left, right).all { compose.onAllNodes(it, useUnmergedTree = unmerged).fetchSemanticsNodes().size == 1 }
+                }
+                val l = compose.onNode(left, useUnmergedTree = unmerged).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                val r = compose.onNode(right, useUnmergedTree = unmerged).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                check(l.right < r.left && kotlin.math.abs(l.center.y-r.center.y) < maxOf(l.height,r.height)*.5f) {
+                    "Counts do not flank the same real playlist handle: $l $r"
+                }
+            }
             // Drag the actual sheet handle upward, not inside the nested
             // LazyColumn where a list scroll can consume the pointer movement.
             val queueNode = compose.onNode(queue).fetchSemanticsNode()
@@ -321,7 +332,7 @@ class DotPreviewMemoryJourneyTest {
                     files.writeFile(owner, path, ledgerDocument(target.name, "atlas", facts))
                     demoPath = path
                 }
-                Fixture(target.id, target.name, atom.id)
+                Fixture(target.id, target.name, atom.id, galaxies.observe(owner).first().size)
             }
             SkyRenderHealth(context).clearForRetry()
             ActivityScenario.launch<RouteActivity>(
