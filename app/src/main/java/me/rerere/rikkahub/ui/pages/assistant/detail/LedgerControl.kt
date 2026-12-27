@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Link01
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -48,20 +51,14 @@ internal fun LedgerControl(library: String, owner: Uuid? = null) = key(library, 
     }
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
-    val t = Infoset.type
-    val p = Infoset.palette
-    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        IText("GitHub · 长期记忆账本", t.title)
-        IText("Aire-memory  ·  main  ·  " + (revision?.take(8) ?: "未接入"), t.bodySmall, color = p.ink2)
-        IText(AIRE_LEDGER_REMOTE, t.bodySmall, color = p.ink2)
-        if (library == MemoryRepository.GLOBAL_MEMORY_ID)
-            IText("当前使用全局记忆，共用此库的助手都可召回。", t.bodySmall)
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
-            FilledTonalButton(
-                modifier = Modifier.testTag("memory.ledger.pull"),
-                enabled = !busy,
-                onClick = {
+    var confirmPull by remember(library, owner) { mutableStateOf(false) }
+    if (confirmPull) SoftwareAlertDialog(
+        onDismissRequest = { confirmPull = false },
+        title = { Text(if (revision == null) "接入并归类？" else "刷新账本？") },
+        text = { Text("从 Aire-memory 读取总账本，并在当前记忆库归类。此次操作不会向 GitHub 写入内容。") },
+        dismissButton = { TextButton(onClick = { confirmPull = false }) { Text("取消") } },
+        confirmButton = { TextButton(enabled = !busy, onClick = {
+                    confirmPull = false
                     busy = true
                     result = null
                     scope.launch {
@@ -84,14 +81,30 @@ internal fun LedgerControl(library: String, owner: Uuid? = null) = key(library, 
                             busy = false
                         }
                     }
-                },
+                }) { Text("确认读取") } }
+    )
+    val t = Infoset.type
+    val p = Infoset.palette
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+          Column(Modifier.weight(1f)) {
+            IText("GitHub · 长期记忆账本", t.title)
+        IText("Aire-memory  ·  main  ·  " + (revision?.take(8) ?: "未接入"), t.bodySmall, color = p.ink2)
+        IText(AIRE_LEDGER_REMOTE, t.bodySmall, color = p.ink2)
+        if (library == MemoryRepository.GLOBAL_MEMORY_ID)
+            IText("当前使用全局记忆，共用此库的助手都可召回。", t.bodySmall)
+          }
+            androidx.compose.material3.IconButton(
+                modifier = Modifier.testTag("memory.ledger.pull"),
+                enabled = !busy,
+                onClick = { confirmPull = true },
             ) {
-                if (busy) {
-                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(8.dp))
-                }
-                Text(if (busy) "正在核对" else if (revision == null) "接入并归类" else "刷新账本")
+                if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                else androidx.compose.material3.Icon(HugeIcons.Link01,
+                    if (revision == null) "接入并归类" else "刷新账本")
             }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             if (revision != null) TextButton(
                 onClick = { nav.navigate(Screen.MemoryFile(library, AIRE_LEDGER_LOCAL)) },
                 enabled = !busy,
@@ -134,7 +147,7 @@ internal fun LedgerControl(library: String, owner: Uuid? = null) = key(library, 
             }
         }
         MemoryNotice(result.orEmpty()) { result = null }
-        if (confirmSync) AlertDialog(onDismissRequest = { confirmSync = false },
+        if (confirmSync) SoftwareAlertDialog(onDismissRequest = { confirmSync = false },
             title = { Text("启用总账本写回？") },
             text = { Text("允许记忆整理完成后，将符合权限的长期记忆同步到绑定仓库的唯一账本。不上传聊天原文、原子文件、星系归属或私密数据。") },
             confirmButton = { TextButton(onClick = {

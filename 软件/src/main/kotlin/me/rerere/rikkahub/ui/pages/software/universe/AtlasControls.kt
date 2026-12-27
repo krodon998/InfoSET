@@ -1,5 +1,9 @@
 package me.rerere.rikkahub.ui.pages.software.universe
 
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.Canvas
+import kotlin.math.sin
+import kotlin.math.cos
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -185,7 +189,6 @@ private fun AtlasOverviewBar(
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val stacked = maxWidth < 278.dp
         val centered = maxWidth >= 340.dp
-        val compact = Infoset.env.fontScale > 1.36f || maxWidth < 294.dp
         Box(Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
             chrome()
             RoundSearch(
@@ -208,7 +211,14 @@ private fun AtlasOverviewBar(
             ),
             contentAlignment = Alignment.Center,
         ) {
-            AtlasModeTabs(mode, compact, changeMode)
+            val phase = animateFloatAsState(if (sky) 0f else 1f,
+                if (Infoset.env.atlasMotion) tween(420) else snap(), label = "总档案").value
+            Box(Modifier.testTag("memory.mode.dock")) {
+                Box(Modifier.testTag(if (sky) "memory.mode.archive" else "memory.mode.sky")
+                    .atlasAction(if (sky) "总档案" else "总星图") {
+                        changeMode(if (sky) MemoryDisplayMode.ARCHIVE else MemoryDisplayMode.SKY)
+                    }, contentAlignment = Alignment.Center) { AtlasSpiral(phase) }
+            }
         }
     }
 }
@@ -217,63 +227,17 @@ internal val LocalAtlasBackdrop = staticCompositionLocalOf<HazeState?> { null }
 internal val LocalAtlasLens = staticCompositionLocalOf<LensTravel?> { null }
 
 @Composable
-private fun AtlasModeTabs(
-    mode: MemoryDisplayMode,
-    compact: Boolean,
-    changeMode: (MemoryDisplayMode) -> Unit,
-) {
-    val p = Infoset.palette
-    val t = Infoset.type
-    val sky = mode == MemoryDisplayMode.SKY
-    val travel = LocalAtlasLens.current ?: rememberLensTravel(if (sky) 1 else 0, !Infoset.env.atlasMotion)
-    val shape = RoundedCornerShape(50)
-    val tabWidth = if (compact) 50.dp else 58.dp
-    GlassTabTrack(
-        count = 2,
-        travel = travel,
-        palette = p,
-        backdrop = LocalAtlasBackdrop.current,
-        modifier = Modifier.testTag("memory.mode.dock").width(tabWidth * 2 + 6.dp),
-        tag = "memory.mode.lens",
-        onRelease = {
-            val next = if (it == 0) MemoryDisplayMode.ARCHIVE else MemoryDisplayMode.SKY
-            if (mode != next) changeMode(next)
-        },
-    ) {
-        for (tab in listOf(MemoryDisplayMode.ARCHIVE, MemoryDisplayMode.SKY)) {
-            val active = tab == mode
-            val stars = tab == MemoryDisplayMode.SKY
-            val label = if (stars) "星图" else "档案"
-            val source = remember { MutableInteractionSource() }
-            val focused by source.collectIsFocusedAsState()
-            val action = if (active) {
-                // Consume taps over the active lens without exposing a redundant switch action.
-                Modifier.pointerInput(Unit) {
-                    awaitEachGesture { awaitFirstDown().consume() }
-                }.semantics(mergeDescendants = true) {
-                    selected = true
-                    role = Role.Tab
-                }
-            } else {
-                Modifier.focusRing(focused, shape)
-                    .selectable(false, source, indication = null, role = Role.Tab) { changeMode(tab) }
-            }
-            Box(
-                Modifier.weight(1f).heightIn(min = 48.dp)
-                    .testTag(if (stars) "memory.mode.sky" else "memory.mode.archive")
-                    .then(action),
-                contentAlignment = Alignment.Center,
-            ) {
-                val candidate = travel.finger.floatValue
-                val lit = if (candidate.isFinite()) stars == (candidate >= .5f) else active
-                val ink = if (lit) p.ink else p.ink2
-                if (compact) {
-                    Box(Modifier.semantics { contentDescription = label }) {
-                        GlyphIcon(if (stars) Glyph.Spiral else Glyph.Book, ink, size = 19.dp)
-                    }
-                } else {
-                    IText(label, t.action, color = ink, maxLines = 1)
-                }
+internal fun AtlasSpiral(phase: Float) {
+    val ink = Infoset.palette.ink
+    val flash = 4f * phase * (1f - phase)
+    Box(Modifier.size(48.dp).graphicsLayer { rotationZ = 230f * phase }, contentAlignment = Alignment.Center) {
+        RecordGlyph(RecordIcon.Spiral, ink)
+        if (flash > 0f) Canvas(Modifier.fillMaxSize()) {
+            repeat(16) { n ->
+                val a = n * 2.4f + phase * (n % 3)
+                val r = size.width * (.24f + .056f * (n % 4) * flash)
+                drawCircle(ink, density * (.5f + .32f * (n % 3)),
+                    center + Offset(cos(a), sin(a)) * r, alpha = flash.coerceIn(0f, 1f))
             }
         }
     }
@@ -431,7 +395,7 @@ internal fun UniverseSearchOverlay(
 internal fun RecentSkyAction(onRecent: () -> Unit, modifier: Modifier = Modifier) {
     Box(modifier.testTag("memory.phenomena.recent").atlasAction("最近天象", onRecent),
         contentAlignment = Alignment.Center) {
-        PhenomenonGlyph(UniverseEventKind.COMET)
+        Box(Modifier.offset(y = 4.dp)) { PhenomenonGlyph(UniverseEventKind.COMET) }
     }
 }
 

@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.software
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import android.Manifest
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
@@ -108,12 +109,15 @@ internal fun AgendaBoard(
     }
     val children = remember(tasks) { tasks.groupBy { it.parentTaskId } }
     val parentsInView = remember(rows) { rows.mapNotNullTo(hashSetOf()) { it.task?.parentTaskId } }
-    val tree = remember(rows, collapsed, query) {
+    // Recurring events persist completed dates, not a completion timestamp.
+    // Keep the order of gestures separate from the repository's completion truth.
+    var latest by rememberSaveable(day.toString()) { mutableStateOf(arrayListOf<String>()) }
+    val tree = remember(rows, collapsed, query, latest) {
         val parents = rows.mapNotNull { it.task?.id }.toSet()
         val groups = rows.filter { it.task != null }.groupBy { it.task?.parentTaskId }
         val pending = ArrayDeque<Pair<AgendaRow, Int>>()
         rows.asReversed().filter { it.task?.parentTaskId !in parents }.forEach { pending.addLast(it to 0) }
-        buildList {
+        buildList<Pair<AgendaRow, Int>> {
             while (pending.isNotEmpty()) {
                 val (row, depth) = pending.removeLast()
                 add(row to depth)
@@ -121,8 +125,11 @@ internal fun AgendaBoard(
                     groups[row.id].orEmpty().asReversed().forEach { pending.addLast(it to depth + 1) }
                 }
             }
-        }
+        }.sortedWith(compareBy<Pair<AgendaRow, Int>> { it.first.done }
+            .thenBy { (row, _) -> if (row.done) latest.indexOf(row.key).takeIf { it >= 0 } ?: Int.MAX_VALUE else 0 }
+            .thenByDescending { it.first.task?.completedAt ?: 0L })
     }
+    val firstDone = tree.firstOrNull { it.first.done }?.first?.key
     // Keep navigation from a preview attached to its source table + id.
     // Completing or editing the row must not send the viewport back to it.
     LaunchedEffect(day, query, filter, byDate, focusKey) {
@@ -176,7 +183,7 @@ internal fun AgendaBoard(
         val owner = current?.owner ?: defaultOwner
         val draftId = remember(which, current?.key) { UUID.randomUUID().toString() }
         AgendaEditor(old, owner, child, day, busy, failed, ::dismiss,
-            extra = if (old?.task == null) null else { op -> show(old, op) }
+            extra = if (old == null) null else { op -> show(old, op) }
         ) { title, detail, scheduled, due, zone, allDay, days, isEvent ->
             submit {
                 if (isEvent) {
@@ -242,7 +249,7 @@ internal fun AgendaBoard(
             }
             items(tree, key = { it.first.key }) { (row, depth) ->
                 val light = if (row.owner == INFOSET_USER_ACTOR_ID) p.accent else p.gold
-                Box((if (still) Modifier else Modifier.animateItem())
+                Column((if (still) Modifier else Modifier.animateItem())
                     .padding(start = (depth.coerceAtMost(4) * 12).dp)
                     .then(if (row.key == focusKey) Modifier.drawWithContent {
                         drawContent()
@@ -252,6 +259,8 @@ internal fun AgendaBoard(
                             style = Stroke(2.dp.toPx()))
                     } else Modifier)) {
                     val hasChildren = row.task != null && !children[row.id].isNullOrEmpty()
+                    if (row.key == firstDone) Text("已解决", style = Infoset.type.label, color = p.ink2,
+                        modifier = Modifier.padding(vertical = 8.dp))
                     val canFold = hasChildren && query.isBlank() && row.id in parentsInView
                     SwipePlan(row, still, busy, reveal == row.key, { reveal = if (it) row.key else null },
                         toggle = {
@@ -259,6 +268,10 @@ internal fun AgendaBoard(
                                 if (row.task != null) {
                                     if (row.done) repo.reopen(row.owner, row.id) else repo.complete(row.owner, row.id)
                                 } else db.updateAgenda(false, row.owner, row.id, occurrence = row.day, done = !row.done)
+                                latest = ArrayList(latest).apply {
+                                    remove(row.key)
+                                    if (!row.done) add(0, row.key)
+                                }
                             }
                         }, choose = { show(row, it) }, folded = if (canFold) row.id in collapsed else null,
                         progress = row.task?.let { progress[it.id] },
@@ -455,11 +468,33 @@ private fun AgendaEditor(
             start.year, start.monthValue - 1, start.dayOfMonth).show()
     }
     SoftwareAlertDialog(onDismissRequest = close,
-        title = { Text(when { child -> "添加子项"; row == null -> "添加待办"; else -> "编辑日程" }) },
+        title = {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(when { child -> "添加子项"; row == null -> "添加待办"; else -> "编辑日程" }, Modifier.weight(1f))
+                if (extra != null && !event) {
+                    TextButton(onClick = { extra(AgendaAction.ARCHIVE) }, enabled = !busy) { Text("归档") }
+                    IconButton(onClick = { extra(AgendaAction.CHILD) }, enabled = !busy,
+                        modifier = Modifier.semantics { contentDescription = "添加子项" }) {
+                        Canvas(Modifier.size(22.dp)) {
+                            val stem = Offset(size.width * .24f, center.y)
+                            val low = Offset(stem.x, size.height * .8f)
+                            val high = Offset(stem.x, size.height * .2f)
+                            val bud = Offset(size.width * .78f, stem.y)
+                            drawLine(p.ink, low, high, 1.5.dp.toPx())
+                            drawLine(p.ink, stem, bud, 1.5.dp.toPx())
+                            for (point in listOf(low, high, bud)) {
+                                drawCircle(p.sheet, 3.dp.toPx(), point)
+                                drawCircle(p.ink, 3.dp.toPx(), point, style = Stroke(1.5.dp.toPx()))
+                            }
+                        }
+                    }
+                }
+            }
+        },
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text((if (owner == INFOSET_USER_ACTOR_ID) "隐" else "Aire") + "  ·  " + zone.id, style = Infoset.type.label)
-                Column(Modifier.fillMaxWidth().hairlineGlass(RoundedCornerShape(20.dp), p, tint = .60f, elevation = 2.dp)
+                Column(Modifier.fillMaxWidth().hairlineGlass(RoundedCornerShape(20.dp), p, tint = .11f, elevation = 0.dp)
                     .padding(horizontal = 15.dp, vertical = 8.dp)) {
                     AgendaText(title, "标题", 5, busy) { title = it.take(300) }
                     HorizontalDivider(color = p.lineFaint)
@@ -496,21 +531,21 @@ private fun AgendaEditor(
                         }
                     }
                 }
-                if (extra != null) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                        TextButton(onClick = { extra(AgendaAction.CHILD) }) { Text("添加子项") }
-                        TextButton(onClick = { extra(AgendaAction.ARCHIVE) }) { Text("归档") }
-                    }
-                }
                 if (failed) Text("未保存，请核对日期和时间", color = p.accent)
             }
         },
-        dismissButton = { TextButton(onClick = close, enabled = !busy) { Text("取消") } },
         confirmButton = {
-            TextButton(enabled = !busy && title.isNotBlank(), onClick = {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (extra != null) TextButton(enabled = !busy, onClick = { extra(AgendaAction.REMOVE) }) {
+                    Text("删除", color = MaterialTheme.colorScheme.error)
+                }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = close, enabled = !busy) { Text("取消") }
+                TextButton(enabled = !busy && title.isNotBlank(), onClick = {
                 val instant = if (event || timed) date.atTime(if (event && allDay) LocalTime.MIDNIGHT else hour) else null
                 save(title, description, planned, instant, zone, allDay, if (instant == null) 0 else days, event)
             }) { Text("完成") }
+            }
         })
 }
 

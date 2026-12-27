@@ -1,4 +1,9 @@
 package me.rerere.rikkahub.ui.pages.software.visual
+import androidx.compose.runtime.mutableStateOf
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Bookshelf01
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -142,6 +147,7 @@ fun HabitatScreen(
     onOpenMaintenance: (() -> Unit)? = null,
     onOpenSettings: (() -> Unit)? = null,
     taskCount: Int = 0,
+    taskTitles: List<String> = emptyList(),
     onTasks: (() -> Unit)? = null,
     onCollect: (() -> Unit)? = null,
     wakeNotesContent: @Composable () -> Unit = {},
@@ -217,12 +223,9 @@ fun HabitatScreen(
                 }
                 item(key = "atelier") {
                     Column {
-                        AtelierFloor(traces, activitySummaries, onOpenTrace, onOpenJournal) { lens("atelier") }
-                        Row(Modifier.fillMaxWidth().padding(vertical=10.dp),horizontalArrangement=Arrangement.SpaceEvenly) {
-                            if(onTasks!=null) me.rerere.rikkahub.ui.pages.software.OrbitChip("待办 · $taskCount",taskCount>0,onTasks)
-                            if(onCollect!=null) me.rerere.rikkahub.ui.pages.software.OrbitChip("＋ 物件",false,onCollect)
-                        }
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 6.dp)) { wakeNotesContent() }
+                        AtelierFloor(traces, activitySummaries, onOpenTrace, onOpenJournal,
+                        onTasks, taskCount, taskTitles) { lens("atelier") }
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 6.dp)) { wakeNotesContent() }
                         roomObjects.filter { it.visible && it.containerKey=="WORKBENCH" }.sortedBy { it.slot }.forEach { item ->
                             Annotation(category="工作台 · "+(item.slot+1),title=item.label,
                                 sub=item.aireNote?.take(50),onClick={onOpenObject(item)})
@@ -230,7 +233,7 @@ fun HabitatScreen(
                     }
                 }
                 item(key = "stair1") { Stair(day, flip = false) }
-                item(key = "collection") { CollectionFloor(roomObjects, compactObjectLabels, onOpenObject) { lens("collection") } }
+                item(key = "collection") { CollectionFloor(roomObjects, compactObjectLabels, onOpenObject, onCollect) { lens("collection") } }
                 item(key = "stair2") { Stair(day, flip = true) }
                 item(key = "machine") {
                     ObservationSurface {
@@ -285,12 +288,20 @@ internal fun AtelierFloor(
     activitySummaries: List<HabitatActivitySummaryUi>,
     onOpen: (String) -> Unit,
     onJournal: () -> Unit,
+    tasks: (() -> Unit)? = null,
+    taskCount: Int = 0,
+    taskTitles: List<String> = emptyList(),
     pose: () -> SectionPose = { SectionPose.Rest },
 ) {
     val mesh = remember { Path() }
     val p = Infoset.palette
     val t = Infoset.type
     val rich = !Infoset.env.lowGpu && !Infoset.env.thermalSevere
+    var studying by rememberSaveable { mutableStateOf(false) }
+    if (studying && tasks != null) DeskView(taskTitles, taskCount, { studying = false }) {
+        studying = false
+        tasks()
+    }
     val skyTime = rememberDaylight()
     val clock by rememberAmbientSeconds(0f, paused = !rich)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -369,6 +380,10 @@ internal fun AtelierFloor(
                         glow = p.gold.copy(alpha = .6f)
                     )
                 }
+                if (tasks != null) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 36.dp)
+                    .fillMaxWidth(.68f).height(58.dp).testTag("habitat.desk.open")
+                    .semantics { contentDescription = "查看桌面，待办 $taskCount 项" }
+                    .clickable(role = Role.Button) { studying = true })
                 Row(
                     Modifier.align(Alignment.BottomCenter)
                         .fillMaxWidth()
@@ -535,6 +550,7 @@ private fun CollectionFloor(
     objects: List<HabitatObjectUi>,
     compactLabels: Boolean,
     onOpen: (HabitatObjectUi) -> Unit,
+    onCollect: (() -> Unit)?,
     pose: () -> SectionPose,
 ) {
     val mesh = remember { Path() }
@@ -553,7 +569,13 @@ private fun CollectionFloor(
         objects.filterNot { it in displayed || (it.visible && it.containerKey=="WORKBENCH") }.sortedByDescending { it.favorite }
     }
     Column(Modifier.fillMaxWidth()) {
-        FloorLabel("B0", "收藏室", "COLLECTION · 带回来的东西")
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            FloorLabel("B0", "收藏室", "COLLECTION · 带回来的东西", Modifier.weight(1f))
+            if (onCollect != null) IconButton(onClick = onCollect,
+                modifier = Modifier.padding(end = 14.dp).testTag("habitat.collection.add")) {
+                Icon(HugeIcons.Bookshelf01, "添加物件", tint = p.ink)
+            }
+        }
         Box(
             Modifier
                 .fillMaxWidth()
@@ -823,17 +845,18 @@ private fun MachineFloor(
                 }
                 halo(Offset(door.center.x, door.bottom), 50.dp.toPx(), p.accent.copy(alpha = .35f))
             }
-            Box(
-                Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 26.dp, bottom = 22.dp)
-                    .pressSink(source)
-                    .focusRing(focused, RoundedCornerShape(50))
-                    .hairlineGlass(RoundedCornerShape(50), p, elevation = 0.dp)
-                    .clip(RoundedCornerShape(50))
-                    .clickable(source, indication = null, role = Role.Button, onClick = onOpen)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-            ) { IText("推开门 · Daddy Home", t.action) }
+            Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 14.dp)) {
+                Spacer(Modifier.weight(.56f))
+                Box(Modifier.weight(.30f).height(188.dp).testTag("habitat.machine.door")
+                    .pressSink(source).focusRing(focused, RoundedCornerShape(5.dp))
+                    .semantics { contentDescription = "推开门 · Daddy Home" }
+                    .clickable(source, indication = null, role = Role.Button, onClick = onOpen)) {
+                    IText("推开门", t.action, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)
+                        .hairlineGlass(RoundedCornerShape(50), p, elevation = 0.dp)
+                        .padding(horizontal = 10.dp, vertical = 6.dp))
+                }
+                Spacer(Modifier.weight(.14f))
+            }
         }
         Column(
             Modifier

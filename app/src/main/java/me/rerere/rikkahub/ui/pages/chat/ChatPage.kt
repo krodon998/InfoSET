@@ -1717,10 +1717,8 @@ private fun TopBar(
 ) {
     var sharedStateOpen by remember(assistant.id) { mutableStateOf(false) }
     if (sharedStateOpen) {
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = { sharedStateOpen = false },
-            shape = RoundedCornerShape(32.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .97f),
             title = { Text(assistant.name.ifBlank { "Aire" } + "  ·  此刻") },
             text = {
                 val light = MaterialTheme.colorScheme.primary

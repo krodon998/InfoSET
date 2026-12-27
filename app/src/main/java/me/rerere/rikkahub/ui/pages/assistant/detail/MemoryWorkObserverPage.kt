@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -118,7 +119,7 @@ private fun MemoryWorkObserverPage(
     }
     // Permission loss immediately hides even a detail that was already open.
     if (authorised && active != null) detail?.let { row ->
-        AlertDialog(onDismissRequest = { detail = null }, title = { Text("实际消息详情") },
+        SoftwareAlertDialog(onDismissRequest = { detail = null }, title = { Text("实际消息详情") },
             text = {
                 Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
                     Text(row.role, style = MaterialTheme.typography.labelSmall)

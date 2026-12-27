@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.reading
 
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.*
@@ -566,7 +567,6 @@ private fun BookDraft(book: ReadingItemEntity, repository: ReadingRepository, cl
     var author by remember { mutableStateOf(book.author.orEmpty()) }
     var body by remember { mutableStateOf<String?>(null) }
     var initialBody by remember { mutableStateOf<String?>(null) }
-    var otherGroups by remember { mutableStateOf(listOf<ReadingGroupEntity>()) }
     var newGroupName by remember { mutableStateOf<String?>(null) }
     var groups by remember { mutableStateOf(listOf<ReadingGroupEntity>()) }
     var before by remember { mutableStateOf(setOf<String>()) }
@@ -580,21 +580,18 @@ private fun BookDraft(book: ReadingItemEntity, repository: ReadingRepository, cl
             initialBody = body
             val classification = repository.bookClassifications(book.readingItemId)
             groups = classification.ownGroups
-            otherGroups = classification.otherGroups
             before = classification.selected
             after = before
             ready = true
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { error = e.message ?: "载入失败，原书未改动" }
     }
-    AlertDialog(onDismissRequest = { if (!saving) close() }, title = { Text("编辑书籍") },
+    SoftwareAlertDialog(onDismissRequest = { if (!saving) close() }, title = { Text("编辑书籍") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(title, { title = it }, label = { Text("书名") }, singleLine = true)
                 OutlinedTextField(author, { author = it }, label = { Text("作者") }, singleLine = true)
                 Text("我的分类 · 适用于整本书", style = MaterialTheme.typography.labelMedium)
-                if (otherGroups.isNotEmpty()) Text("其他读者的分类（保留）：" + otherGroups.joinToString("、") { it.name },
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     groups.forEach { g ->
                         val selected = g.groupId in after

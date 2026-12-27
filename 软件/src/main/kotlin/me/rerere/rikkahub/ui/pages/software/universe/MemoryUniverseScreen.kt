@@ -1254,7 +1254,13 @@ fun MemoryUniverseScreen(
                                     governanceEntry == null && managedGalaxyId == null && renameGalaxyId == null,
                                 damped = env.atlasMotion && !jank.degraded && !searchOpen,
                                 viewportMinPx = min(width, height).toFloat(),
-                                gestureTopPx = if (recordAperture) toolbarHeight.toFloat() - sceneShiftY else 0f,
+                                onInstrument = { point ->
+                            val hit = player && focused != null && !record.lyrics && record.drag == null &&
+                                record.position <= .01f && record.optics.hit(point + Offset(0f, sceneShiftY))
+                            if (hit) record.readingDecision = true
+                            hit
+                        },
+                        gestureTopPx = if (recordAperture) toolbarHeight.toFloat() - sceneShiftY else 0f,
                                 gestureBottomPx = if (recordAperture) (height - recordDetailFooterHeight).coerceAtLeast(toolbarHeight).toFloat() - sceneShiftY else height.toFloat(),
                                 onGalaxyHit = { index ->
                                     currentScene.galaxyIds.getOrNull(index)?.let { startGalaxyEntry(it) }
@@ -1892,7 +1898,7 @@ fun MemoryUniverseScreen(
                                     onManage = onReviewGalaxy, onReview = onReviewGalaxy,
                                     footer = { footerHeight = it },
                                     detailFooter = { recordDetailFooterHeight = it },
-                                    opticalShiftY = sceneShiftY,
+                                    camera = camera, opticalShiftY = sceneShiftY,
                                     opticalTopPx = toolbarHeight,
                                     overviewExtras = {},
                                     interact = !phenomenaSheetOpen && previewGalaxyId == null &&

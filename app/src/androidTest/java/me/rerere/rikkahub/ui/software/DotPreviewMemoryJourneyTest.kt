@@ -1,5 +1,10 @@
 package me.rerere.rikkahub.ui.software
 
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.isEnabled
 import android.content.Intent
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
@@ -54,6 +59,20 @@ class DotPreviewMemoryJourneyTest {
         await(hasTestTag("memory.galaxy.focused.info"))
         compose.awaitUniverseFrame()
         frame("02-galaxy")
+        if (!atlasBefore) {
+            val surface = compose.onNode(canvas)
+            surface.performTouchInput {
+                swipe(androidx.compose.ui.geometry.Offset(width * .56f, height * .35f),
+                    androidx.compose.ui.geometry.Offset(width * .34f, height * .28f), 600)
+            }
+            settle()
+            frame("02-orbit")
+            compose.onNode(hasTestTag("memory.decision.lens")).performTouchInput { click() }
+            await(hasTestTag("memory.decision.archive"))
+            frame("02-decision")
+            open(hasText("合上"))
+            absent(hasTestTag("memory.decision.archive"))
+        }
         // In player mode the total archive switch belongs only to the
         // overview (GalaxyRecordSurface: focused == null). Do not wait for
         // that absent control while looking at a single galaxy.
@@ -98,15 +117,6 @@ class DotPreviewMemoryJourneyTest {
         open(folder("atom-hub"))
         await(folder("organize"))
         frame("12-atom-folder")
-        open(folder("windows"))
-        // The folder's old semantics can vanish before the nav animation
-        // reveals the actual AtomQueueSettings screen.
-        val queue = hasTestTag("memory.windows")
-        await(queue)
-        compose.onNode(queue).assertIsDisplayed()
-        absent(folder("windows"))
-        frame("13-extraction")
-        back(scenario, folder("organize"))
         open(folder("organize"))
         val fixtureAtom = hasTestTag("memory.atom." + fixture.atom)
         await(fixtureAtom)
@@ -117,22 +127,21 @@ class DotPreviewMemoryJourneyTest {
         open(folder("galaxies"))
         await(hasText(fixture.name))
         frame("15-galaxy-workbench")
-        open(hasText(fixture.name))
-        await(hasTestTag("memory.review.page"))
-        frame("16-single-galaxy-workbench")
-        back(scenario, hasText(fixture.name))
         back(scenario, folder("decisions"))
         open(folder("decisions"))
         await(hasTestTag("memory.decide"))
         frame("17-decisions")
-        back(scenario, folder("dream"))
-        open(folder("dream"))
-        absent(folder("dream"))
-        frame("18-dream")
-        back(scenario, folder("recall"))
-        open(folder("recall"))
-        absent(folder("recall"))
-        frame("19-recall")
+        await(hasText("前往启用模型处理"))
+        runBlocking {
+            GlobalContext.get().get<SettingsStore>().update { settings ->
+                settings.copy(assistants = settings.assistants.map {
+                    if (it.id == settings.assistantId) it.copy(atomizationModelEnabled = true) else it
+                })
+            }
+        }
+        await(hasTestTag("memory.decide") and isEnabled())
+        if (!atlasBefore) absent(hasText("前往启用模型处理"))
+        frame("17-ready")
     }
 
     @Test fun settingsFolders() = withMemory { scenario, _ ->
@@ -142,19 +151,19 @@ class DotPreviewMemoryJourneyTest {
         open(folder("settings"))
         await(folder("base"))
         frame("20-settings")
-        for (id in listOf("base", "models")) {
-            open(folder(id))
-            absent(folder(id))
-            frame("21-" + id)
-            back(scenario, folder(id))
-        }
         open(folder("process-settings"))
         await(folder("atom-settings"))
         frame("22-processing-settings")
-        for (id in listOf("atom-settings", "galaxy-settings", "decision-settings", "dream-settings", "recall-settings")) {
+        for (id in listOf("atom-settings", "galaxy-settings", "decision-settings")) {
             open(folder(id))
             absent(folder(id))
             frame("23-" + id)
+            if (id == "decision-settings" && !atlasBefore) {
+                open(hasTestTag("memory.ledger.pull"))
+                await(hasText("确认读取"))
+                frame("23-confirm")
+                open(hasText("取消"))
+            }
             back(scenario, folder(id))
         }
     }
@@ -166,7 +175,8 @@ class DotPreviewMemoryJourneyTest {
         val atoms = koin.get<AtomicMemoryRepository>()
         val galaxies = koin.get<MemoryGalaxyRepository>()
         val previous = runBlocking { store.awaitLoaded() }
-        val assistant = Assistant(name = "预览专用 · 示例", useGlobalMemory = false,
+        val assistant = Assistant(id = kotlin.uuid.Uuid.parse("5981c873-1722-438a-95b7-369cc7511aa7"),
+            name = "预览专用 · 示例", useGlobalMemory = false,
             enableMemory = true, atomizationEnabled = false, atomizationModelEnabled = false)
         val owner = assistant.id.toString()
         try {

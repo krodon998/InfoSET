@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.software.visual
 
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -79,13 +80,15 @@ fun Modifier.hairlineGlass(
     .shadow(
         elevation,
         shape,
+        clip = false,
         ambientColor = Color(0xFF12225A).copy(alpha = .22f),
         spotColor = Color(0xFF12225A).copy(alpha = .30f)
     )
+    .clip(shape)
     .background(
         Brush.verticalGradient(
             listOf(
-                (if (palette.night) Color(0xFF16203A) else Color.White).copy(alpha = tint + .08f),
+                (if (palette.night) Color(0xFF16203A) else Color.White).copy(alpha = (tint + .05f).coerceAtMost(1f)),
                 (if (palette.night) Color(0xFF0B1124) else Color(0xFFF2F5FC)).copy(alpha = tint),
             )
         ),

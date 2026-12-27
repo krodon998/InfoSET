@@ -234,7 +234,7 @@ internal fun AgendaPage(
                             cameraDistance = 24f * density
                         }
                         Column(drag.fillMaxWidth().padding(top = 8.dp)
-                            .hairlineGlass(RoundedCornerShape(26.dp), p, tint = .48f, elevation = 4.dp)
+                            .hairlineGlass(RoundedCornerShape(26.dp), p, tint = .12f, elevation = 0.dp)
                             .padding(horizontal = 5.dp, vertical = 7.dp)) {
                             Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween) {

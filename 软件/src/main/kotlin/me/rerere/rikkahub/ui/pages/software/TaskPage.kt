@@ -140,7 +140,7 @@ internal fun TaskPage(
     val matchingIds = matching.mapTo(mutableSetOf()) { it.id }
     val byParent = matching.groupBy { it.parentTaskId }
     val depths = mutableMapOf<String, Int>()
-    val visible = buildList {
+    val visible = buildList<me.rerere.rikkahub.data.db.entity.TaskEntity> {
         val stack = ArrayDeque<Pair<me.rerere.rikkahub.data.db.entity.TaskEntity, Int>>()
         matching.filter { it.parentTaskId !in matchingIds }.asReversed().forEach { stack.addLast(it to 0) }
         while (stack.isNotEmpty()) {
@@ -153,7 +153,9 @@ internal fun TaskPage(
                 byParent[task.id].orEmpty().asReversed().forEach { stack.addLast(it to depth + 1) }
             }
         }
-    }
+    }.sortedWith(compareBy<me.rerere.rikkahub.data.db.entity.TaskEntity> { it.completedAt != null }
+        .thenByDescending { it.completedAt })
+    val firstDone = visible.firstOrNull { it.completedAt != null }?.id
     var childParent by rememberSaveable { mutableStateOf<String?>(null) }
     var childTitle by rememberSaveable { mutableStateOf("") }
     var childId by rememberSaveable { mutableStateOf("") }
@@ -302,6 +304,8 @@ internal fun TaskPage(
             }
             if (visible.isEmpty()) item { Text(if (tasks == null) "读取中…" else "暂无待办") }
             items(visible, key = { it.id }) { task ->
+                if (firstDone == task.id) Text("已解决", style = Infoset.type.label, color = p.ink2,
+                    modifier = Modifier.padding(vertical = 8.dp))
                 val finished = task.completedAt != null
                 val tint = if (task.ownerId == INFOSET_USER_ACTOR_ID) p.accent else p.gold
                 val lit by androidx.compose.animation.core.animateFloatAsState(

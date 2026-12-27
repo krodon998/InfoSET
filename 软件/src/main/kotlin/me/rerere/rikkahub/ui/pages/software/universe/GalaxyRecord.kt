@@ -1,5 +1,14 @@
 package me.rerere.rikkahub.ui.pages.software.universe
 
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
+import me.rerere.rikkahub.ui.pages.assistant.detail.MemoryResult
+import me.rerere.rikkahub.ui.pages.assistant.detail.observedVerifiedMemoryFile
+import me.rerere.rikkahub.data.ai.MEMORY_TOTAL_PATH
+import me.rerere.rikkahub.data.ai.MEMORY_DECISION_PATH
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.TextButton
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animate
@@ -56,6 +65,8 @@ internal class GalaxyRecord(
     readingIndex: Int = 0,
     readingOffset: Int = 0,
 ) {
+    val optics = DecisionOptics()
+    var readingDecision by mutableStateOf(false)
     var galaxy by mutableStateOf(galaxy)
     var star by mutableStateOf(star)
     var playing by mutableStateOf(playing)
@@ -190,6 +201,7 @@ internal fun BoxScope.GalaxyRecordSurface(
     opticalTopPx: Int,
     overviewExtras: @Composable () -> Unit,
     interact: Boolean = true,
+    camera: UniverseCamera? = null,
 ) {
     val palette = Infoset.palette
     val env = Infoset.env
@@ -217,7 +229,26 @@ internal fun BoxScope.GalaxyRecordSurface(
     fun step(delta: Int) {
         if (tracks.isNotEmpty()) record.star = tracks[(index + delta + tracks.size) % tracks.size].id
     }
-    val running = sky && env.active && record.playing && !choosing && interact && tracks.size > 1
+    LaunchedEffect(detail, sky) {
+        if (!detail || !sky) record.readingDecision = false
+    }
+    if (detail && sky && record.readingDecision) {
+        val close = { record.readingDecision = false }
+        SoftwareAlertDialog(
+            onDismissRequest = close,
+            title = { Text("决策档案") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()).testTag("memory.decision.archive")) {
+                    MemoryResult("总账本", observedVerifiedMemoryFile(snapshot.memoryId, MEMORY_TOTAL_PATH),
+                        "record.decision.total", true)
+                    MemoryResult("常驻记忆注入", observedVerifiedMemoryFile(snapshot.memoryId, MEMORY_DECISION_PATH),
+                        "record.decision.resident", true)
+                }
+            },
+            confirmButton = { TextButton(onClick = close) { Text("合上") } },
+        )
+    }
+    val running = !record.readingDecision && sky && env.active && record.playing && !choosing && interact && tracks.size > 1
     LaunchedEffect(running, track?.id, id, tracks) {
         if (running) {
             delay(6500L)
@@ -234,7 +265,7 @@ internal fun BoxScope.GalaxyRecordSurface(
             Box(Modifier.offset(x = left, y = 4.dp + travel * (1f - spiral))
                 .testTag(if (sky) "memory.mode.archive" else "memory.mode.sky")
                 .atlasAction(if (sky) "总档案" else "总星图", onMode), contentAlignment = Alignment.Center) {
-                RecordGlyph(RecordIcon.Spiral, palette.ink)
+                AtlasSpiral(spiral)
             }
         }
     }
@@ -285,7 +316,7 @@ internal fun BoxScope.GalaxyRecordSurface(
         }
         RecordFaces(record, current, tracks, index, bottom, turn, signal?.title, reviewing,
             onOverview, onInfo, onRename, onStar, onReview, { step(it) }, { choosing = true }, footer,
-            detailFooter, opticalShiftY, opticalTopPx)
+            detailFooter, opticalShiftY, opticalTopPx, camera)
     }
 
     Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().heightIn(min = 56.dp)) {

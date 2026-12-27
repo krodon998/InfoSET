@@ -269,6 +269,7 @@ fun HabitatPage(
             autonomousStatus = autonomousStatus,
             onOpenObject = { selectedObjectId = it.id; removing = false },
             taskCount = tasks.count { it.completedAt==null },
+            taskTitles = tasks.asSequence().filter { it.completedAt == null }.take(4).map { it.title }.toList(),
             onTasks = { nav.navigate(me.rerere.rikkahub.Screen.AireTasks) },
             onCollect = { collecting=true },
             wakeNotesContent = {

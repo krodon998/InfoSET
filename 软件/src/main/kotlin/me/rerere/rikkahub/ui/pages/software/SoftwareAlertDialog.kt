@@ -35,20 +35,6 @@ internal fun SoftwareAlertDialog(
     containerColor: Color = AlertDialogDefaults.containerColor,
     properties: DialogProperties = DialogProperties(),
 ) {
-    if (!LocalSoftwareSurface.current) {
-        AlertDialog(
-            onDismissRequest = onDismissRequest,
-            confirmButton = confirmButton,
-            modifier = modifier,
-            dismissButton = dismissButton,
-            icon = icon,
-            title = title,
-            text = text,
-            containerColor = containerColor,
-            properties = properties,
-        )
-        return
-    }
     val env = Infoset.env
     val still = env.lowGpu || env.reducedMotion || env.thermalSevere || systemReducedMotion()
     val p = if (MaterialTheme.colorScheme.surface.luminance() < .4f) NightPalette else DayPalette

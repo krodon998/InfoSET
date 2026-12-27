@@ -241,7 +241,7 @@ internal fun observedVerifiedMemoryFile(library: String, path: String): MemoryFi
 }
 
 @Composable
-internal fun GalaxyWorkspace(library: String, rows: List<MemoryGalaxy>, assistant: Assistant,
+internal fun GalaxyWorkspace(header: ArchiveActions, library: String, rows: List<MemoryGalaxy>, assistant: Assistant,
     running: Boolean = false, open: (String, String) -> Unit) {
     val service = koinInject<MemoryGalaxyService>()
     val deletion = koinInject<GalaxyRemovalService>()
@@ -252,11 +252,7 @@ internal fun GalaxyWorkspace(library: String, rows: List<MemoryGalaxy>, assistan
     var input by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf("") }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("星系 · " + active.size, Modifier.weight(1f))
-        TextButton({ showRemoved = true }) { Text("最近删除") }
-        TextButton({ input = ""; create = true }) { Text("＋ 新建") }
-    }
+    ArchiveBindings(header, !busy, { showRemoved = true }, { input = ""; create = true })
     MemoryNotice(note) { note = "" }
     val db = koinInject<AppDatabase>()
     val visibleCounts by remember(db, library) {
@@ -383,7 +379,7 @@ internal fun filterWorkspaceAtoms(rows: List<MemoryAtom>, galaxies: List<MemoryG
 }
 
 @Composable
-internal fun AtomWorkspace(library: String, atoms: List<MemoryAtom>, galaxies: List<MemoryGalaxy>,
+internal fun AtomWorkspace(header: ArchiveActions, library: String, atoms: List<MemoryAtom>, galaxies: List<MemoryGalaxy>,
     source: String?, initial: String?, enabled: Boolean, running: Boolean,
     ownerId: String, classify: (Set<String>) -> Unit, openAtom: ((String) -> Unit)? = null, onDecide: () -> Unit) {
     val db = koinInject<AppDatabase>()
@@ -459,10 +455,7 @@ internal fun AtomWorkspace(library: String, atoms: List<MemoryAtom>, galaxies: L
         }
     }
     var createManual by remember(library) { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        TextButton({ createManual = true }, enabled = enabled && !busy) { Text("＋ 手写记忆") }
-        TextButton({ showRemoved = true }, enabled = enabled && !busy) { Text("最近删除") }
-    }
+    ArchiveBindings(header, enabled && !busy, { showRemoved = true }, { createManual = true })
     if (createManual) {
         var statement by remember(library) { mutableStateOf("") }
         var date by remember(library) { mutableStateOf("") }
@@ -1361,5 +1354,19 @@ internal fun MemoryResult(label: String, file: MemoryFile?, tag: String, expande
                     maxLines = if (open) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis)
             }
         }
+    }
+}
+
+internal class ArchiveActions {
+    var actions by mutableStateOf<Pair<() -> Unit, () -> Unit>?>(null)
+}
+
+@Composable
+private fun ArchiveBindings(header: ArchiveActions, enabled: Boolean, trash: () -> Unit, add: () -> Unit) {
+    val remove by androidx.compose.runtime.rememberUpdatedState(trash)
+    val create by androidx.compose.runtime.rememberUpdatedState(add)
+    androidx.compose.runtime.DisposableEffect(header, enabled) {
+        header.actions = if (enabled) Pair({ remove() }, { create() }) else null
+        onDispose { header.actions = null }
     }
 }

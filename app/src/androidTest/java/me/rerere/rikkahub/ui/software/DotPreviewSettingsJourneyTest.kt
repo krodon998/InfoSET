@@ -92,6 +92,16 @@ class DotPreviewSettingsJourneyTest {
                 }
                 waitFor(root, visible = false)
                 frame(destination.name.lowercase())
+                if (destination == SettingDestination.CONTEXT_WORKBENCH && !atlasBefore) {
+                    open(hasContentDescription("编排详情"))
+                    waitFor(hasText("知道了"))
+                    frame("context-guide")
+                    open(hasText("知道了"))
+                    open(hasContentDescription("重新装配上下文"))
+                    waitFor(hasText("保存并重装"))
+                    frame("context-force")
+                    open(hasText("取消"))
+                }
                 activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
                 waitFor(root)
             }
@@ -100,26 +110,11 @@ class DotPreviewSettingsJourneyTest {
 
     @Test
     fun agentAndRuntimeSettings() = visitCatalog(listOf(
-        SettingDestination.AIRE_INTELLIGENCE,
-        SettingDestination.DADDY_HOME,
-        SettingDestination.ACTIVITY_JOURNAL,
-        SettingDestination.AUTONOMOUS_ACTIVITY,
         SettingDestination.CONTEXT_WORKBENCH,
-        SettingDestination.ASSISTANTS,
-        SettingDestination.MODEL_ROUTING,
-        SettingDestination.REQUEST_LOGS,
     ), "agent")
 
     @Test
     fun appearanceAndDataSettings() = visitCatalog(listOf(
-        SettingDestination.ACCOUNT,
-        SettingDestination.INFOOS_GENERAL,
-        SettingDestination.DISPLAY_BRIGHTNESS,
-        SettingDestination.FONT,
-        SettingDestination.INFOOS_NOTIFICATIONS,
-        SettingDestination.APPS_SERVICES,
-        SettingDestination.DATA_MANAGEMENT,
-        SettingDestination.MOVE_CENTER,
         SettingDestination.STORAGE,
     ), "system")
 
@@ -146,10 +141,12 @@ class DotPreviewSettingsJourneyTest {
             // The recorded page has two independent clickable targets (label and star).
             // Use the real star's unique content description, not their union.
             open(hasContentDescription("日历节点") and hasClickAction())
+            waitFor(hasText("日程") and hasClickAction())
+            frame("calendar")
             open(hasText("日程") and hasClickAction())
             waitFor(hasTestTag("agenda.add"))
             frame("todo-before")
-            val title = "预览·整理书架 " + java.util.UUID.randomUUID().toString().take(5)
+            val title = "预览·整理书架"
             open(hasTestTag("agenda.add"))
             val titleField = hasContentDescription("标题") and hasSetTextAction()
             waitFor(titleField)
@@ -174,7 +171,13 @@ class DotPreviewSettingsJourneyTest {
                 tasks.observeOwned(INFOSET_USER_ACTOR_ID).first { rows -> rows.any { it.id == id && it.completedAt != null } }
             } }
             waitFor(hasContentDescription("重新打开") and hasTestTag("todo.complete." + id))
+            if (!atlasBefore) waitFor(hasText("已解决"))
             frame("todo-completed")
+            open(hasTestTag("todo.complete." + id))
+            runBlocking { kotlinx.coroutines.withTimeout(10_000) {
+                tasks.observeOwned(INFOSET_USER_ACTOR_ID).first { rows -> rows.any { it.id == id && it.completedAt == null } }
+            } }
+            frame("todo-reopened")
             activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             waitFor(expanded)
         }

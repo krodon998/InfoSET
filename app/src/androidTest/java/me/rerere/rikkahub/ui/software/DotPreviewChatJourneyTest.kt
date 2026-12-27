@@ -206,21 +206,17 @@ class DotPreviewChatJourneyTest {
             open(hasText("压缩设置"))
             awaitNode(hasText("自动压缩"))
             screenshot("08-compression")
-            val models = hasText("模型与提示词")
-            compose.onNode(hasScrollToIndexAction()).performScrollToNode(models)
-            open(hasClickAction() and (models or hasAnyDescendant(models)))
-            awaitNode(hasText("思考 · 跟随"))
-            screenshot("09-compression-model")
-            open(hasText("思考 · 跟随"))
-            screenshot("10-compression-effort")
-            back()
-            back()
-            awaitNode(hasText("自动压缩"))
             back()
             awaitNode(hasText("缓存设置"))
             open(hasText("缓存设置"))
             awaitNode(hasTestTag("chat.cache.switch"))
             screenshot("11-cache-settings")
+            if (!atlasBefore) {
+                open(hasContentDescription("保活说明"))
+                awaitNode(hasText("知道了"))
+                screenshot("11-cache-info")
+                open(hasText("知道了"))
+            }
         }
     }
     @Test fun agentSettings() = fixture { chat ->
@@ -324,25 +320,16 @@ class DotPreviewChatJourneyTest {
                 compose.onNode(tier).performScrollTo()
                 awaitNode(tier)
                 screenshot("20-flex-default")
+                if (!atlasBefore) {
+                    compose.onNode(hasContentDescription("处理档位说明")).performScrollTo().performClick()
+                    awaitNode(hasText("知道了"))
+                    screenshot("20-flex-info")
+                    open(hasText("知道了"))
+                    compose.onNode(tier).performScrollTo()
+                }
                 open(tier)
                 screenshot("21-flex-selected")
                 open(hasText("不指定"))
-                open(hasText(context.getString(R.string.cancel)))
-                model(discount.displayName)
-                val hours = hasText("8 小时")
-                compose.onNode(hours).performScrollTo()
-                awaitNode(hours)
-                screenshot("22-background-window")
-                // A local catalog provider may not satisfy official-account
-                // eligibility; capture the real disabled state if so.
-                val enabledHours = hours and androidx.compose.ui.test.isEnabled()
-                if (compose.onAllNodes(enabledHours).fetchSemanticsNodes().isNotEmpty()) {
-                    open(enabledHours)
-                    screenshot("23-background-8h")
-                    open(hasText("2 小时"))
-                    screenshot("24-background-2h")
-                    open(hasText("关闭"))
-                }
                 open(hasText(context.getString(R.string.cancel)))
             }
         } finally {

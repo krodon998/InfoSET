@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -143,7 +144,7 @@ private fun TaskPrompts(actor: Assistant, settings: Settings, vm: AssistantDetai
         }
         Spacer(Modifier.height(32.dp))
     }
-    if (saving) AlertDialog(onDismissRequest = { saving = false }, title = { Text("另存任务预设") },
+    if (saving) SoftwareAlertDialog(onDismissRequest = { saving = false }, title = { Text("另存任务预设") },
         text = { OutlinedTextField(name, { name = it.take(48) }, singleLine = true, label = { Text("预设名称") },
             isError = name.trim() in book.presets) },
         confirmButton = { TextButton({
@@ -153,18 +154,18 @@ private fun TaskPrompts(actor: Assistant, settings: Settings, vm: AssistantDetai
         }, enabled = name.isNotBlank() && name.trim() !in book.presets && book.presets.size < 16) { Text("保存") } },
         dismissButton = { TextButton({ saving = false }) { Text("取消") } })
     manage?.let { label ->
-        AlertDialog(onDismissRequest = { manage = null }, title = { Text(label) },
+        SoftwareAlertDialog(onDismissRequest = { manage = null }, title = { Text(label) },
             text = { Column { TextButton({ name = label; rename = label; manage = null }) { Text("重命名") }; TextButton({ remove = label; manage = null }) { Text("删除", color = MaterialTheme.colorScheme.error) } } },
             confirmButton = { TextButton({ manage = null }) { Text("关闭") } })
     }
     rename?.let { old ->
-        AlertDialog(onDismissRequest = { rename = null }, title = { Text("重命名预设") },
+        SoftwareAlertDialog(onDismissRequest = { rename = null }, title = { Text("重命名预设") },
             text = { OutlinedTextField(name, { name = it.take(48) }, singleLine = true) },
             confirmButton = { TextButton({ write(book.revision) { it.rename(old, name.trim()) }; rename = null }, enabled = name.isNotBlank() && (name.trim() == old || name.trim() !in book.presets)) { Text("保存") } },
             dismissButton = { TextButton({ rename = null }) { Text("取消") } })
     }
     remove?.let { label ->
-        AlertDialog(onDismissRequest = { remove = null }, title = { Text("移除预设「$label」？") },
+        SoftwareAlertDialog(onDismissRequest = { remove = null }, title = { Text("移除预设「$label」？") },
             text = { Text("当前任务正文会保留。") },
             confirmButton = { TextButton({ write(book.revision) { it.forget(label) }; remove = null }) { Text("移除") } },
             dismissButton = { TextButton({ remove = null }) { Text("取消") } })

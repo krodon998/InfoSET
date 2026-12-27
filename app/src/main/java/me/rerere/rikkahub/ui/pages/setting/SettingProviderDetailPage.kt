@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.components.ui.SettingInfo
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -776,7 +777,17 @@ private fun ModelSettingsForm(
 
                         if ((model.providerOverwrite ?: parentProvider).isOfficialOpenAI() && model.type == ModelType.CHAT) {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("官方 API · 处理档位")
+                                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                    Text("官方 API · 处理档位")
+                                    SettingInfo("处理档位说明") {
+                                Text(if (model.supportsOfficialFlex())
+                                    "Flex 可能较慢；容量不足只按服务端延时有限重试，不自动换标准价。"
+                                    else "此模型的 Flex 未确认或不支持，不发送 Flex 参数。",
+                                    style = MaterialTheme.typography.bodySmall)
+                                Text("服务档位以响应 service_tier 为准；价格栏填写标准价，不代表实际账单。",
+                                    style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     listOf(null, OfficialOpenAITier.AUTO, OfficialOpenAITier.STANDARD, OfficialOpenAITier.FLEX).forEach { tier ->
                                         androidx.compose.material3.FilterChip(
@@ -792,12 +803,7 @@ private fun ModelSettingsForm(
                                         )
                                     }
                                 }
-                                Text(if (model.supportsOfficialFlex())
-                                    "Flex 可能较慢；容量不足只按服务端延时有限重试，不自动换标准价。"
-                                    else "此模型的 Flex 未确认或不支持，不发送 Flex 参数。",
-                                    style = MaterialTheme.typography.bodySmall)
-                                Text("服务档位以响应 service_tier 为准；价格栏填写标准价，不代表实际账单。",
-                                    style = MaterialTheme.typography.bodySmall)
+
                             }
                         }
 

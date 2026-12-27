@@ -2,6 +2,7 @@
 
 package me.rerere.rikkahub.ui.pages.chat
 
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
@@ -231,7 +232,7 @@ internal fun WindowArchive(
         } else if (route.targetId != null) nav.popBackStack() else active()
     }
     removing?.let { ids ->
-        AlertDialog(onDismissRequest = { removing = null },
+        SoftwareAlertDialog(onDismissRequest = { removing = null },
             title = { Text("移除选中的 ${ids.size} 条合流记录及归档分支？") },
             text = { Text("保留主线和已执行的操作。可在「已移除」中一起恢复。") },
             confirmButton = { TextButton(onClick = {
@@ -244,7 +245,7 @@ internal fun WindowArchive(
     val glass = if (android.os.Build.VERSION.SDK_INT >= 33 && !systemReducedMotion() && !dockPowerLimited()) rememberHazeState() else null
     var purge by remember(owner) { mutableStateOf<List<java.util.UUID>?>(null) }
     purge?.let { batches ->
-        AlertDialog(onDismissRequest = { purge = null }, title = { Text("彻底删除选中的 " + batches.size + " 批分支？") },
+        SoftwareAlertDialog(onDismissRequest = { purge = null }, title = { Text("彻底删除选中的 " + batches.size + " 批分支？") },
             text = { Text("这些分支和合流记录将无法恢复。保留主线。") },
             confirmButton = { TextButton({
                 purge = null

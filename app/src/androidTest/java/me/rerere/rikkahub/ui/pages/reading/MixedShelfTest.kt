@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.reading
 
+import me.rerere.rikkahub.ui.software.atlasBefore
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
@@ -155,6 +156,13 @@ class MixedShelfTest {
         waitFor(hasContentDescription("展开分组"))
         compose.onNodeWithContentDescription("展开分组").performClick()
         waitFor(hasTestTag("reading.group." + mine.groupId))
+        if (!atlasBefore) {
+            waitFor(hasText("整理伙伴分类"))
+            compose.onNode(hasTestTag("reading.group." + other.groupId)).assertDoesNotExist()
+        }
+        captureJourneyWindow("dot-life-13-shelf-own-groups.png")
+        if (!atlasBefore) compose.onNode(hasText("整理伙伴分类")).performClick()
+        waitFor(hasTestTag("reading.group." + mine.groupId))
         compose.onNodeWithTag("reading.group." + mine.groupId).performTouchInput { longClick(center) }
         compose.onNodeWithText("编辑分类").assertIsDisplayed()
         captureJourneyWindow("dot-life-12-shelf-group-menu.png")
@@ -194,6 +202,8 @@ class MixedShelfTest {
         compose.onNodeWithText("删除分类").assertIsDisplayed()
         compose.onNodeWithText("复制为我的分类").performClick()
         waitFor(hasText("已复制为我的分类，原分类未改动"))
+        Thread.sleep(350)
+        captureJourneyWindow("dot-life-15-shelf-notice.png")
         waitFor(hasText("伙伴分类（我的副本）"))
         runBlocking {
             val groups = books.observeGroups().first()

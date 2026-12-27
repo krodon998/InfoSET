@@ -40,6 +40,15 @@ class DotPreviewHabitatJourneyTest {
             await(floors)
             await(hasText("Atelier"))
             frame("01-atelier")
+            if (!atlasBefore) {
+                open(hasTestTag("habitat.desk.open"))
+                val scene = hasTestTag("habitat.desk.scene")
+                await(scene)
+                frame("01-desk")
+                compose.onNode(scene).performTouchInput { swipeLeft() }
+                open(hasText("回到栖所"))
+                await(floors)
+            }
             val list = compose.onNode(floors)
             list.performTouchInput { swipeUp() }
             list.performScrollToKey("collection")
@@ -51,9 +60,18 @@ class DotPreviewHabitatJourneyTest {
             frame("03-machine")
             list.performScrollToKey("head")
             open(hasContentDescription("栖所设置"))
-            await(hasText("允许栖所内部提醒"))
+            if (atlasBefore) await(hasText("允许栖所内部提醒")) else {
+                await(hasText("房间显示偏好"))
+                frame("04-folders")
+                open(hasText("通知") and hasClickAction())
+                await(hasText("允许栖所内部提醒"))
+            }
             frame("04-settings")
             activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            if (!atlasBefore) {
+                await(hasText("房间显示偏好"))
+                activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            }
             await(floors)
         }
     }

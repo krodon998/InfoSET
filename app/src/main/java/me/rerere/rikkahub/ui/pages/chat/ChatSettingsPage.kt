@@ -1,5 +1,10 @@
 package me.rerere.rikkahub.ui.pages.chat
 
+import me.rerere.hugeicons.stroke.TextSelection
+import me.rerere.hugeicons.stroke.Settings02
+import me.rerere.hugeicons.stroke.Colors
+import me.rerere.hugeicons.stroke.Search01
+import me.rerere.rikkahub.ui.components.ui.IntegerValue
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.KeyboardActions
@@ -167,12 +172,12 @@ private fun TrailingArrow() {
 
 
 @Composable
-private fun ChatSettingsScaffold(title: String, children: @Composable () -> Unit) {
+private fun ChatSettingsScaffold(title: String, extra: @Composable () -> Unit = {}, children: @Composable () -> Unit) {
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         topBar = { LargeFlexibleTopAppBar(title = { Text(title) },
-            navigationIcon = { BackButton() }, scrollBehavior = scroll, colors = CustomColors.topBarColors) },
+            navigationIcon = { BackButton() }, actions = { extra() }, scrollBehavior = scroll, colors = CustomColors.topBarColors) },
         containerColor = CustomColors.topBarColors.containerColor,
     ) { padding ->
         LazyColumn(
@@ -212,26 +217,27 @@ fun ChatSettingsFolderPage(
                 leadingContent = { CardGroupIcon(HugeIcons.Image02) },
                 headlineContent = { Text("界面背景") }, trailingContent = { TrailingArrow() })
             item(onClick = { nav.navigate(Screen.InfoOsSetting("FONT")) },
+                leadingContent = { CardGroupIcon(HugeIcons.TextSelection) },
                 headlineContent = { Text("字体") }, trailingContent = { TrailingArrow() })
             item(onClick = { nav.navigate(Screen.SettingPreferencesTheme) },
+                leadingContent = { CardGroupIcon(HugeIcons.Colors) },
                 headlineContent = { Text("主题") }, trailingContent = { TrailingArrow() })
             item(onClick = { nav.navigate(Screen.SettingPreferencesUI) },
+                leadingContent = { CardGroupIcon(HugeIcons.Settings02) },
                 headlineContent = { Text("界面偏好设置") }, trailingContent = { TrailingArrow() })
             item(onClick = { if (!maintenance.running) confirmRebuild = true },
-                headlineContent = { Text("搜索维护") },
-                supportingContent = {
+                leadingContent = { CardGroupIcon(HugeIcons.Search01) },
+                headlineContent = { Text("重建搜索索引") },
+                supportingContent = if (!maintenance.running && maintenance.result == null) null else ({
                     val (current, total) = maintenance.progress
-                    Column {
-                        Text(when {
-                            maintenance.running && total > 0 -> stringResource(R.string.search_page_rebuilding, current, total)
-                            maintenance.running -> stringResource(R.string.search_page_rebuilding_simple)
-                            maintenance.result == true -> "搜索索引已重建"
-                            maintenance.result == false -> "重建失败，可重试"
-                            else -> stringResource(R.string.search_page_rebuild_index)
-                        })
-                        if (maintenance.running) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
-                },
+                    Text(when {
+                        maintenance.running && total > 0 -> "正在重建 $current / $total"
+                        maintenance.running -> "正在重建…"
+                        maintenance.result == true -> "搜索索引已重建"
+                        else -> "重建失败，可重试"
+                    })
+                    if (maintenance.running) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }),
                 trailingContent = { TrailingArrow() })
 
         }
@@ -241,9 +247,9 @@ fun ChatSettingsFolderPage(
 @Composable
 fun ChatCacheSettingsPage(currentId: String?) {
     val window = remember(currentId) { currentId?.let { runCatching { Uuid.parse(it) }.getOrNull() } }
-    ChatSettingsScaffold("缓存设置") {
+    ChatSettingsScaffold("缓存设置", extra = { CachePolicyInfo() }) {
         if (window == null) {
-            Text("请从准备继续聊天的窗口打开缓存设置。")
+            Text("请从主时间线打开缓存设置。")
         } else {
             CacheKeepAliveCard(window)
         }
@@ -266,38 +272,38 @@ fun ChatCompressionSettingsPage(id: String, vm: SettingVM = koinViewModel()) {
                     onCheckedChange = { value -> vm.updateSettings { it.copy(enableProactiveCompress = value) } },
                     enabled = settings.enableAutoCompress,
                     headlineContent = { Text("无感压缩") })
-                formItem(headlineContent = { Text("距离上限提前压缩（K token）") }) {
-                    CompressionNumberField("提前量", settings.autoCompressHeadroomTokens / 1000, 1..128) { value ->
+                item(headlineContent = { Text("距离上限提前压缩（K token）") }, trailingContent = {
+                    IntegerValue("提前量", settings.autoCompressHeadroomTokens / 1000, 1..128) { value ->
                         vm.updateSettings { it.copy(autoCompressHeadroomTokens = value * 1000) }
                     }
-                }
-                formItem(headlineContent = { Text("默认保留原话条数") }) {
-                    CompressionNumberField("保留条数", settings.compressKeepRecentMessages, 2..1000) { value ->
+                })
+                item(headlineContent = { Text("默认保留原话条数") }, trailingContent = {
+                    IntegerValue("保留条数", settings.compressKeepRecentMessages, 2..1000) { value ->
                         vm.updateSettings { it.copy(compressKeepRecentMessages = value) }
                     }
-                }
-                formItem(headlineContent = { Text("压缩最大输出额度（token）") }) {
-                    CompressionNumberField("输出额度", settings.compressionOutputTokens, 512..131072) { value ->
+                })
+                item(headlineContent = { Text("压缩最大输出额度（token）") }, trailingContent = {
+                    IntegerValue("输出额度", settings.compressionOutputTokens, 512..131072) { value ->
                         vm.updateSettings { it.copy(compressionOutputTokens = value) }
                     }
-                }
-                formItem(headlineContent = { Text("摘要目标长度（token）") }) {
-                    CompressionNumberField("摘要目标", settings.compressionSummaryTargetTokens, 256..3072) { value ->
+                })
+                item(headlineContent = { Text("摘要目标长度（token）") }, trailingContent = {
+                    IntegerValue("摘要目标", settings.compressionSummaryTargetTokens, 256..3072) { value ->
                         vm.updateSettings { it.copy(compressionSummaryTargetTokens = value) }
                     }
-                }
+                })
             }
             if (settings.enableAutoCompress) CardGroup {
-                formItem(headlineContent = { Text("普通自动压缩比例（%）") }) {
-                    CompressionNumberField("比例", (settings.autoCompressThreshold * 100f).toInt(), 50..95) { value ->
+                item(headlineContent = { Text("普通自动压缩比例（%）") }, trailingContent = {
+                    IntegerValue("比例", (settings.autoCompressThreshold * 100f).toInt(), 50..95) { value ->
                         vm.updateSettings { it.copy(autoCompressThreshold = value / 100f) }
                     }
-                }
-                formItem(headlineContent = { Text("新增对话自动阈值（K token）") }) {
-                    CompressionNumberField("阈值", settings.autoCompressTokenThreshold / 1000, 20..120) { value ->
+                })
+                item(headlineContent = { Text("新增对话自动阈值（K token）") }, trailingContent = {
+                    IntegerValue("阈值", settings.autoCompressTokenThreshold / 1000, 20..120) { value ->
                         vm.updateSettings { it.copy(autoCompressTokenThreshold = value * 1000) }
                     }
-                }
+                })
             }
             CardGroup {
                 item(onClick = { nav.navigate(Screen.ChatCompressionModels(id)) },
@@ -305,32 +311,6 @@ fun ChatCompressionSettingsPage(id: String, vm: SettingVM = koinViewModel()) {
             }
         }
     }
-}
-
-@Composable
-private fun CompressionNumberField(label: String, value: Int, range: IntRange, onCommit: (Int) -> Unit) {
-    var draft by remember(value) { mutableStateOf(value.toString()) }
-    val focusManager = LocalFocusManager.current
-    var wasFocused by remember { mutableStateOf(false) }
-    val parsed = draft.toIntOrNull()
-    val error = parsed == null || parsed !in range
-    fun commit() {
-        val number = draft.toIntOrNull()
-        if (number != null && number in range) {
-            if (number != value) onCommit(number)
-        } else draft = value.toString()
-    }
-    OutlinedTextField(
-        value = draft, onValueChange = { text -> if (text.length <= 8 && text.all(Char::isDigit)) draft = text },
-        modifier = Modifier.fillMaxWidth().onFocusChanged { state ->
-            if (wasFocused && !state.isFocused) commit()
-            wasFocused = state.isFocused
-        },
-        singleLine = true, label = { Text(label) }, isError = error,
-        supportingText = { if (error) Text("${range.first}–${range.last}") },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = { commit(); focusManager.clearFocus() }),
-    )
 }
 
 @Composable

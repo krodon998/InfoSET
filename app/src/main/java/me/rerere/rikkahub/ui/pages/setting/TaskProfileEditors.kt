@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -71,7 +72,7 @@ internal fun TaskProfileBudgetEditor(settings: Settings, owner: Uuid?, task: Tas
     fun valid(value: String) = value.isBlank() || (value.toIntOrNull()?.let { it > 0 } == true)
     val outputValid = valid(output) && (outputSupported || output.isBlank()) &&
         (task != TaskModelKey.COMPRESSION || output.toIntOrNull()?.let { it > 0 } == true)
-    AlertDialog(onDismissRequest = close, title = { Text(task.taskLabel() + " · 请求设置") },
+    SoftwareAlertDialog(onDismissRequest = close, title = { Text(task.taskLabel() + " · 请求设置") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (textTask) OutlinedTextField(output, { output = it.filter(Char::isDigit).take(9) },
@@ -132,7 +133,7 @@ internal fun TaskProfileContextEditor(settings: Settings, owner: Uuid?, task: Ta
     }
     val valid = rows.all { it.text.isNotBlank() && it.text.length <= 64000 && it.role in roles &&
         (it.tokenBudget == null || it.tokenBudget > 0) }
-    AlertDialog(onDismissRequest = close, title = { Text(task.taskLabel() + " · 上下文编排") },
+    SoftwareAlertDialog(onDismissRequest = close, title = { Text(task.taskLabel() + " · 上下文编排") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("这些说明只附加到本任务获准输入；不会读取其他 Agent 的对话、私库或未授权来源。",

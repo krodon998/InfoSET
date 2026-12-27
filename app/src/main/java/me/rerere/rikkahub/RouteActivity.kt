@@ -1,5 +1,8 @@
 package me.rerere.rikkahub
 
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
+import me.rerere.rikkahub.ui.components.ui.noticeLens
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -1630,6 +1633,8 @@ class RouteActivity : ComponentActivity() {
                             SetAxis.CORE -> backStack.size == 2 && activeScreen == Screen.Habitat
                             SetAxis.ARMILLARY -> backStack.lastOrNull() == Screen.SetArmillary
                         }
+                        val noticeSource = rememberHazeState()
+                        Box(Modifier.fillMaxSize().hazeSource(noticeSource)) {
                         SetAxisFrame(axis, primaryVisible, { target ->
                             travelToAxis(target)
                         }) {
@@ -1746,7 +1751,9 @@ class RouteActivity : ComponentActivity() {
                                 }
                             }
                         }
+                        }
                         Toaster(
+                            glass = noticeLens(noticeSource),
                             state = toastState,
                             modifier = Modifier.align(Alignment.TopCenter),
                         )

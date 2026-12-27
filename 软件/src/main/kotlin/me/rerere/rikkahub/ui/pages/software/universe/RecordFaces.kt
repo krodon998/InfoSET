@@ -1,5 +1,10 @@
 package me.rerere.rikkahub.ui.pages.software.universe
 
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -62,6 +67,7 @@ internal fun BoxScope.RecordFaces(
     detailFooter: (Int) -> Unit,
     opticalShiftY: Float,
     opticalTopPx: Int,
+    camera: UniverseCamera?,
 ) {
     val p = Infoset.palette
     val t = Infoset.type
@@ -99,15 +105,6 @@ internal fun BoxScope.RecordFaces(
                     }
                 }
                 RecordButton(RecordIcon.Info, "星系信息", Modifier.testTag("memory.galaxy.focused.info"), enabled = detailInteractive) { info(galaxy.id) }
-            }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                // The two principal actions are independent of the playback cursor. Opening the
-                // workbench does not start another review, and showing lyrics does not pause it.
-                QuietAction(if (working) "整理进度" else "整理", { review(galaxy.id) },
-                    Modifier.weight(1f).testTag("memory.record.review.primary"), enabled = detailInteractive)
-                QuietAction("看账本", { record.reveal(true) },
-                    Modifier.weight(1f).testTag("memory.record.ledger"), enabled = detailInteractive)
             }
             Text(track?.statement ?: "这个星系还没有记忆", style = t.body, color = p.ink,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -224,7 +221,21 @@ internal fun BoxScope.RecordFaces(
         }
     }
     RecordArm(Modifier.fillMaxSize().padding(bottom = bottom), turn, p.ink, bottom, opticalShiftY, opticalTopPx,
-        record.playing && track != null, index.toFloat() / (tracks.size - 1).coerceAtLeast(1))
+        record.playing && track != null, index.toFloat() / (tracks.size - 1).coerceAtLeast(1), camera, record.optics)
+    // Limit accessibility focus to the moving pivot. Keep raw taps and drags on the scene.
+    if (detailInteractive) BoxWithConstraints(Modifier.fillMaxSize().padding(bottom = bottom)) {
+        val width = constraints.maxWidth.toFloat()
+        val height = constraints.maxHeight.toFloat()
+        Box(Modifier.offset {
+            val mid = ((height + bottom.toPx()) * .5f + opticalShiftY).coerceIn(0f, height)
+            val top = opticalTopPx.toFloat().coerceIn(0f, mid)
+            val at = armBearing(width, top, 2f * (mid - top), camera?.yaw ?: 0f, camera?.pitch ?: 0f)
+            IntOffset((at.x - 24.dp.toPx()).roundToInt(), (at.y - 24.dp.toPx()).roundToInt())
+        }.size(48.dp).testTag("memory.decision.lens").semantics {
+            contentDescription = "唱臂与引力透镜"
+            onClick("查看决策档案") { record.readingDecision = true; true }
+        })
+    }
     if (lyricsInteractive) Box(Modifier.align(Alignment.BottomEnd)
         .padding(end = 14.dp, bottom = bottom + 5.dp).size(56.dp)
         .testTag("memory.record.mini.disc")
@@ -249,12 +260,16 @@ private fun Modifier.lyricBottomFade(state: androidx.compose.foundation.lazy.Laz
         }
     }
 
+private fun armBearing(width: Float, top: Float, height: Float, yaw: Float, pitch: Float) =
+    Offset(width * (.815f + .038f * sin(yaw)), top + height * (.173f + .048f * sin(pitch)))
+
 /** Slide the bearing along its arc and fold both segments around it. The near
  * edge casts a longer shadow while the stylus is raised. No independent clocks. */
 @Composable
 private fun RecordArm(
     modifier: Modifier, turn: Float, color: Color, bottom: Dp,
     opticalShiftY: Float, opticalTopPx: Int, playing: Boolean, progress: Float,
+    camera: UniverseCamera?, optics: DecisionOptics,
 ) {
     val p = Infoset.palette
     val motion = Infoset.env.atlasMotion
@@ -271,7 +286,10 @@ private fun RecordArm(
         val spindle = Offset(size.width - 42.dp.toPx(), size.height - 33.dp.toPx())
         val lift = if (motion) 4f * turn * (1f - turn) else 0f
         val armScale = 1f - .53f * turn
-        val bearing = Offset(size.width * .866f, top + h * .153f)
+        val azimuth = camera?.yaw ?: 0f
+        val elevation = camera?.pitch ?: 0f
+        val magnification = (camera?.zoom ?: 1f).coerceIn(.6f, 2f)
+        val bearing = armBearing(size.width, top, h, azimuth, elevation)
         val pivot = bearing * (1f - turn) + (spindle + Offset(.80f, -.80f) * r) * turn +
             Offset(.54f, -1.6f) * (r * lift)
         val angle = (raised * -.15f + (groove - .5f) * .106f) * (1f - turn) - lift * .24f
@@ -280,7 +298,13 @@ private fun RecordArm(
         fun fold(x: Float, y: Float, endX: Float, endY: Float): Offset {
             val shaft = (Offset(size.width * x, top + h * y) - bearing) * (1f - turn) +
                 Offset(endX, endY) * (r * turn)
-            return pivot + Offset(c * shaft.x - s * shaft.y, s * shaft.x + c * shaft.y)
+            val yaw = .54f * sin(azimuth) * (1f - turn)
+            val pitch = .4f * sin(elevation) * (1f - turn)
+            val z = shaft.x * sin(yaw)
+            val scale = 1f / (1f - (z * cos(pitch) + shaft.y * sin(pitch)) / size.maxDimension)
+            val dx = shaft.x * cos(yaw) * scale
+            val dy = (shaft.y * cos(pitch) - z * sin(pitch)) * scale
+            return pivot + Offset(c * dx - s * dy, s * dx + c * dy)
         }
         val elbow = fold(.787f, .397f, -.06f, .94f)
         val stylus = fold(.597f, .486f, -.51f, 1.24f)
@@ -306,6 +330,8 @@ private fun RecordArm(
             drawLine(shade, a - normal * .36f, b - normal * .36f, w * .25f, StrokeCap.Round, alpha = .52f)
             drawLine(Color.White, a + normal * .18f, b + normal * .18f, w * .31f, StrokeCap.Round, alpha = .9f)
         }
+        optics.project(pivot, elbow, stylus, r * (1.52f + .23f * magnification), azimuth, elevation, density)
+        if (turn < 1f) optics.paint(this, false, 1f - turn)
         metal(pivot, elbow, 2.05f)
         metal(elbow, stylus, 2.05f)
         metal(stylus, stylus + (elbow - stylus) * .26f, 5.4f)
@@ -316,6 +342,7 @@ private fun RecordArm(
         drawCircle(p.sheet, hub * .89f, pivot, alpha = .86f)
         drawCircle(steel, hub * .56f, pivot, style = Stroke(.86.dp.toPx() * armScale))
         drawCircle(color, hub * .21f, pivot)
+        if (turn < 1f) optics.paint(this, true, 1f - turn)
     }
 }
 

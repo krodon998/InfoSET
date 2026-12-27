@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -56,7 +57,7 @@ internal fun DiscountTaskReviewDialog(task: TaskEntity, close: () -> Unit, store
                 e.message != "Failed requirement.") e.message.orEmpty() else "未能确认操作，请检查模型配置与现有记录。" }
             finally { busy = false } }
     }
-    AlertDialog(onDismissRequest=close, title={ Text("后台分析这条待办") }, text={
+    SoftwareAlertDialog(onDismissRequest=close, title={ Text("后台分析这条待办") }, text={
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Text("只发送这条待办的标题和说明，请模型给出下一步建议。不会执行、改写或创建待办。官方会临时保留响应以供取回。")
             Text(task.title, style=MaterialTheme.typography.titleSmall)

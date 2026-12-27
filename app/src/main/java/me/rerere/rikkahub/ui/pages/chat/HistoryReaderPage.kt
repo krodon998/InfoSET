@@ -333,13 +333,7 @@ internal fun WindowBrowser(
         null
     }
     if (creating) {
-        AlertDialog(
-            modifier = Modifier.windowMenuGlass(windowGlass, 30),
-            shape = RoundedCornerShape(30.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(
-                alpha = if (windowGlass != null) .46f else .97f
-            ),
-            tonalElevation = 0.dp,
+        SoftwareAlertDialog(
             onDismissRequest = { creating = false },
             title = { Text("创建新窗口") },
             text = {

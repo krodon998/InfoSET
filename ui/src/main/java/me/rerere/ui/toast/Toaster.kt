@@ -69,6 +69,7 @@ import kotlin.math.sign
 fun Toaster(
     state: ToasterState,
     modifier: Modifier = Modifier,
+    glass: Modifier? = null,
 ) {
     val motionScheme = MaterialTheme.motionScheme
     Column(
@@ -96,6 +97,7 @@ fun Toaster(
                 ) {
                     ToastContent(
                         item = item,
+                            glass = glass,
                         onDismiss = { state.dismiss(item) },
                         modifier = Modifier.padding(vertical = 4.dp),
                     )
@@ -108,10 +110,14 @@ fun Toaster(
 @Composable
 private fun ToastContent(
     item: ToastItem,
+    glass: Modifier?,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = toastColors(item.type)
+    val scheme = MaterialTheme.colorScheme
+    val original = toastColors(item.type)
+    val colors = if (glass == null) original else original.copy(container = Color.Transparent,
+        content = scheme.onSurface, iconTint = if (item.type == ToastType.Error) scheme.error else scheme.primary)
     val scope = rememberCoroutineScope()
     val offsetX = remember { Animatable(0f) }
     var width by remember { mutableIntStateOf(0) }
@@ -124,7 +130,7 @@ private fun ToastContent(
         shape = RoundedCornerShape(24.dp),
         color = colors.container,
         contentColor = colors.content,
-        shadowElevation = 6.dp,
+        shadowElevation = if (glass != null) 0.dp else 6.dp,
         modifier = modifier
             .onSizeChanged { width = it.width }
             .graphicsLayer {
@@ -145,7 +151,8 @@ private fun ToastContent(
                     }
                 },
             )
-            .semantics { liveRegion = LiveRegionMode.Polite },
+            .semantics { liveRegion = LiveRegionMode.Polite }
+            .then(glass ?: Modifier),
     ) {
         Row(
             modifier = Modifier

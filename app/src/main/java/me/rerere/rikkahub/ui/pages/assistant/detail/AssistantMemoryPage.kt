@@ -1,5 +1,9 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
+import me.rerere.hugeicons.stroke.Delete02
+import me.rerere.hugeicons.stroke.Add01
+import me.rerere.rikkahub.ui.components.ui.IntegerValue
+import me.rerere.rikkahub.ui.components.ui.SettingInfo
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.border
@@ -348,12 +352,25 @@ fun AssistantMemoryPage(
         )
     }
 
+    val header = remember(vm.memoryId, selectedSection) { ArchiveActions() }
     Scaffold(
         topBar = {
             if (management) {
                 androidx.compose.material3.TopAppBar(
                     title = {
-                        Text(memoryTitle(selectedSection))
+                        Text(if (selectedSection == "galaxies") "星系 · " + memoryGalaxies.count { it.status == "ACTIVE" }
+                            else memoryTitle(selectedSection))
+                    },
+                    actions = {
+                        if (selectedSection == "galaxies" || selectedSection == "organize") {
+                            val enabled = header.actions != null
+                            androidx.compose.material3.IconButton(onClick = { header.actions?.first?.invoke() }, enabled = enabled) {
+                                androidx.compose.material3.Icon(HugeIcons.Delete02, "最近删除")
+                            }
+                            androidx.compose.material3.IconButton(onClick = { header.actions?.second?.invoke() }, enabled = enabled) {
+                                androidx.compose.material3.Icon(HugeIcons.Add01, if (selectedSection == "organize") "手动记忆" else "新建星系")
+                            }
+                        }
                     },
                     navigationIcon = {
                         SoftwareVisualHost {
@@ -456,11 +473,11 @@ fun AssistantMemoryPage(
                             androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
                         }
                         if (group == "organize") AtomWorkspace(
-                            vm.memoryId, visibleMemoryAtoms, memoryGalaxies.filter { it.status == "ACTIVE" },
+                            header, vm.memoryId, visibleMemoryAtoms, memoryGalaxies.filter { it.status == "ACTIVE" },
                             sourceWindow, fromGalaxy, assistant.enableMemory, consolidation.running || stepBusy,
                             ownerId = assistant.id.toString(),
                             classify = vm::organizeSelected, openAtom = { atom -> navController.navigate(Screen.AssistantMemory(id, true, "organize/atom/$atom")) }, onDecide = { selectedSection = "decisions" })
-                        if (group == "galaxies") GalaxyWorkspace(vm.memoryId, memoryGalaxies,
+                        if (group == "galaxies") GalaxyWorkspace(header, vm.memoryId, memoryGalaxies,
                             assistant, running = consolidation.running || stepBusy) { galaxy, tab ->
                             navController.navigate(Screen.AssistantMemory(id, true, "galaxies/$tab/$galaxy"))
                         }
@@ -587,29 +604,13 @@ private fun MemoryCapacityEditor(
     title: String, value: Int, default: Int, range: IntRange, note: String,
     save: (Int) -> Unit,
 ) {
-    var editing by remember { mutableStateOf(false) }
-    var input by remember(value) { mutableStateOf(value.toString()) }
     CardGroup {
-        item(
-            onClick = { input = value.toString(); editing = true },
-            headlineContent = { Text(title) },
-            supportingContent = { Text(note) },
-            trailingContent = { Text(value.toString()) },
-        )
-    }
-    if (editing) {
-        val valid = if (input.isBlank()) default else input.toIntOrNull()?.takeIf { it in range }
-        SoftwareAlertDialog(
-            onDismissRequest = { editing = false },
-            title = { Text(title) },
-            text = { TextField(value = input, onValueChange = { input = it }, singleLine = true,
-                supportingText = { Text("范围 ${range.first}–${range.last}；留空恢复默认 $default") },
-                isError = valid == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)) },
-            confirmButton = { TextButton(enabled = valid != null, onClick = {
-                valid?.let(save); editing = false
-            }) { Text("保存") } },
-            dismissButton = { TextButton(onClick = { editing = false }) { Text("取消") } },
-        )
+        item(headlineContent = {
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text(title, Modifier.weight(1f, fill = false))
+                SettingInfo(title) { Text(note); Text("范围 ${range.first}–${range.last}，留空恢复默认 $default") }
+            }
+        }, trailingContent = { IntegerValue(title, value, range, default, save) })
     }
 }
 
@@ -629,7 +630,6 @@ private fun MemoryAutoTriggerEditor(
     CardGroup {
         item(onClick = { editing = true },
             headlineContent = { Text("自动启动条件") },
-            supportingContent = { Text("有变化才进入检查；任一已填写条件满足即可启动。手动处理不受限。") },
             trailingContent = { Text(labels.takeIf { it.isNotEmpty() }?.joinToString(" / ") ?: "有变化") })
     }
     if (editing) {

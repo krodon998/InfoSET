@@ -822,9 +822,16 @@ private fun WriteFutureLetter(service: MailboxDraftService, recipientId: String,
                 Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                IText("收件人 · $recipient", Infoset.type.label)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    IText("收件人 · $recipient", Infoset.type.label, Modifier.weight(1f), maxLines = 2)
+                    Box(Modifier.background(palette.accent.copy(alpha = .07f), RoundedCornerShape(22.dp))
+                        .padding(horizontal = 10.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                        if (sealing) IText("可拆信日 · $date", Infoset.type.bodySmall, Modifier.padding(vertical = 10.dp))
+                        else QuietAction("可拆信日 · $date", { calendarOpen = true }, color = palette.accent)
+                    }
+                }
                 if (sealing) {
-                    IText("可拆信日 · $date", Infoset.type.bodySmall)
                     Ornament(Modifier.fillMaxWidth().height(160.dp)) {
                         val pad = 5.dp.toPx()
                         envelope(
@@ -837,7 +844,6 @@ private fun WriteFutureLetter(service: MailboxDraftService, recipientId: String,
                     if (title.isNotBlank()) IText(title, Infoset.type.title)
                     IText("寄出后正文和可拆信日固定。", Infoset.type.bodySmall)
                 } else {
-                    QuietAction("可拆信日 · $date", { calendarOpen = true }, color = palette.accent)
                     Column(
                         Modifier.fillMaxWidth().background(palette.paper, RoundedCornerShape(20.dp)).padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),

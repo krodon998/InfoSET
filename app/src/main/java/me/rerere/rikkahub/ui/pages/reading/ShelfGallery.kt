@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.ui.pages.reading
 
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
+import me.rerere.rikkahub.ui.components.ui.GlassNotice
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -101,7 +104,11 @@ internal fun ShelfScene(
         ownMemberships.groupBy { it.groupId }.mapValues { (_, rows) -> rows.mapTo(hashSetOf()) { it.readingItemId } }
     }
     var showGroups by rememberSaveable { mutableStateOf(false) }
-    val groups by remember(repository) { repository.observeGroups() }.collectAsState(emptyList())
+    val availableGroups by remember(repository) { repository.observeGroups() }.collectAsState(emptyList())
+    var managingPartner by rememberSaveable(actor) { mutableStateOf(false) }
+    val groups = remember(availableGroups, actor, managingPartner) {
+        availableGroups.filter { it.ownerActorId == owner || (managingPartner && it.ownerActorId == actor) }
+    }
     val series by remember(repository) { repository.observeSeries() }.collectAsState(emptyList())
     val titles = remember(series) { series.associate { it.seriesId to it.title } }
     val activity by remember(repository) { repository.observeSeriesActivity() }.collectAsState(emptyList())
@@ -409,7 +416,9 @@ internal fun ShelfScene(
             else -> select("all")
         }
     }
-    Box(Modifier.fillMaxSize().background(p.base).testTag("reading.shelf")) {
+    val noticeSource = rememberHazeState()
+    Box(Modifier.fillMaxSize().testTag("reading.shelf")) {
+        Box(Modifier.fillMaxSize().hazeSource(noticeSource).background(p.base)) {
         val spine = view == BindingView.Spine
         val trayOpen = panel in setOf("new", "group", "ungroup", "remove", "purge")
         val accent = if (p.night) Color(0xffc2cdda) else Color(0xff384f67)
@@ -621,6 +630,15 @@ internal fun ShelfScene(
                             .verticalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             choice("recent", "最近阅读")
                             groups.forEach { choice(it.groupId, it.name) }
+                        if (actor != owner && availableGroups.any { it.ownerActorId == actor }) {
+                            TextButton(enabled = !edit, modifier = Modifier.testTag("reading.partner.organize"), onClick = {
+                                if (managingPartner && group?.ownerActorId == actor) {
+                                    select("all")
+                                    chosen = arrayListOf()
+                                }
+                                managingPartner = !managingPartner
+                            }) { Text(if (managingPartner) "收起伙伴分类" else "整理伙伴分类") }
+                        }
                             TextButton(enabled = !edit, onClick = { sourceFolderId = null; sourceBrowser = true },
                                 modifier = Modifier.testTag("reading.source.directory")) { Text("来源文件夹") }
                             ShelfButton(ShelfTool.Group, enabled = !edit, name = "新建分组") {
@@ -691,7 +709,6 @@ internal fun ShelfScene(
                                                     partnerUnlink = sourceGroup to expandedChoices.toList()
                                                 }
                                             }
-                                            Text("我的分类", Modifier.padding(horizontal = 6.dp), color = p.ink2)
                                             mine.forEach { g ->
                                                 val members = ownMembershipByGroup[g.groupId].orEmpty()
                                                 val any = expandedChoices.any { it in members }
@@ -859,7 +876,8 @@ internal fun ShelfScene(
                     notice,
                 )
             }
-            SnackbarHost(notice, Modifier.align(Alignment.BottomCenter).padding(bottom = 82.dp))
+            }
+        GlassNotice(notice, noticeSource, Modifier.align(Alignment.BottomCenter).padding(bottom = 82.dp))
         }
     }
 }

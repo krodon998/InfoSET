@@ -186,6 +186,7 @@ def capture(chapter, root, revision):
             proc = subprocess.Popen(
                 ["adb", "shell", "am", "instrument", "-w", "-e", "class", chapter["method"],
                  "-e", "captureSoftwareHome", "true", "-e", "captureAtlas", "true",
+                 "-e", "atlasVariant", os.environ.get("ATLAS_VARIANT", "after"),
                  "-e", "captureWalkthrough", "true", "-e", "deliveryPhase", "both", RUNNER],
                 stdout=sink, stderr=subprocess.STDOUT, text=True)
             end = time.monotonic() + 415
@@ -337,7 +338,7 @@ def main():
         return
     root = args.out / args.group
     root.mkdir(parents=True, exist_ok=True)
-    revision = command(["git", "rev-parse", "HEAD"]).stdout.strip()
+    revision = os.environ.get("ATLAS_SOURCE") or command(["git", "rev-parse", "HEAD"]).stdout.strip()
     selected = [x for x in selected if x["group"] == args.group]
     if not selected:
         parser.error("No selected chapters in group " + args.group)
