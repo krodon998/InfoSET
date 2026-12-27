@@ -38,8 +38,38 @@ case_failure_diagnostics() {
         | tail -n 100 | redact_failure_diagnostics || true
 }
 
+# Only a proven system launcher ANR can disrupt the platform's foreground
+# clipboard permission. This script's CI + qemu guards above must remain in
+# force. Never retry ordinary application assertions or touch a real device.
+clipboard_launcher_anr_active() {
+    local events windows
+    events=$(timeout 20s adb logcat -b events -d -t 1200 -v threadtime am_anr:I '*:S') || return 1
+    grep -Eq 'am_anr.*com\.android\.launcher3.*Input dispatching timed out' <<< "$events" || return 1
+    windows=$(timeout 20s adb shell dumpsys window windows) || return 1
+    grep -Eiq 'Application Not Responding.*com\.android\.launcher3|com\.android\.launcher3.*Application Not Responding|Quickstep isn.t responding' <<< "$windows"
+}
+
+recover_clipboard_launcher_anr() {
+    local windows
+    printf '%s\n' 'Stock Quickstep ANR overlay confirmed on synthetic CI emulator; clearing only that launcher process'
+    timeout 20s adb shell am force-stop com.android.launcher3 || return 1
+    for ((i=0; i<10; i++)); do
+        windows=$(timeout 20s adb shell dumpsys window windows) || return 1
+        if ! grep -Eiq 'Application Not Responding|Quickstep isn.t responding' <<< "$windows"; then
+            return 0
+        fi
+        sleep 1
+    done
+    printf '%s\n' 'System ANR dialog did not disappear; no clipboard retry' >&2
+    return 1
+}
+
 run_case() {
     local result status=0
+    local clipboard_case=me.rerere.rikkahub.ui.pages.chat.ChatExportSheetTest
+    if [[ "$1" == "$clipboard_case" && "${3:-}" != launcher-retry ]] && clipboard_launcher_anr_active; then
+        recover_clipboard_launcher_anr || return 1
+    fi
     printf 'Running %s (%s)\n' "$1" "$2"
     result=$(timeout 360s adb shell am instrument -w -e class "$1" -e deliveryPhase "$2" "$runner" 2>&1) || status=$?
     printf '%s\n' "$result"
@@ -48,6 +78,16 @@ run_case() {
         grep -Eq '(^INSTRUMENTATION_FAILED:|^INSTRUMENTATION_RESULT: shortMsg=|^INSTRUMENTATION_CODE: 0[[:space:]]*$|^FAILURES!!!)' <<< "$result"
     then
         case_failure_diagnostics "$status"
+        if [[ "$1" == "$clipboard_case" && "${3:-}" != launcher-retry ]] &&
+            grep -q 'copySelectionIncludesToolsOnlyWhenRequested' <<< "$result" &&
+            grep -q 'ComposeTimeoutException' <<< "$result" &&
+            clipboard_launcher_anr_active
+        then
+            recover_clipboard_launcher_anr || return 1
+            printf '%s\n' 'Retrying the full clipboard class once; original failed instrumentation and ANR logs retained above.'
+            run_case "$1" "$2" launcher-retry
+            return $?
+        fi
         return 1
     fi
 }

@@ -19,6 +19,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.uuid.Uuid
 import me.rerere.ai.core.MessageRole
@@ -80,6 +81,20 @@ class ChatExportSheetTest {
         )
         var visible by mutableStateOf(true)
         val dismissed = AtomicBoolean(false)
+        // Clipboard reads are foreground-only on modern Android. Do not open
+        // the sheet while the host is still waiting for its Activity window.
+        fun awaitHostFocus(stage: String) {
+            try {
+                compose.waitUntil(15_000) {
+                    var focused = false
+                    compose.runOnUiThread { focused = context.hasWindowFocus() }
+                    focused
+                }
+            } catch (failure: Throwable) {
+                throw AssertionError("Clipboard host window did not regain focus: $stage", failure)
+            }
+        }
+        awaitHostFocus("before opening clipboard sheet")
         compose.setContent {
             CompositionLocalProvider(
                 LocalSettings provides settings,
@@ -98,34 +113,51 @@ class ChatExportSheetTest {
         fun click(id: Int) = compose.onNodeWithText(context.getString(id)).performScrollTo().performClick()
         val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val observed = AtomicReference<String?>()
+        val clipboardEvents = AtomicInteger(0)
         fun readClip(): String? = manager.primaryClip
             ?.takeIf { it.itemCount > 0 && it.description.label == "Markdown" }
             ?.getItemAt(0)?.text?.toString()
         // Capture the real platform event while the dialog is still focused.
         // If the system overlay delays it, read from the Activity after focus returns.
         val listener = ClipboardManager.OnPrimaryClipChangedListener {
+            clipboardEvents.incrementAndGet()
             readClip()?.let(observed::set)
         }
         compose.runOnUiThread { manager.addPrimaryClipChangedListener(listener) }
         try {
             fun copy(previous: String? = null): String {
                 observed.set(null)
-                click(R.string.copy)
-                compose.waitUntil(timeoutMillis = 10_000) { dismissed.get() }
+                val eventsBefore = clipboardEvents.get()
+                var focusedRead = false
                 var copied: String? = null
-                compose.waitUntil(timeoutMillis = 15_000) {
-                    copied = observed.get()?.takeIf { it != previous }
-                    if (copied == null) compose.runOnUiThread {
-                        if (context.hasWindowFocus()) {
-                            copied = readClip()?.takeIf { it != previous }
+                try {
+                    click(R.string.copy)
+                    compose.waitUntil(timeoutMillis = 10_000) { dismissed.get() }
+                    compose.waitUntil(timeoutMillis = 15_000) {
+                        copied = observed.get()?.takeIf { it != previous }
+                        if (copied == null) compose.runOnUiThread {
+                            if (context.hasWindowFocus()) {
+                                focusedRead = true
+                                copied = readClip()?.takeIf { it != previous }
+                            }
                         }
+                        copied != null
                     }
-                    copied != null
+                } catch (failure: Throwable) {
+                    // Never print the clipboard contents, only focus/event evidence.
+                    throw AssertionError(
+                        "Clipboard platform read failed: phase=${if (previous == null) "plain" else "tools"}, " +
+                            "dismissed=${dismissed.get()}, focusedRead=$focusedRead, " +
+                            "clipboardEvents=${clipboardEvents.get() - eventsBefore}, " +
+                            "observedMarkdown=${observed.get() != null}",
+                        failure,
+                    )
                 }
                 return checkNotNull(copied)
             }
             val plain = copy()
             assertEquals(expectedPlain, plain)
+            awaitHostFocus("before reopening clipboard sheet")
             compose.runOnIdle { dismissed.set(false); visible = true }
             // Settings rows deliberately reserve pointer taps for the thumb.
             // Exercise the labeled accessibility switch action, not a tap on
