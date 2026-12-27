@@ -409,7 +409,7 @@ internal fun ModelSelectionPage(
                     ) {
                         Row(Modifier.fillMaxWidth().testTag("routing.default").toggleable(
                             value = followsDefault, role = Role.Checkbox,
-                            onValueChange = { followsDefault = it; if (!it) selected = emptyList() }
+                            onValueChange = { _ -> followsDefault = true; selected = emptyList() }
                         ).padding(horizontal = 14.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {

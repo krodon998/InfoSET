@@ -15,6 +15,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
@@ -62,6 +63,12 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.RouteActivity
 import me.rerere.rikkahub.data.ai.tools.windowTimelineTool
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.TaskModelKey
+import me.rerere.rikkahub.data.datastore.localTaskModelProfile
+import me.rerere.rikkahub.data.datastore.routingForTaskProfile
+import me.rerere.rikkahub.data.datastore.resolveModelCandidates
+import me.rerere.rikkahub.data.datastore.withAssistantPool
+import me.rerere.rikkahub.data.datastore.withTaskProfilePool
 import me.rerere.rikkahub.data.datastore.withOrderedPool
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.model.Assistant
@@ -360,6 +367,13 @@ class DotPreviewChatJourneyTest {
                             awaitNode(searchField)
                             compose.onNode(searchField).assertIsDisplayed()
                             screenshot("14-pool-search")
+                            if (!beforeFollowup) {
+                                compose.onNode(searchField).performTextReplacement("模型 B")
+                                compose.onNode(hasText("预览 · 模型 B")).assertIsDisplayed()
+                                compose.onNode(hasText("预览 · 模型 A")).assertDoesNotExist()
+                                open(hasContentDescription("清除搜索"))
+                                awaitNode(hasText("预览 · 模型 A"))
+                            }
                             if (beforeFollowup) open(searchToggle)
                             else open(hasContentDescription("收起搜索"))
                             compose.waitUntil(15_000) {
@@ -374,10 +388,42 @@ class DotPreviewChatJourneyTest {
                             } else {
                                 val default = hasTestTag("routing.default")
                                 awaitNode(default)
+                                val store = GlobalContext.get().get<SettingsStore>()
+                                val prior = store.settingsFlow.value
+                                val sharedPolicy = prior.modelRoutingPolicy
+                                val fixtureModel = prior.providers.flatMap { provider -> provider.models.map { provider to it } }
+                                    .single { (_, model) -> model.displayName == "预览 · 模型 B" }
+                                val localRef = ModelCandidateRef(fixtureModel.first.id, fixtureModel.second.id)
+                                val inherited = prior.withAssistantPool(chat.assistantId, ModelOperation.CHAT, null)
+                                    .withTaskProfilePool(chat.assistantId, TaskModelKey.CHAT, null)
+                                    .routingForTaskProfile(chat.assistantId, ModelOperation.CHAT, TaskModelKey.CHAT.name, "")
+                                    .resolveModelCandidates(ModelOperation.CHAT).map { it.ref }
+                                val save = hasContentDescription(context.getString(R.string.setting_model_routing_save)) and hasClickAction()
+                                // The real picker persists an explicit model before returning to the default row.
+                                open(hasText("预览 · 模型 B") and hasClickAction())
+                                open(save)
+                                compose.waitUntil(15_000) {
+                                    store.settingsFlow.value.localTaskModelProfile(chat.assistantId, TaskModelKey.CHAT)
+                                        .pool?.allowedCandidates?.contains(localRef) == true &&
+                                        compose.onAllNodes(hasTestTag("routing.picker")).fetchSemanticsNodes().isEmpty()
+                                }
+                                open(modelRow)
+                                awaitNode(default)
                                 open(default)
-                                compose.onNode(default).assertIsDisplayed()
+                                compose.onNode(default).assertIsDisplayed().assertIsOn()
                                 screenshot("14-pool-reset")
                                 compose.onNode(hasText("恢复继承")).assertDoesNotExist()
+                                open(save)
+                                compose.waitUntil(15_000) {
+                                    val live = store.settingsFlow.value
+                                    live.localTaskModelProfile(chat.assistantId, TaskModelKey.CHAT).pool == null &&
+                                        live.assistants.single { it.id == chat.assistantId }.taskRouting.pools.none { it.operation == ModelOperation.CHAT } &&
+                                        compose.onAllNodes(hasTestTag("routing.picker")).fetchSemanticsNodes().isEmpty()
+                                }
+                                check(store.settingsFlow.value.modelRoutingPolicy == sharedPolicy)
+                                // The fixture starts with default inheritance; reselecting it restores the shared candidate route.
+                                check(store.settingsFlow.value.routingForTaskProfile(chat.assistantId, ModelOperation.CHAT, TaskModelKey.CHAT.name, "")
+                                    .resolveModelCandidates(ModelOperation.CHAT).map { it.ref } == inherited)
                             }
                         }
                         // The picker search can leave the IME active after canceling
@@ -386,8 +432,10 @@ class DotPreviewChatJourneyTest {
                         val picker = hasTestTag("routing.picker")
                         val pickerBack = hasContentDescription(context.getString(R.string.back)) and
                             hasClickAction() and hasAnyAncestor(picker)
-                        compose.onNode(pickerBack).assertIsDisplayed()
-                        open(pickerBack)
+                        if (compose.onAllNodes(picker).fetchSemanticsNodes().isNotEmpty()) {
+                            compose.onNode(pickerBack).assertIsDisplayed()
+                            open(pickerBack)
+                        }
                         compose.waitUntil(15_000) {
                             compose.onAllNodes(picker).fetchSemanticsNodes().isEmpty()
                         }
@@ -398,6 +446,10 @@ class DotPreviewChatJourneyTest {
                     open(promptTab)
                     val contextTab = hasText("上下文编排") and hasClickAction()
                     open(contextTab)
+                    if (atlasFollowup && !beforeFollowup) {
+                        compose.onNode(hasContentDescription("编排详情")).assertIsDisplayed()
+                        compose.onNode(hasText("最小上下文")).assertDoesNotExist()
+                    }
                     screenshot("14-agent-context")
                     val taskTab = hasText("任务提示词") and hasClickAction()
                     open(taskTab)

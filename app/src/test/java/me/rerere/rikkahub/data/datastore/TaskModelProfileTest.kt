@@ -72,6 +72,29 @@ class TaskModelProfileTest {
         }
     }
 
+    @Test fun selectingDefaultThroughExistingSaveRemovesOnlyTheLocalPool() {
+        val owner = Assistant(name = "A")
+        val models = listOf(Model(modelId = "first"), Model(modelId = "second"), Model(modelId = "local"))
+        val provider = ProviderSetting.OpenAI(models = models)
+        val refs = models.map { ModelCandidateRef(provider.id, it.id) }
+        val global = Settings(assistants = listOf(owner), providers = listOf(provider))
+            .withOrderedPool(ModelOperation.CHAT, refs.take(2), refs.take(2).reversed())
+        val configured = global
+            .withAssistantPool(owner.id, ModelOperation.CHAT, listOf(refs[2]))
+            .withTaskModelProfile(owner.id, TaskModelKey.CHAT, TaskModelProfile(
+                pool = OperationModelPool(ModelOperation.CHAT, listOf(refs[2]), priority = listOf(refs[2])),
+                maxOutputTokens = 812, effort = EffortRange(ReasoningLevel.LOW, ReasoningLevel.HIGH)))
+        val savedDefault = configured.withAssistantPool(owner.id, ModelOperation.CHAT, null)
+            .withTaskProfilePool(owner.id, TaskModelKey.CHAT, null)
+        assertNull(savedDefault.localTaskModelProfile(owner.id, TaskModelKey.CHAT).pool)
+        assertEquals(812, savedDefault.localTaskModelProfile(owner.id, TaskModelKey.CHAT).maxOutputTokens)
+        assertEquals(configured.localTaskModelProfile(owner.id, TaskModelKey.CHAT).effort,
+            savedDefault.localTaskModelProfile(owner.id, TaskModelKey.CHAT).effort)
+        assertEquals(global.modelRoutingPolicy, savedDefault.modelRoutingPolicy)
+        assertEquals(refs.take(2).reversed(), savedDefault.routingForTaskProfile(owner.id,
+            ModelOperation.CHAT, TaskModelKey.CHAT.name, "").resolveModelCandidates(ModelOperation.CHAT).map { it.ref })
+    }
+
     @Test fun explicitEmptyPoolNeverFallsBackAndSecretaryCannotInheritAireProfiles() {
         val owner = Assistant(name = "A")
         val secretary = Assistant(name = "Worker", isSecretary = true)

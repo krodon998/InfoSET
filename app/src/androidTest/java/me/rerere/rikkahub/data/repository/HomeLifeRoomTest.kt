@@ -47,6 +47,63 @@ class HomeLifeRoomTest {
         } finally { db.close() }
     }
 
+    @Test fun directAgendaAndTaskDeletionCancelsRemindersAndDoesNotRestoreLegacy() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java).build()
+        try {
+            val owner = "deletion-fixture"
+            val home = DaddyHomeRepository(db.daddyHomeDao())
+            home.grant(DaddyCapability.TOOL_EXECUTE)
+            home.grant(DaddyCapability.ACTIVITY_JOURNAL_WRITE)
+            val scheduler = RecoverySchedulerRepository(db, db.recoveryScheduleDao(), db.dynamicPostDao())
+            val tasks = TaskRepository(db.taskDao())
+            val date = LocalDateTime.now(ZoneOffset.UTC).plusDays(2)
+            val event = db.saveEvent(owner, null, "event active", "event body", date, ZoneOffset.UTC, false, 0, 10)
+            val legacyEvent = db.saveEvent(owner, null, "event old", "", date, ZoneOffset.UTC, false, 0, 10)
+            assertEquals(1, db.lifeDao().trashEvent(legacyEvent, owner, 123L))
+            val oldEvent = db.lifeDao().removedEvents(listOf(owner)).first().single()
+            tasks.create(owner, "active", "active task", due = date, zone = ZoneOffset.UTC, details = "task body", remindMinutes = 10)
+            tasks.create(owner, "legacy", "old task", due = date, zone = ZoneOffset.UTC, remindMinutes = 10)
+            tasks.retire(owner, "legacy", false)
+            val oldTask = tasks.readOwned(owner, "legacy")
+            scheduler.reconcile(RecoveryReconcileReason.APP_START)
+            assertEquals(2, db.recoveryScheduleDao().getActiveReminders().size)
+            val agenda = me.rerere.rikkahub.data.ai.tools.agendaTool(owner, db, scheduler, home)
+            val task = me.rerere.rikkahub.data.ai.tools.taskManageTool(owner, tasks, home, scheduler = scheduler)
+            suspend fun eventCall(action: String, eventId: String = event): String =
+                kotlinx.coroutines.withContext(me.rerere.ai.core.ExecutionApproval(true)) {
+                    val part = agenda.execute(buildJsonObject { put("action", action); put("id", eventId) }).single()
+                    (part as me.rerere.ai.ui.UIMessagePart.Text).text
+                }
+            suspend fun taskCall(action: String, taskId: String = "active", view: String? = null): JsonObject =
+                kotlinx.coroutines.withContext(me.rerere.ai.core.ExecutionApproval(true)) {
+                    val part = task.execute(buildJsonObject {
+                        put("action", action); put("taskId", taskId); view?.let { put("list", it) }
+                    }).single()
+                    Json.parseToJsonElement((part as me.rerere.ai.ui.UIMessagePart.Text).text).jsonObject
+                }
+            assertEquals("已删除", eventCall("delete"))
+            assertNull(db.lifeDao().event(event))
+            assertEquals(1, db.recoveryScheduleDao().getActiveReminders().size)
+            assertEquals("deleted", taskCall("delete")["status"]?.jsonPrimitive?.content)
+            assertTrue(db.recoveryScheduleDao().getActiveReminders().isEmpty())
+            assertTrue(tasks.observeOwned(owner).first().isEmpty())
+            assertNotNull(tasks.readOwned(owner, "active")?.deletedAt)
+            assertTrue(taskCall("list").getValue("tasks").jsonArray.isEmpty())
+            assertTrue(runCatching { taskCall("read") }.isFailure)
+            assertTrue(runCatching { taskCall("restore", "legacy") }.isFailure)
+            assertTrue(runCatching { taskCall("list", view = "ARCHIVED") }.isFailure)
+            assertTrue(runCatching { taskCall("delete", "legacy") }.isFailure)
+            assertTrue(runCatching { eventCall("restore", legacyEvent) }.isFailure)
+            assertTrue(runCatching { eventCall("list_removed", legacyEvent) }.isFailure)
+            assertTrue(runCatching { eventCall("delete", legacyEvent) }.isFailure)
+            assertEquals(oldTask, tasks.readOwned(owner, "legacy"))
+            assertEquals(listOf(oldEvent), db.lifeDao().removedEvents(listOf(owner)).first())
+            scheduler.reconcile(RecoveryReconcileReason.RESTORE)
+            assertTrue(db.recoveryScheduleDao().getActiveReminders().isEmpty())
+        } finally { db.close() }
+        Unit
+    }
+
     @Test fun fixedTaskReviewNeedsExplicitApprovalAndExactScheduleAndTarget() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java).build()
         try {

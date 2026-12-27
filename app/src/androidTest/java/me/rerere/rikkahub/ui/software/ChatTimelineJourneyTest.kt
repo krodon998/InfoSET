@@ -15,6 +15,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasAnyAncestor
@@ -188,6 +189,16 @@ class ChatTimelineJourneyTest {
                 open(hasText("持续"))
                 awaitNode(hasTestTag("chat.cache.span"))
                 open(hasText(if (beforeFollowup) "8 小时" else "12 小时"))
+                if (atlasFollowup && !beforeFollowup) {
+                    compose.onNode(hasTestTag("chat.cache.span.12")).assertIsSelected()
+                    open(hasTestTag("chat.cache.span.24"))
+                    compose.onNode(hasTestTag("chat.cache.span.24")).assertIsSelected()
+                    open(hasTestTag("chat.cache.span.2"))
+                    compose.onNode(hasTestTag("chat.cache.span.2")).assertIsSelected()
+                    val editor = hasTestTag("chat.cache.span") and hasSetTextAction()
+                    compose.onNode(editor, useUnmergedTree = true).performTextReplacement("840")
+                    compose.onNode(hasTestTag("chat.cache.span.2")).assertIsNotSelected()
+                }
                 compose.onNode(toggle).assertIsOff()
                 frame("continuous")
                 open(hasText("单次"))
