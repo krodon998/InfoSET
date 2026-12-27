@@ -62,7 +62,7 @@ jobs:
         if: matrix.variant == 'after'
         run: |
           bash scripts/verify-tool-recovery.sh :app:testGithubDebugUnitTest \
-            --tests '*ChatActionBadgesTest' --tests '*DelegatedActionBadgeTest'
+            --tests '*ChatActionBadgesTest' --tests '*DelegatedActionBadgeTest' --tests '*VaultMessageBoundaryTest'
       - name: Run the related unit regressions on the new source
         if: matrix.variant == 'after' && env.ATLAS_RECEIPTS_ONLY != '1'
         run: |
