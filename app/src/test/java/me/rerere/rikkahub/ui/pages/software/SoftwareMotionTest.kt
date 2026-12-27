@@ -63,6 +63,14 @@ class SoftwareMotionTest {
     }
 
     @Test
+    fun localTravelReversesTheSameDirectionAsNavTravel() {
+        assertEquals(1, pageTravelDirection(back = false, rtl = false))
+        assertEquals(-1, pageTravelDirection(back = true, rtl = false))
+        assertEquals(-1, pageTravelDirection(back = false, rtl = true))
+        assertEquals(1, pageTravelDirection(back = true, rtl = true))
+    }
+
+    @Test
     fun theChildStaysInFrontOnPushAndReturnInBothDirections() {
         for (rtl in listOf(false, true)) {
             for (back in listOf(false, true)) {

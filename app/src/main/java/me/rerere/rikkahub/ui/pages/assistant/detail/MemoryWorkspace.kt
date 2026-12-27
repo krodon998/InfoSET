@@ -13,6 +13,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import me.rerere.rikkahub.ui.pages.software.localPageTravel
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
@@ -769,10 +770,11 @@ internal fun GalaxyPageFrame(
     title: String, back: () -> Unit,
     controls: @Composable () -> Unit = {},
     info: (@Composable () -> Unit)? = null,
+    modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     androidx.activity.compose.BackHandler { back() }
-    Surface(Modifier.fillMaxSize().testTag("memory.review.page")) {
+    Surface(modifier.fillMaxSize().testTag("memory.review.page")) {
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = back) { Icon(HugeIcons.ArrowLeft01, "返回") }
@@ -1058,8 +1060,16 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
             else -> exit("")
         }
     }
+    val localDepth = when {
+        history -> if (pendingOnly) 2 else 1
+        pendingOnly -> 1
+        ledger && tab != "ledger" -> 1
+        !ledger && tab == "ledger" -> 1
+        else -> 0
+    }
+    val travel = Modifier.localPageTravel(Triple(ledger, history, pendingOnly), localDepth)
     if (ledger) {
-        GalaxyPageFrame(source.name + " · 账本", ::close, controls = {
+        GalaxyPageFrame(source.name + " · 账本", ::close, modifier = travel, controls = {
             TextButton({ ledger = false }) { Text("整理进度") }
             FilledTonalButton(refresh, enabled = assistant.enableMemory && assistant.atomizationModelEnabled &&
                 source.status == "ACTIVE" && !running && (p == null || stable) && loaded) {
@@ -1077,11 +1087,11 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
         return
     }
     if (history && p == null) {
-        GalaxyPageFrame("整理记录", ::close) { Text("暂无整理记录") }
+        GalaxyPageFrame("整理记录", ::close, modifier = travel) { Text("暂无整理记录") }
         return
     }
     if (history && p != null) {
-        GalaxyPageFrame("本轮整理记录", ::close) {
+        GalaxyPageFrame("本轮整理记录", ::close, modifier = travel) {
                 Column(Modifier.fillMaxSize()) {
                     Text(p.summary)
                     LazyColumn(Modifier.weight(1f, fill = false)) {
@@ -1148,7 +1158,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
             }
         }, enabled = !busy && !pause && !running) { Text(if (deleteStep == 1) "继续" else "确认") } },
         dismissButton = { TextButton({ deleteStep = 0 }, enabled = !busy) { Text("取消") } })
-    GalaxyPageFrame(source.name, ::close,
+    GalaxyPageFrame(source.name, ::close, modifier = travel,
         info = {
             IconButton({ name = source.name; editorOpen = true }, enabled = !busy) { Icon(HugeIcons.Edit01, "编辑") }
             IconButton({ deleteStep = 1 }, enabled = !busy && !pause && !running) { Icon(HugeIcons.Delete01, "删除") }

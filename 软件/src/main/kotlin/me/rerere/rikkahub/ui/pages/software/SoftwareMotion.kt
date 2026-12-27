@@ -6,6 +6,11 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -47,7 +52,7 @@ internal fun pageTravel(back: Boolean, rtl: Boolean, still: Boolean, dockSwitch:
     if (still) return EnterTransition.None togetherWith ExitTransition.None
     // Both sheets travel and recede around the same centre. A reverse gesture
     // seeks the same curves backwards, leaving the host's persistent dock alone.
-    val direction = if (back == rtl) 1 else -1
+    val direction = pageTravelDirection(back, rtl)
     val move = androidx.compose.animation.core.CubicBezierEasing(.24f, .68f, .28f, 1f)
     val settle = androidx.compose.animation.core.CubicBezierEasing(.22f, .8f, .22f, 1f)
     val incoming = slideInHorizontally(tween(330, easing = move)) { direction * it * 4 / 5 } +
@@ -92,3 +97,41 @@ internal fun AnimatedContentTransitionScope<*>.sharedBackdrop(
         fadeIn(tween(InfosetMotion.MICRO, easing = InfosetMotion.Std)) togetherWith
             ExitTransition.KeepUntilTransitionsFinished
     }
+
+
+internal fun pageTravelDirection(back: Boolean, rtl: Boolean): Int = if (back == rtl) 1 else -1
+
+/** Local editor/workbench subscreens keep exactly one live composition (including cursor
+ * and payment/action effects). Full routes use pageTravel; a stateful local editor uses
+ * the same direction and easing on its single surface rather than composing outgoing
+ * controls or replaying a worker. Back reverses the direction at its existing depth. */
+@Composable
+internal fun Modifier.localPageTravel(key: Any?, depth: Int): Modifier {
+    val env = me.rerere.rikkahub.ui.pages.software.visual.Infoset.env
+    val still = env.lowGpu || env.reducedMotion || env.thermalSevere || systemReducedMotion()
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val phase = remember { androidx.compose.animation.core.Animatable(1f) }
+    var lastKey by remember { mutableStateOf(key) }
+    var lastDepth by remember { mutableStateOf(depth) }
+    var direction by remember { mutableStateOf(1) }
+    LaunchedEffect(key, depth, still, rtl) {
+        if (lastKey == key && lastDepth == depth) {
+            if (still) phase.snapTo(1f)
+            return@LaunchedEffect
+        }
+        direction = pageTravelDirection(depth < lastDepth, rtl)
+        lastKey = key
+        lastDepth = depth
+        if (still) phase.snapTo(1f) else {
+            phase.snapTo(0f)
+            phase.animateTo(1f, tween(330, easing = androidx.compose.animation.core.CubicBezierEasing(.24f, .68f, .28f, 1f)))
+        }
+    }
+    return if (still) this else graphicsLayer {
+        val remaining = 1f - phase.value
+        translationX = direction * size.width * .35f * remaining
+        scaleX = 1f - .10f * remaining
+        scaleY = scaleX
+        alpha = 1f - .88f * remaining
+    }
+}
