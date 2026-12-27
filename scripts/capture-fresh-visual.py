@@ -83,6 +83,8 @@ CHAPTERS[-1]["after_only"] = True
 for group, ident, title, method in [
     ("chat", "disk-ribbon-checks", "黑洞光带 · 四项真实像素断言", "me.rerere.rikkahub.ui.components.ai.DiskRibbonTest"),
     ("chat", "compression-checks", "压缩时间线回归", "me.rerere.rikkahub.ui.components.ai.CompressionTimelineTest"),
+    ("life", "legacy-ownership-checks", "旧分组不越权，书与双方阅读位置保留", "me.rerere.rikkahub.data.repository.ReadingRepositoryTest#legacySharedMigrationPreservesCollisionsBothPositionsAndTrash"),
+    ("life", "task-reminder-checks", "同源待办 / 日历删除与提醒边界", "me.rerere.rikkahub.data.repository.HomeLifeRoomTest#directAgendaAndTaskDeletionCancelsRemindersAndDoesNotRestoreLegacy"),
     ("habitat", "workbench-checks", "工作台物件打开真实来源", prefix + "HabitatWorkbenchObjectTest"),
 ]:
     add(group, ident, title, method, [], level="component",
@@ -125,15 +127,32 @@ def verified_trim(source, target, begin, finish):
     selected = [t for t in source_times if begin <= t-origin < finish]
     if not selected:
         raise ValueError("No source frames in selected interval")
+    # Android MP4 screenrecord is variable frame rate: nominal fps can
+    # be 90000/1 while the actual track clock is 1/90000. FFmpeg versions
+    # otherwise pick different nominal-fps-derived encoder clocks even
+    # with fps_mode=passthrough, quantizing the same selected frames.
+    # Explicitly keep both the encoder and MP4 track on the exact source
+    # time base (for these recordings, integer ticks on the MP4 clock).
+    track = walk.command(["ffprobe","-v","error","-select_streams","v:0",
+        "-show_entries","stream=time_base","-of","default=noprint_wrappers=1:nokey=1",
+        str(source)], timeout=20).stdout.strip()
+    numerator, denominator = map(int, track.split("/"))
+    if numerator != 1 or denominator <= 0:
+        raise ValueError(f"Unsupported exact Android MP4 track time base: {track}")
     walk.command(["ffmpeg","-v","error","-y","-i",str(source),"-map","0:v:0",
-        "-vf",f"setpts=PTS-STARTPTS,trim=start={begin}:end={finish},setpts=PTS-STARTPTS",
-        "-fps_mode","passthrough","-c:v","libx264","-preset","veryfast","-crf","18",
-        "-movflags","+faststart",str(target)], timeout=180)
+        "-vf",f"settb=expr={track},setpts=PTS-STARTPTS,trim=start={begin}:end={finish},setpts=PTS-STARTPTS",
+        "-fps_mode","passthrough","-enc_time_base:v",f"{numerator}:{denominator}",
+        "-c:v","libx264","-preset","veryfast","-crf","18",
+        "-video_track_timescale",str(denominator),"-movflags","+faststart",str(target)], timeout=180)
     actual = frame_times(target)
     if len(actual) != len(selected):
         raise ValueError(f"Trim changed frame count: {len(selected)} -> {len(actual)}")
-    if max(abs((a-actual[0])-(b-selected[0])) for a,b in zip(actual,selected)) > .035:
-        raise ValueError("Trim changed frame timing")
+    error = max(abs((a-actual[0])-(b-selected[0])) for a,b in zip(actual,selected))
+    # Keep the former 35 ms rejection bound and strengthen it to two
+    # actual source ticks, allowing only microsecond ffprobe print rounding.
+    tolerance = min(.035, max(2.0 / denominator, .000002))
+    if error > tolerance:
+        raise ValueError(f"Trim changed frame timing: {error:.9f}s > {tolerance:.9f}s at {track}")
     return len(actual)
 
 def short_previews(ch, rec, out):

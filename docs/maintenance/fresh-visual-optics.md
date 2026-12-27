@@ -16,3 +16,5 @@ Independent design branch. Original comparison baseline: `446b7a5fc782a018e943f4
 The candidate absorbs the 41-path V53–V65 delta from `5c76f1b6c9e82bd6f9244fa936b78b897376fa80` against its only parent `c743f81aadc42fa479b5058c840b647ef82156f6`. Identical V53 boundary and receipt blobs remain identical. The release workflow is not imported. Compare the new screenshots on the actual candidate SHA; earlier native evidence of a mechanical arm predates that correction.
 
 The optional phone artifact contains unchanged native PNG files and only short screenrecord excerpts for which the retained source-frame count and timing were verified. Its manifest carries the original hashes and chapter outcome. If an expanded checkpoint repeats its parked PNG, the curation excludes it; merely reaching a semantics node does not prove a composited panel.
+
+Follow-up delta `8754d4de600b75bc1edd2aee29089471070cb2ed` is applied on top of the 41-path candidate, preserving the existing independent recording workflow. The added checks verify the local model pool default and exercise the actual local database ownership / calendar deletion paths without paid inference.

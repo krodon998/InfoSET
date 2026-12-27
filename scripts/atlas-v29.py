@@ -100,6 +100,13 @@ def install_and_check():
         print(walk.secure(run.stdout), flush=True)
         if f'OK ({len(cases)} tests)' not in run.stdout:
             raise RuntimeError('Room regressions did not pass')
+        if followup:
+            deletion = walk.adb('shell','am','instrument','-w','-e','class',
+                'me.rerere.rikkahub.data.repository.HomeLifeRoomTest#directAgendaAndTaskDeletionCancelsRemindersAndDoesNotRestoreLegacy', walk.RUNNER, timeout=180)
+            print(walk.secure(deletion.stdout), flush=True)
+            if 'OK (1 test)' not in deletion.stdout:
+                raise RuntimeError('Direct agenda/task deletion and reminder integration failed')
+
 
 def compare(root):
     esc = html.escape

@@ -68,7 +68,7 @@ jobs:
         if: matrix.variant == 'after' && env.ATLAS_RECEIPTS_ONLY != '1'
         run: |
           bash scripts/verify-tool-recovery.sh :app:testGithubDebugUnitTest \
-            --tests '*ModelEffortSliderTest' --tests '*GalaxyRecordTest' --tests '*SectionLensTest' \
+            --tests '*ModelEffortSliderTest' --tests '*TaskModelProfileTest' --tests '*AssistantTaskRoutingTest' --tests '*GalaxyRecordTest' --tests '*SectionLensTest' \
             --tests '*SkyMotionTest' --tests '*SoftwareMotionTest' --tests '*GlassMotionTest' --tests '*StarDepthOpacityTest' \
             --tests '*CompressionWindowTest' --tests '*CompressionRecoveryTest' --tests '*CompressionSummaryTest' \
             --tests '*HistoryPressureTest' --tests '*SettingsFieldsTest' --tests '*PromptBookActivePresetTest' --tests '*MemorySpendingTest' \

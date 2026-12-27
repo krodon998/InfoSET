@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
@@ -65,6 +66,12 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.RouteActivity
 import me.rerere.rikkahub.data.ai.tools.windowTimelineTool
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.TaskModelKey
+import me.rerere.rikkahub.data.datastore.localTaskModelProfile
+import me.rerere.rikkahub.data.datastore.routingForTaskProfile
+import me.rerere.rikkahub.data.datastore.resolveModelCandidates
+import me.rerere.rikkahub.data.datastore.withAssistantPool
+import me.rerere.rikkahub.data.datastore.withTaskProfilePool
 import me.rerere.rikkahub.data.datastore.withOrderedPool
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.model.Assistant
@@ -328,7 +335,7 @@ class DotPreviewChatJourneyTest {
         }
     }
 
-    private fun checkpointDelta(a: Bitmap, b: Bitmap, area: Rect): Float {
+    private fun checkpointDelta(a: Bitmap, b: Bitmap, area: Rect, threshold: Int = 18): Float {
         require(a.width == b.width && a.height == b.height)
         val left = area.left.toInt().coerceIn(0, a.width - 1)
         val right = area.right.toInt().coerceIn(left + 1, a.width)
@@ -343,33 +350,50 @@ class DotPreviewChatJourneyTest {
         var different = 0
         for (i in x.indices) {
             if ((0..16 step 8).any { shift ->
-                    kotlin.math.abs(((x[i] ushr shift) and 255) - ((y[i] ushr shift) and 255)) >= 18
+                    kotlin.math.abs(((x[i] ushr shift) and 255) - ((y[i] ushr shift) and 255)) >= threshold
                 }) different++
         }
         return different.toFloat() / x.size
     }
 
-    /** Require high-contrast ink within the real text node, not just a window dimmer.
-     * A histogram is theme-neutral and counts both light-on-dark and dark-on-light text. */
-    private fun checkpointTextInk(frame: Bitmap, area: Rect): Float {
+    private data class CheckpointInk(val total: Float, val fresh: Float, val spread: Float, val paper: Int)
+
+    /** Match font polarity and spatially distributed *new* ink at the actual summary text node.
+     * Light-on-dark and dark-on-light both work. A generic blurred/dimmed background cannot
+     * pass merely by changing the paper; old chat glyphs moving out of view are not new ink. */
+    private fun checkpointTextInk(before: Bitmap, frame: Bitmap, area: Rect): CheckpointInk {
         val x = area.left.toInt().coerceIn(0, frame.width - 1)
         val y = area.top.toInt().coerceIn(0, frame.height - 1)
         val w = area.right.toInt().coerceIn(x + 1, frame.width) - x
         val h = area.bottom.toInt().coerceIn(y + 1, frame.height) - y
         val pixels = IntArray(w * h)
+        val previous = IntArray(w * h)
         frame.getPixels(pixels, 0, w, x, y, w, h)
+        before.getPixels(previous, 0, w, x, y, w, h)
+        fun luma(px: Int) = (((px ushr 16 and 255) * 77) + ((px ushr 8 and 255) * 150) + ((px and 255) * 29)) ushr 8
         val histogram = IntArray(256)
-        for (px in pixels) {
-            val luma = (((px ushr 16 and 255) * 77) + ((px ushr 8 and 255) * 150) + ((px and 255) * 29)) ushr 8
-            histogram[luma]++
-        }
+        for (px in pixels) histogram[luma(px)]++
         var accumulated = 0
-        val median = histogram.indices.first { i ->
+        val paper = histogram.indices.first { i ->
             accumulated += histogram[i]
             accumulated >= pixels.size / 2
         }
-        return histogram.indices.filter { kotlin.math.abs(it - median) >= 60 }
-            .sumOf { histogram[it] }.toFloat() / pixels.size
+        val polarity = if (paper >= 128) -1 else 1
+        val bands = IntArray(8)
+        var ink = 0
+        var fresh = 0
+        for (i in pixels.indices) {
+            val value = luma(pixels[i])
+            if ((value - paper) * polarity < 60) continue
+            ink++
+            if ((value - luma(previous[i])) * polarity < 32) continue
+            fresh++
+            bands[(i % w) * bands.size / w]++
+        }
+        // Actual strokes must occupy a sequence across the line, not just one icon,
+        // corner shadow or old glyph. Ignore an isolated changed pixel in a band.
+        val spread = bands.count { it >= maxOf(3, pixels.size / 1_000) }.toFloat() / bands.size
+        return CheckpointInk(ink.toFloat() / pixels.size, fresh.toFloat() / pixels.size, spread, paper)
     }
 
     /** Saved checkpoint via the same repository and real chat route as normal messages.
@@ -413,27 +437,38 @@ class DotPreviewChatJourneyTest {
                 assertTrue("Summary text must have a real laid-out screen region", textRegion.width > 12f && textRegion.height > 8f)
                 val interior = Rect(before.width * .08f, before.height * .10f,
                     before.width * .92f, before.height * .88f)
+                fun visible(frame: Bitmap): Boolean {
+                    val ink = checkpointTextInk(before, frame, textRegion)
+                    // Paper-on-paper may have a low-intensity edge/wash; use a gentler
+                    // channel threshold there, but require independently confirmed new
+                    // high-contrast, correct-polarity strokes across the real text target.
+                    val panelChanged = checkpointDelta(before, frame, region, threshold = 8)
+                    return checkpointDelta(before, frame, interior) >= .035f && panelChanged >= .12f &&
+                        checkpointDelta(before, frame, textRegion) >= .10f &&
+                        ink.total >= .015f && ink.fresh >= .012f && ink.fresh >= ink.total * .35f && ink.spread >= .5f
+                }
                 var opened = checkpointWindow()
                 try {
                     repeat(3) {
-                        if (checkpointDelta(before, opened, interior) < .035f ||
-                            checkpointDelta(before, opened, region) < .12f ||
-                            checkpointDelta(before, opened, textRegion) < .10f ||
-                            checkpointTextInk(opened, textRegion) < .015f) {
+                        if (!visible(opened)) {
                             opened.recycle()
                             compose.mainClock.advanceTimeBy(400)
                             opened = checkpointWindow()
                         }
                     }
                     val bodyChange = checkpointDelta(before, opened, region)
+                    val softBodyChange = checkpointDelta(before, opened, region, threshold = 8)
                     val windowChange = checkpointDelta(before, opened, interior)
                     val textChange = checkpointDelta(before, opened, textRegion)
-                    val textInk = checkpointTextInk(opened, textRegion)
-                    Log.i("DotPreviewChat", "Checkpoint opened: interior=$windowChange panel=$bodyChange area=$region text=$textChange ink=$textInk")
-                    val visible = windowChange >= .035f && bodyChange >= .12f && textChange >= .10f && textInk >= .015f
-                    checkpointEvidence(if (visible) "checkpoint-summary" else "checkpoint-summary-diagnostic", opened)
+                    val textInk = checkpointTextInk(before, opened, textRegion)
+                    val proved = visible(opened)
+                    Log.i("DotPreviewChat", "Checkpoint opened: interior=$windowChange panel=$bodyChange paperPanel=$softBodyChange area=$region text=$textChange ink=$textInk")
+                    // Keep the exact raw full-window bitmap even on failure. The evidence
+                    // manifest keys this name, and an assertion failure still marks the
+                    // case as failed; it must not discard the very frame we need to inspect.
+                    checkpointEvidence("checkpoint-summary", opened)
                     assertTrue("Summary semantics existed but no physically presented optical panel: " +
-                        "interior=$windowChange panel=$bodyChange text=$textChange ink=$textInk", visible)
+                        "interior=$windowChange panel=$bodyChange paperPanel=$softBodyChange text=$textChange ink=$textInk", proved)
                     compose.onNode(close, useUnmergedTree = true).assertIsDisplayed().performTouchInput { click() }
                     compose.waitUntil(15_000) {
                         compose.onAllNodes(panel, useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
@@ -450,7 +485,7 @@ class DotPreviewChatJourneyTest {
                         val restoration = checkpointDelta(before, restored, interior)
                         Log.i("DotPreviewChat", "Checkpoint restored: collapse=$collapseChange parked=$restoration")
                         val restoredVisible = collapseChange >= .035f && restoration < windowChange * .5f
-                        checkpointEvidence(if (restoredVisible) "checkpoint-restored" else "checkpoint-restored-diagnostic", restored)
+                        checkpointEvidence("checkpoint-restored", restored)
                         assertTrue("Summary did not physically collapse back to the parked chat: " +
                             "collapse=$collapseChange parked=$restoration opened=$windowChange", restoredVisible)
                     } finally { restored.recycle() }
@@ -524,6 +559,13 @@ class DotPreviewChatJourneyTest {
                             awaitNode(searchField)
                             compose.onNode(searchField).assertIsDisplayed()
                             screenshot("14-pool-search")
+                            if (!beforeFollowup) {
+                                compose.onNode(searchField).performTextReplacement("模型 B")
+                                compose.onNode(hasText("预览 · 模型 B")).assertIsDisplayed()
+                                compose.onNode(hasText("预览 · 模型 A")).assertDoesNotExist()
+                                open(hasContentDescription("清除搜索"))
+                                awaitNode(hasText("预览 · 模型 A"))
+                            }
                             if (beforeFollowup) open(searchToggle)
                             else open(hasContentDescription("收起搜索"))
                             compose.waitUntil(15_000) {
@@ -538,10 +580,42 @@ class DotPreviewChatJourneyTest {
                             } else {
                                 val default = hasTestTag("routing.default")
                                 awaitNode(default)
+                                val store = GlobalContext.get().get<SettingsStore>()
+                                val prior = store.settingsFlow.value
+                                val sharedPolicy = prior.modelRoutingPolicy
+                                val fixtureModel = prior.providers.flatMap { provider -> provider.models.map { provider to it } }
+                                    .single { (_, model) -> model.displayName == "预览 · 模型 B" }
+                                val localRef = ModelCandidateRef(fixtureModel.first.id, fixtureModel.second.id)
+                                val inherited = prior.withAssistantPool(chat.assistantId, ModelOperation.CHAT, null)
+                                    .withTaskProfilePool(chat.assistantId, TaskModelKey.CHAT, null)
+                                    .routingForTaskProfile(chat.assistantId, ModelOperation.CHAT, TaskModelKey.CHAT.name, "")
+                                    .resolveModelCandidates(ModelOperation.CHAT).map { it.ref }
+                                val save = hasContentDescription(context.getString(R.string.setting_model_routing_save)) and hasClickAction()
+                                // The real picker persists an explicit model before returning to the default row.
+                                open(hasText("预览 · 模型 B") and hasClickAction())
+                                open(save)
+                                compose.waitUntil(15_000) {
+                                    store.settingsFlow.value.localTaskModelProfile(chat.assistantId, TaskModelKey.CHAT)
+                                        .pool?.allowedCandidates?.contains(localRef) == true &&
+                                        compose.onAllNodes(hasTestTag("routing.picker")).fetchSemanticsNodes().isEmpty()
+                                }
+                                open(modelRow)
+                                awaitNode(default)
                                 open(default)
-                                compose.onNode(default).assertIsDisplayed()
+                                compose.onNode(default).assertIsDisplayed().assertIsOn()
                                 screenshot("14-pool-reset")
                                 compose.onNode(hasText("恢复继承")).assertDoesNotExist()
+                                open(save)
+                                compose.waitUntil(15_000) {
+                                    val live = store.settingsFlow.value
+                                    live.localTaskModelProfile(chat.assistantId, TaskModelKey.CHAT).pool == null &&
+                                        live.assistants.single { it.id == chat.assistantId }.taskRouting.pools.none { it.operation == ModelOperation.CHAT } &&
+                                        compose.onAllNodes(hasTestTag("routing.picker")).fetchSemanticsNodes().isEmpty()
+                                }
+                                check(store.settingsFlow.value.modelRoutingPolicy == sharedPolicy)
+                                // The fixture starts with default inheritance; reselecting it restores the shared candidate route.
+                                check(store.settingsFlow.value.routingForTaskProfile(chat.assistantId, ModelOperation.CHAT, TaskModelKey.CHAT.name, "")
+                                    .resolveModelCandidates(ModelOperation.CHAT).map { it.ref } == inherited)
                             }
                         }
                         // The picker search can leave the IME active after canceling
@@ -550,8 +624,10 @@ class DotPreviewChatJourneyTest {
                         val picker = hasTestTag("routing.picker")
                         val pickerBack = hasContentDescription(context.getString(R.string.back)) and
                             hasClickAction() and hasAnyAncestor(picker)
-                        compose.onNode(pickerBack).assertIsDisplayed()
-                        open(pickerBack)
+                        if (compose.onAllNodes(picker).fetchSemanticsNodes().isNotEmpty()) {
+                            compose.onNode(pickerBack).assertIsDisplayed()
+                            open(pickerBack)
+                        }
                         compose.waitUntil(15_000) {
                             compose.onAllNodes(picker).fetchSemanticsNodes().isEmpty()
                         }
@@ -562,6 +638,10 @@ class DotPreviewChatJourneyTest {
                     open(promptTab)
                     val contextTab = hasText("上下文编排") and hasClickAction()
                     open(contextTab)
+                    if (atlasFollowup && !beforeFollowup) {
+                        compose.onNode(hasContentDescription("编排详情")).assertIsDisplayed()
+                        compose.onNode(hasText("最小上下文")).assertDoesNotExist()
+                    }
                     screenshot("14-agent-context")
                     val taskTab = hasText("任务提示词") and hasClickAction()
                     open(taskTab)

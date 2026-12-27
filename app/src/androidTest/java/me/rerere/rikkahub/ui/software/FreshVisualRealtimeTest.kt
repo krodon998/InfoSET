@@ -225,32 +225,56 @@ class FreshVisualRealtimeTest {
                 // away from the lower record lyrics/control region. Verify a
                 // stable star's projected accessibility geometry actually
                 // changed, rather than relying on changing light/ambient pixels.
+                // Turn off actual record playback before measuring so the
+                // auto-following camera cannot masquerade as touch movement.
+                val pause = By.desc("暂停轮播")
+                val play = By.desc("播放记忆")
+                device.findObject(pause)?.click()
+                await(play)
+                SystemClock.sleep(500)
                 val canvas = await(By.res("memory.galaxy.canvas")).visibleBounds
-                val witnesses = starIds.mapNotNull { id ->
-                    val tag = "memory.universe.semantic.atom/$id"
-                    device.findObject(By.res(tag))?.visibleBounds?.takeIf { !it.isEmpty &&
-                        it.centerX() in (canvas.left + canvas.width() / 8)..(canvas.right - canvas.width() / 8) &&
-                        it.centerY() in (canvas.top + canvas.height() / 8)..(canvas.bottom - canvas.height() / 8)
-                    }?.let { tag to it }
-                }
-                val (witnessTag, originalBounds) = checkNotNull(witnesses.maxByOrNull { (_, b) ->
-                    kotlin.math.abs(b.centerX() - canvas.centerX()) + kotlin.math.abs(b.centerY() - canvas.centerY())
-                }) { "No stable visible star geometry to verify native orbit" }
-                val beforeX = originalBounds.centerX()
-                val beforeY = originalBounds.centerY()
-                android.util.Log.i("DotMemoryPreview", "Native orbit witness $witnessTag before=$beforeX,$beforeY")
-                check(device.swipe(canvas.left + canvas.width() * 65 / 100,
-                    canvas.top + canvas.height() * 30 / 100,
-                    canvas.left + canvas.width() * 65 / 100,
-                    canvas.top + canvas.height() * 60 / 100, 76)) { "Native sky orbit drag rejected" }
-                SystemClock.sleep(450)
-                val afterBounds = await(By.res(witnessTag)).visibleBounds
-                val dx = afterBounds.centerX() - beforeX
-                val dy = afterBounds.centerY() - beforeY
-                val moved = kotlin.math.sqrt((dx*dx+dy*dy).toDouble())
                 val threshold = (canvas.width() * .025).coerceAtLeast(14.0)
-                android.util.Log.i("DotMemoryPreview", "Native orbit witness $witnessTag movement=$moved threshold=$threshold")
-                check(moved >= threshold) { "Native drag did not substantially move the same projected star ($moved px < $threshold)" }
+                fun visibleWitnesses(): Map<String, android.graphics.Point> =
+                    starIds.mapNotNull { id ->
+                        val tag = "memory.universe.semantic.atom/$id"
+                        device.findObject(By.res(tag))?.visibleBounds?.takeIf { !it.isEmpty &&
+                            it.centerX() in (canvas.left + canvas.width() / 8)..(canvas.right - canvas.width() / 8) &&
+                            it.centerY() in (canvas.top + canvas.height() / 8)..(canvas.bottom - canvas.height() / 8)
+                        }?.let { tag to android.graphics.Point(it.centerX(), it.centerY()) }
+                    }.toMap()
+                fun geometryDrag(fromY: Int, toY: Int): List<Pair<String, Double>> {
+                    await(play) // the camera must remain paused across both samples
+                    val before = visibleWitnesses()
+                    check(before.size >= 2) { "Need two visible stable same-ID stars before native orbit" }
+                    check(device.swipe(canvas.left + canvas.width() * 65 / 100,
+                        canvas.top + canvas.height() * fromY / 100,
+                        canvas.left + canvas.width() * 65 / 100,
+                        canvas.top + canvas.height() * toY / 100, 76)) { "Native sky orbit drag rejected" }
+                    SystemClock.sleep(450)
+                    await(play)
+                    val after = visibleWitnesses()
+                    return before.mapNotNull { (tag, a) ->
+                        after[tag]?.let { b ->
+                            val dx = b.x-a.x
+                            val dy = b.y-a.y
+                            tag to kotlin.math.sqrt((dx*dx+dy*dy).toDouble())
+                        }
+                    }.sortedByDescending { it.second }
+                }
+                fun substantial(moves: List<Pair<String,Double>>): Boolean =
+                    moves.size >= 2 && moves[0].second >= threshold && moves[1].second >= 4.0
+                var moved = geometryDrag(30,60)
+                android.util.Log.i("DotMemoryPreview", "Native orbit same-ID witnesses=$moved threshold=$threshold")
+                if (!substantial(moved)) {
+                    // If the first direction hits an axis or camera limit,
+                    // perform a second actual, longer reverse vertical drag.
+                    // The second comparison uses its own before/after same IDs.
+                    moved = geometryDrag(63,24)
+                    android.util.Log.i("DotMemoryPreview", "Native second orbit same-ID witnesses=$moved threshold=$threshold")
+                }
+                check(substantial(moved)) {
+                    "Native orbit must move one same projected star >=$threshold px and another >=4px; measured $moved"
+                }
                 frame("orbit", focus)
                 tap(face)
                 frame("lyrics", By.res("memory.record.lyrics"))
