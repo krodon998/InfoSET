@@ -29,7 +29,7 @@ from pathlib import Path
 e = os.environ
 base = Path('docs/maintenance')
 draft = (base / 'software-1244.md').read_text(encoding='utf-8')
-assert [int(n) for n in re.findall(r'^\| (\d+) ', draft, re.M)] == list(range(496, 507))
+assert [int(n) for n in re.findall(r'^\| (\d+) ', draft, re.M)] == list(range(496, 511))
 fields = dict(x.split('=',1) for x in Path(e['record']).read_text().splitlines())
 repo = 'https://github.com/' + e['GITHUB_REPOSITORY']
 sha, run = e['GITHUB_SHA'], e['GITHUB_RUN_ID']

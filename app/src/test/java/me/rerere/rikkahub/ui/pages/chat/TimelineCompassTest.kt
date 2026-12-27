@@ -78,6 +78,67 @@ class TimelineCompassTest {
     }
 
     @Test
+    fun repairReissuesAfterAQueuedIndexIsDisplacedByPrepend() {
+        // Actual device failure: page 136..199 held the anchor at local 22;
+        // Paging prepended 64 rows while the numeric scroll was queued, leaving
+        // the reader at row 136 (local 64) instead of saved row 158 (local 86).
+        val chat = Uuid.random()
+        val rows = List(128) { MessageNode.of(UIMessage.user("fixture ${72 + it}")).copy(sourceConversationId = chat) }
+        val oldPage = rows.drop(64)
+        val newPage = rows
+        val anchor = rows[86].currentMessage.id
+        val savedY = 309
+        val viewportStart = -338
+        fun target(page: List<MessageNode>) = ReadingRepairTarget(
+            page.first().id, page.last().id, timelineAnchorIndex(chat, chat, anchor, page, emptyList()),
+            viewportStart, -readingScrollOffset(29, savedY, viewportStart),
+        )
+        val oldTarget = target(oldPage)
+        val newTarget = target(newPage)
+        assertEquals(22, oldTarget.index)
+        assertEquals(86, newTarget.index)
+        assertEquals(-29, newTarget.expectedOffset)
+
+        val beforeMeasure = Any()
+        val first = requireNotNull(readingRepairEvidence(oldTarget, oldPage, beforeMeasure, 22, 29, null))
+        // A re-evaluation of precisely the same measured projection is deduplicated.
+        assertEquals(first, readingRepairEvidence(oldTarget, oldPage, beforeMeasure, 22, 29, null))
+        val staleLayout = Any()
+        val displaced = requireNotNull(readingRepairEvidence(newTarget, newPage, staleLayout, 64, 29, null))
+        // snapshotFlow emits distinct data classes, so the same saved message
+        // now produces a new correction instead of losing the queued update.
+        assertNotEquals(first, displaced)
+        assertEquals(86, displaced.target.index)
+        assertNotEquals(displaced, readingRepairEvidence(newTarget, newPage, Any(), 64, 29, null))
+        // Visible but physically misaligned is also not acknowledgement.
+        assertNotNull(readingRepairEvidence(newTarget, newPage, Any(), 86, 158, -158))
+        assertNull(readingRepairEvidence(newTarget, newPage, Any(), 86, 29, -29))
+    }
+
+    @Test
+    fun restorationBudgetIsBoundedPerMeasuredProjectionNotPerRoute() {
+        val first = ReadingRepairTarget(Uuid.random(), Uuid.random(), 22, -338, -29)
+        val budget = ReadingRepairBudget(maxRequests = 3)
+        repeat(3) { assertTrue(budget.take(first)) }
+        assertFalse(budget.take(first))
+        val prepended = first.copy(firstPageRow = Uuid.random(), index = 86)
+        repeat(3) { assertTrue(budget.take(prepended)) }
+        assertFalse(budget.take(prepended))
+        val remeasured = prepended.copy(viewportStartOffset = -220, expectedOffset = 89)
+        assertTrue(budget.take(remeasured))
+        budget.reset()
+        repeat(12) { n -> assertTrue(budget.take(first.copy(index = n))) }
+        assertFalse(budget.take(first.copy(index = 999)))
+        budget.reset()
+        assertTrue(budget.take(first))
+        // Missing rows can never be considered a physical edge clamp.
+        assertFalse(readingAnchorClamped(null, -29, false, false))
+        assertFalse(readingAnchorClamped(100, -29, true, true))
+        assertTrue(readingAnchorClamped(100, -29, true, false))
+        assertFalse(readingAnchorClamped(-158, -29, true, false))
+    }
+
+    @Test
     fun reflowOfTheLastBubbleKeepsTheTailButManualReadingDoesNotMove() {
         assertTrue(shouldRepinTimeline(false, 9, 208, 9, 208))
         assertTrue(shouldRepinTimeline(true, 64, 7, 1, 20))
