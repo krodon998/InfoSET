@@ -519,7 +519,7 @@ fun AssistantMemoryPage(
                             }
                             MemoryTaskPromptEditor(assistant, settings, vm)
                         }
-                        if (group == "base") SoftwareVisualHost { MemoryCostPanel(settings) }
+                        if (group == "base") SoftwareVisualHost { MemoryCostPanel(settings, assistant.id) }
                         if (group == "decision-settings") SoftwareVisualHost { LedgerControl(vm.memoryId, assistant.id) }
                         if (group == "dream") {
                             MemoryWorkStatusLabel(

@@ -11,11 +11,16 @@ import java.math.BigDecimal
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import me.rerere.rikkahub.data.ai.tools.memoryStages
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.resolveModelCandidates
 import me.rerere.rikkahub.data.runtime.*
-import me.rerere.rikkahub.ui.components.ui.SetGlassSwitch
+import me.rerere.rikkahub.ui.components.ui.CardGroup
+import me.rerere.rikkahub.ui.components.ui.switchItem
+import me.rerere.rikkahub.ui.components.ui.NumberValue
+import me.rerere.rikkahub.data.datastore.TaskModelKey
+import me.rerere.rikkahub.data.datastore.routingForTaskProfile
+import me.rerere.rikkahub.data.datastore.effectiveModelPool
+import kotlin.uuid.Uuid
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import org.koin.compose.koinInject
@@ -26,10 +31,9 @@ private fun String.micros() = toBigDecimalOrNull()?.takeIf {
 }?.movePointRight(6)?.longValueExact()
 
 @Composable
-internal fun MemoryCostPanel(settings: Settings) {
+internal fun MemoryCostPanel(settings: Settings, owner: Uuid) {
     val meter = koinInject<MemoryMeter>()
     val snapshot by meter.state.collectAsState()
-    var expanded by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var error by remember { mutableStateOf("") }
     suspend fun applyEdit(action: suspend () -> Unit) {
@@ -49,78 +53,58 @@ internal fun MemoryCostPanel(settings: Settings) {
     val subtotal = rows.sumOf { it.counted ?: 0L }.yuan()
     val p = Infoset.palette
     val t = Infoset.type
-    Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }.heightIn(min = 48.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        IText("记忆费用", t.title, Modifier.weight(1f))
-        IText(when {
-            policy.paused -> "已暂停"
-            unpriced > 0 -> "$unpriced 笔未定价"
-            policy.enabled -> "¥$subtotal / ${policy.daily.yuan()}" +
-                if (rows.sumOf { it.counted ?: 0L } >= policy.dailyGoal) " · 达今日目标" else ""
-            else -> "估算与预留 ¥$subtotal"
-        }, t.label)
-    }
-    if (!expanded) return
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        IText("暂停本机记忆模型请求", t.bodySmall, Modifier.weight(1f))
-        SetGlassSwitch(policy.paused, { value -> scope.launch { applyEdit {
-            meter.configure { it.copy(paused = value) }
-        } } })
-    }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        IText("请求前预留预算", t.bodySmall, Modifier.weight(1f))
-        SetGlassSwitch(policy.enabled, { value -> scope.launch { applyEdit {
-            meter.configure { it.copy(enabled = value) }
-        } } })
-    }
-    IText("目标仅提醒，停发上限是每日共享硬上限。仅本机，按人民币估算。开启后未定价会停发。未结请求跨天保留预留额，已发出的请求继续执行。非服务商实际账单，不跨设备合并。", t.bodySmall, color = p.ink2)
-    var day by remember(policy.daily) { mutableStateOf(policy.daily.yuan()) }
-    var task by remember(policy.dailyGoal) { mutableStateOf(policy.dailyGoal.yuan()) }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(day, { day = it.take(14) }, Modifier.weight(1f), singleLine = true, label = { Text("停发上限 ¥") })
-        OutlinedTextField(task, { task = it.take(14) }, Modifier.weight(1f), singleLine = true, label = { Text("每日目标 ¥") })
-    }
-    val models = memoryStages.flatMap { settings.resolveModelCandidates(it) }
-        .associate { c ->
+    // Show the actual configured task candidates, without a second model selector.
+    val models = listOf(TaskModelKey.MEMORY_DEFAULT, TaskModelKey.ATOM_EXTRACT,
+        TaskModelKey.MEMORY_BATCH_EXTRACT, TaskModelKey.GALAXY_ASSIGN, TaskModelKey.GALAXY_NAME,
+        TaskModelKey.GALAXY_REVIEW, TaskModelKey.MEMORY_ORGANIZE, TaskModelKey.GALAXY_LEDGER,
+        TaskModelKey.MEMORY_DECISION, TaskModelKey.DREAM, TaskModelKey.MEMORY_EMBED, TaskModelKey.SEGMENT_REWRITE)
+        .flatMap { stage ->
+            val route = settings.routingForTaskProfile(owner, stage.operation, stage.name, "")
+            val pool = route.effectiveModelPool(stage.operation)
+            route.resolveModelCandidates(stage.operation).filter { it.providerEnabled }.sortedBy { c ->
+                pool?.priority?.indexOf(c.ref)?.takeIf { it >= 0 } ?: Int.MAX_VALUE
+            }
+        }.associate { c ->
             val name = settings.providers.firstOrNull { it.id == c.ref.providerId }?.name.orEmpty()
             "${c.ref.providerId}/${c.model.id}/${c.model.modelId}" to "$name · ${c.model.modelId}"
         }
-    var selection by remember { mutableStateOf<String?>(null) }
-    var menu by remember { mutableStateOf(false) }
-    val selected = selection?.takeIf { it in models } ?: models.keys.firstOrNull()
-    val price = policy.prices[selected]
-    var input by remember(selected, price) { mutableStateOf(price?.input.orEmpty()) }
-    var output by remember(selected, price) { mutableStateOf(price?.output.orEmpty()) }
-    var cached by remember(selected, price) { mutableStateOf(price?.cached.orEmpty()) }
-    if (selected != null) {
-        Box {
-            TextButton({ menu = true }) { Text(models.getValue(selected)) }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+    CardGroup(title = {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("记忆费用", style = MaterialTheme.typography.titleSmall)
+            Text(if (unpriced > 0) "¥$subtotal + $unpriced 笔未定价" else "¥$subtotal",
+                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }) {
+        switchItem(checked = !policy.paused, onCheckedChange = { value -> scope.launch { applyEdit {
+            meter.configure { it.copy(paused = !value) }
+        } } }, headlineContent = { Text("本机记忆模型请求") })
+        switchItem(checked = policy.enabled, onCheckedChange = { value -> scope.launch { applyEdit {
+            meter.configure { it.copy(enabled = value) }
+        } } }, headlineContent = { Text("请求前预留预算") })
+        item(headlineContent = { Text("停发上限 ¥") }, trailingContent = {
+            BudgetNumber("停发上限", policy.daily, policy.dailyGoal..1_000_000_000_000L) { next ->
+                scope.launch { applyEdit { meter.configure { it.copy(daily = next) } } }
+            }
+        })
+        item(headlineContent = { Text("每日目标 ¥") }, trailingContent = {
+            BudgetNumber("每日目标", policy.dailyGoal, 0L..policy.daily) { next ->
+                scope.launch { applyEdit { meter.configure { it.copy(task = next) } } }
+            }
+        })
+        item(headlineContent = { Text("当前模型") }, supportingContent = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (models.isEmpty()) Text("未配置", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 models.forEach { (id, name) ->
-                    DropdownMenuItem(text = { Text(name) }, onClick = { selection = id; menu = false })
+                    Text(name + if (policy.prices[id]?.valid() == true) "" else " · 未定价",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-        }
-        IText("每百万 token 的最高单价（¥），缓存留空按输入价", t.bodySmall, color = p.ink2)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedTextField(input, { input = it.take(14) }, Modifier.weight(1f), singleLine = true, label = { Text("输入") })
-            OutlinedTextField(output, { output = it.take(14) }, Modifier.weight(1f), singleLine = true, label = { Text("输出") })
-            OutlinedTextField(cached, { cached = it.take(14) }, Modifier.weight(1f), singleLine = true, label = { Text("缓存") })
-        }
+        })
     }
-    val draft = MemoryPrice(input, output, cached)
-    val blank = input.isBlank() && output.isBlank() && cached.isBlank()
-    TextButton(enabled = day.micros() != null && task.micros() != null && (task.micros() ?: Long.MAX_VALUE) <= (day.micros() ?: -1L) && (draft.valid() || blank), onClick = {
-        val daily = day.micros() ?: return@TextButton
-        val goal = task.micros() ?: return@TextButton
-        scope.launch { applyEdit {
-            meter.configure { old -> old.copy(daily = daily, task = goal, prices = when {
-                selected == null -> old.prices
-                blank -> old.prices - selected
-                else -> old.prices + (selected to draft)
-            }) }
-        } }
-    }) { Text("保存每日预算和当前单价") }
+    if (policy.enabled && models.keys.any { policy.prices[it]?.valid() != true }) {
+        Text("未定价的模型会停发；在供应商模型高级设置填写人民币单价。",
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
     if (rows.isNotEmpty()) {
         IText("今日与未结预留 ¥$subtotal · 待核 ${rows.count { it.unresolved }} 笔", t.title)
         if (carried > 0) IText("含此前日期未结 $carried 笔", t.bodySmall, color = p.ink2)
@@ -149,4 +133,70 @@ internal fun MemoryCostPanel(settings: Settings) {
         }
     }
     if (state.charges.size > count) TextButton({ count += 16 }) { Text("更早的记录") }
+}
+
+@Composable
+private fun BudgetNumber(label: String, value: Long, range: LongRange, save: (Long) -> Unit) {
+    var text by remember(value) { mutableStateOf(value.yuan()) }
+    val parsed = text.micros()
+    val problem = if (parsed != null && parsed in range) null else "${range.first.yuan()}–${range.last.yuan()}"
+    NumberValue(label, text, { if (it.length <= 14 && it.all { c -> c.isDigit() || c == '.' }) text = it },
+        problem, decimal = true) {
+        val next = parsed?.takeIf { it in range } ?: value
+        text = next.yuan()
+        if (next != value) save(next)
+    }
+}
+
+/** The CNY upper-bound price is configured only at its exact provider model.
+ * It remains separate from USD usage estimates; no invented exchange rate. */
+@Composable
+internal fun MemoryModelPriceEditor(modelKey: String) {
+    val meter = koinInject<MemoryMeter>()
+    val state by meter.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    var error by remember(modelKey) { mutableStateOf(false) }
+    LaunchedEffect(meter, modelKey) {
+        try { meter.load() } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { error = true }
+    }
+    val policy = state?.limits ?: return
+    val price = policy.prices[modelKey]
+    var input by remember(modelKey, price) { mutableStateOf(price?.input.orEmpty()) }
+    var output by remember(modelKey, price) { mutableStateOf(price?.output.orEmpty()) }
+    var cached by remember(modelKey, price) { mutableStateOf(price?.cached.orEmpty()) }
+    fun commit() {
+        val draft = MemoryPrice(input, output, cached)
+        val blank = input.isBlank() && output.isBlank() && cached.isBlank()
+        if (!blank && !draft.valid()) return
+        if ((blank && price == null) || draft == price) return
+        scope.launch {
+            try {
+                meter.configure { old -> old.copy(prices = if (blank) old.prices - modelKey else old.prices + (modelKey to draft)) }
+                error = false
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { error = true }
+        }
+    }
+    val draft = MemoryPrice(input, output, cached)
+    val blank = input.isBlank() && output.isBlank() && cached.isBlank()
+    CardGroup(title = { Text("记忆预算单价（¥ / 1M tokens）") }) {
+        item(headlineContent = { Text("输入") }, trailingContent = {
+            NumberValue("记忆输入单价", input, { if (it.length <= 16 && it.all { c -> c.isDigit() || c == '.' }) input = it },
+                null, decimal = true, commit = ::commit)
+        })
+        item(headlineContent = { Text("输出") }, trailingContent = {
+            NumberValue("记忆输出单价", output, { if (it.length <= 16 && it.all { c -> c.isDigit() || c == '.' }) output = it },
+                null, decimal = true, commit = ::commit)
+        })
+        item(headlineContent = { Text("缓存读取") }, trailingContent = {
+            NumberValue("记忆缓存单价", cached, { if (it.length <= 16 && it.all { c -> c.isDigit() || c == '.' }) cached = it },
+                null, decimal = true, commit = ::commit)
+        })
+    }
+    if ((!blank && !draft.valid()) || error) Text(
+        if (error) "单价未保存" else "请输入有效输入、输出单价，缓存价不能高于输入价。",
+        color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+    else Text("人民币预算上界；缓存留空按输入价。全部留空为未定价。",
+        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
