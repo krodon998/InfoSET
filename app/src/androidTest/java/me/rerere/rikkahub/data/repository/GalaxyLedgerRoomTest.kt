@@ -125,7 +125,19 @@ class GalaxyLedgerRoomTest {
                     sourceObjectId = "conversation:here", createdByActorId = LIBRARY, createdAt = NOW,
                 )
             )
+            // Seed retains both original chat edges. A pre-migration page which
+            // fingerprints only the primary source must never silently select
+            // this now-multi-source atom, even when its text is unchanged.
+            assertEquals(setOf("CHAT" to "archive#message", "CHAT" to "one#msg"),
+                w.repository.ledgerSourceEdges(LIBRARY).getValue("a"))
+            val stale = listOf(w.reportWithoutSourceEdges(w.first, w.second))
+            assertTrue(w.recall(stale).hits().isEmpty())
+
+            // A freshly generated page sees the complete evidence set. It is
+            // eligible only when neither source is excluded. The deliberately
+            // included conversation-scoped B still cannot enter this ledger.
             val files = listOf(w.report(w.first, w.second))
+            assertNotEquals(stale.single().content, files.single().content)
             assertEquals(setOf("a"), w.recall(files).hits())
             assertTrue(w.recall(files, excluded = setOf("archive")).hits().isEmpty())
             val allowed = w.recall(files, atoms = true, excluded = setOf("archive"))
@@ -154,7 +166,16 @@ class GalaxyLedgerRoomTest {
             repository.upsert(second)
         }
 
-        fun report(vararg rows: MemoryAtom, id: String = "g") = MemoryFile(
+        // Use the same live edge metadata as the real ledger writer. Rows
+        // are intentionally caller-selected so tests can exercise invalid
+        // membership, scope, stale content and overlapping page rejection.
+        suspend fun report(vararg rows: MemoryAtom, id: String = "g"): MemoryFile {
+            val evidence = repository.ledgerSourceEdges(LIBRARY)
+            return MemoryFile(galaxyLedgerPath(id), ledgerDocument("旧标题", "basis",
+                rows.map { requireNotNull(it.ledgerFact(evidence[it.id].orEmpty())) }), NOW)
+        }
+
+        fun reportWithoutSourceEdges(vararg rows: MemoryAtom, id: String = "g") = MemoryFile(
             galaxyLedgerPath(id), ledgerDocument("旧标题", "basis", rows.map { requireNotNull(it.ledgerFact()) }), NOW,
         )
 
