@@ -1086,6 +1086,9 @@ class RouteActivity : ComponentActivity() {
                                     axis == SetAxis.CORE && backStack.size == 2)
                             }
                             entry<Screen.HabitatSettings> { me.rerere.rikkahub.ui.pages.home.HabitatSettingsPage() }
+                            entry<Screen.HabitatSettingsFolder> { key ->
+                                me.rerere.rikkahub.ui.pages.home.HabitatSettingsPage(folder = key.folder)
+                            }
                             entry<Screen.HabitatMaintenance> {
                                 me.rerere.rikkahub.ui.pages.home.HabitatMaintenancePage()
                             }
@@ -1806,6 +1809,9 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object HabitatSettings : Screen
+
+    @Serializable
+    data class HabitatSettingsFolder(val folder: String) : Screen
 
     @Serializable
     data object HabitatMaintenance : Screen

@@ -157,14 +157,14 @@ fun AssistantMemoryPage(
     var showInfo by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var galaxySettingsDestination by remember(vm.memoryId) { mutableStateOf<GalaxySettingsDestination?>(null) }
     val managing = management && galaxySettingsDestination == null && initialSection !in listOf("atoms", "windows", "grants")
-    var selectedSection by androidx.compose.runtime.saveable.rememberSaveable(id, initialSection) {
-        mutableStateOf(initialSection?.substringBefore('/')?.let { when {
-            it == "recall" && initialSection?.contains("/") == true -> "recall-settings"
-            it == "sync" -> "models"
-            it == "clock" -> "base"
-            else -> it
-        } })
-    }
+    // Every workbench folder is a real navigation entry, so NavDisplay owns the
+    // same forward/pop/predictive transition and saved state as other software pages.
+    val selectedSection = initialSection?.substringBefore('/')?.let { when {
+        it == "recall" && initialSection?.contains("/") == true -> "recall-settings"
+        it == "sync" -> "models"
+        it == "clock" -> "base"
+        else -> it
+    } }
     // V2 owns its snapshot; do not subscribe to a second copy of every atom and galaxy in its parent.
     val needsAtoms = managing && selectedSection in listOf("organize", "decisions", "galaxy-settings", "dream")
     val visibleMemoryAtoms = if (needsAtoms || !management && !settings.memoryUniverseV2)
@@ -194,11 +194,8 @@ fun AssistantMemoryPage(
     val scope = rememberCoroutineScope()
     val sourceWindow = initialSection?.takeIf { it.startsWith("organize/tags/") }?.substringAfterLast('/')
     val galaxyFilter = initialSection?.takeIf { it.startsWith("organize/galaxy/") }?.removePrefix("organize/galaxy/")
-    var fromGalaxy by remember(vm.memoryId, galaxyFilter) { mutableStateOf(galaxyFilter) }
-    val returnToMap: () -> Unit = {
-        if (selectedSection != null && management && sourceWindow == null && galaxyFilter == null && initialSection == null) selectedSection = memoryParent(selectedSection)
-        else navController.popBackStack()
-    }
+    val fromGalaxy = galaxyFilter
+    val returnToMap: () -> Unit = { navController.popBackStack() }
 
     // Use the same paged, read-only destination as archive search. Keep the selected branch intact.
     fun openSource(conversationId: String, messageId: String?) {
@@ -457,10 +454,8 @@ fun AssistantMemoryPage(
                     onUpdateSettings = { vm.updateSettings { _ -> it } },
                     focus = initialSection?.substringAfter('/', ""),
                     group = selectedSection, select = { next ->
-                        if (next == null && (sourceWindow != null || galaxyFilter != null || initialSection != null)) returnToMap()
-                        else if (next == "windows" || next == "dream-settings")
-                            navController.navigate(Screen.AssistantMemory(id, true, next))
-                        else { fromGalaxy = null; selectedSection = next }
+                        if (next == null) returnToMap()
+                        else navController.navigate(Screen.AssistantMemory(id, true, next)) { launchSingleTop = true }
                     },
                     management = { group ->
                         if (stepBusy) {
@@ -476,7 +471,7 @@ fun AssistantMemoryPage(
                             header, vm.memoryId, visibleMemoryAtoms, memoryGalaxies.filter { it.status == "ACTIVE" },
                             sourceWindow, fromGalaxy, assistant.enableMemory, consolidation.running || stepBusy,
                             ownerId = assistant.id.toString(),
-                            classify = vm::organizeSelected, openAtom = { atom -> navController.navigate(Screen.AssistantMemory(id, true, "organize/atom/$atom")) }, onDecide = { selectedSection = "decisions" })
+                            classify = vm::organizeSelected, openAtom = { atom -> navController.navigate(Screen.AssistantMemory(id, true, "organize/atom/$atom")) }, onDecide = { navController.navigate(Screen.AssistantMemory(id, true, "decisions")) { launchSingleTop = true } })
                         if (group == "galaxies") GalaxyWorkspace(header, vm.memoryId, memoryGalaxies,
                             assistant, running = consolidation.running || stepBusy) { galaxy, tab ->
                             navController.navigate(Screen.AssistantMemory(id, true, "galaxies/$tab/$galaxy"))
@@ -733,7 +728,7 @@ private fun MemorySettingsTab(
             highlight = null
         }
     }
-    androidx.activity.compose.BackHandler(enabled = group != null) { select(memoryParent(group)) }
+    // The NavDisplay entry owns system/predictive back; do not consume it here.
     Column(
         modifier = Modifier
             .fillMaxSize()
