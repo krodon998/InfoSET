@@ -247,7 +247,7 @@ fun Modifier.universeRenderer(
                 }
                 if (scene.localDisc && scene.starAtomIds.isNotEmpty()) {
                     starlight.draw(this, camera, scene.galaxyExtent[0], seconds, opticalShift)
-                    atmosphere?.draw(this, camera, scene.galaxyExtent[0], seconds)
+                    atmosphere?.draw(this, camera, scene.galaxyExtent[0], seconds, opticalShift)
                 }
                 drawGalaxies(
                     seconds = seconds,
