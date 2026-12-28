@@ -203,6 +203,22 @@ internal class MemoryDecisions(
         }
     }
 
+    /** A user-triggered full review updates its own authorized ledger pages only.
+     * A later explicit decision consumes the coherent library-wide snapshot once;
+     * a concurrently running review must not initiate or charge a global decision. */
+    suspend fun scopedReviewStepDeferred(library: String, actorId: Uuid, galaxyId: String,
+        affectedGalaxies: Set<String>?, authorizedAtomIds: suspend () -> Set<String>): ReviewLedgerOutcome {
+        checkNotNull(resume) { "星系整理需要本地账本断点" }
+        return try {
+            val done = publish(library, actorId, galaxyId = null, decide = false, reviewTarget = galaxyId,
+                reviewScope = affectedGalaxies.orEmpty() + galaxyId,
+                authorizedAtomIds = authorizedAtomIds) != null
+            ReviewLedgerOutcome(done, globalDeferred = true)
+        } catch (_: ScopedLedgerDeferred) {
+            ReviewLedgerOutcome(complete = true, globalDeferred = true)
+        }
+    }
+
     // null is a durable yield, never an empty selection. The next turn may belong to
     // another review in the same library, so all turns share the same per-path cursor.
     private suspend fun publish(
