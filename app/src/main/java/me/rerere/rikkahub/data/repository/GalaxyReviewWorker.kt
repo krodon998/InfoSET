@@ -144,6 +144,23 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
         }
     }
 
+    internal suspend fun liveSplitProof(parent: AtomRevision, parts: List<AtomSplitPart>): VerifiedAtomSplit? {
+        val atom = parent.atom
+        if (atom.memoryId != library || atom.id !in liveSources(listOf(atom), mapOf(atom.id to parent.sources))) return null
+        val ref = reviewChatReference(atom.sourceRef ?: return null) ?: return null
+        val windowId = runCatching { Uuid.parse(ref.first) }.getOrNull() ?: return null
+        val prefs = settingsStore.awaitLoaded()
+        val header = archiveRepo.atomHeader(windowId) ?: return null
+        val author = prefs.getAssistantById(header.assistantId)?.takeIf {
+            it.memoryId == library && it.enableMemory && it.atomizationModelEnabled && !it.isSecretary
+        } ?: return null
+        val line = archiveRepo.withAtomMessages(windowId) { actual, keys, read ->
+            if (actual.assistantId != author.id || keys.count { it == ref.second } != 1) null
+            else read(keys.indexOf(ref.second)).evidenceLine(ref.first, author)
+        } ?: return null
+        return verifiedSplitCandidates(parent, line, parts)
+    }
+
     suspend fun start(row: MemoryGalaxy, page: List<MemoryAtom>, offset: Int, portion: Int,
         remaining: List<String>, scopes: Set<String>, home: DaddyHomeRepository, allowDelete: Boolean = false,
         full: Boolean = false, catalog: List<MemoryGalaxy> = listOf(row), promptVersion: String = "",
@@ -295,7 +312,7 @@ internal fun MemoryAtom.reviewable() = state != MemoryAtomState.TOMBSTONED &&
     extractableMemory(statement + tags.joinToString() + topic.orEmpty())
 
 internal fun StarReview.note() = ReviewNote(atom.id, atom.updatedAt, move?.id, move?.revision,
-    tags, merge?.id, merge?.updatedAt, rewrite, retireReason, mergeSummary, mergeKind, donors.associate { it.id to it.updatedAt }, moveFrom?.id, moveFrom?.revision)
+    tags, merge?.id, merge?.updatedAt, rewrite, retireReason, mergeSummary, mergeKind, donors.associate { it.id to it.updatedAt }, moveFrom?.id, moveFrom?.revision, splitPieces = splitPieces)
 
 internal fun ReviewNote.restore(atoms: Map<String, MemoryAtom>, rows: Map<String, MemoryGalaxy>): StarReview? {
     val a = atoms[id]?.takeIf { it.updatedAt == version && it.reviewable() } ?: return null
@@ -309,7 +326,7 @@ internal fun ReviewNote.restore(atoms: Map<String, MemoryAtom>, rows: Map<String
     if (mergeSummary != null && (other == null || groupSynthesisText(a, listOf(other) + extras, mergeSummary, mergeKind) == null)) return null
     val from = moveFromId?.let { rows[it]?.takeIf { g -> g.revision == moveFromRevision && a.id in g.atomIds &&
         g.status == "ACTIVE" && g.lockLevel != "FIXED" } ?: return null }
-    return StarReview(a, dest, tags, other, rewrite, retireReason, mergeSummary, mergeKind, extras, from)
+    return StarReview(a, dest, tags, other, rewrite, retireReason, mergeSummary, mergeKind, extras, from, splitPieces = splitPieces)
 }
 
 /** Called in the same Room transaction as merge(), from automatic and explicit-human
@@ -404,7 +421,8 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
             checkAccess()
             // A separately confirmed proposal may have published a new synthesis after
             // the original pass finished. Resume that same frozen selection first.
-            if (p.fullReview && p.processedStart == p.ids.size && p.nextPassAnchors.isNotEmpty()) {
+            if (p.fullReview && p.processedStart == p.ids.size &&
+                (p.nextPassAnchors.isNotEmpty() || !p.bridgePlanned)) {
                 p = GalaxyReviews.lock.withLock {
                     val live = current() ?: return@withContext Result.success()
                     checkAccess()
@@ -611,7 +629,8 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                 saved = saved.followTail(eligible, keys, justCommitted)
             }
         }
-        if (saved.fullReview && saved.processedStart == saved.ids.size && saved.nextPassAnchors.isNotEmpty())
+        if (saved.fullReview && saved.processedStart == saved.ids.size &&
+            (saved.nextPassAnchors.isNotEmpty() || !saved.bridgePlanned))
             saved = regroupSurvivors(saved)
         if (saved.pauseRequested && !saved.done) saved = saved.pauseWith()
         session.save(saved)
@@ -650,7 +669,12 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                 p.stamps[atom.id] == reviewIdentity(atom, source, m, proof[atom.id].orEmpty()).stamp
         }
         val anchors = live.filter { it.id in p.nextPassAnchors }
-        if (anchors.isEmpty()) return reset
+        val bridgeMembers = if (p.bridgePlanned) emptyList() else live.filter {
+            it.id in p.verified && it.id in p.originalStamps &&
+                p.retainedReasons[it.id] in setOf("independent", "no_change", "different_subject")
+        }
+        if (anchors.isEmpty() && bridgeMembers.size < 2)
+            return reset.copy(bridgePlanned = true)
         val keys = anchors.flatMapTo(hashSetOf()) { candidateRetrievalKeys(it) }
         val semantic = MemorySemanticIndex(applicationContext).reviewNeighbours(library,
             live.associate { it.id to semanticEvidence(it, proof[it.id].orEmpty(), null) })
@@ -659,6 +683,21 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
         val ordered = (anchors + related).distinctBy { it.id }
         val pageBudget = reviewRouteBudget(store.awaitLoaded(), owner, rows.first { it.id == source },
             rows.filter { (it.id == source || p.allowsTransferTarget(it.id, it.name)) && !guard.sensitive(it.name) })
+        fun planBridge(): ReviewProgress {
+            if (p.bridgePlanned) return reset
+            var start = 0
+            val priorPages = p.pageEnds.map { end ->
+                p.ids.subList(start, end).also { start = end }
+            }
+            val bridge = reviewBridgePlan(bridgeMembers, priorPages, semantic, pageBudget)
+            val marked = reset.copy(bridgePlanned = true,
+                bridgeCandidatePairs = bridge.candidatePairs, bridgeScheduledPairs = bridge.scheduledPairs,
+                bridgeExtraPages = bridge.pages.size)
+            return if (bridge.pages.isEmpty()) marked else marked.copy(
+                ids = p.ids + bridge.pages.flatten(), reviewPass = p.reviewPass + 1,
+                pageEnds = p.pageEnds + bridge.pages.runningFold(p.ids.size) { n, page -> n + page.size }.drop(1))
+        }
+        if (anchors.isEmpty()) return planBridge()
         val planned = reviewCandidatePages(ordered, semantic, pageBudget)
         val byId = ordered.associateBy { it.id }
         val anchorHints = anchors.associate { it.id to candidateRetrievalKeys(it) }
@@ -695,7 +734,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                 if (page.size > 1) add(page)
             }
         }
-        if (pages.isEmpty()) return reset
+        if (pages.isEmpty()) return planBridge()
         return reset.copy(ids = p.ids + pages.flatten(), reviewPass = p.reviewPass + 1,
             pageEnds = p.pageEnds + pages.runningFold(p.ids.size) { n, page -> n + page.size }.drop(1))
     }
@@ -1011,6 +1050,12 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
             return stamp == reviewIdentity(atom, source, members.getValue(atom.id), sources).stamp
         }
         if (!proofMatches(a)) return skip()
+        if (note.splitPieces.isNotEmpty()) {
+            if (!p.fullReview || note.allIds != listOf(a.id) || note.merge != null ||
+                note.destination != null || note.rewrite != null || note.tags != null || note.retireReason != null ||
+                session.liveSplitProof(atoms.revision(library, a.id), note.splitPieces) == null) return skip()
+            return ask()
+        }
         val originalEdges = if (p.fullReview) atoms.sourcesOf(library, a.id).toSet() else emptySet()
         if (db.daddyHomeDao().findActiveGrant(DADDY_ACTOR_ID, DaddyCapability.MEMORY_WRITE.name,
                 "GALAXY_REVIEW", p.run, System.currentTimeMillis()) == null) throw ReviewExpired()
@@ -1045,6 +1090,26 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
         if ((listOf(a) + peers).any { it.pinned || it.state != MemoryAtomState.ACTIVE ||
                 ((p.fullReview || peers.size > 1) && ((it.importance ?: 0.0) >= 0.8 || it.negativeFeedbackCount > 0)) } ||
             p.requiresDeleteApproval(note)) return ask()
+        if (note.isCompoundEdit) {
+            if (note.rewrite != null) return ask() // preserve all actions for explicit evidence review
+            if (!maintenance.operationEnabled(library, "retag") || !maintenance.operationEnabled(library, "move")) return ask()
+            val tags = note.tags?.distinct()?.takeIf { it.size in 1..12 && it != a.tags } ?: return ask()
+            val dest = rows[note.destination]?.takeIf { it.status == "ACTIVE" && it.lockLevel != "FIXED" &&
+                it.revision == note.destinationVersion && !guard.sensitive(it.name) && p.allowsTransferTarget(it.id, it.name) } ?: return skip()
+            val from = rows[note.moveFromId ?: source]?.takeIf { g -> g.id in members.getValue(a.id) && g.id != dest.id &&
+                (g.id == source || p.wholeLibrary && p.transferCatalog?.get(g.id) == g.name) &&
+                (note.moveFromRevision == null || note.moveFromRevision == g.revision) && g.status == "ACTIVE" &&
+                g.lockLevel != "FIXED" && !guard.sensitive(g.name) } ?: return skip()
+            val proofs = reviewHistoryProofs(session, atoms, library, listOf(a))
+            if (a.id !in proofs) return ask()
+            val receipt = merge.reviewCompoundEdit(library, a, edit, null, tags, {
+                service.transferMemberships(library, UniverseActor.Aire(DADDY_ACTOR_ID), listOf(a.id),
+                    from.id, dest.id, from.revision, dest.revision, "星系复核组合归类")
+            }, reviewActor = DADDY_ACTOR_ID)
+            return p.affectedBy(members.values.flatten() + dest.id)
+                .recordReviewCompound(note, receipt, proofs[a.id]).bindHistoryProofs(receipt, proofs)
+                .afterOwnMutation(a, originalEdges, atoms, service, library, session)
+        }
         val operation = when {
             note.retireReason != null -> "retire"
             note.rewrite != null -> "rewrite"
@@ -1092,11 +1157,12 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                                 atoms.sourcesOf(library, other.id).toSet()).stamp))) return ask()
                 }
                 // Both model and local duplicate paths end at the same reversible Room transaction.
+                val undoProofs = reviewHistoryProofs(session, atoms, library, listOf(a) + peers + linked)
                 val receipt = merge.merge(library, a.id, peers.map { it.id }, text)
                 val ledger = if (p.fullReview || donorIds.any { it in p.ledgerIds })
                     (p.ledgerIds.filterNot { it in donorIds } + a.id).distinct() else p.ledgerIds
                 val updated = logged(p.copy(merged = p.merged + 1, ledgerIds = ledger), "已合并", receipt)
-                updated.afterSynthesis(a, peers, linked.map { it.id }, atoms, service, library, session)
+                updated.bindHistoryProofs(receipt, undoProofs).afterSynthesis(a, peers, linked.map { it.id }, atoms, service, library, session)
             }
             note.destination != null -> {
                 val dest = rows[note.destination]?.takeIf { it.status == "ACTIVE" && it.lockLevel != "FIXED" &&
@@ -1107,13 +1173,14 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                     g.lockLevel != "FIXED" && !guard.sensitive(g.name) } ?: return skip()
                 // Reuse the review history's existing atom snapshot undo, so the
                 // visible "撤回" action restores both memberships in one operation.
+                val undoProofs = reviewHistoryProofs(session, atoms, library, listOf(a))
                 val receipt = merge.editSelection(library, listOf(a.id)) {
                     service.transferMemberships(library, actor, listOf(a.id), from.id, dest.id,
                         from.revision, dest.revision, "星系复核归类")
                 }
                 p.affectedBy(members.values.flatten() + dest.id).copy(placed = p.placed + 1, receipts = p.receipts + receipt,
                     changes = listOf(ReviewChange(a.id, "移到「" + dest.name.take(18) + "」",
-                        receipt, operation = "memory_atom_batch")) + p.changes)
+                        receipt, operation = "memory_atom_batch", priorProofs = undoProofs)) + p.changes)
                     .afterOwnMutation(a, originalEdges, atoms, service, library, session)
             }
             note.tags != null -> {

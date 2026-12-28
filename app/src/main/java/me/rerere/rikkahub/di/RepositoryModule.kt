@@ -206,6 +206,8 @@ val repositoryModule = module {
             get(),
             get(),
             File(get<Context>().noBackupFilesDir, "atom-merges"),
+            candidateSettings = get<SettingsStore>()::awaitLoaded,
+            candidateArchive = get<ConversationRepository>(),
         )
     }
 

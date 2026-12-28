@@ -99,7 +99,7 @@ internal fun reviewDreamEdit(
 
 /** Model changes use the live source set. Local sweeps remain deliberately literal. */
 internal fun evidenceEdit(
-    atom: MemoryAtom, primary: String, other: List<String>, replacement: String?, reason: String?,
+    atom: MemoryAtom, primary: String, other: List<String>, replacement: String?, reason: String?, author: String? = null,
 ): DreamDecision? {
     if (!dreamEligible(atom) || primary.isBlank() || (other + primary).any { !extractableMemory(it) }) return null
     val original = atom.statement.trim()
@@ -113,7 +113,7 @@ internal fun evidenceEdit(
             return DreamDecision(DreamEdit.RETIRE)
         return null
     }
-    val text = supportedInterpretation(replacement, primary, other) ?: return null
+    val text = supportedInterpretation(replacement, primary, other, author) ?: return null
     if (text == original || storyMaterial.containsMatchIn(original) != storyMaterial.containsMatchIn(text)) return null
     if ((atom.people + listOfNotNull(atom.place, atom.event)).any { it in original && it !in text }) return null
     val dates = Regex("""\d+(?:[:./-]\d+)*|今天|明天|昨天|以前|后来|曾经|现在""")

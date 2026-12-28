@@ -193,7 +193,7 @@ internal class AtomizationPlan(atoms: List<MemoryAtom>) {
             }
             if (context.isEmpty() && (needsAntecedent(value) || shortPreference(value))) return@mapNotNull null
             val proposed = AtomCandidate("create", value, source, speaker = speaker, tags = tags, context = context,
-                interpretation = supportedInterpretation(interpretation, value, context.map { it.quote }), stamp = stamp)
+                interpretation = supportedInterpretation(interpretation, value, context.map { it.quote }, speaker ?: "隐"), stamp = stamp)
             if (shortPreference(value) && (!selected || proposed.interpretation == null)) return@mapNotNull null
             if (proposed.fact.length > 2000 || proposed.sourceExcerpt?.let { !extractableMemory(it) } == true) return@mapNotNull null
             // The same primary evidence can receive a different paraphrase after a reset or a page overlap.

@@ -20,6 +20,10 @@ internal data class ReviewNote(
     val extraDonors: Map<String, Long> = emptyMap(),
     val moveFromId: String? = null,
     val moveFromRevision: Int? = null,
+    val splitPieces: List<AtomSplitPart> = emptyList(),
+    // A structurally valid suggestion that failed local semantic verification.
+    // It is not an executable plan or a conclusion until explicitly rewritten.
+    val unverifiedSynthesis: Boolean = false,
 ) {
     val allIds: List<String> get() = listOfNotNull(id, merge) + extraDonors.keys
 }
@@ -42,6 +46,10 @@ internal data class ReviewChange(
     // The actual original-message fingerprint before a single-atom edit. It
     // protects restoration against later hiding, source edits and revoked grants.
     val originalProof: String? = null,
+    // Per-operation live originals, including every incoming relation changed by a merge.
+    val priorProofs: Map<String, String> = emptyMap(),
+    val splitChildIds: List<String> = emptyList(),
+    val compoundActions: Set<String> = emptySet(),
 ) {
     val undoAction: String? get() = operation ?: if (action == "已合并") "memory_atom_merge" else null
     val canUndo: Boolean get() = undo == null && undoAction != null
@@ -135,6 +143,11 @@ internal data class ReviewProgress(
     // uncertainty fence, not a provider idempotency or atomic database receipt.
     val uncertainWork: ReviewUncertainWork? = null,
     val uncertainRoomIds: Set<String> = emptySet(),
+    // One bounded cross-page discovery after existing merge-driven regrouping.
+    val bridgePlanned: Boolean = false,
+    val bridgeCandidatePairs: Int = 0,
+    val bridgeScheduledPairs: Int = 0,
+    val bridgeExtraPages: Int = 0,
 ) {
     /** Explicit whole-library consent does not follow new atoms or a later membership change. */
     fun allowsTransferTarget(id: String, currentName: String): Boolean =
@@ -162,7 +175,9 @@ internal data class ReviewProgress(
     val processedStart: Int get() = (processedCursor ?: completed * 16).coerceAtMost(ids.size)
     // Snapshot queue entries may repeat a changed atom. This is work performed, not membership.
     val workCountLabel: String get() =
-        (if (done) "上轮复核" else "本轮复核") + " · ${processedStart}/${ids.size} 项"
+        (if (done) "上轮复核" else "本轮复核") + " · ${processedStart}/${ids.size} 项" +
+            (if (bridgePlanned && bridgeCandidatePairs > 0)
+                " · 跨页补审 $bridgeScheduledPairs 对（本机有界筛选 $bridgeCandidatePairs 对）" else "")
     val total: Int get() = if (fullReview) pageEnds.size else completed + (ids.size - processedStart + 15) / 16
     val readyForDecision: Boolean get() = completed >= total && ledgerCursor >= ledgerIds.size && pendingDecision
     val done: Boolean get() = completed >= total && ledgerCursor >= ledgerIds.size && !pendingDecision
@@ -178,6 +193,8 @@ internal data class ReviewProgress(
         (if (fullReview && stayedIndependent > 0) " · 未提出可执行改动 ${stayedIndependent} 项次" else "") +
         (if (outputDeferredIds.isNotEmpty()) " · ${outputDeferredIds.size} 项待再次复核" else "") +
         (if (uncertainRoomIds.isNotEmpty()) " · ${uncertainRoomIds.size} 项可能已写入，回执待核对" else "") +
+        (if (bridgePlanned && bridgeCandidatePairs > 0)
+            " · 一次跨页补审 $bridgeScheduledPairs 对、$bridgeExtraPages 页（有界筛选 $bridgeCandidatePairs 对，非全量语义证明）" else "") +
         (if (ledgerIds.isNotEmpty()) if (affectedGalaxyIds != null) " · 已核验 $ledgerVerifiedCount 颗" else " · 账本更新 $ledgerWrites" else "") +
         if (skipped == 0) "" else " · 跳过 $skipped"
     val stageIndex: Int get() = when {
@@ -212,10 +229,10 @@ internal data class ReviewProgress(
         check((done || paused) && item in changes && item.canUndo && receipt.isNotBlank())
         return copy(
             merged = if (item.action == "已合并") (merged - 1).coerceAtLeast(0) else merged,
-            rewritten = if (item.action == "已改写") (rewritten - 1).coerceAtLeast(0) else rewritten,
+            rewritten = if (item.action == "已改写" || "rewrite" in item.compoundActions) (rewritten - 1).coerceAtLeast(0) else rewritten,
             retired = if (item.action == "已移除") (retired - 1).coerceAtLeast(0) else retired,
-            tagged = if (item.action == "已更新标签") (tagged - 1).coerceAtLeast(0) else tagged,
-            placed = if (item.action.startsWith("移到「")) (placed - 1).coerceAtLeast(0) else placed,
+            tagged = if (item.action == "已更新标签" || "retag" in item.compoundActions) (tagged - 1).coerceAtLeast(0) else tagged,
+            placed = if (item.action.startsWith("移到「") || "move" in item.compoundActions) (placed - 1).coerceAtLeast(0) else placed,
             receipts = receipts + receipt,
             changes = changes.map { if (it == item) it.copy(undo = receipt) else it },
         )

@@ -35,6 +35,10 @@ interface DaddyHomeDAO {
         AND execution_source = 'DREAM' ORDER BY occurred_at DESC, id DESC LIMIT 100""")
     fun dreamReceipts(library: String, actor: String): Flow<List<ActorAuditEventEntity>>
 
+    @Query("""SELECT * FROM actor_audit_event WHERE source_ref = :library AND actor_id = :actor
+        AND id = :id AND execution_source = 'DREAM' LIMIT 1""")
+    suspend fun dreamReceiptById(library: String, actor: String, id: String): ActorAuditEventEntity?
+
 
     @Query("""SELECT * FROM actor_audit_event WHERE id = :id AND actor_id = :actor
         AND action = 'life_import_commit' AND result = 'SUCCEEDED'""")

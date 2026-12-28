@@ -98,15 +98,20 @@ internal data class ReviewChoice(
     // Extra donors; duplicate remains the first donor for old callers.
     val donors: List<Int> = emptyList(),
     val moveFrom: Int? = null,
+    val splitPieces: List<AtomSplitPart> = emptyList(),
 )
 
 internal fun parseGalaxyReview(reply: String, count: Int, destinations: Int): List<ReviewChoice> {
     val raw = Json.parseToJsonElement(reply.trim().removePrefix("```json").removeSuffix("```").trim()).jsonObject
     val used = mutableSetOf<Int>()
     return raw.getValue("changes").jsonArray.mapNotNull { element ->
-        val obj = element as? JsonObject ?: return@mapNotNull null
-        val index = (obj["n"] as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
-        if (index !in 0 until count || index in used || obj.size != 2) return@mapNotNull null
+        val envelope = element as? JsonObject ?: return@mapNotNull null
+        val index = (envelope["n"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull ?: return@mapNotNull null
+        if (index !in 0 until count || index in used || envelope.size != 2) return@mapNotNull null
+        val compound = "edit" in envelope
+        val obj = if (compound) (envelope["edit"] as? JsonObject)?.takeIf {
+            it.size in 2..3 && it.keys.all { key -> key in setOf("rewrite", "tags", "move") }
+        } ?: return@mapNotNull null else envelope
         fun safeText(key: String, limit: Int) = (obj[key] as? JsonPrimitive)?.takeIf { it.isString }
             ?.content?.trim()?.takeIf { it.length in 1..limit && extractableMemory(it) }
         val rewrite = safeText("rewrite", 800)
@@ -132,6 +137,16 @@ internal fun parseGalaxyReview(reply: String, count: Int, destinations: Int): Li
             text
         }?.distinct()
         val choice = when {
+            "split" in obj && !compound -> ReviewChoice(index, splitPieces = parseVerifiedSplitParts(obj["split"])
+                ?: return@mapNotNull null)
+            compound -> {
+                // Never silently apply only half of a compound proposal.
+                if (("rewrite" in obj && rewrite == null) ||
+                    ("tags" in obj && (tags == null || tags.size !in 1..12)) ||
+                    ("move" in obj && (dest == null || dest !in 0 until destinations || dest == origin)))
+                    return@mapNotNull null
+                ReviewChoice(index, destination = dest, tags = tags, rewrite = rewrite, moveFrom = origin)
+            }
             synth != null && synth.keys == setOf("members", "text", "kind") &&
                 members != null && members.isNotEmpty() && members.distinct().size == members.size &&
                 members.all { it in 0 until count && it != index && it !in used } &&

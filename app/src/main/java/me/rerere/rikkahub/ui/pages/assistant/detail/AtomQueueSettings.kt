@@ -729,7 +729,7 @@ internal fun AtomQueueSettings(
                                                 TextButton({ interpretation = draft.interpretation.orEmpty(); interpretationOpen = true },
                                                     enabled = !busy) { Text("编辑候选总结") }
                                                 if (interpretationOpen) {
-                                                    val supported = supportedInterpretation(interpretation, item.statement, item.context.map { it.quote })
+                                                    val supported = supportedInterpretation(interpretation, item.statement, item.context.map { it.quote }, item.speaker ?: "隐")
                                                     SoftwareAlertDialog(onDismissRequest = { interpretationOpen = false },
                                                         title = { Text("编辑候选总结") },
                                                         text = {

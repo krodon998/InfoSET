@@ -51,8 +51,7 @@ private fun claims(text: String, author: String?): List<Claim>? {
     return result.takeIf { it.isNotEmpty() }
 }
 
-private fun sameSubject(source: String, proposed: String): Boolean = source == proposed ||
-    (source == "@first-person" && proposed in setOf("隐", "aire"))
+private fun sameSubject(source: String, proposed: String): Boolean = source == proposed
 
 private fun supportedObject(target: String, context: List<String>): Boolean = context.any { turn ->
     val question = clean(turn).removeSuffix("怎么样").removeSuffix("吗")
@@ -61,6 +60,8 @@ private fun supportedObject(target: String, context: List<String>): Boolean = co
 }
 
 internal fun predicateGrounded(summary: String, primary: String, context: List<String>, author: String? = null): Boolean {
+    // A complete quoted/reported utterance is not the current writer's own claim.
+    if (Regex("[「」“”\"]").containsMatchIn(primary)) return summary.trim() == primary.trim()
     val normalizedAuthor = author?.let(::compact)
     val source = claims(primary, normalizedAuthor)
     val proposed = claims(summary, normalizedAuthor)
@@ -78,8 +79,7 @@ internal fun predicateGrounded(summary: String, primary: String, context: List<S
     val original = compact(primary)
     val meaning = compact(summary)
     return meaning == original || original.startsWith("我") &&
-        (normalizedAuthor?.let { meaning == it + original.removePrefix("我") }
-            ?: (meaning == "隐" + original.removePrefix("我") || meaning == "aire" + original.removePrefix("我")))
+        normalizedAuthor?.let { meaning == it + original.removePrefix("我") } == true
 }
 
 /** Reject a quoted predicate whose omitted left clause may name its subject. */

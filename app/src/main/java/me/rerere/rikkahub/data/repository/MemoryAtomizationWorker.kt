@@ -94,7 +94,10 @@ internal fun AtomCursor.sameExtractionInput(other: AtomCursor): Boolean =
 private val extractionPrivacy = me.rerere.rikkahub.data.ai.RecallIntent("")
 
 private fun UIMessage.eligibleText(): String? {
-    if (isPermanentlyDeleted || isHiddenFromTimeline || isContextCheckpoint ||
+    // An extraction source identity represents the whole selected message,
+    // not a bubble range. Do not disclose any part of a partially hidden
+    // message: later full-original verification uses the same fail-closed rule.
+    if (isPermanentlyDeleted || isHiddenFromTimeline || hiddenSegments.isNotEmpty() || isContextCheckpoint ||
         role !in setOf(MessageRole.USER, MessageRole.ASSISTANT) || getTools().isNotEmpty()) return null
     return parts.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }
         .takeIf { it.isNotBlank() && extractableMemory(it) && !extractionPrivacy.maintenanceRestricted(it) }
@@ -111,6 +114,20 @@ private fun UIMessage.atomTurn(window: String, actor: Assistant) = AtomTurn(
     id.toString(), role.name, createdAt.toInstant(TimeZone.currentSystemDefault()).toEpochMilliseconds(),
     evidenceLine(window, actor),
 )
+
+internal suspend fun ConversationRepository.readAtomExtractionBatch(window: Uuid, actor: Assistant,
+    cursor: AtomCursor): AtomRead? = withAtomMessages(window) { header, keys, read ->
+    if (header.assistantId != actor.id) null
+    else readAtomBatch(keys, cursor) { read(it).atomTurn(window.toString(), actor) }
+}
+
+/** A visibility change before the provider call invalidates the whole prepared page. */
+internal suspend fun ConversationRepository.atomDispatchSourceUnchanged(window: Uuid, actor: Assistant,
+    snapshot: AtomRead, cursor: AtomCursor): Boolean =
+    withAtomMessages(window) { header, keys, read ->
+        header.assistantId == actor.id &&
+            snapshot.unchanged(keys, cursor) { read(it).atomTurn(window.toString(), actor) }
+    } == true
 
 private suspend fun ConversationRepository.verifySources(
     window: String, actor: Assistant, rows: List<AtomCandidate>,
@@ -255,7 +272,7 @@ internal object AtomQueue {
         val key = state.batchKey ?: return state
         var validate: ((AtomCandidate) -> Boolean)? = null
         service.prepareCategories(actor.memoryId)
-        val receipt = service.commitCandidates(actor.memoryId, state.writing, key) { row ->
+        val receipt = service.commitCandidates(actor.memoryId, state.writing, key, actorId = actor.id) { row ->
             val verify = validate ?: archive.verifySources(window, actor, state.writing).also { validate = it }
             check(verify(row)) { "来源已变化" }
         }
@@ -468,10 +485,8 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 return@withContext Result.success()
             }
         }
-        val snapshot = archive.withAtomMessages(initial.id) { header, keys, read ->
-            if (header.assistantId != owner.id) return@withAtomMessages null
-            readAtomBatch(keys, oldState) { read(it).atomTurn(id, owner) }
-        } ?: return@withContext Result.success()
+        val snapshot = archive.readAtomExtractionBatch(initial.id, owner, oldState)
+            ?: return@withContext Result.success()
         val from = snapshot.from
         val page = snapshot.page
         val useModel = owner.atomizationModelEnabled
@@ -503,8 +518,11 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
         val lines = snapshot.lines
         val continuing = from == oldState.position &&
             (oldState.offset == 0 || snapshot.marks[from]?.stamp == oldState.partialStamp)
+        // Old rolling summaries cannot prove which bubble supplied every
+        // sentence. Do not reuse them from a window containing hidden turns.
+        val hiddenPrior = oldState.digest.isNotBlank() && archive.hiddenArchive(owner.id, id).first().isNotEmpty()
         val original = oldState.digest.takeIf {
-            !oldState.suppressPrior && continuing && (from > 0 || oldState.offset > 0) && !extractionPrivacy.maintenanceRestricted(it)
+            !hiddenPrior && !oldState.suppressPrior && continuing && (from > 0 || oldState.offset > 0) && !extractionPrivacy.maintenanceRestricted(it)
         }.orEmpty()
         // The optional compact form contains only freshly resolved, model-selected excerpts
         // from the last completed page. Never fall back to possibly revoked prose on a miss.
@@ -552,10 +570,8 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                         check(oldState.sameExtractionInput(saved) && saved.extractionDispatch == null)
                         val current = requireNotNull(store.awaitLoaded().getAssistantById(owner.id))
                         check(current.allowed() && current.memoryId == owner.memoryId)
-                        check(archive.withAtomMessages(initial.id) { header, keys, read ->
-                            header.assistantId == owner.id &&
-                                snapshot.unchanged(keys, saved) { read(it).atomTurn(id, owner) }
-                        } == true)
+                        check(archive.atomDispatchSourceUnchanged(initial.id, owner, snapshot, saved))
+                        check(prior.isBlank() || archive.hiddenArchive(owner.id, id).first().isEmpty())
                         val fence = AtomDispatchFence(UUID.randomUUID().toString(), snapshot.dispatchBasis(saved))
                         ownedDispatch = fence.token
                         AtomQueue.save(applicationContext, owner, id, saved.copy(extractionDispatch = fence))
@@ -954,6 +970,8 @@ internal data class StarReview(
     val mergeKind: String? = null,
     val donors: List<me.rerere.rikkahub.data.model.MemoryAtom> = emptyList(),
     val moveFrom: MemoryGalaxy? = null,
+    val splitPieces: List<AtomSplitPart> = emptyList(),
+    val unverifiedSynthesis: Boolean = false,
 )
 
 /** Emit the stable, authorised destination catalogue ahead of per-page material.
@@ -989,7 +1007,7 @@ internal class ReviewPageOutputFailure(message: String, val sent: Boolean = true
 
 internal fun galaxyAuditSystem(actor: Assistant, full: Boolean, injection: String = ""): String =
     TaskPrompt.AUDIT.resolve(actor, galaxyAuditText) + "\n" +
-                            """结构化输出补充：主动寻找同一具体主题的互补事实和重复表达，可用 {"n":0,"synthesize":{"members":[1,2,3],"text":"根据全部证据重写为一条完整、简洁、独立可读的事实","kind":"theme"}}。n 是保留项，members 仅列其余待合并星的本页序号，不得包含 n、重复或跨页引用；每颗星（保留项或成员）只能用于一个动作。旧版单成员 peer 仍可用。保留全部来源、独有信息、限定词、数字和否定含义。稳定偏好跨提及日期或发生演变时分清过去与现在，kind=evolution 用于演变；不会因历史提及再次合并而抹去时间。不同事件、不同人物、地点或矛盾事实不能统合。不要只拼接、遗漏或重复某条；使用实际证据，不设想合并数量目标。reference 只供理解，不是事实证据。单星系只从当前星系迁出；整库复核（可见 homes 序号）允许 {"n":0,"move":{"from":原归属序号,"to":目的序号}}，仅移除这一条归属，其他归属不变。没有确定原归属不移。其余结构仍按原任务。""" + (if (!full) "" else "\n全量核对需逐项说明。在 changes 之外另给 kept 数组，每个未采取动作的 n 写一次 {\"n\":序号,\"reason\":原因码}。原因码仅用 independent（独立事件）、different_subject（主题不同）、insufficient_evidence（证据不足）、conflict（存在分歧）或 no_change（无须修改）。每一颗星必须且仅能归入一个动作或一个保留说明。") + "\n" + injection
+                            """结构化输出补充：主动寻找同一具体主题的互补事实和重复表达，可用 {"n":0,"synthesize":{"members":[1,2,3],"text":"根据全部证据重写为一条完整、简洁、独立可读的事实","kind":"theme"}}。n 是保留项，members 仅列其余待合并星的本页序号，不得包含 n、重复或跨页引用；每颗星（保留项或成员）只能出现于一个建议。若同一颗需要改写、打标、转移中的两种或三种，一次给出 {"n":0,"edit":{"rewrite":"证据支持的新正文","tags":["阅读"],"move":1}}；edit 内只列实际需要变更的项，move 同样支持 from/to。不要把合并或删除混入 edit。旧版单成员 peer 仍可用。保留全部来源、独有信息、限定词、数字和否定含义。稳定偏好跨提及日期或发生演变时分清过去与现在，kind=evolution 用于演变；不会因历史提及再次合并而抹去时间。不同事件、不同人物、地点或矛盾事实不能统合。不要只拼接、遗漏或重复某条；使用实际证据，不设想合并数量目标。reference 只供理解，不是事实证据。单星系只从当前星系迁出；整库复核（可见 homes 序号）允许 {"n":0,"move":{"from":原归属序号,"to":目的序号}}，仅移除这一条归属，其他归属不变。没有确定原归属不移。其余结构仍按原任务。在全量复核中，仅当同一条原话本身是两个独立完整句子，可建议人审核对拆分：{"n":0,"split":[{"quote":"逐字第一句（不含结尾标点）","interpretation":"明确真实说话人的第一事实"},{"quote":"逐字第二句（不含结尾标点）","interpretation":"明确真实说话人的第二事实"}]}。不能增加原话没有的事实或拆多来源材料。""" + (if (!full) "" else "\n全量核对需逐项说明。在 changes 之外另给 kept 数组，每个未采取动作的 n 写一次 {\"n\":序号,\"reason\":原因码}。原因码仅用 independent（独立事件）、different_subject（主题不同）、insufficient_evidence（证据不足）、conflict（存在分歧）或 no_change（无须修改）。每一颗星必须且仅能归入一个建议或一个保留说明；组合 edit 整体算一个建议。") + "\n" + injection
 
 /** Revalidation can keep or narrow the frozen grant, never expand it. The
  * model saw only these names/IDs, not every destination currently in the DB. */
@@ -1098,6 +1116,12 @@ internal suspend fun auditGalaxy(
         }
         for (choice in choices) {
             val atom = batch[choice.index]
+            if (choice.splitPieces.isNotEmpty()) {
+                if (keptReasons != null && atom.sourceKind == AtomicMemoryRepository.CHAT_SOURCE &&
+                    !atom.pinned && choice.splitPieces.size == 2)
+                    suggestions += StarReview(atom, splitPieces = choice.splitPieces)
+                continue
+            }
             val other = choice.duplicate?.let { batch[it] }
             val donors = choice.donors.map { batch[it] }
             val moveOrigin = if (choice.destination == null) null else {
@@ -1113,13 +1137,19 @@ internal suspend fun auditGalaxy(
             }
             // The worker validates both live rows (including dates and protected sources)
             // in the transaction and counts blocked merge proposals in the progress report.
-            if (choice.tags == atom.tags || choice.rewrite == atom.statement) continue
+            val rewrite = choice.rewrite?.takeUnless { it == atom.statement }
+            val tags = choice.tags?.takeUnless { it == atom.tags }
+            if (rewrite == null && tags == null && choice.destination == null && other == null && choice.retireReason == null) continue
             if ((choice.rewrite != null || choice.retireReason != null) &&
                 (atom.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE || atom.statement.length > 800)) continue
-            if (choice.mergeSummary != null && (other == null ||
-                    groupSynthesisText(atom, listOf(other) + donors, choice.mergeSummary, choice.mergeKind) == null)) continue
-            suggestions += StarReview(atom, choice.destination?.let { editable[it] }, choice.tags, other,
-                choice.rewrite, choice.retireReason, choice.mergeSummary, choice.mergeKind, donors, moveOrigin)
+            if (choice.mergeSummary != null && other == null) continue
+            val unverifiedSynthesis = choice.mergeSummary != null && other != null &&
+                groupSynthesisText(atom, listOf(other) + donors, choice.mergeSummary, choice.mergeKind) == null
+            if (unverifiedSynthesis && keptReasons == null) continue
+            if (unverifiedSynthesis) ledger.removeAll((listOfNotNull(atom, other) + donors).map { it.id }.toSet())
+            suggestions += StarReview(atom, choice.destination?.let { editable[it] }, tags, other,
+                rewrite, choice.retireReason, choice.mergeSummary, choice.mergeKind, donors, moveOrigin,
+                unverifiedSynthesis = unverifiedSynthesis)
         }
     }
     // A well-formed model proposal can still fail local attribution/evidence guards.

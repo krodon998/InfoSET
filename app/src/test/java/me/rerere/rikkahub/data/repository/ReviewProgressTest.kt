@@ -65,16 +65,28 @@ class ReviewProgressTest {
 
     @Test fun matchingAcrossSixteenKeepsTheSelectionAndNeedsTheOriginalMergeChecks() {
         val original = List(33) { atom("id$it", "不同事项 $it") }.toMutableList()
-        original[15] = atom("one", "我喜欢蓝色")
-        original[16] = atom("two", "我喜欢蓝色")
+        original[15] = atom("one", "我喜欢蓝色").copy(sourceKind = "CHAT", sourceRef = "window#one", tags = listOf("偏好"))
+        original[16] = atom("two", "我喜欢蓝色").copy(sourceKind = "CHAT", sourceRef = "window#two", tags = listOf("偏好"))
         original[10] = atom("other", "我偏爱紫色")
         original[32] = atom("third", "我喜欢紫色")
         val ordered = reviewOrder(original)
         assertEquals(original.map { it.id }.sorted(), ordered.map { it.id }.sorted())
         assertEquals(listOf("one", "two", "other", "third"), ordered.take(4).map { it.id })
-        val pairs = ordered.chunked(16).flatMap(::exactPairs)
+        // Ordering is only retrieval. Even identical text cannot trigger an automatic
+        // merge without current source ownership and an exact same-speaker statement.
+        assertTrue(ordered.chunked(16).flatMap(::exactPairs).isEmpty())
+        fun proofs(secondAuthor: String): Map<String, ReviewClaimAttribution> =
+            original.filter { it.id in setOf("one", "two") }.associate { a ->
+                val ref = requireNotNull(a.sourceRef)
+                val line = EvidenceLine(ref, a.statement, null, atomDigest(a.statement))
+                val proof = ReviewSourceProof(line, "synthetic-grant", "clock",
+                    authorKey = if (a.id == "two") secondAuthor else "USER")
+                a.id to requireNotNull(reviewClaimAttribution(a, setOf("CHAT" to ref), mapOf(ref to proof)))
+            }
+        val pairs = ordered.chunked(16).flatMap { exactPairs(it, proofs("USER")) }
         assertEquals("two", pairs.single().merge)
-        assertTrue(exactPairs(original.take(16)).isEmpty())
+        assertTrue(ordered.chunked(16).flatMap { exactPairs(it, proofs("ASSISTANT")) }.isEmpty())
+        assertTrue(exactPairs(original.take(16), proofs("USER")).isEmpty())
         assertEquals(ordered, reviewOrder(original))
     }
 

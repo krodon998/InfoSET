@@ -5,6 +5,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AtomEvidenceTest {
+    @Test fun questionsAndNeighboringRetractionsNeverBecomePositiveAutoFacts() {
+        fun read(turn: String, quote: String, meaning: String) = parse(
+            """{"summary":"","quotes":[{"n":0,"quote":"$quote","interpretation":"$meaning","topic":"偏好","confidence":0.99}]}""",
+            mapOf(0 to line("withdrawal", turn)))
+        assertTrue(read("我喜欢蓝莓吗？我可没这么说。", "喜欢蓝莓", "隐喜欢蓝莓").isEmpty())
+        assertTrue(read("我喜欢蓝莓？", "我喜欢蓝莓", "隐喜欢蓝莓").isEmpty())
+        assertTrue(read("我以前喜欢蓝莓。现在不喜欢了。", "喜欢蓝莓", "隐喜欢蓝莓").isEmpty())
+        val past = read("我以前喜欢蓝莓。现在不喜欢了。", "我以前喜欢蓝莓", "隐以前喜欢蓝莓").single()
+        assertTrue(past.needsInterpretation)
+        assertEquals("我以前喜欢蓝莓", past.statement)
+        val revoked = read("我喜欢蓝莓。我可没这么说。", "我喜欢蓝莓", "隐喜欢蓝莓").single()
+        assertTrue(revoked.needsInterpretation)
+        assertNull(supportedInterpretation("隐喜欢白茶", "我喜欢白茶", emptyList()))
+        assertNull(supportedInterpretation("Aire喜欢白茶", "我喜欢白茶", emptyList(), "隐"))
+        assertNull(supportedInterpretation("隐喜欢白茶", "我喜欢白茶", emptyList(), "Aire"))
+        assertEquals("Aire喜欢白茶", supportedInterpretation("Aire喜欢白茶", "我喜欢白茶", emptyList(), "Aire"))
+        assertEquals("隐喜欢白茶", supportedInterpretation("隐喜欢白茶", "我喜欢白茶", emptyList(), "隐"))
+        assertEquals("室友喜欢白茶", supportedInterpretation("室友喜欢白茶", "室友喜欢白茶", emptyList()))
+    }
     private fun line(key: String, text: String, speaker: String? = null) =
         EvidenceLine("w#$key", text, speaker, atomDigest("$key/$text"))
 

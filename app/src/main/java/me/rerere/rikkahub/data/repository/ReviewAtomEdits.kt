@@ -25,6 +25,49 @@ internal suspend fun AtomMergeService.reviewAtomEdit(
     }
 }
 
+/** A validated edit and transfer commit together or roll back together. The
+ * caller must check all action grants, original proof and the destination,
+ * and must never pass an unverified model rewrite here. */
+internal suspend fun AtomMergeService.reviewCompoundEdit(
+    library: String, before: MemoryAtom, editor: MemoryAtomEditService,
+    rewrite: String?, tags: List<String>?, transfer: (suspend () -> Unit)?,
+    reviewActor: String? = null,
+): String {
+    require(listOf(rewrite != null, tags != null, transfer != null).count { it } >= 2)
+    require(rewrite == null || rewrite.isNotBlank() && rewrite != before.statement)
+    require(tags == null || tags.size in 1..12 && tags != before.tags)
+    return editSelection(library, listOf(before.id)) {
+        if (rewrite != null || tags != null) {
+            val result = editor.update(library, before.id, before.updatedAt,
+                MemoryAtomEditDraft.from(before).copy(statement = rewrite ?: before.statement,
+                    tags = tags ?: before.tags), reviewActor = reviewActor)
+            check(result is MemoryAtomEditResult.Success)
+        }
+        transfer?.invoke()
+    }
+}
+
+internal val ReviewNote.isCompoundEdit: Boolean get() =
+    merge == null && retireReason == null &&
+        listOf(rewrite != null, tags != null, destination != null).count { it } >= 2
+
+internal fun ReviewProgress.recordReviewCompound(
+    note: ReviewNote, receipt: String, originalProof: String?,
+): ReviewProgress {
+    require(note.isCompoundEdit && receipt.isNotBlank() && receipt !in receipts)
+    val parts = buildList {
+        if (note.rewrite != null) add("rewrite")
+        if (note.tags != null) add("retag")
+        if (note.destination != null) add("move")
+    }.toSet()
+    return copy(rewritten = rewritten + if ("rewrite" in parts) 1 else 0,
+        tagged = tagged + if ("retag" in parts) 1 else 0,
+        placed = placed + if ("move" in parts) 1 else 0,
+        receipts = receipts + receipt,
+        changes = listOf(ReviewChange(note.id, "已组合更新", receipt, operation = "memory_atom_batch",
+            originalProof = originalProof, compoundActions = parts)) + changes)
+}
+
 internal suspend fun reviewAtomEditProof(
     session: GalaxyReviews, p: ReviewProgress, atom: MemoryAtom,
     atoms: AtomicMemoryRepository, library: String,

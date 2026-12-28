@@ -65,11 +65,33 @@ internal fun quoteContextIntact(text: String, quote: String): Boolean {
         if (quote.last() !in evidenceBoundary) {
             while (right < text.length && text[right] !in evidenceBoundary) right++
         }
-        if (!predicateQuoteIntact(text.substring(left, at), quote) || qualifier.containsMatchIn(text.substring(left, at)) ||
+        // A trailing question mark belongs to the assertion even though it is a
+        // sentence boundary. A clipped question is not a positive statement.
+        if (right < text.length && text[right] in setOf('?', '？') && quote.last() !in setOf('?', '？') ||
+            question.containsMatchIn(text.substring(end, right)) ||
+            !predicateQuoteIntact(text.substring(left, at), quote) || qualifier.containsMatchIn(text.substring(left, at)) ||
             qualifier.containsMatchIn(text.substring(end, right))) return false
         at = text.indexOf(quote, at + quote.length)
     }
     return true
+}
+
+private val withdrawal = Regex("没这么说|没说过|没这样说|不这么说|说错了|改口|撤回|不对|不是这个意思|(?:现在|后来|如今|其实|但|不过)(?:我)?(?:不|没|否认|拒绝)|\\b(?:never said|didn't say|not anymore|no longer)\\b", RegexOption.IGNORE_CASE)
+
+/** A following sentence explicitly withdrawing the assertion makes the isolated
+ * quote unsafe for auto extraction. Keep the original as a review candidate. */
+internal fun adjacentWithdrawal(text: String, quote: String): Boolean {
+    var at = text.indexOf(quote)
+    while (at >= 0) {
+        var boundary = at + quote.length
+        if (quote.lastOrNull() !in evidenceBoundary) while (boundary < text.length && text[boundary] !in evidenceBoundary) boundary++
+        while (boundary < text.length && (text[boundary] in evidenceBoundary || text[boundary].isWhitespace())) boundary++
+        var end = boundary
+        while (end < text.length && text[end] !in evidenceBoundary) end++
+        if (withdrawal.containsMatchIn(text.substring(boundary, end))) return true
+        at = text.indexOf(quote, at + quote.length)
+    }
+    return false
 }
 
 /** An interpretation can paraphrase a grounded statement. It cannot be its own evidence. */
@@ -127,6 +149,7 @@ internal fun buildEvidence(
             (!denied.containsMatchIn(quote) && anchor.text.contains("不" + quote.removePrefix("我")))) return null
     }
     val meaning = supportedInterpretation(bundle?.interpretation, quote, support.map { it.quote }, anchor.speaker ?: "隐")?.takeUnless { summary ->
+        adjacentWithdrawal(anchor.text, quote) ||
         // A first-person affirmation belongs to its actual author, even if the other person asked first.
         quote.trimStart().startsWith("我") && (if (anchor.speaker == null) summary.startsWith("Aire", true)
             else summary.startsWith("隐")) && !quote.contains("我们")

@@ -20,11 +20,19 @@ run_test () {
 }
 run_test database me.rerere.rikkahub.data.repository.V85GroupedAtomMergeRoomTest 1
 run_test ledger-disclosure me.rerere.rikkahub.data.repository.V1252LedgerDisclosureAndDispatchTest 2
+run_test dream-undo-source me.rerere.rikkahub.data.repository.V1252DreamUndoSourceTest 1
 run_test history-receipts me.rerere.rikkahub.data.repository.V85ReviewHistoryReceiptTest 1
 run_test own-mutation me.rerere.rikkahub.data.repository.V85OwnMutationLedgerTest 1
 run_test disjoint me.rerere.rikkahub.data.repository.V85DisjointGalaxyLoopbackTest 3
 run_test worker me.rerere.rikkahub.data.repository.V85ReviewWorkerLoopbackTest 3
+run_test dream-author me.rerere.rikkahub.data.repository.DreamAuthorRoomTest 1
+run_test compound-receipt me.rerere.rikkahub.data.repository.V1252CompoundReceiptTest 1
+run_test atom-assertion me.rerere.rikkahub.data.repository.AtomAssertionWorkerRoomTest 1
+run_test merge-move-undo me.rerere.rikkahub.data.repository.V85ReviewMergeMoveUndoTest 1
+run_test atom-no-implicit-join me.rerere.rikkahub.data.db.fts.MessageFtsManagerTest#candidateCreatesNeverTouchHiddenFixedOrIndependentSameTextAtoms 1
+run_test atom-batch-undo me.rerere.rikkahub.data.db.fts.MessageFtsManagerTest#atomizationIsOneAtomicReplayableAndReversibleBatch 1
 run_test atom-dispatch me.rerere.rikkahub.data.repository.AtomDispatchFenceWorkerTest 2
+run_test atom-hidden me.rerere.rikkahub.data.repository.AtomHiddenSegmentWorkerTest 2
 run_test ui me.rerere.rikkahub.ui.software.MemoryUniverseV85ReviewScopeComposeTest 5
 run_test dispositions me.rerere.rikkahub.ui.software.ReviewRetentionAuditComposeTest 1
 run_test drift-originals me.rerere.rikkahub.data.repository.V1252DriftOriginalDisclosureTest 1

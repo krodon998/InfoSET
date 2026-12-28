@@ -51,7 +51,8 @@ internal fun atomCommitTool(actor: Assistant, service: AtomMergeService, archive
                 service.commitCandidates(
                     actor.memoryId,
                     rows,
-                    args.getValue("batchKey").jsonPrimitive.content
+                    args.getValue("batchKey").jsonPrimitive.content,
+                    actorId = actor.id,
                 ) { item ->
                     val id = Uuid.parse(item.source.substringBefore('#'))
                     val chat = cache.getOrPut(id) { requireNotNull(archive.getConversationById(id)) }
