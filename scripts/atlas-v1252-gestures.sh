@@ -15,7 +15,7 @@ adb shell am instrument -w -r -e captureSoftwareHome true -e captureAtlas true -
    me.rerere.rikkahub.ui.software.DotPreviewMemoryJourneyTest#v1252OrbitAndArchive \
    "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$dir/journey.txt"
 grep -Eq '^OK \(1 test\)' "$dir/journey.txt"
-for shot in record-edge archive return-sky; do
+for shot in record-edge entering-archive archive returning-sky return-sky; do
   adb pull "/sdcard/Download/InfoSET-native-preview/dot-memory-v1252-$shot.png" "$dir/$shot.png"
 done
 printf '%s\n' "${GITHUB_SHA:?}" > "$dir/source-head.txt"

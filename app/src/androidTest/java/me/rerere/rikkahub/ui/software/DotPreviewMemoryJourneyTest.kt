@@ -480,12 +480,34 @@ class DotPreviewMemoryJourneyTest {
         frame("v1252-record-edge")
         open(hasContentDescription("返回全部星系") and hasClickAction())
         compose.assertGalaxyOverview(f.galaxyCount)
-        open(hasTestTag("memory.mode.archive") and hasClickAction())
-        await(hasTestTag("memory.archive.list"))
-        frame("v1252-archive")
-        open(hasTestTag("memory.mode.sky") and hasClickAction())
-        compose.assertGalaxyOverview(f.galaxyCount)
-        frame("v1252-return-sky")
+        val toPaper = hasTestTag("memory.mode.archive") and hasClickAction()
+        val toSky = hasTestTag("memory.mode.sky") and hasClickAction()
+        fun position(tag: SemanticsMatcher) = compose.onNode(tag).fetchSemanticsNode().boundsInRoot.center.y
+        val bottom = position(toPaper)
+        compose.mainClock.autoAdvance = false
+        try {
+            fun sample(action: SemanticsMatcher, incoming: SemanticsMatcher, name: String): Float {
+                compose.onNode(action).performSemanticsAction(SemanticsActions.OnClick)
+                compose.mainClock.advanceTimeBy(208L)
+                compose.waitForIdle()
+                val mark = position(incoming)
+                captureJourneyWindow("dot-memory-v1252-$name.png")
+                compose.mainClock.advanceTimeBy(800L)
+                compose.waitForIdle()
+                return mark
+            }
+            val entering = sample(toPaper, toSky, "entering-archive")
+            val top = position(toSky)
+            check(entering > top + 6f && entering < bottom - 6f) { "Archive entrance jumped: $bottom/$entering/$top" }
+            await(hasTestTag("memory.archive.list"))
+            frame("v1252-archive")
+            val returning = sample(toSky, toPaper, "returning-sky")
+            check(returning > top + 6f && returning < bottom - 6f) { "Archive return jumped: $top/$returning/$bottom" }
+            compose.assertGalaxyOverview(f.galaxyCount)
+            frame("v1252-return-sky")
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
     }
 
     private fun withMemory(recordDemo: Boolean = false, isolate: Boolean = false, longTitle: Boolean = false, body: (ActivityScenario<RouteActivity>, Fixture) -> Unit) {
