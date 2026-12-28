@@ -23,6 +23,10 @@ internal data class AtomCandidate(
     val interpretation: String? = null,
     val stamp: String? = null,
     val needsInterpretation: Boolean = false,
+    // Unverified model wording is shown only in the encrypted review queue.
+    // Never use it as fact, evidence, ledger material, or an automatic edit.
+    val suggestedInterpretation: String? = null,
+    val modelInterpretationReview: Boolean = false,
 ) {
     val evidence: List<AtomQuote> get() = context.filterNot { it.after } +
         AtomQuote(source, statement, speaker, stamp = stamp) + context.filter { it.after }
@@ -99,14 +103,19 @@ internal fun identifyConflicts(rows: List<AtomCandidate>): List<AtomCandidate> {
 }
 
 internal fun candidatesForReview(
-    fresh: List<AtomCandidate>, auto: List<AtomCandidate>, room: Int,
+    fresh: List<AtomCandidate>, auto: List<AtomCandidate>, room: Int, interpretationRoom: Int = 0,
 ): List<AtomCandidate> {
-    if (room <= 0) return emptyList()
+    val explicit = fresh.filter { it !in auto && it.explicitInterpretationCandidate() }
+        .distinctBy { it.source to it.statement }.take(interpretationRoom.coerceIn(0, 8))
+    if (room <= 0) return explicit
     // Give ledger differences first choice of the same review slots. Overflow stays in the chat.
-    val (ledger, ordinary) = fresh.filter { it !in auto }.partition { it.ledgerId != null }
-    if (ledger.size >= room) return ledger.take(room)
-    return ledger + ordinary.filter { it.confidence >= .4 }.sortedByDescending { it.conflict }.take(room - ledger.size)
+    val (ledger, ordinary) = fresh.filter { it !in auto && it !in explicit && !it.explicitInterpretationCandidate() }.partition { it.ledgerId != null }
+    if (ledger.size >= room) return explicit + ledger.take(room)
+    return explicit + ledger + ordinary.filter { it.confidence >= .4 }.sortedByDescending { it.conflict }.take(room - ledger.size)
 }
+
+internal fun AtomCandidate.explicitInterpretationCandidate(): Boolean = needsInterpretation && modelInterpretationReview && action == "create" &&
+    !conflict && ledgerId == null && confidence >= .95 && stamp != null
 
 // A pair of UTF-16 code units fits losslessly in one Int. Keep the original windowed(2)
 // set semantics (including emoji and repeated pairs) without a String and hash entry per pair.

@@ -1,0 +1,272 @@
+package me.rerere.rikkahub.ui.pages.assistant.detail
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.uuid.Uuid
+import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.model.MemoryAtom
+import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
+import me.rerere.rikkahub.data.repository.CrossGalaxyDecisionPlanner
+import me.rerere.rikkahub.data.repository.CrossGalaxyDecisionPlan
+import me.rerere.rikkahub.data.repository.CrossGalaxyDecisionApplyService
+import me.rerere.rikkahub.data.repository.CrossGalaxyMergeHistory
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
+import org.koin.compose.koinInject
+
+internal data class CrossGalaxyDecisionAction(val busy: Boolean, val click: () -> Unit,
+    val historyAvailable: Boolean, val openHistory: () -> Unit)
+
+internal fun canProceedWithoutCrossCandidates(plan: CrossGalaxyDecisionPlan): Boolean =
+    plan.valid && plan.unavailableReports == 0 && plan.groups.isEmpty() && plan.candidatePairs == 0
+
+/** A distinct local-only interstitial before manual decision publication. A candidate
+ * scan is neither a merge nor authorization for model calls or a whole-library run. */
+@Composable
+internal fun rememberCrossGalaxyDecisionAction(actor: Uuid, library: String, enabled: Boolean,
+    onDecision: () -> Unit, onOpenAtom: (String) -> Unit): CrossGalaxyDecisionAction {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    val planner = remember(context, actor, library) { CrossGalaxyDecisionPlanner(context, actor, library) }
+    val service = koinInject<CrossGalaxyDecisionApplyService>()
+    val repository = koinInject<AtomicMemoryRepository>()
+    val db = koinInject<AppDatabase>()
+    val store = koinInject<SettingsStore>()
+    val canProceed by rememberUpdatedState(enabled)
+    val currentScope by rememberUpdatedState(actor to library)
+    fun stillSameScope() = currentScope == (actor to library)
+    val decide by rememberUpdatedState(onDecision)
+    val openAtom by rememberUpdatedState(onOpenAtom)
+    var busy by remember(actor, library) { mutableStateOf(false) }
+    var shown by remember(actor, library) { mutableStateOf(false) }
+    var plan by remember(actor, library) { mutableStateOf<CrossGalaxyDecisionPlan?>(null) }
+    var checked by remember(actor, library) { mutableStateOf<Map<String, List<MemoryAtom>>>(emptyMap()) }
+    var evidenceEpoch by remember(actor, library) { mutableIntStateOf(0) }
+    var selected by remember(actor, library) { mutableStateOf<Set<String>>(emptySet()) }
+    var status by remember(actor, library) { mutableStateOf("") }
+    var confirmation by remember(actor, library) { mutableStateOf<Set<String>?>(null) }
+    var historyOpen by remember(actor, library) { mutableStateOf(false) }
+    var history by remember(actor, library) { mutableStateOf<List<CrossGalaxyMergeHistory>>(emptyList()) }
+    var undoId by remember(actor, library) { mutableStateOf<String?>(null) }
+    suspend fun refreshHistory() { history = withContext(Dispatchers.IO) { service.history(library, actor) } }
+    LaunchedEffect(actor, library) {
+        try { refreshHistory() } catch (e: CancellationException) { throw e } catch (_: Exception) { history = emptyList() }
+    }
+    // Do not retain disconnected original text or allow a stale selected group to
+    // be committed after a source, membership, lock, or permission changes.
+    LaunchedEffect(shown, actor, library) {
+        if (!shown) return@LaunchedEffect
+        db.invalidationTracker.createFlow("memory_atom", "object_reference_edge", "memory_galaxy",
+            "memory_galaxy_membership", "message_node", "ConversationEntity", "actor_capability_grant")
+            .drop(1).collect {
+                evidenceEpoch++
+                if (checked.isNotEmpty() || selected.isNotEmpty()) {
+                    checked = emptyMap(); selected = emptySet(); confirmation = null
+                    status = "原话、归属或权限有变化，请重新核对候选。"
+                }
+            }
+    }
+    LaunchedEffect(shown, actor, library) {
+        if (!shown) return@LaunchedEffect
+        store.settingsFlow.drop(1).collect {
+            evidenceEpoch++
+            checked = emptyMap(); selected = emptySet(); confirmation = null
+        }
+    }
+    fun scan(continueWhenEmpty: Boolean) {
+        if (busy || !canProceed) return
+        busy = true; status = ""; checked = emptyMap(); selected = emptySet(); confirmation = null
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) { planner.scan() }
+                plan = result
+                if (!result.valid || result.unavailableReports > 0) status = "有复核报告未能完整核对，没有自动统合。可保留原条并单独更新决策。"
+                if (continueWhenEmpty && canProceedWithoutCrossCandidates(result) && canProceed && stillSameScope()) {
+                    shown = false
+                    decide()
+                } else shown = true
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { plan = null; shown = true; status = "本机候选扫描未完成，没有修改记忆。" }
+            finally { busy = false }
+        }
+    }
+    fun inspect(groupId: String) {
+        val current = plan ?: return
+        if (busy || !canProceed) return
+        busy = true; status = ""
+        val requestedEpoch = evidenceEpoch
+        scope.launch {
+            try {
+                val rows = withContext(Dispatchers.IO) {
+                    val verified = planner.verify(current, setOf(groupId)) ?: return@withContext null
+                    val display = repository.visibleAtomsById(library, verified.memberIds)
+                    val live = planner.verify(current, setOf(groupId)) ?: return@withContext null
+                    val currentDisplay = repository.visibleAtomsById(library, live.memberIds)
+                    display.takeIf { list -> list == currentDisplay && list.map { it.id }.toSet() == live.memberIds && live.memberIds == verified.memberIds }
+                }
+                if (rows == null || !canProceed || !stillSameScope() || requestedEpoch != evidenceEpoch) {
+                    checked = checked - groupId; selected = selected - groupId
+                    status = "这组候选已变化，未展示旧原话，也未修改记忆。请重新扫描。"
+                } else checked = checked + (groupId to rows)
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { checked = checked - groupId; selected = selected - groupId; status = "这组原话暂不可核对。" }
+            finally { busy = false }
+        }
+    }
+    fun openCheckedAtom(groupId: String, atomId: String) {
+        val current = plan ?: return
+        if (busy || !canProceed) return
+        busy = true
+        val requestedEpoch = evidenceEpoch
+        scope.launch {
+            try {
+                val live = withContext(Dispatchers.IO) { planner.verify(current, setOf(groupId)) }
+                if (live != null && atomId in live.memberIds && canProceed && stillSameScope() && requestedEpoch == evidenceEpoch) {
+                    shown = false; checked = emptyMap(); selected = emptySet(); openAtom(atomId)
+                } else status = "原子来源已变化，未打开旧证据。"
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { status = "无法核对原子来源。" }
+            finally { busy = false }
+        }
+    }
+    if (shown) CrossGalaxyCandidateDialog(plan, checked, selected, busy, canProceed, status,
+        inspect = ::inspect, choose = { groupId, chosen ->
+            selected = if (chosen) selected + groupId else selected - groupId
+        }, openAtom = ::openCheckedAtom, rescan = { scan(false) }, apply = { confirmation = selected.toSet() },
+        proceed = { if (stillSameScope() && canProceed) { shown = false; checked = emptyMap(); selected = emptySet(); decide() } },
+        dismiss = { shown = false; checked = emptyMap(); selected = emptySet() })
+    confirmation?.let { groups ->
+        SoftwareAlertDialog(onDismissRequest = { confirmation = null }, title = { Text("确认跨系统合 ${groups.size} 组？") },
+            text = { Text("仅核验你勾选的组，不代表它们都是同一事实。本机再次判断原话、说话人、授权与归属；只有严格同事实的组才统合，其他保持原条。不调用模型。") },
+            confirmButton = { TextButton(onClick = {
+                val current = plan ?: return@TextButton
+                confirmation = null; busy = true
+                scope.launch {
+                    try {
+                        val result = withContext(Dispatchers.IO) { service.apply(library, actor, current, groups) }
+                        status = "已统合 ${result.applied} 组 · ${result.skipped} 组未执行；可在统合记录中撤回。"
+                        checked = emptyMap(); selected = emptySet()
+                        try { refreshHistory() } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+                        plan = withContext(Dispatchers.IO) { planner.scan() }
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { checked = emptyMap(); selected = emptySet(); status = "统合未完全确认，请先查看统合记录，勿重复提交。" }
+                    finally { busy = false }
+                }
+            }, enabled = !busy && canProceed && groups.isNotEmpty() && groups.all(checked::containsKey)) { Text("确认统合") } },
+            dismissButton = { TextButton(onClick = { confirmation = null }) { Text("保留原条") } })
+    }
+    if (historyOpen) SoftwareAlertDialog(onDismissRequest = { if (!busy) historyOpen = false }, title = { Text("跨系统合记录") },
+        text = { Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
+            if (history.isEmpty()) Text("没有已核实的本机统合记录。")
+            history.forEach { record -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("${record.memberCount} 颗原子 · ${if (record.undone) "已撤回" else "已统合"}")
+                    Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(record.occurredAt)), style = MaterialTheme.typography.labelSmall)
+                }
+                if (!record.undone) TextButton(onClick = { undoId = record.id }, enabled = !busy) { Text("撤回") }
+            } }
+            if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall)
+        } }, confirmButton = { TextButton(onClick = { historyOpen = false }, enabled = !busy) { Text("关闭") } })
+    undoId?.let { receipt ->
+        SoftwareAlertDialog(onDismissRequest = { undoId = null }, title = { Text("撤回这组统合？") },
+            text = { Text("仅恢复该回执记录的原子与归属。若来源、权限或记忆已变化，将保持现状并提示。") },
+            confirmButton = { TextButton(onClick = {
+                undoId = null; busy = true
+                scope.launch {
+                    try {
+                        withContext(Dispatchers.IO) { service.undo(library, actor, receipt) }
+                        refreshHistory(); status = "已撤回这一组统合。"
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { status = "当前无法安全撤回，未确认改动，请核对记录。" }
+                    finally { busy = false }
+                }
+            }, enabled = !busy) { Text("确认撤回") } }, dismissButton = { TextButton(onClick = { undoId = null }) { Text("取消") } })
+    }
+    return CrossGalaxyDecisionAction(busy, { scan(true) }, history.isNotEmpty(), {
+        if (!busy) { status = ""; historyOpen = true; scope.launch {
+            try { refreshHistory() } catch (e: CancellationException) { throw e } catch (_: Exception) { status = "读取统合记录失败。" }
+        } }
+    })
+}
+
+/** Stateless candidate modal: tests can exercise choice semantics without any network,
+ * grant, repository, or model provider. Production supplies only freshly verified rows. */
+@Composable
+internal fun CrossGalaxyCandidateDialog(plan: CrossGalaxyDecisionPlan?, checked: Map<String, List<MemoryAtom>>,
+    selected: Set<String>, busy: Boolean, enabled: Boolean, status: String, inspect: (String) -> Unit,
+    choose: (String, Boolean) -> Unit, openAtom: (String, String) -> Unit, rescan: () -> Unit,
+    apply: () -> Unit, proceed: () -> Unit, dismiss: () -> Unit) {
+    SoftwareAlertDialog(
+        onDismissRequest = { if (!busy) dismiss() }, title = { Text("跨星系候选") },
+        text = { Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("只核对已经完成的单星系全量复核。扫描与候选核对只在本机进行，不调用模型、不改记忆。",
+                style = MaterialTheme.typography.bodySmall)
+            plan?.let { report ->
+                Text("${report.completedGalaxies} 个已完成星系 · ${report.eligibleAtoms} 颗可核对原子 · ${report.groups.size} 组候选")
+                if (report.groups.isEmpty()) Text(if (report.candidatePairs > 0) "线索不足以形成安全候选组，保留原条。" else "没有可单独确认的跨系组，保留原条。")
+                report.groups.forEach { group ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = group.id in selected,
+                            enabled = !busy && group.id in checked && enabled,
+                            onCheckedChange = { chosen -> choose(group.id, chosen) },
+                            modifier = Modifier.testTag("memory.crossGalaxy.check/${group.id}"))
+                        Column(Modifier.weight(1f)) {
+                            Text(group.label, style = MaterialTheme.typography.titleSmall)
+                            Text("${group.memberCount} 颗 · ${group.galaxyIds.size} 个星系", style = MaterialTheme.typography.bodySmall)
+                        }
+                        TextButton(onClick = { inspect(group.id) }, enabled = !busy && enabled,
+                            modifier = Modifier.testTag("memory.crossGalaxy.inspect/${group.id}")) { Text("核对") }
+                    }
+                    checked[group.id]?.forEachIndexed { n, atom ->
+                        Column(Modifier.fillMaxWidth()) {
+                            Text("${n + 1}. ${atom.statement}", style = MaterialTheme.typography.bodyMedium)
+                            atom.sourceExcerpt?.takeIf(String::isNotBlank)?.let { quote ->
+                                Text(quote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            TextButton(onClick = { openAtom(group.id, atom.id) }, enabled = !busy && enabled) { Text("原子档案") }
+                        }
+                    }
+                }
+            }
+            if (status.isNotBlank()) Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = rescan, enabled = !busy && enabled) { Text("重新扫描") }
+            if (selected.isNotEmpty()) TextButton(onClick = apply,
+                enabled = !busy && enabled && selected.all(checked::containsKey), modifier = Modifier.testTag("memory.crossGalaxy.apply")) {
+                Text("仅统合已核对的 ${selected.size} 组 · 本机不调用模型")
+            }
+            Text("继续更新决策将按原流程使用已配置模型，可能产生费用。", style = MaterialTheme.typography.bodySmall)
+        } },
+        confirmButton = { TextButton(onClick = proceed, enabled = !busy && enabled,
+            modifier = Modifier.testTag("memory.crossGalaxy.keepAndDecide")) { Text("保留原条并更新决策") } },
+        dismissButton = { TextButton(onClick = dismiss, enabled = !busy) { Text("取消") } })
+}

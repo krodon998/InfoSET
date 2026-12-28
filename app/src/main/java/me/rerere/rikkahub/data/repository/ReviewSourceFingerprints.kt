@@ -7,6 +7,7 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.MemoryAtom
+import me.rerere.rikkahub.data.memory.MemoryAtomEditService
 
 /** Material stays local. Only the opaque hash is persisted in the review snapshot. */
 internal data class ReviewSourceProof(val line: EvidenceLine, val permissionStamp: String, val clock: String,
@@ -142,6 +143,30 @@ internal fun reviewSourceFingerprint(
         }
     }
     return atomDigest(material)
+}
+
+/** An authored local note is its own source. It is not a fabricated CHAT
+ * message. Only the real local create receipt for the selected Agent may
+ * authorize it, and never a merged/foreign manual provenance edge. */
+internal suspend fun verifiedManualReviewOriginal(
+    editor: MemoryAtomEditService, settings: Settings, owner: Assistant,
+    atom: MemoryAtom, edges: Set<Pair<String, String>>, scopes: Map<String, String>,
+    requireModelEnabled: Boolean = true,
+): String? {
+    val live = settings.getAssistantById(owner.id)
+        ?.takeIf { reviewAssistantAllowed(it, owner.memoryId, requireModelEnabled) } ?: return null
+    val guard = RecallIntent("")
+    if (atom.memoryId != live.memoryId || atom.id in scopes ||
+        atom.sourceKind != "MANUAL" || atom.sourceRef != atom.id ||
+        edges != setOf("MANUAL" to atom.id) || guard.personal(atom) ||
+        guard.maintenanceRestricted(atom)) return null
+    val proof = try {
+        editor.manualSourceProof(live.memoryId, live.id.toString(), AtomRevision(atom, edges, "library"))
+    } catch (e: CancellationException) { throw e }
+    catch (_: IllegalArgumentException) { return null }
+    catch (_: IllegalStateException) { return null }
+    return atomDigest("manual-review-v1/" + permissionStamp(live) + "/" + proof +
+        "/" + segmentEvidenceVersion(atom, edges, "library"))
 }
 
 /**

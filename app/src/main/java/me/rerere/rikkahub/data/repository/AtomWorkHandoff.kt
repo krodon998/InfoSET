@@ -98,10 +98,11 @@ internal suspend fun ConversationRepository.resolveAtomHandoff(actor: Assistant,
     }
 }
 
-/** Exactly the previous field sent on the wire, not an observer-only display. Missing
- * evidence after opt-in fails closed rather than exposing the old long digest. */
-internal fun atomHandoffPrior(original: String, short: AtomWorkHandoff?, validated: String?): String =
-    if (short?.selected == true) validated.orEmpty() else original
+/** The old free-form digest can contain any previous page, profile or reference.
+ * No per-sentence source dependency exists; never put that opaque prose on the wire.
+ * Only explicitly chosen, freshly resolved exact source excerpts may be sent. */
+internal fun atomHandoffPrior(short: AtomWorkHandoff?, validated: String?): String =
+    if (short?.selected == true) validated.orEmpty() else ""
 
 internal fun atomExtractionInput(reference: String, previous: String, data: JsonArray) =
     buildJsonObject { put("reference", reference); put("previous", previous); put("messages", data) }

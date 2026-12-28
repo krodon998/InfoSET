@@ -74,4 +74,31 @@ class ReviewDispositionReuseTest {
         assertEquals(1, invalidated.stayedIndependent)
         assertEquals(3, pending.copy(pendingNoChangeReused = false).invalidatePendingNoChange().reused)
     }
+
+    @Test fun exactPageBasisSurvivesUnrelatedChangedPageAndOrdinalShiftButNotItsOwnProofOrGrant() {
+        val first = ReviewProgress("run", "g", 1, listOf("a", "b"), 0, Int.MAX_VALUE,
+            fullReview = true, completed = 1, processedCursor = 1, pageEnds = listOf(1, 2),
+            versions = mapOf("a" to 1L, "b" to 2L), stamps = mapOf("a" to "row-a", "b" to "row-b"),
+            originalStamps = mapOf("a" to "origin-a", "b" to "origin-b"),
+            frozenMembers = mapOf("a" to setOf("g"), "b" to setOf("g")),
+            transferCatalog = mapOf("g" to "same"), affectedGalaxyIds = setOf("g"))
+        val reordered = first.copy(run = "next", ids = listOf("b", "a"), completed = 0, processedCursor = 0,
+            versions = first.versions + ("a" to 3L), originalStamps = first.originalStamps + ("a" to "new-original"),
+            stamps = first.stamps + ("a" to "new-stamp"))
+        assertEquals(listOf(b), reviewDispositionRange(first))
+        assertEquals(reviewDispositionRange(first), reviewDispositionRange(reordered))
+        assertEquals(reviewDispositionScope(first), reviewDispositionScope(reordered))
+        assertNotEquals(reviewDispositionRange(first), reviewDispositionRange(reordered.copy(
+            originalStamps = reordered.originalStamps + ("b" to "changed-b"))))
+        assertNotEquals(reviewDispositionScope(first), reviewDispositionScope(reordered.copy(
+            transferCatalog = mapOf("g" to "renamed"))))
+        assertNull(reviewDispositionRange(reordered.copy(reviewPass = 1)))
+        val galaxy = MemoryGalaxy("g", "lib", "same", null, null, "fixture", 1, 1,
+            setOf("a", "b"), revision = 1)
+        val catalogue = reviewDispositionCatalogue(listOf(galaxy), setOf("b"))
+        assertEquals(catalogue, reviewDispositionCatalogue(listOf(galaxy.copy(atomIds = setOf("b", "new"),
+            revision = 2)), setOf("b")))
+        assertNotEquals(catalogue, reviewDispositionCatalogue(listOf(galaxy.copy(atomIds = setOf("a"))), setOf("b")))
+        assertNotEquals(catalogue, reviewDispositionCatalogue(listOf(galaxy.copy(lockLevel = "FIXED")), setOf("b")))
+    }
 }

@@ -533,11 +533,22 @@ fun AssistantMemoryPage(
                             val totalLedger = observedVerifiedMemoryFile(library, me.rerere.rikkahub.data.ai.MEMORY_TOTAL_PATH)
                             val active = memoryGalaxies.filter { it.status == "ACTIVE" }
                             val submitted = active.count { galaxyLedgerPath(it.id) in paths }
+                            val cross = rememberCrossGalaxyDecisionAction(assistant.id, library, ready,
+                                onDecision = { vm.decideMemory() }, onOpenAtom = { atom ->
+                                    navController.navigate(Screen.AssistantMemory(id, true, "organize/atom/$atom"))
+                                })
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 SetGlassAction(HugeIcons.Refresh01, "更新账本（已有 $submitted 份）", Modifier.weight(1f).testTag("memory.ledger.all"),
-                                    enabled = ready && active.isNotEmpty()) { vm.updateLedger(null) }
+                                    enabled = ready && !cross.busy && active.isNotEmpty()) { vm.updateLedger(null) }
                                 SetGlassAction(HugeIcons.Brain02, "更新决策", Modifier.weight(1f).testTag("memory.decide"),
-                                    enabled = ready) { vm.decideMemory() }
+                                    enabled = ready && !cross.busy) { cross.click() }
+                            }
+                            if (cross.busy) {
+                                Text("正在本机核对跨星系候选", style = MaterialTheme.typography.bodySmall)
+                                androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+                            }
+                            if (cross.historyAvailable) TextButton(cross.openHistory, enabled = !cross.busy && !stepBusy && !consolidation.running) {
+                                Text("跨系统合记录")
                             }
                             MemoryResult("总账本", totalLedger, "memory.decision.total")
                             MemoryResult("记忆注入", decision, "memory.decision.result")

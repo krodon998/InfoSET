@@ -38,7 +38,7 @@ class CompoundVerifiedRewriteRoomTest {
         val ref = AtomicMemoryRepository.chatSourceRef(window.id.toString(), message.id.toString())
         val id = UUID.randomUUID().toString()
         val run = UUID.randomUUID().toString()
-        val atom = MemoryAtom(id, library, "隐谈过阅读", tags = listOf("偏好"), sourceKind = "CHAT",
+        val atom = MemoryAtom(id, library, "我喜欢纸质书，我喜欢清楚的目录", tags = listOf("偏好"), sourceKind = "CHAT",
             sourceRef = ref, sourceExcerpt = "隐：「${message.toText()}」", createdAt = 1, updatedAt = 1)
         val requested = "隐喜欢纸质书，隐喜欢清楚的目录"
         try {

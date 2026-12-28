@@ -114,9 +114,27 @@ internal fun evidenceEdit(
         return null
     }
     val text = supportedInterpretation(replacement, primary, other, author) ?: return null
+    // Writing a replacement is stricter than extracting a supported subset.
+    // Re-prove both the source and the already stored meaning, so dropping a
+    // second preference is not accepted as a harmless abbreviated rewrite.
+    if (!predicateGrounded(text, primary, other, author, complete = true) ||
+        !predicateGrounded(text, original, other, author, complete = true)) return null
     if (text == original || storyMaterial.containsMatchIn(original) != storyMaterial.containsMatchIn(text)) return null
     if ((atom.people + listOfNotNull(atom.place, atom.event)).any { it in original && it !in text }) return null
     val dates = Regex("""\d+(?:[:./-]\d+)*|今天|明天|昨天|以前|后来|曾经|现在""")
     if (dates.findAll(original).any { it.value !in text && it.value in primary }) return null
     return DreamDecision(DreamEdit.REWRITE, text)
+}
+
+/** Do not reinterpret first-person statements across speakers. Related open
+ * questions provide referents, not affirmative facts. Ambiguous multi-source
+ * prose remains available for explicit inspection instead of auto-overwrite. */
+internal fun verifiedEvidenceRewrite(atom: MemoryAtom, primary: EvidenceLine, related: List<EvidenceLine>,
+    replacement: String?): DreamDecision? {
+    val author = primary.speaker ?: "隐"
+    val (questions, assertions) = related.partition { it.text.trimEnd().endsWith("?") || it.text.trimEnd().endsWith("？") }
+    if (assertions.any { (it.speaker ?: "隐") != author }) return null
+    val text = (listOf(primary.text) + assertions.map { it.text }).distinct()
+        .joinToString("；") { it.trim().trimEnd('。','；',';') }
+    return evidenceEdit(atom, text, questions.map { it.text }, replacement, null, author)
 }

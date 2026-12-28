@@ -5,6 +5,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AtomEvidenceTest {
+    @Test fun highConfidenceUnverifiedNaturalSummaryHasItsOwnBoundedReviewRoom() {
+        val quote = "我把旧书捐给了图书馆"
+        val summary = "隐将闲置书籍捐给图书馆"
+        val row = parse("""{"summary":"","quotes":[{"n":0,"quote":"$quote","interpretation":"$summary","topic":"共同经历","confidence":0.99}]}""",
+            mapOf(0 to line("donation", quote))).single()
+        assertTrue(row.needsInterpretation)
+        assertNull(row.interpretation)
+        assertEquals(summary, row.suggestedInterpretation)
+        assertEquals(quote, row.fact)
+        assertEquals(listOf(row), candidatesForReview(listOf(row), emptyList(), 0, interpretationRoom = 8))
+        val many = List(1000) { row.copy(source = "w#$it") }
+        assertEquals(8, candidatesForReview(many, emptyList(), 0, interpretationRoom = 24).size)
+        assertTrue(candidatesForReview(many, emptyList(), 0, interpretationRoom = 0).isEmpty())
+    }
     @Test fun questionsAndNeighboringRetractionsNeverBecomePositiveAutoFacts() {
         fun read(turn: String, quote: String, meaning: String) = parse(
             """{"summary":"","quotes":[{"n":0,"quote":"$quote","interpretation":"$meaning","topic":"偏好","confidence":0.99}]}""",

@@ -212,6 +212,12 @@ val repositoryModule = module {
     }
 
     single {
+        me.rerere.rikkahub.data.repository.CrossGalaxyDecisionApplyService(
+            get<Context>(), get<AppDatabase>(), get(), get(), get(), get(),
+        )
+    }
+
+    single {
         me.rerere.rikkahub.data.memory.universe.GalaxyRemovalService(
             get(), get(), get(), get(), get(), get(), get(),
         )

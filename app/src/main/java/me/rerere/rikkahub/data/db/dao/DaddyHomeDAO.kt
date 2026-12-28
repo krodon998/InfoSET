@@ -40,6 +40,15 @@ interface DaddyHomeDAO {
     suspend fun dreamReceiptById(library: String, actor: String, id: String): ActorAuditEventEntity?
 
 
+    @Query("""SELECT * FROM actor_audit_event WHERE actor_id = :actor AND source_ref = :library
+        AND execution_source = 'CROSS_GALAXY_REVIEW_UI' AND action = 'cross_galaxy_merge'
+        ORDER BY occurred_at DESC, id DESC LIMIT 100""")
+    suspend fun crossGalaxyMergeHistory(library: String, actor: String): List<ActorAuditEventEntity>
+
+    @Query("""SELECT * FROM actor_audit_event WHERE actor_id = :actor AND source_ref = :library AND id = :id
+        AND execution_source = 'CROSS_GALAXY_REVIEW_UI' AND action = 'cross_galaxy_merge' LIMIT 1""")
+    suspend fun crossGalaxyMergeReceipt(library: String, actor: String, id: String): ActorAuditEventEntity?
+
     @Query("""SELECT * FROM actor_audit_event WHERE id = :id AND actor_id = :actor
         AND action = 'life_import_commit' AND result = 'SUCCEEDED'""")
     suspend fun committedLifeImport(actor: String, id: String): ActorAuditEventEntity?

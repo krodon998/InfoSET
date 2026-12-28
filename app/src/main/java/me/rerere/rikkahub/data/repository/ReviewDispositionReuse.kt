@@ -43,7 +43,7 @@ internal fun reviewDispositionBasis(actor: String, library: String, source: Stri
         range.isEmpty() || pageIds.isEmpty() || range.map { it.id }.distinct().size != range.size ||
         pageIds.distinct().size != pageIds.size || !range.mapTo(hashSetOf()) { it.id }.containsAll(pageIds) ||
         range.any { it.rowStamp.isBlank() || it.originalStamp.isBlank() }) return null
-    return dispositionStamp("review-no-change-v1", actor, library, source, scope, route, policy,
+    return dispositionStamp("review-no-change-v2-page", actor, library, source, scope, route, policy,
         dispositionStamp(*range.flatMap { it.fields() }.toTypedArray()),
         dispositionStamp(*pageIds.toTypedArray()), catalogue, permission, dispositionStamp(reference))
 }
@@ -61,20 +61,39 @@ internal fun ReviewNoChangeDisposition.matches(basis: String, pageIds: List<Stri
     this.basis == basis && pageIds.isNotEmpty() && pageIds.distinct().size == pageIds.size &&
         retained.keys == pageIds.toSet() && retained.values.all { it in reusableReasons }
 
-/** One encrypted slot per actor/store/source/page, overwritten rather than adding
- * unbounded versions. A failed or missing cache read never means a verified page. */
+internal data class ReviewDispositionLookup(val proof: ReviewNoChangeDisposition?, val reason: String?)
+
+/** Content-addressed page member sets, bounded independently per authorized
+ * actor/store/source. Reordering other pages does not lose this receipt. Old
+ * ordinal-only receipts remain untouched and are deliberately not promoted. */
 internal class ReviewDispositionStore(directory: File, private val identity: String) {
-    private val snapshots = EncryptedSnapshotStore(directory, ReviewNoChangeDisposition.serializer(), compress = true)
-    private fun slot(page: Int) = UUID.nameUUIDFromBytes("no-change/$identity/$page".toByteArray(Charsets.UTF_8))
+    private val folder = File(directory, UUID.nameUUIDFromBytes("page-v2/$identity".toByteArray(Charsets.UTF_8)).toString())
+    private val snapshots = EncryptedSnapshotStore(folder, ReviewNoChangeDisposition.serializer(), compress = true)
+    private fun slot(ids: List<String>) = UUID.nameUUIDFromBytes(
+        dispositionStamp("no-change-page-v2", identity, dispositionStamp(*ids.sorted().toTypedArray())).toByteArray(Charsets.UTF_8))
 
-    fun read(page: Int, basis: String, ids: List<String>): ReviewNoChangeDisposition? =
-        runCatching { snapshots.read(slot(page)) }.getOrNull()?.takeIf { it.matches(basis, ids) }
-
-    fun write(page: Int, proof: ReviewNoChangeDisposition) {
-        runCatching { snapshots.write(slot(page), proof) }
+    fun read(basis: String, ids: List<String>): ReviewDispositionLookup {
+        val proof = try { snapshots.read(slot(ids)) }
+        catch (_: java.io.FileNotFoundException) { return ReviewDispositionLookup(null, "missing") }
+        catch (_: Exception) { return ReviewDispositionLookup(null, "unreadable") }
+        return if (proof.matches(basis, ids)) ReviewDispositionLookup(proof, null)
+        else ReviewDispositionLookup(null, "changed")
     }
 
-    fun discard(page: Int) { runCatching { snapshots.discard(slot(page)) } }
+    fun write(ids: List<String>, proof: ReviewNoChangeDisposition) {
+        if (!proof.matches(proof.basis, ids)) return
+        runCatching {
+            snapshots.write(slot(ids), proof)
+            // Only derived no-change receipts in this scope's dedicated folder.
+            // Eviction is a safe cache miss, never deletion of memory or source.
+            folder.listFiles().orEmpty().filter { it.name.endsWith(".snapshot") }
+                .sortedByDescending { it.lastModified() }.drop(512).forEach { file ->
+                    runCatching { snapshots.discard(UUID.fromString(file.name.removeSuffix(".snapshot"))) }
+                }
+        }
+    }
+
+    fun discard(ids: List<String>) { runCatching { snapshots.discard(slot(ids)) } }
 }
 
 internal data class ReviewDispositionRoute(val stamp: String, val model: String)
@@ -90,7 +109,8 @@ internal fun reviewDispositionRoute(settings: Settings, owner: Uuid): ReviewDisp
     if (model.modelId.isBlank() || model.customHeaders.isNotEmpty() || model.customBodies.isNotEmpty() ||
         model.providerOverwrite != null || provider.customHeaders.isNotEmpty()) return null
     val url = runCatching { URI(provider.baseUrl) }.getOrNull() ?: return null
-    if (url.scheme != "https" || url.host.isNullOrBlank() || url.rawQuery != null || url.rawUserInfo != null) return null
+    val fixtureLoopback = BuildConfig.DEBUG && url.scheme == "http" && url.host in setOf("127.0.0.1", "::1", "localhost")
+    if ((url.scheme != "https" && !fixtureLoopback) || url.host.isNullOrBlank() || url.rawQuery != null || url.rawUserInfo != null) return null
     val profile = settings.taskModelProfile(owner, TaskModelKey.GALAXY_REVIEW)
     // User-specified runtime instruction projection may be model-dependent; do not
     // infer equality from a partially evaluated profile or a truncated prompt.
@@ -98,7 +118,8 @@ internal fun reviewDispositionRoute(settings: Settings, owner: Uuid): ReviewDisp
     val adult = if (settings.contextConfiguration.adultPermissionEnabled()) MEMORY_PERMISSION_TEXT else "disabled"
     return ReviewDispositionRoute(dispositionStamp("route-v1", BuildConfig.VERSION_CODE.toString(),
         candidate.ref.providerId.toString(), candidate.ref.modelId.toString(), model.toString(),
-        url.toString(), provider.useResponseApi.toString(), provider.chatCompletionsPath, provider.responsesPath,
+        url.toString(), dispositionStamp("provider-account", candidate.ref.providerId.toString(), provider.apiKey),
+        provider.useResponseApi.toString(), provider.chatCompletionsPath, provider.responsesPath,
         provider.includeHistoryReasoning.toString(), settings.memoryModelReasoningLevel.name,
         settings.modelRoutingPolicy.version.toString(), actor.taskRouting.version.toString(),
         profile?.copy(instructions = null).toString(), galaxyAuditSystem(actor, true), adult), model.modelId)
@@ -106,15 +127,27 @@ internal fun reviewDispositionRoute(settings: Settings, owner: Uuid): ReviewDisp
 
 internal fun reviewDispositionRange(progress: ReviewProgress): List<ReviewDispositionMember>? {
     if (!progress.fullReview || progress.reviewPass != 0 || progress.changes.isNotEmpty() || progress.notes.isNotEmpty()) return null
-    return progress.ids.map { id -> ReviewDispositionMember(id, progress.versions[id] ?: return null,
+    return progress.batch.map { id -> ReviewDispositionMember(id, progress.versions[id] ?: return null,
         progress.stamps[id] ?: return null, progress.originalStamps[id] ?: return null,
         progress.frozenMembers[id] ?: return null) }
 }
 
-internal fun reviewDispositionCatalogue(rows: List<MemoryGalaxy>): String = dispositionStamp(*rows.sortedBy { it.id }.map {
-    dispositionStamp(it.id, it.revision.toString(), it.name, it.description.orEmpty(), it.status, it.lockLevel,
-        dispositionStamp(*it.atomIds.sorted().toTypedArray()))
+internal fun reviewDispositionCatalogue(rows: List<MemoryGalaxy>, pageIds: Set<String>): String = dispositionStamp(*rows.sortedBy { it.id }.map {
+    // Catalogue definitions remain strict. A different page's membership
+    // revision does not alter this page's actual outbound home ordinals.
+    dispositionStamp(it.id, it.name, it.description.orEmpty(), it.status, it.lockLevel,
+        dispositionStamp(*it.atomIds.filter(pageIds::contains).sorted().toTypedArray()))
 }.toTypedArray())
+
+internal fun reviewDispositionScope(progress: ReviewProgress): String = dispositionStamp(
+    "full-scope-v2", progress.wholeLibrary.toString(), progress.offset.toString(), progress.portion.toString(),
+    progress.allowDelete.toString(), dispositionStamp(*progress.nextIds.toTypedArray()),
+    // Only the destination names/IDs disclosed at intake are valid transfer
+    // consent; never borrow another run's wider catalogue grant.
+    dispositionStamp(*progress.transferCatalog.orEmpty().toSortedMap().map {
+        dispositionStamp(it.key, it.value)
+    }.toTypedArray()), (progress.transferCatalog != null).toString(),
+    if (progress.transferCatalog == null) dispositionStamp(*progress.affectedGalaxyIds.orEmpty().sorted().toTypedArray()) else "")
 
 internal fun reviewDispositionPermission(scopes: Map<String, String>, windows: Set<String>, hidden: Set<String>): String =
     dispositionStamp(dispositionStamp(*scopes.toSortedMap().map { dispositionStamp(it.key, it.value) }.toTypedArray()),

@@ -25,6 +25,15 @@ run_test history-receipts me.rerere.rikkahub.data.repository.V85ReviewHistoryRec
 run_test own-mutation me.rerere.rikkahub.data.repository.V85OwnMutationLedgerTest 1
 run_test disjoint me.rerere.rikkahub.data.repository.V85DisjointGalaxyLoopbackTest 4
 run_test worker me.rerere.rikkahub.data.repository.V85ReviewWorkerLoopbackTest 4
+run_test cross-plan me.rerere.rikkahub.data.repository.CrossGalaxyDecisionPlannerRoomTest 1
+run_test cross-apply me.rerere.rikkahub.data.repository.V85CrossGalaxyApplyRoomTest 1
+run_test cross-ui me.rerere.rikkahub.ui.software.CrossGalaxyDecisionComposeTest 1
+run_test deferred-replay-safety me.rerere.rikkahub.data.repository.DeferredExtractionReplaySafetyRoomTest 1
+run_test disposition-reuse me.rerere.rikkahub.data.repository.ReviewDispositionReuseRoomTest 1
+run_test deferred-page me.rerere.rikkahub.data.repository.DeferredExtractionReplayRoomTest 2
+run_test manual-proof me.rerere.rikkahub.data.repository.V1252ManualReviewOriginalTest 1
+run_test atom-interpretation me.rerere.rikkahub.data.repository.AtomInterpretationReviewRoomTest 1
+run_test atom-digest me.rerere.rikkahub.data.repository.AtomDigestRevocationWorkerTest 3
 run_test dream-author me.rerere.rikkahub.data.repository.DreamAuthorRoomTest 1
 run_test compound-author me.rerere.rikkahub.data.repository.CompoundVerifiedRewriteRoomTest 1
 run_test split-source me.rerere.rikkahub.data.repository.V85VerifiedSplitRoomTest 1

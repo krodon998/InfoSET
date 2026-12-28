@@ -136,6 +136,7 @@ internal data class ReviewProgress(
     val pendingNoChange: ReviewNoChangeDisposition? = null,
     val pendingNoChangeGate: String? = null,
     val pendingNoChangeReused: Boolean = false,
+    val reuseMissReasons: Map<String, Int> = emptyMap(),
     // A failed output is not a verified fact or a successful independent disposition.
     val outputRecoveryAttempts: Int = 0,
     val outputDeferredIds: Set<String> = emptySet(),
@@ -188,6 +189,20 @@ internal data class ReviewProgress(
         else ids.drop(processedStart).take(16)
     val summary: String get() = "合并 $merged · 归类 $placed · 补标签 $tagged" +
         (if (reused > 0) " · 复用 $reused" else "") +
+        (if (reuseMissReasons.isNotEmpty()) " · 未免请求：" + reuseMissReasons.entries.sortedBy { it.key }.joinToString("、") { (reason, count) ->
+            val label = when (reason) {
+                "missing" -> "无相同凭据"
+                "changed" -> "本页输入或授权已变"
+                "unreadable" -> "旧凭据不可读取"
+                "route" -> "模型路线无法证明一致"
+                "proof" -> "本页证明不完整"
+                "scope" -> "存在操作或待审语境"
+                "supplement" -> "新候选补审"
+                "result" -> "输出或模型回执不具复用条件"
+                else -> "未能证明一致"
+            }
+            "$label $count 页次"
+        } else "") +
         (if (rewritten + retired == 0) "" else " · 改写 $rewritten · 移除 $retired") +
         " · 待确认 ${notes.size}" +
         (if (fullReview && unverifiableOriginals > 0) " · $unverifiableOriginals 颗缺少可核对的原话，保持原样" else "") +

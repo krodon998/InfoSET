@@ -671,9 +671,15 @@ class MemoryConsolidator(
                 if (!driftOnly || same.isEmpty()) return same
                 val sourceEdges = atomicMemoryRepository.ledgerSourceEdges(memoryId)
                 return driftOriginals.filter(same, sourceEdges) { selected, edges ->
-                    me.rerere.rikkahub.data.repository.liveReviewSourceFingerprints(conversationRepo,
+                    val chatProof = me.rerere.rikkahub.data.repository.liveReviewSourceFingerprints(conversationRepo,
                         settingsStore.awaitLoaded(), actor, selected, edges,
                         atomicMemoryRepository.recallScopes(memoryId), guard.excludedWindows)
+                    val manualRows = selected.filter { it.sourceKind == "MANUAL" }
+                    val manualProof = ledgerProofContext?.let { context ->
+                        me.rerere.rikkahub.data.repository.GalaxyReviews(context, actor.id, memoryId, "drift-manual-proof")
+                            .liveSources(manualRows, edges)
+                    }.orEmpty()
+                    chatProof + manualProof
                 }
             }
             val (livePrivacy, liveBlocked) = liveAuthorization()

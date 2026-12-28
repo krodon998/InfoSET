@@ -47,10 +47,10 @@ private suspend fun AtomicMemoryRepository.liveFacts(
             val fact = atom.ledgerFact(evidence[atom.id].orEmpty()) ?: return@mapNotNull null
             if (wanted == null || fact.ref in wanted) atom to fact else null
         }
-    val chatRows = eligible.map { it.first }.filter { it.sourceKind == AtomicMemoryRepository.CHAT_SOURCE }
-    val verified = if (chatRows.isEmpty()) emptyMap() else proof?.invoke(chatRows, evidence).orEmpty()
+    val sourceRows = eligible.map { it.first }.filter { it.sourceKind in setOf(AtomicMemoryRepository.CHAT_SOURCE, "MANUAL") }
+    val verified = if (sourceRows.isEmpty()) emptyMap() else proof?.invoke(sourceRows, evidence).orEmpty()
     return eligible.mapNotNull { (atom, fact) ->
-        if (atom.sourceKind == AtomicMemoryRepository.CHAT_SOURCE) {
+        if (atom.sourceKind in setOf(AtomicMemoryRepository.CHAT_SOURCE, "MANUAL")) {
             val stamp = verified[atom.id] ?: return@mapNotNull null
             atom.id to fact.copy(sourceProof = stamp)
         } else atom.id to fact

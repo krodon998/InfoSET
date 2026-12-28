@@ -106,7 +106,7 @@ internal suspend fun ReviewProgress.undoReviewedAtomEdit(
         val homes = service.memberships(library, atom.id).map { it.galaxyId }
         val rows = db.memoryGalaxyDao().getGalaxies(library).associateBy { it.id }
         check(homes.all { rows[it]?.let { g -> g.status == "ACTIVE" && g.lockLevel != "FIXED" } == true })
-        if (atom.sourceKind == "CHAT" || revision.sources.any { it.first == "CHAT" }) {
+        if (atom.sourceKind in setOf("CHAT", "MANUAL") || revision.sources.any { it.first == "CHAT" || it.first == "MANUAL" }) {
             // The old excerpt may be a previously verified capped synthesis;
             // only the exact saved fingerprint, never the display, grants reuse.
             check(item.originalProof != null && session.liveSources(listOf(atom),

@@ -222,11 +222,9 @@ class DreamMaintenance internal constructor(
         if (atom.id !in dreamUndoProofs(library, actor, listOf(revision))) return@attempt null
         val primary = originalEvidence(library, requireNotNull(atom.sourceRef)) ?: return@attempt null
         val related = revision.sources.mapNotNull { (_, ref) ->
-            if (ref == atom.sourceRef) null else original(library, ref) ?: return@attempt null
+            if (ref == atom.sourceRef) null else originalEvidence(library, ref) ?: return@attempt null
         }
-        val author = primary.speaker ?: "隐"
-        if (!predicateGrounded(requested, primary.text, related, author, complete = true)) return@attempt null
-        val action = evidenceEdit(atom, primary.text, related, requested, null, author) ?: return@attempt null
+        val action = verifiedEvidenceRewrite(atom, primary, related, requested) ?: return@attempt null
         action.text?.takeIf { action.edit == DreamEdit.REWRITE && it == requested }
     }
 
@@ -251,9 +249,10 @@ class DreamMaintenance internal constructor(
         if (beforeProofs.size != proofRows.size) return@withTransaction null
         val primary = originalEvidence(library, requireNotNull(a.sourceRef)) ?: return@withTransaction null
         val source = primary.text
-        val related = atoms.sourcesOf(library, a.id).mapNotNull { (_, ref) ->
-            if (ref == a.sourceRef) null else original(library, ref) ?: return@withTransaction null
+        val relatedLines = atoms.sourcesOf(library, a.id).mapNotNull { (_, ref) ->
+            if (ref == a.sourceRef) null else originalEvidence(library, ref) ?: return@withTransaction null
         }
+        val related = relatedLines.map { it.text }
         if (op == "local" && related.isNotEmpty()) return@withTransaction null
         val id: String
         val edit: DreamEdit
@@ -299,13 +298,16 @@ class DreamMaintenance internal constructor(
                 val action = when {
                     op == "rewrite" || op == "retire" -> {
                         val literal = if (related.isEmpty()) reviewDreamEdit(a, source, requested, op == "retire") else null
-                        literal ?: evidenceEdit(a, source, related, requested, reason.takeIf { op == "retire" }, primary.speaker ?: "隐")
+                        literal ?: if (op == "retire") evidenceEdit(a, source, related, null, reason, primary.speaker ?: "隐")
+                        else verifiedEvidenceRewrite(a, primary, relatedLines, requested)
                     }
                     op == "local" -> localDreamEdit(a, source)
                     op in setOf("compact", "correct") && requested != null ->
                         reviewDreamEdit(a, source, requested, false)
                     else -> decideDreamEdit(a, source, requested)
                 } ?: return@withTransaction null
+                if (relatedLines.isNotEmpty() && action.edit in setOf(DreamEdit.COMPACT, DreamEdit.CORRECT) &&
+                    verifiedEvidenceRewrite(a, primary, relatedLines, action.text) == null) return@withTransaction null
                 if (op == "retire" && action.edit != DreamEdit.RETIRE) return@withTransaction null
                 if (op == "rewrite" && action.edit == DreamEdit.RETIRE) return@withTransaction null
                 if (reviewRun == null && op !in setOf("local", "rewrite") && !action.edit.name.equals(op, true))

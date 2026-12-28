@@ -36,7 +36,7 @@ jobs:
         run: |
           chmod +x gradlew
           bash scripts/verify-tool-recovery.sh :app:testGithubDebugUnitTest \
-            --tests '*ReviewRetentionAuditTest' --tests '*MemoryReviewReadCohortTest' --tests '*ReviewUsageReceiptTest' --tests '*MemorySpendingTest' --tests '*AtomEvidenceTest' --tests '*DreamRulesTest' --tests '*V1252CompoundReviewTest' --tests '*VerifiedAtomSplitTest' --tests '*FullReviewBudgetTest' --tests '*UnverifiedSynthesisReviewTest' --tests '*GalaxyAuditCacheLayoutTest' --tests '*DriftBatchPlanningTest' --tests '*MemoryReferenceIndexTest' --tests '*MemoryConsolidationSchedulerTest' --tests '*MemoryWorkObserverTest' --tests '*DriftDisclosureTest' --tests '*ReviewDispositionReuseTest' --tests '*ReviewPagePlanningTest' --tests '*ReviewOutputRecoveryTest' --tests '*ReviewUncertaintyTest' --tests '*MemoryPromptCacheTest' --tests '*ReviewCandidatePlanTest' --tests '*GroupSynthesisTest' --tests '*ReviewSourceFingerprintsTest' \
+            --tests '*CrossGalaxyDecisionPlannerTest' --tests '*CrossGalaxyDecisionGateTest' --tests '*ReviewRetentionAuditTest' --tests '*MemoryReviewReadCohortTest' --tests '*ReviewUsageReceiptTest' --tests '*MemorySpendingTest' --tests '*AtomEvidenceTest' --tests '*DreamRulesTest' --tests '*V1252CompoundReviewTest' --tests '*VerifiedAtomSplitTest' --tests '*FullReviewBudgetTest' --tests '*UnverifiedSynthesisReviewTest' --tests '*GalaxyAuditCacheLayoutTest' --tests '*DriftBatchPlanningTest' --tests '*MemoryReferenceIndexTest' --tests '*MemoryConsolidationSchedulerTest' --tests '*MemoryWorkObserverTest' --tests '*DriftDisclosureTest' --tests '*ReviewDispositionReuseTest' --tests '*ReviewPagePlanningTest' --tests '*ReviewOutputRecoveryTest' --tests '*ReviewUncertaintyTest' --tests '*MemoryPromptCacheTest' --tests '*ReviewCandidatePlanTest' --tests '*GroupSynthesisTest' --tests '*ReviewSourceFingerprintsTest' \
             --tests '*ReviewProgressTest' --tests '*IncrementalReviewTest' --tests '*ScopedLedgerCoverageTest' --tests '*ReviewLedgerTest' --tests '*GalaxyReviewStatusTest' --tests '*V85ReviewCheckpointTest' --tests '*AtomDispatchFenceTest' --tests '*ReviewBridgePlannerTest' \
             :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
       - name: Enable emulator acceleration
@@ -53,6 +53,28 @@ jobs:
           ram-size: 4096
           profile: pixel_6
           script: bash scripts/test-v85-scoped-review.sh
+      - name: Publish measured planning evidence
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PYTEST'
+          import os, pathlib, xml.etree.ElementTree as ET
+          root = pathlib.Path("app/build/test-results/testGithubDebugUnitTest")
+          suites = [ET.parse(p).getroot() for p in sorted(root.glob("TEST-*.xml"))]
+          lines = ["## Memory candidate evidence", "Synthetic local fixtures only. No DeepSeek call, bill, or APK release."]
+          if suites:
+              lines += [f"JVM: {sum(int(x.get('tests', 0)) for x in suites)} tests recorded; "
+                        f"{sum(int(x.get('failures', 0)) + int(x.get('errors', 0)) for x in suites)} unsuccessful."]
+          else:
+              lines += ["JVM result XML not available; do not infer a pass."]
+          measurements = [line for x in suites for c in x.findall(".//system-out")
+                          for line in (c.text or "").splitlines() if line.startswith("5k route planning only:")]
+          lines += measurements or ["No 5k planning result recorded."]
+          lines += ["These are local plan pages and CPU time, not model requests billed, processing speed on a phone, or a predicted merge rate."]
+          print("\n".join(lines))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              print("\n\n".join(lines), file=f)
+          PYTEST
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -35,7 +35,7 @@ class V1252DreamUndoSourceTest {
             .copy(title = "合成蓝莓").updateCurrentMessages(listOf(message))
         val id = UUID.randomUUID().toString()
         val ref = AtomicMemoryRepository.chatSourceRef(window.id.toString(), message.id.toString())
-        val before = MemoryAtom(id, library, "隐谈过水果", tags = listOf("偏好"),
+        val before = MemoryAtom(id, library, "我喜欢蓝莓", tags = listOf("偏好"),
             sourceKind = "CHAT", sourceRef = ref, sourceExcerpt = "隐：「我喜欢蓝莓」",
             createdAt = 1, updatedAt = 1)
         try {
@@ -52,7 +52,7 @@ class V1252DreamUndoSourceTest {
             assertEquals("REWRITE", first.action)
             assertEquals("隐喜欢蓝莓", atoms.getAtom(library, id)?.statement)
             dream.undo(library, actor.id, first)
-            assertEquals("隐谈过水果", atoms.getAtom(library, id)?.statement)
+            assertEquals("我喜欢蓝莓", atoms.getAtom(library, id)?.statement)
             apply()
             val held = dream.receipts(library).first().single { it.result == "SUCCEEDED" }
             val revised = atoms.revision(library, id)
