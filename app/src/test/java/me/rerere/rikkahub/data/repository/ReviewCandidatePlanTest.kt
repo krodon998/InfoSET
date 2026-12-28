@@ -84,6 +84,8 @@ class ReviewCandidatePlanTest {
         assertEquals(selected.map { it.id }.toSet(), pages.flatten().toSet())
         assertEquals(selected.size, pages.flatten().size)
         assertEquals(listOf(listOf(first.id)), reviewCandidatePages(listOf(first), neighbours))
+        val reverseOnly = mapOf(peer.id to listOf(first.id))
+        assertTrue(reviewCandidatePages(selected, reverseOnly).any { it.containsAll(listOf(first.id, peer.id)) })
     }
 
     @Test fun unrelatedOrderAndEmptyInputAreStable() {
