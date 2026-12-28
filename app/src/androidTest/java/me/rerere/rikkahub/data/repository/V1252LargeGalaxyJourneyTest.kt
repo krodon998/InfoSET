@@ -54,8 +54,11 @@ class V1252LargeGalaxyJourneyTest {
         var session: GalaxyReviews? = null
         val evidenceFile = File(context.cacheDir, "v1252-large-galaxy-journey.json").also { it.delete() }
         suspend fun seed(galaxy: MemoryGalaxy): List<MemoryAtom> {
+            // Stable eventless preferences from independent messages. Numeric IDs
+            // are intentionally not used as factual subjects or occurrence markers.
+            val favourites = listOf("银杏叶书签","蓝鲸书签","竹节书签","月牙书签","星轨书签","白鹤书签","松果书签","山茶书签")
             val statements = List(510) { i ->
-                if (i < 16) "我喜欢合成书签款式 pair${i / 2}" else "馆藏条目 sample$i 使用独立纸质索引"
+                if (i < 16) "我喜欢${favourites[i / 2]}" else "馆藏条目 sample$i 使用独立纸质索引"
             }
             val messages = statements.map { UIMessage.user(it) }
             val source = Conversation.ofId(Uuid.random(), assistantId = actor.id)
