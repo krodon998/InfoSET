@@ -80,6 +80,7 @@ class V1252FullScale5448JourneyTest {
         val counts = listOf(1286, 684, 1009, 1381, 478, 505, 105)
         val pairs = listOf(24, 15, 20, 28, 8, 8, 3)
         val share = 24 // Only groups 1 and 2 overlap; these 24 are unpinned independent rows.
+        val restricted = linkedMapOf<String, String>()
         val groups = linkedMapOf<Int, List<MemoryAtom>>()
         val catalogueRows = mutableListOf<MemoryGalaxy>()
         var catalogue = emptyList<MemoryGalaxy>()
@@ -152,6 +153,7 @@ class V1252FullScale5448JourneyTest {
                             }
                             i == pairs[g] * 2 || i == pairs[g] * 2 + 1 ->
                                 "我喜欢在" + names[g] + "使用棉质书套"
+                            i == n - 2 -> "SYNTHSCOPEDCANARY" + g + " 合成限域记录"
                             else -> "馆藏登记 sample" + g + "item" + i + " 对应独立的纸张样本"
                         }
                     }
@@ -174,7 +176,9 @@ class V1252FullScale5448JourneyTest {
                                 pinned = i == n - 1,
                                 sourceKind = AtomicMemoryRepository.CHAT_SOURCE, sourceRef = ref, sourceExcerpt = "$who：「$text」",
                                 createdAt = 1_720_000_000_000L + i, updatedAt = 1_720_000_000_000L + i).also {
-                                    atoms.insertRevision(AtomRevision(it, setOf(AtomicMemoryRepository.CHAT_SOURCE to ref)))
+                                    val scope = if (i == n - 2) "conversation:" + source.id else "library"
+                                    atoms.insertRevision(AtomRevision(it, setOf(AtomicMemoryRepository.CHAT_SOURCE to ref), scope))
+                                    if (scope != "library") restricted[it.id] = scope
                                 }
                         }
                         universe.assign(library, UniverseActor.Aire("stress-fixture"), batch.map { it.id }, catalogueRows[g].id,
@@ -183,7 +187,7 @@ class V1252FullScale5448JourneyTest {
                     }
                 }
                 if (g == 2) {
-                    val shared = groups.getValue(1).dropLast(1).takeLast(share)
+                    val shared = groups.getValue(1).dropLast(2).takeLast(share)
                     universe.assign(library, UniverseActor.Aire("stress-fixture"), shared.map { it.id }, catalogueRows[g].id,
                         reason = "shared original synthetic IDs")
                     rows += shared
@@ -208,7 +212,8 @@ class V1252FullScale5448JourneyTest {
             val p = requireNotNull(session.read()); startedRuns[g] = p
             assertTrue(p.fullReview && !p.wholeLibrary)
             assertEquals(1, p.startBreakdown.protectedCount)
-            assertEquals(groups.getValue(g).filterNot { it.pinned }.map { it.id }.toSet(), p.frozenMembers.keys)
+            assertEquals(1, p.startBreakdown.unauthorized)
+            assertEquals(groups.getValue(g).filterNot { it.pinned || it.id in restricted }.map { it.id }.toSet(), p.frozenMembers.keys)
             assertTrue("expected multiple actual pages", p.pageEnds.size > 1)
         }
 
@@ -294,7 +299,7 @@ class V1252FullScale5448JourneyTest {
                     put("g", g); put("name", names[g]); put("before", members.size); put("after", homeIds.size)
                     put("mergedOperations", p.merged); put("removedOriginals", removed.size)
                     put("verifiedIndependentInputs", members.count { it.id !in allowed && it.id in p.verified && it.id in live })
-                    put("protectedAtStart", p.startBreakdown.protectedCount); put("unprocessed", p.ids.size - p.processedStart)
+                    put("restrictedAtStart", p.startBreakdown.unauthorized); put("protectedAtStart", p.startBreakdown.protectedCount); put("unprocessed", p.ids.size - p.processedStart)
                     put("pending", p.notes.size); put("deferred", p.outputDeferredIds.size)
                     put("knownDuplicatePairs", pairs[g]); put("independentOrProtected", members.size - pairAtoms.size)
                     put("candidateSourceCount", expectedRefs.size); put("activeSourceCount", actualRefs.size)
@@ -325,7 +330,7 @@ class V1252FullScale5448JourneyTest {
                 for (original in members.drop(2 * pairs[g])) {
                     assertEquals("independent or protected original changed: " + original.id, original, live[original.id])
                     assertEquals(setOf(AtomicMemoryRepository.CHAT_SOURCE to requireNotNull(original.sourceRef)), edges[original.id])
-                    if (!original.pinned) assertTrue("unverified independent original", original.id in p.verified)
+                    if (!original.pinned && original.id !in restricted) assertTrue("unverified independent original", original.id in p.verified)
                 }
                 val expectedMembers = members.mapNotNull { live[it.id]?.id }.toSet()
                 assertEquals(counts[g] - pairs[g], expectedMembers.size)
@@ -335,7 +340,9 @@ class V1252FullScale5448JourneyTest {
             assertEquals(before.size - pairs.sum(), live.size)
             val allRefs = before.values.map { AtomicMemoryRepository.CHAT_SOURCE to requireNotNull(it.sourceRef) }.toSet()
             assertEquals(allRefs, live.keys.flatMap { edges[it].orEmpty() }.toSet())
-            assertTrue(atoms.recallScopes(library).isEmpty()) // synthetic library-scoped input set is unchanged
+            assertEquals(7, restricted.size)
+            assertEquals(restricted, atoms.recallScopes(library))
+            result["unchangedScopedCanaries"] = JsonPrimitive(restricted.size)
             assertEquals(0, server.requests.count { it.kind == "decision" })
             mark("manual-decision")
             scheduler.decideMemory(library, actor.id)
@@ -429,6 +436,7 @@ class V1252FullScale5448JourneyTest {
                                     .associate { it.substringBefore(':').lowercase() to it.substringAfter(':').trim() }
                                 val bytes = ByteArray(headers.getValue("content-length").toInt())
                                 DataInputStream(input).readFully(bytes)
+                                check(!bytes.decodeToString().contains("SYNTHSCOPEDCANARY")) { "A scoped fixture marker crossed the HTTP boundary" }
                                 val user = Json.parseToJsonElement(bytes.decodeToString()).jsonObject.getValue("messages").jsonArray
                                     .map { it.jsonObject }.last { it["role"] == JsonPrimitive("user") }.getValue("content")
                                 val bodyText = if (user is JsonPrimitive) user.content else user.jsonArray.first().jsonObject.getValue("text").jsonPrimitive.content
