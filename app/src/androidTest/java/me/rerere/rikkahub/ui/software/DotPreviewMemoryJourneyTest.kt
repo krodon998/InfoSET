@@ -12,6 +12,8 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.isEnabled
 import android.content.Intent
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
@@ -463,19 +465,24 @@ class DotPreviewMemoryJourneyTest {
         val screen = compose.onRoot().fetchSemanticsNode().boundsInRoot
         val view = canvas.fetchSemanticsNode().boundsInRoot
         check(kotlin.math.abs(view.right - screen.right) < 2f) { "clipped sky: view=$view root=$screen" }
-        val atom = hasTestTag("memory.universe.semantic.atom/" + f.atom)
-        await(atom)
-        fun star() = compose.onNode(atom).fetchSemanticsNode().boundsInRoot.center
-        val before = star()
+        // The nucleus itself is supposed to stay still. Follow the surrounding named
+        // stars instead (their concrete IDs are generated for this isolated test run).
+        val atoms = SemanticsMatcher("visible record stars") { node ->
+            node.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("memory.universe.semantic.atom/") == true
+        }
+        await(atoms)
+        fun stars() = compose.onAllNodes(atoms).fetchSemanticsNodes().associate {
+            it.config[SemanticsProperties.TestTag] to it.boundsInRoot.center
+        }
+        fun moved(a: Map<String, androidx.compose.ui.geometry.Offset>, b: Map<String, androidx.compose.ui.geometry.Offset>) =
+            a.any { (id, pos) -> b[id]?.let { (it - pos).getDistance() > 2f } == true }
+        val before = stars()
         orbit(-.18f, 0f)
         compose.awaitUniverseFrame()
-        val yawed = star()
+        val yawed = stars()
         orbit(0f, .10f)
         compose.awaitUniverseFrame()
-        val pitched = star()
-        check((yawed - before).getDistance() > 1f && (pitched - yawed).getDistance() > 1f) {
-            "Record did not respond to both axes: $before / $yawed / $pitched"
-        }
+        check(moved(before, yawed) && moved(yawed, stars())) { "The surrounding stars did not respond to both axes" }
         compose.onNode(detail).assertIsDisplayed()
         frame("v1252-record-edge")
         open(hasContentDescription("返回全部星系") and hasClickAction())
