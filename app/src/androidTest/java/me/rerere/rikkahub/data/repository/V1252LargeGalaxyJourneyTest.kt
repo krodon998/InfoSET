@@ -68,6 +68,7 @@ class V1252LargeGalaxyJourneyTest {
                 val ref = AtomicMemoryRepository.chatSourceRef(source.id.toString(), stored.currentMessages[i].id.toString())
                 val atom = MemoryAtom(UUID.randomUUID().toString(), library, text,
                     topic = if (i < 16) "阅读偏好" else null, tags = if (i < 16) listOf("偏好") else emptyList(),
+                    pinned = i == 509,
                     sourceKind = AtomicMemoryRepository.CHAT_SOURCE, sourceRef = ref, sourceExcerpt = "隐：「$text」",
                     createdAt = 1_720_000_000_000L + i, updatedAt = 1_720_000_000_000L + i)
                 atoms.insertRevision(AtomRevision(atom, setOf(AtomicMemoryRepository.CHAT_SOURCE to ref)))
@@ -94,12 +95,23 @@ class V1252LargeGalaxyJourneyTest {
             val active = after.values.count { it.atom.state != MemoryAtomState.TOMBSTONED }
             assertEquals(502, active)
             assertTrue(active > 500) // no arbitrary quota-driven removal
+            val liveIds = after.values.filter { it.atom.state == MemoryAtomState.ACTIVE }.mapTo(hashSetOf()) { it.atom.id }
+            val membershipCount = galaxies.observeAll(library).first().single { it.id == galaxy.id }.atomIds.count(liveIds::contains)
+            assertEquals(502, liveIds.size)
+            assertEquals(502, membershipCount)
+            assertEquals(1, report.startBreakdown.protectedCount)
+            assertFalse(rows.last().id in report.frozenMembers)
+            assertTrue(rows.last().id in liveIds)
             assertEquals(0, report.ids.size - report.processedStart)
             assertTrue(report.notes.isEmpty() && report.outputDeferredIds.isEmpty())
             assertNotNull(records.getFile(library, galaxyLedgerPath(galaxy.id)))
             evidenceFile.writeText(buildJsonObject {
                 put("status", "completed")
                 put("before", rows.size); put("after", active); put("actualMerges", report.merged)
+                put("libraryActiveUnique", liveIds.size); put("galaxyActiveMemberships", membershipCount)
+                put("independentOriginalActive", rows.drop(16).count { it.id in liveIds && !it.pinned })
+                put("protectedPinnedActive", after.values.count { it.atom.state == MemoryAtomState.ACTIVE && it.atom.pinned })
+                put("pendingActiveAtoms", (report.notes.flatMap { it.allIds } + report.outputDeferredIds).toSet().count(liveIds::contains))
                 put("falseDeletes", removed.count { it !in legitimate }); put("verified", report.verified.size)
                 put("pending", report.notes.size); put("unprocessed", report.ids.size - report.processedStart)
                 put("reviewPosts", server.requests.count { it.kind == "review" })
@@ -121,7 +133,7 @@ class V1252LargeGalaxyJourneyTest {
             reviews.start(catalogue.single { it.id == galaxy.id }, rows, 0, Int.MAX_VALUE, emptyList(), emptySet(),
                 home, allowDelete = false, full = true, catalog = catalogue, evidence = atoms.ledgerSourceEdges(library))
             val initial = requireNotNull(reviews.read())
-            assertEquals(510, initial.frozenMembers.size)
+            assertEquals(509, initial.frozenMembers.size)
             assertTrue(initial.total > 1)
             withTimeout(330_000) {
                 while (reviews.read()?.done != true) {

@@ -67,7 +67,7 @@ internal class CrossGalaxyDecisionApplyService(
             archive.observeBranchMetadata(it.id).first().mapNotNull { row -> row.join?.archiveId?.toString() }
         }.toSet()
         val guard = RecallIntent("", windows)
-        val scopes = atoms.recallScopes(library)
+        val scopes = atoms.recallScopes(library, rows.mapTo(hashSetOf()) { it.atom.id })
         for (row in rows) {
             val atom = row.atom
             if (atom.memoryId != library || row.scope != "library" || atom.id in scopes ||
@@ -95,7 +95,7 @@ internal class CrossGalaxyDecisionApplyService(
             if (selectedGroupIds.isEmpty()) return@withTransaction CrossGalaxyApplyResult(0, 0, emptyList())
             val selection = CrossGalaxyDecisionPlanner(context, actor, library).verifyLocked(plan, selectedGroupIds)
                 ?: return@withTransaction CrossGalaxyApplyResult(0, selectedGroupIds.size, emptyList())
-            check(selection.basis == plan.basis && selection.groups.map { it.id }.toSet() == selectedGroupIds)
+            check(selection.basis == plan.basis && selection.groups.all { it.id in selectedGroupIds })
             val allIds = selection.groups.flatMap { it.memberIds }
             check(allIds.size == allIds.distinct().size && allIds.toSet() == selection.memberIds)
             val receipts = mutableListOf<String>()
@@ -116,7 +116,7 @@ internal class CrossGalaxyDecisionApplyService(
             owner(library, actor)
             val selection = CrossGalaxyDecisionPlanner(context, actor, library).verifyLocked(plan, selectedGroupIds)
                 ?: return@withTransaction 0
-            check(selection.groups.map { it.id }.toSet() == selectedGroupIds)
+            check(selection.groups.all { it.id in selectedGroupIds })
             for (group in selection.groups) {
                 check(group.retentionKeys.size == group.memberIds.size)
                 for (key in group.retentionKeys) {
@@ -147,7 +147,7 @@ internal class CrossGalaxyDecisionApplyService(
         // no hidden additional atom can acquire permission through a suggestion.
         if (rows.any { it.relations.isNotEmpty() } ||
             db.objectReferenceDao().referencesMemoryAtoms(ids) ||
-            atoms.getAtoms(library).any { it.state != MemoryAtomState.TOMBSTONED && it.relations.any(ids::contains) })
+            atoms.incomingRelationIds(library, ids.toSet()).isNotEmpty())
             return null
         val homeIds = homes.values.flatten().map { it.galaxyId }.toSet()
         if (homeIds.size < 2 || !allowedHomes.containsAll(homeIds)) return null

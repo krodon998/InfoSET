@@ -55,6 +55,38 @@ class AtomSemanticValidationTest {
             target = "old", confidence = .45, conflict = true, interpretation = "隐不喜欢红茶", stamp = "correct")
         assertEquals(listOf(correction), candidatesForReview(listOf(correction), emptyList(), 0))
     }
+    @Test fun durableTechnicalAgreementAndLongCompleteUtteranceAreNotDropped() {
+        val technical = "以后每次编译完成，先告诉我成没成功，报错只贴第一条"
+        val result = AtomCandidate("create", technical, "w#technical", confidence = .99,
+            interpretation = "隐要求编译完成先报告结果，报错只贴第一条", stamp = "technical-proof")
+        assertEquals(AtomLane.KEEP, result.reviewLane())
+        val actualLog = result.copy(statement = "Caused by: java.io.IOException\\n    at sample.Main.run(Main.kt:20)")
+        assertEquals(AtomLane.QUIET, actualLog.reviewLane())
+
+        val long = List(32) { "今天整理了宿舍的东西" }.joinToString("，") +
+            "，下次只要我说准备晚归，请先提醒我带宿舍钥匙"
+        assertTrue(long.length > 240 && long.length <= 2000)
+        val source = mapOf(0 to EvidenceLine("w#long", long, null, "long-stamp"))
+        val raw = buildJsonObject {
+            put("summary", "")
+            put("quotes", buildJsonArray { add(buildJsonObject {
+                put("n", 0); put("quote", long)
+                put("interpretation", "只要隐准备晚归，就先提醒她带宿舍钥匙")
+                put("topic", "约定"); put("confidence", .99)
+            }) })
+        }.toString()
+        val digest = parseWindowDigest(raw, source.mapValues { it.value.text })
+        assertEquals(long, digest.entries.single().quote)
+        val plan = digest.semanticPlan(source)
+        assertEquals(1, plan.entries.size)
+        val verified = AtomSemanticReceipt("long", "basis", "", digest.entries,
+            setOf(plan.entries.single().key)).digest()
+        val row = pageCandidates(AtomizationPlan(emptyList()), source, verified, true, "").single()
+        assertEquals("只要隐准备晚归，就先提醒她带宿舍钥匙", row.fact)
+        assertEquals(long, row.statement)
+        assertTrue(row.validLocalInterpretation())
+    }
+
     @Test fun verifierCannotApproveWrongNumberOrPartialMalformedResponse() {
         assertNull(semanticInterpretationSafe("隐明天买两本书", "我以前买过一本书", emptyList(), "隐"))
         assertNull(semanticInterpretationSafe("Aire喜欢杯子", "我把蓝杯子收好", emptyList(), "隐"))

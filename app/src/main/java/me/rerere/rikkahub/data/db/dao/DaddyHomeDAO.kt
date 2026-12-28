@@ -45,6 +45,11 @@ interface DaddyHomeDAO {
         AND result = 'SUCCEEDED' AND target_ref IS NOT NULL""")
     suspend fun crossGalaxyRetainedKeys(library: String, actor: String): List<String>
 
+    @Query("""SELECT target_ref FROM actor_audit_event WHERE actor_id = :actor AND source_ref = :library
+        AND execution_source = 'CROSS_GALAXY_REVIEW_UI' AND action = 'cross_galaxy_retain'
+        AND result = 'SUCCEEDED' AND target_ref IN (:keys)""")
+    suspend fun crossGalaxyRetainedKeysByIds(library: String, actor: String, keys: List<String>): List<String>
+
     @Query("""SELECT * FROM actor_audit_event WHERE actor_id = :actor AND source_ref = :library
         AND execution_source = 'CROSS_GALAXY_REVIEW_UI' AND action = 'cross_galaxy_merge'
         ORDER BY occurred_at DESC, id DESC LIMIT 100""")

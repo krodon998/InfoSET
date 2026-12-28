@@ -156,7 +156,7 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
             it.basis == segmentEvidenceVersion(atom, complete.getValue(atom.id), "library")
         }?.let { atom.id to it.original } }.toMap()
         val verifiedAuthors = if (claimAuthors == null) null else mutableMapOf<String, ReviewClaimAttribution>()
-        val scopes = atomRepo.recallScopes(library)
+        val scopes = atomRepo.recallScopes(library, byId.keys)
         val chat = liveReviewSourceFingerprints(archiveRepo, prefs, assistant, rows, complete,
             scopes, windows, backed.keys + justMerged, verifiedAuthors, requireModelEnabled)
         val manual = buildMap<String, String> {

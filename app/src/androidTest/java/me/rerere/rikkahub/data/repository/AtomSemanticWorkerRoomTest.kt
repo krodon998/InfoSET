@@ -35,11 +35,15 @@ class AtomSemanticWorkerRoomTest {
     private val natural = "以后碰头前咱俩先确认地点吧"
     private val two = "我喜欢山茶，我打算周五去青岛"
     private val uncertain = "我把旧蓝色杯子放回橱柜了"
+    private val agreement = "以后每次编译完成，先告诉我成没成功，报错只贴第一条"
+    private val long = List(32) { "今天整理了宿舍的东西" }.joinToString("，") + "，下次只要我说准备晚归，请先提醒我带宿舍钥匙"
     private val first = """{"summary":"","quotes":[
         {"n":0,"quote":"$natural","interpretation":"隐希望两人见面前先确认地点","topic":"约定","confidence":0.99},
         {"n":1,"quote":"$two","interpretation":"隐喜欢山茶","topic":"偏好","confidence":0.99},
         {"n":1,"quote":"$two","interpretation":"隐打算周五去青岛","topic":"计划","confidence":0.99},
-        {"n":2,"quote":"$uncertain","interpretation":"隐把旧杯子送给朋友","topic":"共同经历","confidence":0.99}]}"""
+        {"n":2,"quote":"$uncertain","interpretation":"隐把旧杯子送给朋友","topic":"共同经历","confidence":0.99},
+        {"n":3,"quote":"$agreement","interpretation":"隐要求编译完成先报告结果，报错只贴第一条","topic":"约定","confidence":0.99},
+        {"n":4,"quote":"$long","interpretation":"只要隐准备晚归，就先提醒她带宿舍钥匙","topic":"约定","confidence":0.99}]}"""
 
     @Test(timeout = 90_000) fun oneBoundedVerificationCallCreatesNaturalFactAndBothIndependentEvents() = runBlocking<Unit> {
         exercise(false)
@@ -59,7 +63,7 @@ class AtomSemanticWorkerRoomTest {
         val actor = Assistant(name = "Semantic synthetic", useGlobalMemory = false, enableMemory = true,
             atomizationEnabled = true, atomizationModelEnabled = true, autoConsolidateMemory = false)
         val window = Conversation.ofId(Uuid.random(), assistantId = actor.id)
-            .updateCurrentMessages(listOf(natural, two, uncertain).map { UIMessage.user(it) })
+            .updateCurrentMessages(listOf(natural, two, uncertain, agreement, long).map { UIMessage.user(it) })
         val id = window.id.toString()
         val real = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
         val model = Model(modelId = "semantic-fixture-" + UUID.randomUUID())
@@ -127,7 +131,7 @@ class AtomSemanticWorkerRoomTest {
             AtomQueue.enqueueTracked(context, window.id, true, "", follow = false).await()
             withTimeout(55_000) { while (!AtomQueue.read(context, actor, id).paused) delay(50) }
             val state = AtomQueue.read(context, actor, id)
-            assertEquals(3, state.position)
+            assertEquals(5, state.position)
             assertNull(state.extractionDispatch); assertNull(state.semanticReceipt)
             val saved = atoms.getAtoms(actor.memoryId).map { it.statement }.toSet()
             assertTrue(saved.contains("隐喜欢山茶")); assertTrue(saved.contains("隐打算周五去青岛"))
@@ -140,6 +144,8 @@ class AtomSemanticWorkerRoomTest {
             } else {
                 assertEquals(1, primaryPosts.get()); assertEquals(1, verificationPosts.get())
                 assertTrue(saved.contains("隐希望两人见面前先确认地点"))
+                assertTrue(saved.contains("隐要求编译完成先报告结果，报错只贴第一条"))
+                assertTrue(saved.contains("只要隐准备晚归，就先提醒她带宿舍钥匙"))
             }
         } finally {
             try {

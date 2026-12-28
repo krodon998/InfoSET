@@ -35,11 +35,11 @@ import kotlin.uuid.Uuid
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.model.MemoryAtom
-import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.CrossGalaxyDecisionPlanner
 import me.rerere.rikkahub.data.repository.CrossGalaxyDecisionPlan
 import me.rerere.rikkahub.data.repository.CrossGalaxyDecisionApplyService
 import me.rerere.rikkahub.data.repository.CrossGalaxyMergeHistory
+import me.rerere.rikkahub.data.repository.GalaxyReviews
 import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import org.koin.compose.koinInject
 
@@ -59,7 +59,6 @@ internal fun rememberCrossGalaxyDecisionAction(actor: Uuid, library: String, ena
     val scope = rememberCoroutineScope()
     val planner = remember(context, actor, library) { CrossGalaxyDecisionPlanner(context, actor, library) }
     val service = koinInject<CrossGalaxyDecisionApplyService>()
-    val repository = koinInject<AtomicMemoryRepository>()
     val db = koinInject<AppDatabase>()
     val store = koinInject<SettingsStore>()
     val canProceed by rememberUpdatedState(enabled)
@@ -103,6 +102,26 @@ internal fun rememberCrossGalaxyDecisionAction(actor: Uuid, library: String, ena
             checked = emptyMap(); selected = emptySet(); confirmation = null
         }
     }
+    // Encrypted report changes are not Room invalidations. Clear the affected
+    // checked shells even when only report notes/run changed.
+    LaunchedEffect(shown, actor, library, plan?.basis) {
+        if (!shown) return@LaunchedEffect
+        val shownGroups = plan?.groups.orEmpty()
+        shownGroups.flatMap { it.galaxyIds }.toSet().forEach { source ->
+            launch {
+                GalaxyReviews(context, actor, library, source).updates.drop(1).collect {
+                    evidenceEpoch++
+                    val affected = shownGroups.filter { source in it.galaxyIds }.mapTo(hashSetOf()) { it.id }
+                    if (checked.keys.any(affected::contains) || selected.any(affected::contains)) {
+                        checked = checked - affected
+                        selected = selected - affected
+                        confirmation = null
+                        status = "复核报告有变化，请重新核对受影响的候选。"
+                    }
+                }
+            }
+        }
+    }
     fun scan(continueWhenEmpty: Boolean) {
         if (busy || !canProceed) return
         busy = true; status = ""; checked = emptyMap(); selected = emptySet(); confirmation = null
@@ -121,29 +140,31 @@ internal fun rememberCrossGalaxyDecisionAction(actor: Uuid, library: String, ena
             finally { busy = false }
         }
     }
-    fun inspect(groupId: String) {
+    fun inspectGroups(groupIds: Set<String>) {
         val current = plan ?: return
-        if (busy || !canProceed) return
+        if (busy || !canProceed || groupIds.isEmpty()) return
         busy = true; status = ""
         val requestedEpoch = evidenceEpoch
         scope.launch {
             try {
-                val rows = withContext(Dispatchers.IO) {
-                    val verified = planner.verify(current, setOf(groupId)) ?: return@withContext null
-                    val display = repository.visibleAtomsById(library, verified.memberIds)
-                    val live = planner.verify(current, setOf(groupId)) ?: return@withContext null
-                    val currentDisplay = repository.visibleAtomsById(library, live.memberIds)
-                    display.takeIf { list -> list == currentDisplay && list.map { it.id }.toSet() == live.memberIds && live.memberIds == verified.memberIds }
+                val verified = withContext(Dispatchers.IO) { planner.verify(current, groupIds) }
+                if (!canProceed || !stillSameScope() || requestedEpoch != evidenceEpoch) {
+                    checked = checked - groupIds; selected = selected - groupIds
+                    status = "候选已变化，未展示旧原话。请重新核对。"
+                } else {
+                    val rows = verified?.groups.orEmpty().associate { group ->
+                        group.id to group.memberIds.map { verified!!.rows.getValue(it) }
+                    }
+                    checked = (checked - groupIds) + rows
+                    selected = selected - (groupIds - rows.keys)
+                    if (rows.size != groupIds.size) status = "已核对 ${rows.size} 组 · ${groupIds.size - rows.size} 组已变化，未展示。"
                 }
-                if (rows == null || !canProceed || !stillSameScope() || requestedEpoch != evidenceEpoch) {
-                    checked = checked - groupId; selected = selected - groupId
-                    status = "这组候选已变化，未展示旧原话，也未修改记忆。请重新扫描。"
-                } else checked = checked + (groupId to rows)
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { checked = checked - groupId; selected = selected - groupId; status = "这组原话暂不可核对。" }
+            catch (_: Exception) { checked = checked - groupIds; selected = selected - groupIds; status = "候选原话暂不可核对。" }
             finally { busy = false }
         }
     }
+    fun inspect(groupId: String) = inspectGroups(setOf(groupId))
     fun openCheckedAtom(groupId: String, atomId: String) {
         val current = plan ?: return
         if (busy || !canProceed) return
@@ -182,10 +203,11 @@ internal fun rememberCrossGalaxyDecisionAction(actor: Uuid, library: String, ena
             selected = if (chosen) selected + groupId else selected - groupId
         }, openAtom = ::openCheckedAtom, rescan = { scan(false) }, apply = { confirmation = selected.toSet() },
         proceed = { if (stillSameScope() && canProceed) { shown = false; checked = emptyMap(); selected = emptySet(); decide() } },
-        dismiss = { shown = false; checked = emptyMap(); selected = emptySet() }, retain = ::retainSelected)
+        dismiss = { shown = false; checked = emptyMap(); selected = emptySet() }, retain = ::retainSelected,
+        inspectPage = { inspectGroups(plan?.groups.orEmpty().mapTo(linkedSetOf()) { it.id }) })
     confirmation?.let { groups ->
         SoftwareAlertDialog(onDismissRequest = { confirmation = null }, title = { Text("确认跨系统合 ${groups.size} 组？") },
-            text = { Text("仅核验你勾选的组，不代表它们都是同一事实。本机再次判断原话、说话人、授权与归属；只有严格同事实的组才统合，其他保持原条。不调用模型。") },
+            text = { Text("仅核验你勾选的组，本机再次判断原话、说话人、授权和归属；严格同事实才统合，不调用模型。原星系归属保留，全家唯一原子数减少，不代表每个星系都减少；独立、待核与受保护的记忆不会为凑数量而删减。") },
             confirmButton = { TextButton(onClick = {
                 val current = plan ?: return@TextButton
                 confirmation = null; busy = true
@@ -243,7 +265,7 @@ internal fun rememberCrossGalaxyDecisionAction(actor: Uuid, library: String, ena
 internal fun CrossGalaxyCandidateDialog(plan: CrossGalaxyDecisionPlan?, checked: Map<String, List<MemoryAtom>>,
     selected: Set<String>, busy: Boolean, enabled: Boolean, status: String, inspect: (String) -> Unit,
     choose: (String, Boolean) -> Unit, openAtom: (String, String) -> Unit, rescan: () -> Unit,
-    apply: () -> Unit, proceed: () -> Unit, dismiss: () -> Unit, retain: () -> Unit = {}) {
+    apply: () -> Unit, proceed: () -> Unit, dismiss: () -> Unit, retain: () -> Unit = {}, inspectPage: (() -> Unit)? = null) {
     SoftwareAlertDialog(
         onDismissRequest = { if (!busy) dismiss() }, title = { Text("跨星系候选") },
         text = { Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
@@ -257,6 +279,8 @@ internal fun CrossGalaxyCandidateDialog(plan: CrossGalaxyDecisionPlan?, checked:
                     Text("保留原条：${report.excludedAtoms} 颗不满足严格处置条件 · ${report.retainedAtoms} 颗已选择保留",
                         style = MaterialTheme.typography.bodySmall)
                 if (report.groups.isEmpty()) Text(if (report.candidatePairs > 0) "线索不足以形成安全候选组，保留原条。" else "没有可单独确认的跨系组，保留原条。")
+                if (report.groups.size > 1 && inspectPage != null)
+                    TextButton(onClick = inspectPage, enabled = !busy && enabled) { Text("核对本页（不勾选）") }
                 report.groups.forEach { group ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = group.id in selected,

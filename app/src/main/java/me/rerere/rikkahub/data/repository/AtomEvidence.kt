@@ -36,7 +36,7 @@ private val question = Regex("[?？]|吗|怎么样")
 private val alternative = Regex("""还是|或者|二选一|哪[种个款]|[、/]|\bor\b""", RegexOption.IGNORE_CASE)
 
 internal fun shortPreference(text: String) = briefPreference.matches(text.trim())
-internal fun primaryQuoteLength(text: String) = text.length in 4..240 || text == "我爱你" ||
+internal fun primaryQuoteLength(text: String) = text.length in 4..2000 || text == "我爱你" ||
     (text.length in 2..3 && shortPreference(text))
 
 private val vague = Regex("""(?i)(?:这[个位件款种只项些样]|那[个位件款种只项些样]|这个|那个|刚才的|上面的|前一个|后一个|前者|后者|就它|就这|喜欢它|喜欢这|喜欢那|like (?:this|that|it)\b)""")
@@ -332,7 +332,7 @@ internal val atomExtractionPrompt = """
 保留话题、指代、游戏背景与结束位置。quotes 为数组，没有可记录内容则返回空数组。
 一条记录一件值得长期记住的事，不是一句话一颗星。对同一事实的重复表达、寒暄、即时情绪和临时操作，不因有原话就另建记忆；确有长期意义的情绪、纪念和变化仍可记录。
 区分两层：quote/context 是可逐字核验的原话证据，不是记忆正文；interpretation 才是供以后理解的记忆正文。
-n 为主句原序号，必须非负。quote 逐字截取连续原文，通常 4 至 240 字。
+n 为主句原序号，必须非负。quote 为逐字、完整独立的连续原话，通常 4 至 240 字；确有必要保留完整长句时可至 2000 字，不为长度裁掉转述者、条件、对象或事实。
 完整回答“喜欢”“不喜欢”等短句时，须引用上一句明确的单一对象问题并给出含主体和对象的总结。多选未决、语义不清时跳过。
 context 最多四段逐字原话，每段含 n 和 quote，每段至多 360 字。负序号仅供上下文引用。
 需要上下文才能懂的句子要同时选出指代对象和回应。每条记录均给出 interpretation：用自然、简洁而可独立理解的事实陈述，使用隐、Aire 等实际称呼，不写“某某说”或抄录一段对话。

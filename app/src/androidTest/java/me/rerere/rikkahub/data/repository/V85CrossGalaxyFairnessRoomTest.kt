@@ -78,6 +78,14 @@ class V85CrossGalaxyFairnessRoomTest {
             assertTrue(first.groups.all { it.memberIds.all(safe::contains) && it.memberIds.none(blocked::contains) })
             assertTrue(first.excludedAtoms >= blocked.size)
             val selected = first.groups.mapTo(linkedSetOf()) { it.id }
+            // Actual Room-backed verification of the visible eight groups in
+            // one bounded pass; no discovery/full-library atom read is repeated.
+            assertEquals(1, planner.fullScans)
+            val batch = requireNotNull(planner.verify(first, selected))
+            assertEquals(8, batch.groups.size)
+            assertEquals(16, batch.rows.size)
+            assertEquals(1, planner.fullScans)
+            assertEquals(1, planner.scopedChecks)
             val before = atoms.getAtoms(library).associateBy { it.id }
             assertEquals(8, service.retain(library, owner.id, first, selected))
             assertEquals(before, atoms.getAtoms(library).associateBy { it.id })
@@ -87,7 +95,25 @@ class V85CrossGalaxyFairnessRoomTest {
             assertTrue(next.groups.none { it.id in selected })
             assertEquals(0, service.apply(library, owner.id, first, selected).applied)
             assertEquals(before, atoms.getAtoms(library).associateBy { it.id })
-            assertEquals(1, service.apply(library, owner.id, next, setOf(next.groups.first().id)).applied)
+            val changed = next.groups.first()
+            val unaffected = next.groups.last()
+            // Add an incoming reference after the candidates were displayed,
+            // from an unrelated active atom. Only the referenced pair is stale.
+            val link = requireNotNull(atoms.getAtom(library, blocked.first()))
+            atoms.upsert(link.copy(relations = link.relations + changed.memberIds.first()))
+            val allNext = next.groups.mapTo(linkedSetOf()) { it.id }
+            val scansBefore = planner.fullScans
+            val checksBefore = planner.scopedChecks
+            val fresh = requireNotNull(planner.verify(next, allNext))
+            assertEquals(setOf(unaffected.id), fresh.groups.mapTo(hashSetOf()) { it.id })
+            assertEquals(unaffected.memberIds, fresh.rows.keys)
+            assertEquals(scansBefore, planner.fullScans)
+            assertEquals(checksBefore + 1, planner.scopedChecks)
+            val result = service.apply(library, owner.id, next, allNext)
+            assertEquals(1, result.applied)
+            assertEquals(1, result.skipped)
+            assertTrue(changed.memberIds.all { atoms.getAtom(library, it)?.state == MemoryAtomState.ACTIVE })
+            assertEquals(1, unaffected.memberIds.count { atoms.getAtom(library, it)?.state == MemoryAtomState.ACTIVE })
             assertTrue(blocked.all { atoms.getAtom(library, it)?.state == MemoryAtomState.ACTIVE })
         } finally {
             try {

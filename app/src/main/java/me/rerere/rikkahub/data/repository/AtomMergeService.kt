@@ -50,11 +50,8 @@ internal class AtomMergeService(
             "Another object references a donor atom"
         }
         val inputs = (listOf(target) + donors).toSet()
-        val all = atoms.getAtoms(memoryId)
-        val linked = all.filter { atom ->
-            atom.id !in inputs && atom.state != MemoryAtomState.TOMBSTONED &&
-                atom.relations.any { it in donors }
-        }
+        val linkedIds = atoms.incomingRelationOwners(memoryId, donors.toSet()) - inputs
+        val linked = atoms.visibleAtomsById(memoryId, linkedIds)
         val before = capture(memoryId, inputs + linked.map { it.id })
         require(before.values.none {
             it.revision.atom.state == MemoryAtomState.TOMBSTONED ||

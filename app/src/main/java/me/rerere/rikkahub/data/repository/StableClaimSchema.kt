@@ -116,7 +116,7 @@ internal fun stableSchemaSynthesis(members: List<MemoryAtom>, summary: String, k
     if (members.size < 2 || kind !in setOf("theme", "evolution") || summary.length !in 1..1200 ||
         !extractableMemory(summary) || members.any { it.sourceKind != "CHAT" || it.sourceRef.isNullOrBlank() ||
             !extractableMemory(it.statement + it.sourceExcerpt.orEmpty()) }) return false
-    val quoted = members.map { member -> member.sourceExcerpt.orEmpty().lineSequence().map { line ->
+    val quoted = members.map { member -> member.sourceExcerpt.orEmpty().lines().map { line ->
         val match = wrapper.matchEntire(line.trim()) ?: return false
         match.groupValues[1] to match.groupValues[2]
     }.toList() }

@@ -156,6 +156,17 @@ class AtomicMemoryRepository(
     internal suspend fun recallScopes(library: String) =
         objectReferenceDao.atomRecallScopes(library).associate { it.ownerObjectId to it.sourceObjectId }
 
+    internal suspend fun recallScopes(library: String, ids: Set<String>) =
+        ids.chunked(400).flatMap { objectReferenceDao.atomRecallScopesByIds(library, it) }
+            .associate { it.ownerObjectId to it.sourceObjectId }
+
+    internal suspend fun incomingRelationIds(library: String, ids: Set<String>): Set<String> =
+        dao.relationMetadata(library).flatMap { it.relationsJson.toStringList().filter(ids::contains) }.toSet()
+
+    internal suspend fun incomingRelationOwners(library: String, ids: Set<String>): Set<String> =
+        dao.relationMetadata(library).filter { it.relationsJson.toStringList().any(ids::contains) }
+            .mapTo(hashSetOf()) { it.id }
+
     /** A single local read of the library's source edges, not an N+1 query per ledger fact. */
     internal suspend fun ledgerSourceEdges(library: String): Map<String, Set<Pair<String, String>>> =
         ledgerEdges(objectReferenceDao.libraryAtomSourceEdges(library))

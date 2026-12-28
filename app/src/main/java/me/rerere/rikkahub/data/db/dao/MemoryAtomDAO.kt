@@ -42,6 +42,10 @@ interface MemoryAtomDAO {
     @Query("SELECT * FROM memory_atom WHERE memory_id = :memoryId AND state != 'TOMBSTONED' AND id IN (:ids)")
     suspend fun visibleAtomsById(memoryId: String, ids: List<String>): List<MemoryAtomEntity>
 
+    // Incoming relation checks need only relation metadata, never unrelated bodies.
+    @Query("SELECT id, relations_json AS relationsJson FROM memory_atom WHERE memory_id = :memoryId AND state != 'TOMBSTONED' AND relations_json IS NOT NULL AND relations_json != '[]'")
+    suspend fun relationMetadata(memoryId: String): List<AtomRelationMetadata>
+
     @Query("SELECT * FROM memory_atom WHERE id = :id")
     suspend fun getAtom(id: String): MemoryAtomEntity?
 
@@ -398,3 +402,5 @@ data class MemoryRecentRecallCountRow(
     @ColumnInfo("atom_id") val atomId: String,
     @ColumnInfo("recall_count") val count: Int,
 )
+
+data class AtomRelationMetadata(val id: String, val relationsJson: String?)

@@ -260,11 +260,23 @@ class V1252SevenGalaxyJourneyTest {
             assertEquals(reviewPostsBeforeDecision, server.requests.count { it.kind == "review" })
             val activeAfter = atoms.getAtoms(library).filter { it.state != MemoryAtomState.TOMBSTONED }.mapTo(hashSetOf()) { it.id }
             val catalogueAfter = galaxies.observeAll(library).first().associateBy { it.id }
+            assertEquals(afterScopedCount - 1, activeAfter.size)
+            val liveMemberships = catalogueRows.associate { row ->
+                row.id to catalogueAfter.getValue(row.id).atomIds.count(activeAfter::contains)
+            }
+            // The merged anchor belongs to both original galaxies; reducing
+            // the library's unique count does not reduce either membership count.
+            for ((g, row) in catalogueRows.withIndex()) {
+                assertEquals(groups.getValue(g).size, liveMemberships.getValue(row.id))
+            }
+            val survivingAnchor = mergedRows.single { it.atom.state != MemoryAtomState.TOMBSTONED }.atom.id
+            assertTrue(listOf(4, 5).all { survivingAnchor in catalogueAfter.getValue(catalogueRows[it].id).atomIds })
             val charges = meter.load().charges
             val report = buildJsonObject {
                 put("status", "completed")
                 put("membershipCount", groups.values.sumOf { it.size }); put("uniqueAtomsBefore", allBefore.size)
                 put("uniqueAtomsAfter", activeAfter.size)
+                put("activeMembershipsAfter", liveMemberships.values.sum())
                 put("uniqueAtomsAfterScopedReviewBeforeLocalMerge", afterScopedCount)
                 put("crossLocalApplied", applied.applied)
                 put("complementaryCrossFactsAutoMerged", false)
@@ -282,6 +294,12 @@ class V1252SevenGalaxyJourneyTest {
                     for ((g, p) in finished.toSortedMap()) add(buildJsonObject {
                         put("name", names[g]); put("before", groups.getValue(g).size)
                         put("after", catalogueAfter.getValue(catalogueRows[g].id).atomIds.count(activeAfter::contains))
+                        put("activeMemberships", liveMemberships.getValue(catalogueRows[g].id))
+                        put("verifiedIndependentActive", p.retainedReasons.count { (id, reason) ->
+                            id in activeAfter && reason in setOf("independent", "different_subject", "no_change")
+                        })
+                        put("pendingActiveAtoms", (p.notes.flatMap { it.allIds } + p.outputDeferredIds).toSet().count(activeAfter::contains))
+                        put("protectedAtStart", p.startBreakdown.protectedCount)
                         put("verified", p.verified.size); put("pending", p.notes.size)
                         put("unprocessed", p.ids.size - p.processedStart)
                         put("originalPages", firstReports.getValue(g).total)

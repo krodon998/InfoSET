@@ -110,6 +110,9 @@ class V1252SemanticDispositionJourneyTest {
             }
             assertTrue(report.notes.any { it.allIds.toSet() == setOf(rows[4].id, rows[5].id) })
             assertTrue(report.notes.any { it.id == rows[7].id && it.retireReason != null })
+            val liveIds = after.values.filter { it.atom.state == MemoryAtomState.ACTIVE }.mapTo(hashSetOf()) { it.atom.id }
+            val pendingActive = (report.notes.flatMap { it.allIds } + report.outputDeferredIds).toSet().intersect(liveIds)
+            assertEquals(setOf(rows[4].id, rows[5].id, rows[7].id), pendingActive)
             for ((anchor, donor) in listOf(0 to 1, 2 to 3)) {
                 assertEquals(before.getValue(rows[anchor].id).sources + before.getValue(rows[donor].id).sources,
                     after.getValue(rows[anchor].id).sources)
@@ -119,6 +122,8 @@ class V1252SemanticDispositionJourneyTest {
                 put("before", rows.size); put("after", after.values.count { it.atom.state != MemoryAtomState.TOMBSTONED })
                 put("actualMerges", report.merged); put("actualRewrites", report.rewritten)
                 put("pending", report.notes.size); put("falseDeletes", retired.count { it !in legitimateDonors })
+                put("libraryActiveUnique", liveIds.size); put("pendingActiveAtoms", pendingActive.size)
+                put("protectedPinnedActive", after.values.count { it.atom.state == MemoryAtomState.ACTIVE && it.atom.pinned })
                 put("retiredByDeleteAction", report.retired); put("posts", server.posts.get())
                 put("sourceBeforeAfter", buildJsonArray { rows.forEach { row ->
                     add(buildJsonObject {

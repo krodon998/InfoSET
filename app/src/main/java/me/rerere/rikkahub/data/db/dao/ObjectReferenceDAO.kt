@@ -17,6 +17,9 @@ interface ObjectReferenceDAO {
     )
     suspend fun atomRecallScopes(library: String): List<ObjectReferenceEdgeEntity>
 
+    @Query("SELECT * FROM object_reference_edge WHERE owner_actor_id = :library AND owner_app_id = 'infoset.memory' AND owner_object_type = 'memory_atom' AND slot_key = 'recall_scope' AND owner_object_id IN (:ids)")
+    suspend fun atomRecallScopesByIds(library: String, ids: List<String>): List<ObjectReferenceEdgeEntity>
+
     @Query(
         """
         SELECT owner_object_id AS atomId, COUNT(*) AS sourceEdgeCount

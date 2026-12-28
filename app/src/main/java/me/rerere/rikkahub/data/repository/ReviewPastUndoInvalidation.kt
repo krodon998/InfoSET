@@ -17,16 +17,20 @@ internal fun ReviewProgress.invalidateFromPastUndo(affected: Set<String>): Revie
     val keptLedger = ledgerIds.filterNot { it in changed }
     val cursor = ledgerIds.take(ledgerCursor).count { it !in changed }
     val lostVerified = ledgerIds.take(ledgerCursor).count { it in changed }
-    return copy(
+    val intact = if (pendingNoChange?.retained?.keys?.any(changed::contains) == true) invalidatePendingNoChange() else this
+    return intact.copy(
         historyInvalidatedIds = historyInvalidatedIds + changed,
-        verified = verified - changed,
+        verified = intact.verified - changed,
         versions = versions - changed,
         stamps = stamps - changed,
         originalStamps = originalStamps - changed,
         provenOrigins = provenOrigins - changed,
-        retainedReasons = retainedReasons - changed,
+        retainedReasons = intact.retainedReasons - changed,
         notes = notes.filterNot { note -> note.allIds.any(changed::contains) },
-        prepared = prepared?.filterNot { note -> note.allIds.any(changed::contains) },
+        prepared = intact.prepared?.filterNot { note -> note.allIds.any(changed::contains) },
+        carryIds = intact.carryIds.filterNot(changed::contains),
+        nextPassAnchors = nextPassAnchors - changed,
+        humanPages = humanPages.filterNot { page -> page.ids.any(changed::contains) },
         ledgerIds = keptLedger,
         ledgerCursor = cursor,
         ledgerVerifiedCount = (ledgerVerifiedCount - lostVerified).coerceIn(0, keptLedger.size),

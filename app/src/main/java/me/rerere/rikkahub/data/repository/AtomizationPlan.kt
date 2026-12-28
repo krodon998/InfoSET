@@ -50,14 +50,15 @@ internal data class AtomCandidate(
 
 internal enum class AtomLane(val label: String) { KEEP("建议"), CHECK("待判断"), QUIET("低优先") }
 
-private val technical = Regex(
-    """提示词|代码分析|编译|堆栈|报错|日志输出|你是一个|请扮演|以下指令|系统消息|\x60{3}|\b(?:prompt|gradle|fun|class|import|package|return|override|diff|commit)\b|[{}]|=>""",
-    RegexOption.IGNORE_CASE
+// Discard actual diagnostics or machine instructions, not a person's
+// long-term development habits merely because they mention builds or errors.
+private val diagnosticMaterial = Regex(
+    """(?im)^\s*(?:\x60{3}|at\s+[\w.$]+\(|Caused by:|Exception in thread|[\w.$]+Exception:|HTTP/\d|> Task :|BUILD FAILED|Request (?:Details|Headers)|Response Headers|timestampEpochMs:|diagnosticId:|(?:fun|class|import|package)\s+[\w.]+|你是一个|以下指令|系统消息)""",
 )
 private val lasting = Regex("约定|答应|说好|纪念|偏好|喜欢|习惯|决定|计划|打算|记住|我叫|住在|我来自|生日|讨厌|以后请|偏爱|我爱你|我也爱你")
 internal fun AtomCandidate.reviewLane(): AtomLane = when {
+    diagnosticMaterial.containsMatchIn(statement) -> AtomLane.QUIET
     needsInterpretation || conflict || action == "update" -> AtomLane.CHECK
-    technical.containsMatchIn(statement) -> AtomLane.QUIET
     speaker != null || confidence < .7 -> AtomLane.CHECK
     action == "merge" || lasting.containsMatchIn(statement) || confidence >= .95 -> AtomLane.KEEP
     else -> AtomLane.CHECK

@@ -51,8 +51,8 @@ internal fun semanticInterpretationSafe(
     // Explicit polarity, condition, uncertainty and temporal qualifiers must not
     // disappear or be invented. Non-literal equivalents can remain for human review.
     val markers = listOf(
-        Regex("不|没|无|拒绝|讨厌|避免|never|not\\b", RegexOption.IGNORE_CASE),
-        Regex("如果|假如|只有|除非|若是|前提|条件|if\\b", RegexOption.IGNORE_CASE),
+        Regex("不喜欢|不爱|不愿|不想|不再|不能|不要|从未|没有|并非|不是|拒绝|讨厌|避免|never|not\\b", RegexOption.IGNORE_CASE),
+        Regex("如果|假如|只有|只要|除非|若是|前提|条件|当.+时|when\\b|if\\b", RegexOption.IGNORE_CASE),
         Regex("可能|也许|或许|未定|不确定|maybe|perhaps", RegexOption.IGNORE_CASE),
         Regex("以前|曾经|原先|过去|一度|从前|used to", RegexOption.IGNORE_CASE),
         Regex("后来|现在|如今|目前|不再|now\\b", RegexOption.IGNORE_CASE),
