@@ -34,6 +34,20 @@ class MemoryPromptCacheTest {
         }
     }
 
+    @Test fun ledgerRulesStayInSharedPrefixAcrossChangingBackground() {
+        val first = MemoryStagePromptParts("identity\nmode", "background guard\nprior A")
+        val next = MemoryStagePromptParts("identity\nmode", "background guard\nprior B")
+        val rules = "ledger rules\noutput schema"
+        val expectedPrefix = "identity\nmode\nledger rules\noutput schema\nbackground guard\nprior "
+        val a = first.withTask(rules)
+        val b = next.withTask(rules)
+        assertEquals(expectedPrefix, a.commonPrefixWith(b))
+        assertEquals(expectedPrefix + "A", a)
+        assertEquals("identity\nmode\nbackground guard\nprior A", first.legacy())
+        assertNotEquals(a, b)
+        assertNotEquals(a, first.withTask("other task"))
+    }
+
     @Test fun longLedgerTotalsKeepTheirPrecisionAndValidateAllParts() {
         assertEquals("33.3%", cachePercentage(9_000_000_000, 3_000_000_000, 1_000_000_000))
         assertEquals("—", cachePercentage(10, 0))
