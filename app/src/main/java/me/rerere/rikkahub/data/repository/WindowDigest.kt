@@ -95,6 +95,8 @@ internal data class ReviewChoice(
     val retireReason: String? = null,
     val mergeSummary: String? = null,
     val mergeKind: String? = null,
+    // Extra donors; duplicate remains the first donor for old callers.
+    val donors: List<Int> = emptyList(),
 )
 
 internal fun parseGalaxyReview(reply: String, count: Int, destinations: Int): List<ReviewChoice> {
@@ -112,6 +114,9 @@ internal fun parseGalaxyReview(reply: String, count: Int, destinations: Int): Li
         val other = (obj["merge"] as? JsonPrimitive)?.intOrNull
         val synth = obj["synthesize"] as? JsonObject
         val peer = (synth?.get("peer") as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
+        val members = (synth?.get("members") as? JsonArray)?.map { entry ->
+            (entry as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull ?: return@mapNotNull null
+        }
         val summary = (synth?.get("text") as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()
             ?.takeIf { it.length in 1..1200 && extractableMemory(it) }
         val kind = (synth?.get("kind") as? JsonPrimitive)?.takeIf { it.isString }?.content
@@ -121,6 +126,14 @@ internal fun parseGalaxyReview(reply: String, count: Int, destinations: Int): Li
             text
         }?.distinct()
         val choice = when {
+            synth != null && synth.keys == setOf("members", "text", "kind") &&
+                members != null && members.isNotEmpty() && members.distinct().size == members.size &&
+                members.all { it in 0 until count && it != index && it !in used } &&
+                summary != null && kind in setOf("theme", "evolution") -> {
+                used.addAll(members)
+                ReviewChoice(index, duplicate = members.first(), mergeSummary = summary,
+                    mergeKind = kind, donors = members.drop(1))
+            }
             synth != null && synth.keys == setOf("peer", "text", "kind") && peer != null &&
                 peer in 0 until count && peer != index && peer !in used && summary != null &&
                 kind in setOf("theme", "evolution") -> {

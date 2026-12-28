@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Disposable emulator and synthetic test IDs only. No external model, app signing or release.
+set -euo pipefail
+dir=build/v85-review
+mkdir -p "$dir"
+app=com.infoset.app.debug
+apk=$(find app/build/outputs/apk/github/debug -iname '*x86_64*.apk' | head -1)
+testapk=$(find app/build/outputs/apk/androidTest/github/debug -iname '*.apk' | head -1)
+test -s "$apk" && test -s "$testapk"
+adb install -r -t "$apk"
+adb install -r -t "$testapk"
+adb shell wm size 720x1560
+adb shell wm density 320
+run_test () {
+  local name="$1"
+  local target="$2"
+  local expected="$3"
+  adb shell am instrument -w -r -e class "$target" "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$dir/$name.txt"
+  grep -Eq "^OK \\($expected tests?\\)" "$dir/$name.txt"
+}
+run_test database me.rerere.rikkahub.data.repository.V85GroupedAtomMergeRoomTest 1
+run_test ui me.rerere.rikkahub.ui.software.MemoryUniverseV85ReviewScopeComposeTest 3
+for name in InfoSET-V85-review-scope InfoSET-V85-whole-library-confirmation InfoSET-V85-production-review-scope InfoSET-V85-production-whole-disclosure InfoSET-V85-group-evidence; do
+  adb exec-out run-as "$app" cat "cache/v85-review-frames/$name.png" > "$dir/$name.png"
+  python3 -c 'import struct,sys; p=open(sys.argv[1],"rb").read(); assert p[:8]==bytes.fromhex("89504e470d0a1a0a") and min(struct.unpack(">II",p[16:24]))>=32 and len(p)>500' "$dir/$name.png"
+done
