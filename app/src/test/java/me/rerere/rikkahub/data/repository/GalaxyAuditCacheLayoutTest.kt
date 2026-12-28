@@ -6,6 +6,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GalaxyAuditCacheLayoutTest {
+    @Test fun completeStatementIncludesNegationBeyondOldEightHundredCharacterCutoff() {
+        val source = MemoryGalaxy("g", "fixture", "源星系", null, null, "fixture", 1, 1, setOf("a"))
+        val text = "旧记忆与历史材料。".repeat(100) + "但是现在明确不喜欢红茶，不是隐的偏好。"
+        assertTrue(text.indexOf("但是现在") > 800)
+        val atom = MemoryAtom(id = "a", memoryId = "fixture", statement = text, createdAt = 1, updatedAt = 1)
+        val actual = galaxyAuditInput(source, emptyList(), listOf(atom), "").getValue("stars").jsonArray.single().jsonObject
+        assertEquals(text, actual.getValue("text").jsonPrimitive.content)
+        assertTrue(reviewPageDemand(atom).inputTokens > reviewPageDemand(atom.copy(statement = text.take(800))).inputTokens)
+    }
     @Test fun ownsOnlyDisclosedDestinationsAndNeverTruncatesAnAuthorizedNewCatalog() {
         val source = MemoryGalaxy("origin", "fixture", "源星系", null, null, "fixture", 1, 1, setOf("star"))
         val empty = (0..94).map { source.copy(id = "g%03d".format(it), name = "目标星系$it", atomIds = emptySet()) }
@@ -13,6 +22,15 @@ class GalaxyAuditCacheLayoutTest {
         assertEquals(empty.map { it.id }, reviewEditableCatalog(source, all, false, true).map { it.id })
         assertEquals((empty + source).map { it.id }.toSet(), reviewEditableCatalog(source, all, true, true).map { it.id }.toSet())
         assertEquals(empty.take(80).map { it.id }, reviewEditableCatalog(source, all, true, false).map { it.id })
+    }
+
+    @Test fun revokedOrRenamedDestinationsAreNotSentButUnrelatedNewOnesDoNotExpandTheGrant() {
+        val source = MemoryGalaxy("g", "fixture", "源星系", null, null, "fixture", 1, 1, setOf("a"))
+        val dest = source.copy(id = "target", name = "目标", atomIds = emptySet())
+        assertTrue(reviewOutboundCatalogIntact(source, listOf(dest), listOf(source, dest, dest.copy(id = "new"))))
+        assertFalse(reviewOutboundCatalogIntact(source, listOf(dest), listOf(source)))
+        assertFalse(reviewOutboundCatalogIntact(source, listOf(dest), listOf(source, dest.copy(name = "已更名"))))
+        assertFalse(reviewOutboundCatalogIntact(source, listOf(dest), listOf(source, dest.copy(lockLevel = "FIXED"))))
     }
 
     @Test fun stableAuthorizedDestinationPrefixChangesWhenCatalogChangesButNotForNewEvidence() {

@@ -117,11 +117,12 @@ class MemoryConsolidator(
     private val maintenance: me.rerere.rikkahub.data.repository.DreamMaintenance? = null,
     private val onMemoryChanged: (String) -> Unit = {},
     private val ledgerCacheDir: java.io.File? = null,
+    private val ledgerProofContext: android.content.Context? = null,
 ) : MemoryConsolidationWorker {
 
     private fun decisions() = MemoryDecisions(
         memoryRepository, atomicMemoryRepository, memoryGalaxyRepository, conversationRepo,
-        settingsStore, runtimeModelExecutor, onMemoryChanged, ledgerCacheDir?.let(::LedgerSnapshots), database,
+        settingsStore, runtimeModelExecutor, onMemoryChanged, ledgerCacheDir?.let(::LedgerSnapshots), database, context = ledgerProofContext,
     )
 
     override suspend fun publishLedger(memoryId: String, actor: Uuid, galaxyId: String?, decide: Boolean): Int =
@@ -375,7 +376,7 @@ class MemoryConsolidator(
         val reviewRows = if (review) atomicMemoryRepository.getAtoms(memoryId) else null
         val stageContext = if (driftOnly) "" else memoryStageContext(memoryRepository, actor,
             "原子提取与星系整理", settings = settings, atoms = atomicMemoryRepository, archived = archived,
-            rows = reviewRows)
+            rows = reviewRows, context = ledgerProofContext)
         var driftLimits: DriftBatchLimits? = null
         suspend fun runStage(
             operation: ModelOperation,
@@ -458,6 +459,18 @@ class MemoryConsolidator(
                             // Runtime's provider records usage before this check. A length-cut or rejected
                             // response must not dispatch any possibly incomplete tool arguments.
                             validateDisclosure()
+                            if (!driftOnly && stageContext.isNotBlank()) {
+                                val current = settingsStore.awaitLoaded()
+                                val liveActor = current.stageActor(memoryId, actor.id)
+                                    ?: throw DriftStageStopped("发起整理的助手已停用记忆，未发送旧材料")
+                                val liveArchives = current.assistants.filter { it.enableMemory && it.memoryId == memoryId }
+                                    .flatMap { who -> conversationRepo.observeBranchMetadata(who.id).first()
+                                        .mapNotNull { it.join?.archiveId?.toString() } }.toSet()
+                                if (memoryStageContext(memoryRepository, liveActor, "原子提取与星系整理",
+                                    settings = current, atoms = atomicMemoryRepository, archived = liveArchives,
+                                    context = ledgerProofContext) != stageContext)
+                                    throw DriftStageStopped("本轮背景或授权已变化，未发送旧材料")
+                            }
                             val response = prepared.provider.generateText(providerSetting, messages, params)
                             if (limit != null && (compressionOutputInterrupted(response.finishReason, response.usage?.completionTokens, params.maxTokens) ||
                                 compressionUnsuccessfulFinish(response.finishReason) ||
@@ -630,6 +643,8 @@ class MemoryConsolidator(
         var carryIds = emptyList<String>()
         val totalAtoms = groups.sumOf { it.size }
         var completedDriftAtoms = 0
+        val driftOriginals = DriftOriginals()
+        var unresolvedDrift = 0
         val organized = try { groups.flatMapIndexed { index, planned ->
             report("处理第 ${index + 1} 批", index, groups.size, totalAtoms)
             if (owner != null) {
@@ -652,12 +667,20 @@ class MemoryConsolidator(
             suspend fun recheck(rows: List<me.rerere.rikkahub.data.model.MemoryAtom>): List<me.rerere.rikkahub.data.model.MemoryAtom> {
                 val (guard, blocked) = liveAuthorization()
                 val current = atomicMemoryRepository.visibleAtomsById(memoryId, rows.mapTo(hashSetOf()) { it.id })
-                return unchangedDisclosureRows(rows, current, memoryId, blocked, guard)
+                val same = unchangedDisclosureRows(rows, current, memoryId, blocked, guard)
+                if (!driftOnly || same.isEmpty()) return same
+                val sourceEdges = atomicMemoryRepository.ledgerSourceEdges(memoryId)
+                return driftOriginals.filter(same, sourceEdges) { selected, edges ->
+                    me.rerere.rikkahub.data.repository.liveReviewSourceFingerprints(conversationRepo,
+                        settingsStore.awaitLoaded(), actor, selected, edges,
+                        atomicMemoryRepository.recallScopes(memoryId), guard.excludedWindows)
+                }
             }
             val (livePrivacy, liveBlocked) = liveAuthorization()
             val original = if (driftOnly) {
                 val placedNow = memoryGalaxyRepository.observe(memoryId).first().flatMapTo(hashSetOf()) { it.atomIds }
-                recheck(planned).filter { (!dynamicDrift || it.id !in placedNow) }
+                val pending = planned.filter { !dynamicDrift || it.id !in placedNow }
+                recheck(pending).also { live -> unresolvedDrift += pending.size - live.size }
             } else planned
             val auto = if (dynamicDrift) original.chunked(16).flatMap { cleaner?.sweep(memoryId, actor.id, it).orEmpty() }.toSet()
                 else cleaner?.sweep(memoryId, actor.id, original).orEmpty()
@@ -695,7 +718,8 @@ class MemoryConsolidator(
                     .filter { it.state == me.rerere.rikkahub.data.model.MemoryAtomState.ACTIVE &&
                         !livePrivacy.maintenanceRestricted(it) }
             }
-            val carry = carryRows.joinToString("\n") { it.statement.take(130) }
+            val safeCarry = if (driftOnly) recheck(carryRows) else carryRows
+            val carry = safeCarry.joinToString("\n") { it.statement.take(130) }
             suspend fun currentCatalog(): List<me.rerere.rikkahub.data.repository.MemoryGalaxy> {
                 val guard = liveAuthorization().first
                 return memoryGalaxyRepository.observe(memoryId).first().filter { it.status == "ACTIVE" && it.lockLevel != "FIXED" &&
@@ -705,7 +729,7 @@ class MemoryConsolidator(
             fun catalogSignature(rows: List<me.rerere.rikkahub.data.repository.MemoryGalaxy>) =
                 rows.map { listOf(it.id, it.name, it.description, it.lockLevel) }
             val validateDisclosure: suspend () -> Unit = {
-                val disclosed = (references + carryRows + if (driftOnly) group else emptyList()).distinctBy { it.id }
+                val disclosed = (references + safeCarry + if (driftOnly) group else emptyList()).distinctBy { it.id }
                 if (recheck(disclosed).size != disclosed.size) throw DriftStageStopped("本批引用已修改、删除或撤回授权；未发送旧材料")
                 if (driftOnly && catalogSignature(currentCatalog()) != catalogSignature(catalog)) {
                     throw DriftStageStopped("星系目录已变化；未发送旧材料")
@@ -718,6 +742,7 @@ class MemoryConsolidator(
                     (it.takeUnless { row -> livePrivacy.maintenanceRestricted(row) }?.reviewEvidence()
                         ?.let { quote -> " 证据 " + quote }.orEmpty())
             }
+            val placedReceipts = linkedSetOf<String>()
             val outcome = runStage(
                 ModelOperation.MEMORY_ORGANIZE,
                 if (driftOnly) TaskPrompt.ASSIGN.resolve(actor, DRIFT_ASSIGNMENT_ONLY_PROMPT)
@@ -725,7 +750,7 @@ class MemoryConsolidator(
                     .resolve(actor, buildMemoryOrganizationPrompt(fullReview, review, processSources)),
                 if (driftOnly) buildString {
                     appendLine("以下是可参考的现有星系 ID 与名称。逐条检查本批，结合同窗前后条目和标签选择归属并调用工具。游戏、身份互换、聊天上下文和创作设定优先归同名星系或长期板块，游戏自称不能归为个人资料。共同经历与约定归我们，阶段计划归当前关注。资料不足、手动移除、锁定或存在冲突时保留漂流。")
-                    appendLine("本任务只允许按现有清单增加归属，不读取其他资料、不改写、不合并、不删除、不更新账本。")
+                    appendLine("本任务只允许按现有清单增加归属，不读取其他资料、不改写、不合并、不删除、不更新账本。对未归入任何星系的原子，最终仅列 JSON kept 数组，每项含该原子的 id 和 reason（no_match、insufficient_evidence 或 manual_choice）；笼统说已处理不算。")
                     if (selection != null) appendLine("本批是选定原子，包含有归属的星。核对错放并保留仍有效的归属。")
                     catalog.forEach {
                         appendLine(it.id + " " + it.name.take(64) + " " + it.description.orEmpty().take(80))
@@ -774,13 +799,16 @@ class MemoryConsolidator(
                         check(targets.all { target -> target is kotlinx.serialization.json.JsonPrimitive && catalog.any { it.id == target.content } }) {
                             "目标不在本批授权目录"
                         }
-                        tool.execute(raw)
+                        tool.execute(raw).also { output -> placedReceipts += driftAssignedIds(tool.name, output) }
                     }) },
                 batchIndex = index,
                 validateDisclosure = validateDisclosure,
             ).message
-            completedDriftAtoms += original.size
-            report("本批已处理", index + 1, key = null)
+            val confirmed = if (driftOnly) driftDispositions(group.mapTo(hashSetOf()) { it.id },
+                placedReceipts, outcome.toText()).size else original.size
+            completedDriftAtoms += confirmed
+            if (driftOnly) unresolvedDrift += group.size - confirmed
+            report(if (driftOnly && confirmed < group.size) "本批部分未获回执" else "本批已处理", index + 1, key = null)
             carryIds = group.takeLast(5).map { it.id }
             outcome.getTools()
         } } catch (failure: CancellationException) {
@@ -826,6 +854,7 @@ class MemoryConsolidator(
                 fullReview = fullReview && !driftOnly,
                 driftOnly = driftOnly,
                 reviewedDrifters = if (driftOnly) completedDriftAtoms else drifting.size,
+                error = if (driftOnly && unresolvedDrift > 0) "有 ${unresolvedDrift} 颗原话已变更、无授权或没有收到归类结论；未计为完成。" else null,
                 placedDrifters = placed.size,
                 changedPaths = touched.filter { it in remaining },
                 deletedPaths = touched.filterNot { it in remaining },

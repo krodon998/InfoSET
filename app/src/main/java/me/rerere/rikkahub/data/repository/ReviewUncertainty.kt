@@ -41,3 +41,30 @@ internal fun ReviewProgress.deferUncertainPage(): ReviewProgress {
         globalDecisionDeferred = true,
     )
 }
+
+
+// A FULL page has exactly one generateText. Only typed local preflight/budget
+// exceptions raised before provider I/O may release its pre-dispatch fence.
+// Never infer this from timeout text or an HTTP/network exception. Older
+// incremental implementations can already have charged a prior subrequest.
+internal fun ReviewProgress.pauseAfterDispatchFailure(reason: String, definitelyUnsent: Boolean): ReviewProgress =
+    if (fullReview && definitelyUnsent && uncertainWork == ReviewUncertainWork.MODEL_DISPATCH && prepared == null)
+        copy(uncertainWork = null).pauseWith(reason)
+    else if (uncertainWork != null) pauseForUncertain() else pauseWith(reason)
+
+// Ephemeral, strictly local to one execute(page). A revision changed by
+// another writer never becomes a new grant; act still compares to live Room.
+internal class ReviewTransferRevisions {
+    private val own = mutableMapOf<String, Pair<Int,Int>>()
+    fun afterCommit(id: String, from: Int, to: Int) {
+        val previous = own[id]
+        if (to > from && (previous == null || previous.second == from))
+            own[id] = (previous?.first ?: from) to to
+    }
+    fun rebase(note: ReviewNote): ReviewNote {
+        fun advance(id: String?, expected: Int?): Int? = id?.let(own::get)
+            ?.takeIf { it.first == expected }?.second ?: expected
+        return note.copy(destinationVersion = advance(note.destination, note.destinationVersion),
+            moveFromRevision = advance(note.moveFromId, note.moveFromRevision))
+    }
+}

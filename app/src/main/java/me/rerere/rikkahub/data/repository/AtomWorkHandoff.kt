@@ -136,7 +136,8 @@ internal suspend fun changeAtomHandoff(context: Context, currentSettings: () -> 
                 AtomQueue.save(context, actor, window, c.copy(pauseRequested = stop))
             }
             AtomHandoffAction.APPLY, AtomHandoffAction.UNDO -> {
-                check(c.paused && !c.pauseRequested && c.writing.isEmpty() && c.batchKey == null && c.idleBatch == null)
+                check(c.paused && !c.pauseRequested && c.extractionDispatch == null &&
+                    c.writing.isEmpty() && c.batchKey == null && c.idleBatch == null)
                 val short = requireNotNull(c.workHandoff)
                 val use = action == AtomHandoffAction.APPLY
                 check(use != short.selected)
@@ -149,7 +150,8 @@ internal suspend fun changeAtomHandoff(context: Context, currentSettings: () -> 
                     suppressPrior = !valid, status = if (use) "已暂停 · 已选择短交接" else "已暂停 · 短交接已撤回"))
             }
             AtomHandoffAction.CONTINUE -> {
-                check(c.paused && !c.pauseRequested && c.writing.isEmpty() && c.batchKey == null && c.idleBatch == null)
+                check(c.paused && !c.pauseRequested && c.extractionDispatch == null &&
+                    c.writing.isEmpty() && c.batchKey == null && c.idleBatch == null)
                 check(archive.withAtomMessages(id) { chat, keys, _ ->
                     chat.assistantId == ownerId && resumePosition(keys, c.position, c.anchor) < keys.size
                 } == true)

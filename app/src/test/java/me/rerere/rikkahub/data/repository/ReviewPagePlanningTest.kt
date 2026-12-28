@@ -5,6 +5,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReviewPagePlanningTest {
+    @Test fun longStatementCannotMasqueradeAsReviewedByTruncatingItsTail() {
+        val long = atom("long", statement = "事实材料。".repeat(2_000) + "但是明确否认。")
+        val budget = ReviewPageBudget.fromModels(listOf(8_192 to 2_048), 1_000)
+        assertTrue(budget.fits(reviewPageDemand(long.copy(statement = long.statement.take(800)))))
+        assertFalse(budget.fits(reviewPageDemand(long)))
+        assertTrue(runCatching { reviewCandidatePages(listOf(long), budget = budget) }.exceptionOrNull() is ReviewPagePlanningException)
+        assertTrue(runCatching { planConsecutiveReviewPages(listOf(long), budget) }.exceptionOrNull() is ReviewPagePlanningException)
+        assertTrue(runCatching { budget.requireOutboundFits(1_000, reviewPageDemand(long)) }.exceptionOrNull() is ReviewPagePlanningException)
+    }
     private fun atom(id: String, statement: String = id, excerpt: String? = null,
         relations: List<String> = emptyList(), library: String = "fixture") = MemoryAtom(
         id = id, memoryId = library, statement = statement, sourceExcerpt = excerpt,

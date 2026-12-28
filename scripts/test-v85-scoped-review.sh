@@ -19,11 +19,15 @@ run_test () {
   grep -Eq "^OK \\($expected tests?\\)" "$dir/$name.txt"
 }
 run_test database me.rerere.rikkahub.data.repository.V85GroupedAtomMergeRoomTest 1
+run_test ledger-disclosure me.rerere.rikkahub.data.repository.V1252LedgerDisclosureAndDispatchTest 2
+run_test history-receipts me.rerere.rikkahub.data.repository.V85ReviewHistoryReceiptTest 1
 run_test own-mutation me.rerere.rikkahub.data.repository.V85OwnMutationLedgerTest 1
-run_test disjoint me.rerere.rikkahub.data.repository.V85DisjointGalaxyLoopbackTest 2
-run_test worker me.rerere.rikkahub.data.repository.V85ReviewWorkerLoopbackTest 2
+run_test disjoint me.rerere.rikkahub.data.repository.V85DisjointGalaxyLoopbackTest 3
+run_test worker me.rerere.rikkahub.data.repository.V85ReviewWorkerLoopbackTest 3
+run_test atom-dispatch me.rerere.rikkahub.data.repository.AtomDispatchFenceWorkerTest 2
 run_test ui me.rerere.rikkahub.ui.software.MemoryUniverseV85ReviewScopeComposeTest 5
 run_test dispositions me.rerere.rikkahub.ui.software.ReviewRetentionAuditComposeTest 1
+run_test drift-originals me.rerere.rikkahub.data.repository.V1252DriftOriginalDisclosureTest 1
 run_test drift me.rerere.rikkahub.data.memory.MemoryUniverseP6Test#p6_backgroundConsolidationCreateAndUpdateWriteMinimalAssistantAudit 1
 for name in InfoSET-V85-review-scope InfoSET-V85-whole-library-confirmation InfoSET-V85-production-review-scope InfoSET-V85-production-whole-disclosure InfoSET-V85-group-evidence InfoSET-V1252-independent-review-0 InfoSET-V1252-independent-review-1 InfoSET-V1252-observed-review-timing InfoSET-V1252-galaxy-observer-preview; do
   adb exec-out run-as "$app" cat "cache/v85-review-frames/$name.png" > "$dir/$name.png"

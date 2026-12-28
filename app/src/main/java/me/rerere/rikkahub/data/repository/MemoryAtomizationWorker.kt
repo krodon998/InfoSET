@@ -78,6 +78,8 @@ internal data class AtomCursor(
     val galaxyAutoClock: AutoMemoryClock = AutoMemoryClock(),
     val decisionAutoClock: AutoMemoryClock = AutoMemoryClock(),
     val decisionInputStamps: Map<String, String>? = null,
+    val extractionDispatch: AtomDispatchFence? = null,
+    val deferredExtractionPages: Int = 0,
 )
 
 /** Candidate approvals write their own receipts under the queue lock; they are
@@ -127,6 +129,9 @@ private suspend fun ConversationRepository.hasAtomWork(id: Uuid, state: AtomCurs
 internal object AtomQueue {
     val revision = MutableStateFlow(0L)
     val lock = Mutex()
+    // Only the process that durably claimed a dispatch can finish it. Manual
+    // and nightly WorkManager chains may otherwise overlap the same window.
+    val activeDispatches = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private fun folder(context: Context) = File(context.noBackupFilesDir, "atom-queue")
     private fun handle(actor: Assistant, window: String) =
         UUID.nameUUIDFromBytes("${actor.id}/${actor.memoryId}/$window".toByteArray())
@@ -219,6 +224,26 @@ internal object AtomQueue {
         }?.eligibleText()
     }
 
+    suspend fun resolveUncertainExtraction(context: Context, actor: Assistant, window: String,
+        expected: AtomCursor, retry: Boolean, archive: ConversationRepository) {
+        lock.withLock {
+            val live = read(context, actor, window)
+            check(live == expected && live.extractionDispatch != null &&
+                live.extractionDispatch.token !in activeDispatches)
+            val fenced = if (live.paused) live else live.pauseUncertainExtraction()
+            val id = Uuid.parse(window)
+            check(archive.atomHeader(id)?.assistantId == actor.id)
+            val next = if (retry) fenced.confirmExtractionRetry() else requireNotNull(
+                archive.withAtomMessages(id) { header, keys, read ->
+                    check(header.assistantId == actor.id)
+                    val snapshot = readAtomBatch(keys, fenced) { read(it).atomTurn(window, actor) }
+                    fenced.skipUncertainExtraction(snapshot, keys.getOrNull(snapshot.page.end - 1))
+                })
+            save(context, actor, window, next)
+            enqueue(context, id, true)
+        }
+    }
+
     suspend fun finish(
         context: Context,
         actor: Assistant,
@@ -274,6 +299,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
     private suspend fun selectEvidence(
         chat: Conversation, lines: Map<Int, EvidenceLine>, previous: String, library: String,
         validateHandoff: suspend () -> Boolean,
+        beforeDispatch: suspend () -> Unit,
     ): WindowDigest {
         if (lines.keys.none { it >= 0 }) return WindowDigest(previous, emptyMap())
         val settings = store.awaitLoaded()
@@ -286,10 +312,31 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
         val guard = me.rerere.rikkahub.data.ai.RecallIntent("", archive.observeBranchMetadata(assistant.id).first()
             .mapNotNull { it.join?.archiveId?.toString() }.toSet())
         val instructions = me.rerere.rikkahub.data.ai.memoryStageContext(
-            records, assistant, "原子提取", project, settings, atoms = atoms, archived = guard.excludedWindows)
+            records, assistant, "原子提取", project, settings, atoms = atoms, archived = guard.excludedWindows, context = applicationContext)
         val hidden = atoms.excludedSources(library, guard)
-        val context = memoryReferences(atoms.getAtoms(library).filterNot { it.id in hidden || guard.maintenanceRestricted(it) }, scopes,
-            permitted, previous + lines.values.joinToString(" ", limit = 32) { it.text.safePrefix(320) })
+        val rankedReferences = memoryReferenceAtoms(atoms.getAtoms(library).filterNot {
+            it.id in hidden || guard.maintenanceRestricted(it)
+        }, scopes, permitted, previous + lines.values.joinToString(" ", limit = 32) { it.text.safePrefix(320) })
+        val proofGate = me.rerere.rikkahub.data.ai.DriftOriginals()
+        suspend fun verifiedReferences(rows: List<me.rerere.rikkahub.data.model.MemoryAtom>): List<me.rerere.rikkahub.data.model.MemoryAtom> {
+            if (rows.isEmpty()) return emptyList()
+            val prefs = store.awaitLoaded()
+            val current = requireNotNull(prefs.getAssistantById(assistant.id))
+            val windows = prefs.assistants.filter { it.memoryId == library }.flatMap {
+                archive.observeBranchMetadata(it.id).first().mapNotNull { branch -> branch.join?.archiveId?.toString() }
+            }.toSet()
+            val nowGuard = me.rerere.rikkahub.data.ai.RecallIntent("", windows)
+            val scoped = atoms.recallScopes(library)
+            val blocked = atoms.excludedSources(library, nowGuard) + scoped.filterValues { it !in permitted }.keys
+            val live = atoms.visibleAtomsById(library, rows.mapTo(hashSetOf()) { it.id })
+            val unchanged = me.rerere.rikkahub.data.ai.unchangedDisclosureRows(rows, live, library, blocked, nowGuard)
+            return proofGate.filter(unchanged, atoms.ledgerSourceEdges(library)) { candidates, links ->
+                liveReviewSourceFingerprints(archive, prefs, current, candidates, links,
+                    scoped.filterValues { it !in permitted }, windows)
+            }
+        }
+        val verified = verifiedReferences(rankedReferences)
+        val context = verified.joinToString("\n") { it.statement.take(160).trim() }
         val data = buildJsonArray {
             for ((i, line) in lines) {
                 add(buildJsonObject {
@@ -313,6 +360,18 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                         if (level == ReasoningLevel.OFF && model.modelId.contains("gpt-6.3-astra", true)) ReasoningLevel.LOW else level)
                     runtime.annotateAttempt(prepared.attempt.id, params)
                     if (!validateHandoff()) throw AtomHandoffExpired()
+                    check(verifiedReferences(verified).size == verified.size) { "本批参考来源已变化，未发送旧材料" }
+                    val currentPrefs = store.awaitLoaded()
+                    val currentActor = requireNotNull(currentPrefs.getAssistantById(chat.assistantId))
+                    val currentProject = archive.getConversationById(chat.id)?.config?.projectContext?.instructions.orEmpty()
+                        .safePrefix(1000).takeUnless { extractionPrivacy.maintenanceRestricted(it) }.orEmpty()
+                    val currentWindows = archive.observeBranchMetadata(currentActor.id).first()
+                        .mapNotNull { it.join?.archiveId?.toString() }.toSet()
+                    check(currentActor == assistant && currentProject == project &&
+                        me.rerere.rikkahub.data.ai.memoryStageContext(records, currentActor, "原子提取", currentProject,
+                            currentPrefs, atoms = atoms, archived = currentWindows, context = applicationContext) == instructions
+                    ) { "本批背景或授权已变化，未发送旧材料" }
+                    beforeDispatch()
                     prepared.provider.generateText(prepared.providerSetting, listOf(
                         UIMessage.system(TaskPrompt.WINDOW.resolve(assistant, atomExtractionPrompt) + "\n" + instructions),
                         UIMessage.user(atomExtractionInput(context, previous, data).toString())
@@ -367,9 +426,19 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
             if (main != initial.id) return@withContext Result.success()
             if (!canStartNightStep(id)) return@withContext deferNight(id)
         }
+        var ownedDispatch: String? = null
+        try {
         var oldState = try {
             AtomQueue.lock.withLock {
                 val saved = AtomQueue.read(applicationContext, owner, id)
+                saved.extractionDispatch?.let { fence ->
+                    // An overlapping foreground/nightly chain must not pause
+                    // or duplicate an actual live request. An orphan is paused.
+                    if (fence.token in AtomQueue.activeDispatches) return@withContext Result.success()
+                    return@withLock saved.pauseUncertainExtraction().also {
+                        if (it != saved) AtomQueue.save(applicationContext, owner, id, it)
+                    }
+                }
                 if (saved.pauseRequested) {
                     // A previous worker stopped before its paid checkpoint. Preserve its
                     // evidence and require an explicit resume rather than blindly replay.
@@ -412,7 +481,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
             val inspectOnly = count == 0 || (!gate.ready && oldState.offset == 0 && oldState.batchEnd == 0)
             oldState = AtomQueue.lock.withLock {
                 val saved = AtomQueue.read(applicationContext, owner, id)
-                if (!oldState.sameExtractionInput(saved)) return@withContext Result.success()
+                if (saved.extractionDispatch != null || !oldState.sameExtractionInput(saved)) return@withContext Result.success()
                 saved.copy(atomAutoClock = gate.clock,
                     idleBatch = if (inspectOnly) IdleReviewBatch(UUID.randomUUID().toString(), emptySet(),
                         deferExtraction = count > 0) else saved.idleBatch)
@@ -452,7 +521,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
         if (handoff != null && verifiedHandoff == null) {
             AtomQueue.lock.withLock {
                 val saved = AtomQueue.read(applicationContext, owner, id)
-                if (oldState.sameExtractionInput(saved)) AtomQueue.save(applicationContext, owner, id,
+                if (saved.extractionDispatch == null && oldState.sameExtractionInput(saved)) AtomQueue.save(applicationContext, owner, id,
                     saved.copy(paused = true, pauseRequested = false, status = "短交接已失效，撤回后可继续"))
             }
             return@withContext Result.success()
@@ -477,12 +546,27 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
         }
         val digest = if (useModel && from < page.examined) {
             try {
-                selectEvidence(initial, lines, prior, owner.memoryId, ::leaseValid)
+                selectEvidence(initial, lines, prior, owner.memoryId, ::leaseValid) {
+                    AtomQueue.lock.withLock {
+                        val saved = AtomQueue.read(applicationContext, owner, id)
+                        check(oldState.sameExtractionInput(saved) && saved.extractionDispatch == null)
+                        val current = requireNotNull(store.awaitLoaded().getAssistantById(owner.id))
+                        check(current.allowed() && current.memoryId == owner.memoryId)
+                        check(archive.withAtomMessages(initial.id) { header, keys, read ->
+                            header.assistantId == owner.id &&
+                                snapshot.unchanged(keys, saved) { read(it).atomTurn(id, owner) }
+                        } == true)
+                        val fence = AtomDispatchFence(UUID.randomUUID().toString(), snapshot.dispatchBasis(saved))
+                        ownedDispatch = fence.token
+                        AtomQueue.save(applicationContext, owner, id, saved.copy(extractionDispatch = fence))
+                        AtomQueue.activeDispatches += fence.token
+                    }
+                }
             } catch (expired: AtomHandoffExpired) {
                 // Not a model failure. Stop before sending rather than cycling fallback routes.
                 AtomQueue.lock.withLock {
                     val saved = AtomQueue.read(applicationContext, owner, id)
-                    if (oldState.sameExtractionInput(saved)) AtomQueue.save(applicationContext, owner, id,
+                    if (saved.extractionDispatch == null && oldState.sameExtractionInput(saved)) AtomQueue.save(applicationContext, owner, id,
                         saved.copy(paused = true, pauseRequested = false, status = "短交接已失效，撤回后可继续"))
                 }
                 return@withContext Result.success()
@@ -497,13 +581,22 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                     else "模型回执未确认，已暂停；手动继续可能产生新费用"
                 AtomQueue.lock.withLock {
                     val live = AtomQueue.read(applicationContext, owner, id)
-                    if (oldState.sameExtractionInput(live)) {
-                        AtomQueue.save(applicationContext, owner, id, live.copy(status = message,
-                            paused = true, pauseRequested = false))
+                    val token = ownedDispatch
+                    val owns = token != null && live.extractionDispatch?.token == token
+                    val definitelyUnsent = failure is me.rerere.rikkahub.data.runtime.MemoryBudgetStop ||
+                        failure is me.rerere.rikkahub.data.runtime.TaskProfileBoundaryException
+                    if (owns || live.extractionDispatch == null && oldState.sameExtractionInput(live)) {
+                        val paused = when {
+                            owns && !definitelyUnsent -> live.pauseUncertainExtraction()
+                            definitelyUnsent -> live.copy(extractionDispatch = null, paused = true,
+                                pauseRequested = false, status = failure.message.orEmpty())
+                            else -> live.copy(status = message, paused = true, pauseRequested = false)
+                        }
+                        AtomQueue.save(applicationContext, owner, id, paused)
                         if (idle && !live.pauseRequested) nightResult(owner, id, startedEvening, NightOutcome.FAILED)
                     }
                 }
-                return@withContext Result.failure()
+                return@withContext Result.success()
             }
         } else WindowDigest(prior, emptyMap())
         var pendingIdleReview: IdleReviewBatch? = null
@@ -514,8 +607,11 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
             try {
                 var state = AtomQueue.read(applicationContext, actor, id)
                 if (state.paused) return@withLock Result.success()
+                val token = ownedDispatch
+                if (state.extractionDispatch?.token != token) return@withLock Result.success()
                 if (!leaseValid()) {
-                    if (oldState.sameExtractionInput(state)) AtomQueue.save(applicationContext, actor, id,
+                    if (token != null) AtomQueue.save(applicationContext, actor, id, state.pauseUncertainExtraction())
+                    else if (oldState.sameExtractionInput(state)) AtomQueue.save(applicationContext, actor, id,
                         state.copy(paused = true, pauseRequested = false, status = "交接来源有变化，已暂停"))
                     return@withLock Result.success()
                 }
@@ -527,7 +623,8 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                     keys.size to keys.getOrNull(page.end - 1)
                 }
                 if (checked == null) {
-                    AtomQueue.enqueue(applicationContext, chat.id, flush, trigger, true)
+                    if (token != null) AtomQueue.save(applicationContext, actor, id, state.pauseUncertainExtraction())
+                    else AtomQueue.enqueue(applicationContext, chat.id, flush, trigger, true)
                     return@withLock Result.success()
                 }
                 state = AtomQueue.finish(applicationContext, actor, id, state, archive, service)
@@ -569,6 +666,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 val pending = (state.pending + review).distinctBy { it.source to it.statement }
                     .filter(verified)
                 val prepared = state.copy(
+                    extractionDispatch = null,
                     position = end, lastExtractionTrigger = trigger,
                     offset = page.offset,
                     partialStamp = page.partialStamp,
@@ -616,10 +714,16 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 throw cancelled
             } catch (stop: me.rerere.rikkahub.data.runtime.MemoryBudgetStop) {
                 val old = AtomQueue.read(applicationContext, actor, id)
-                AtomQueue.save(applicationContext, actor, id, old.copy(paused = true, status = stop.message.orEmpty()))
+                AtomQueue.save(applicationContext, actor, id, if (old.extractionDispatch != null)
+                    old.pauseUncertainExtraction() else old.copy(paused = true, status = stop.message.orEmpty()))
                 Result.success()
             } catch (error: Exception) {
                 val old = AtomQueue.read(applicationContext, actor, id)
+                if (old.extractionDispatch != null) {
+                    if (old.extractionDispatch.token == ownedDispatch)
+                        AtomQueue.save(applicationContext, actor, id, old.pauseUncertainExtraction())
+                    return@withLock Result.success()
+                }
                 AtomQueue.save(applicationContext, actor, id, old.copy(
                     status = "处理失败",
                     failures = (old.failures + "${System.currentTimeMillis()} · ${error.javaClass.simpleName}").takeLast(
@@ -633,6 +737,9 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
             }
         }
         pendingIdleReview?.let { reviewBatch(owner, id, it) } ?: completed
+        } finally {
+            ownedDispatch?.let { AtomQueue.activeDispatches.remove(it) }
+        }
     }
 
     private suspend fun decisionInputs(owner: Assistant): Map<String, String> {
@@ -862,7 +969,9 @@ internal fun galaxyAuditInput(source: MemoryGalaxy, editable: List<MemoryGalaxy>
         })
         put("stars", buildJsonArray {
             batch.forEachIndexed { index, atom -> add(buildJsonObject {
-                put("n", index); put("text", atom.statement.take(800))
+                // The full statement is evidence too. Cutting at 800 could remove a
+                // trailing negation while still reporting the atom as fully reviewed.
+                put("n", index); put("text", atom.statement)
                 put("in_source", atom.id in source.atomIds)
                 put("homes", buildJsonArray { editable.forEachIndexed { i, g -> if (atom.id in g.atomIds) add(i) } })
                 put("quotes", atom.reviewEvidence())
@@ -881,6 +990,17 @@ internal class ReviewPageOutputFailure(message: String, val sent: Boolean = true
 internal fun galaxyAuditSystem(actor: Assistant, full: Boolean, injection: String = ""): String =
     TaskPrompt.AUDIT.resolve(actor, galaxyAuditText) + "\n" +
                             """结构化输出补充：主动寻找同一具体主题的互补事实和重复表达，可用 {"n":0,"synthesize":{"members":[1,2,3],"text":"根据全部证据重写为一条完整、简洁、独立可读的事实","kind":"theme"}}。n 是保留项，members 仅列其余待合并星的本页序号，不得包含 n、重复或跨页引用；每颗星（保留项或成员）只能用于一个动作。旧版单成员 peer 仍可用。保留全部来源、独有信息、限定词、数字和否定含义。稳定偏好跨提及日期或发生演变时分清过去与现在，kind=evolution 用于演变；不会因历史提及再次合并而抹去时间。不同事件、不同人物、地点或矛盾事实不能统合。不要只拼接、遗漏或重复某条；使用实际证据，不设想合并数量目标。reference 只供理解，不是事实证据。单星系只从当前星系迁出；整库复核（可见 homes 序号）允许 {"n":0,"move":{"from":原归属序号,"to":目的序号}}，仅移除这一条归属，其他归属不变。没有确定原归属不移。其余结构仍按原任务。""" + (if (!full) "" else "\n全量核对需逐项说明。在 changes 之外另给 kept 数组，每个未采取动作的 n 写一次 {\"n\":序号,\"reason\":原因码}。原因码仅用 independent（独立事件）、different_subject（主题不同）、insufficient_evidence（证据不足）、conflict（存在分歧）或 no_change（无须修改）。每一颗星必须且仅能归入一个动作或一个保留说明。") + "\n" + injection
+
+/** Revalidation can keep or narrow the frozen grant, never expand it. The
+ * model saw only these names/IDs, not every destination currently in the DB. */
+internal fun reviewOutboundCatalogIntact(source: MemoryGalaxy, sent: List<MemoryGalaxy>,
+    current: List<MemoryGalaxy>): Boolean {
+    val byId = current.associateBy { it.id }
+    return (sent + source).all { given -> byId[given.id]?.let { now ->
+        now.memoryId == source.memoryId && now.status == "ACTIVE" && now.lockLevel != "FIXED" &&
+            now.name == given.name && extractableMemory(now.name)
+    } == true }
+}
 
 internal fun reviewEditableCatalog(source: MemoryGalaxy, galaxies: List<MemoryGalaxy>, wholeLibrary: Boolean, disclosedTransfers: Boolean): List<MemoryGalaxy> =
     galaxies.sortedBy { it.id }.filter { it.memoryId == source.memoryId &&

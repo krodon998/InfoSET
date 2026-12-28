@@ -19,8 +19,6 @@ import me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.db.AppDatabase
-import me.rerere.rikkahub.data.memory.MemoryAtomEditDraft
-import me.rerere.rikkahub.data.memory.MemoryAtomEditResult
 import me.rerere.rikkahub.data.memory.MemoryAtomEditService
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
 import me.rerere.rikkahub.data.memory.universe.UniverseActor
@@ -112,11 +110,13 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
     }
 
     suspend fun liveSources(rows: List<MemoryAtom>, edges: Map<String, Set<Pair<String, String>>>,
-        justMerged: Set<String> = emptySet()): Map<String, String> {
+        justMerged: Set<String> = emptySet(), claimAuthors: MutableMap<String, ReviewClaimAttribution>? = null,
+        requireModelEnabled: Boolean = true): Map<String, String> {
         if (rows.isEmpty()) return emptyMap()
         val prefs = settingsStore.awaitLoaded()
         val assistant = prefs.getAssistantById(actor) ?: return emptyMap()
-        if (assistant.memoryId != library || !assistant.enableMemory || !assistant.atomizationModelEnabled) return emptyMap()
+        if (assistant.memoryId != library || assistant.isSecretary || !assistant.enableMemory ||
+            requireModelEnabled && !assistant.atomizationModelEnabled) return emptyMap()
         val windows = prefs.assistants.filter { it.memoryId == library }.flatMap { a ->
             archiveRepo.observeBranchMetadata(a.id).first().mapNotNull { it.join?.archiveId?.toString() }
         }.toSet()
@@ -130,15 +130,18 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
         val backed = rows.mapNotNull { atom -> cached[atom.id]?.takeIf {
             it.basis == segmentEvidenceVersion(atom, complete.getValue(atom.id), "library")
         }?.let { atom.id to it.original } }.toMap()
+        val verifiedAuthors = if (claimAuthors == null) null else mutableMapOf<String, ReviewClaimAttribution>()
         val found = liveReviewSourceFingerprints(archiveRepo, prefs, assistant, rows, complete,
-            atomRepo.recallScopes(library), windows, backed.keys + justMerged).mapValues { (id, raw) ->
+            atomRepo.recallScopes(library), windows, backed.keys + justMerged, verifiedAuthors, requireModelEnabled).mapValues { (id, raw) ->
             val row = byId.getValue(id)
             me.rerere.rikkahub.data.ai.memoryStamp(raw + "/" + segmentEvidenceVersion(row, complete.getValue(id), "library") +
                 "/" + listOf(row.state, row.pinned, row.importance, row.negativeFeedbackCount, row.tags, row.relations))
         }
         // Previously truncated originals cannot be silently re-approved on a later sweep
         // after their source text, actor, or permission changed.
-        return found.filter { (id, stamp) -> id in justMerged || id !in backed || backed[id] == stamp }
+        return found.filter { (id, stamp) -> id in justMerged || id !in backed || backed[id] == stamp }.also { valid ->
+            claimAuthors?.putAll(verifiedAuthors.orEmpty().filterKeys(valid::containsKey))
+        }
     }
 
     suspend fun start(row: MemoryGalaxy, page: List<MemoryAtom>, offset: Int, portion: Int,
@@ -527,7 +530,9 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                 } else Result.retry()
             }
         } catch (stop: me.rerere.rikkahub.data.runtime.MemoryBudgetStop) {
-            pauseAfterError(stop.message.orEmpty())
+            pauseAfterError(stop.message.orEmpty(), definitelyUnsent = true)
+        } catch (stop: me.rerere.rikkahub.data.runtime.TaskProfileBoundaryException) {
+            pauseAfterError(stop.message.orEmpty(), definitelyUnsent = true)
         } catch (_: ReviewExpired) {
             pauseAfterError("本轮整理授权已过期，点继续仅授权本轮。")
         } catch (_: TimeoutCancellationException) {
@@ -564,9 +569,9 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
         }
     }
 
-    private suspend fun pauseAfterError(reason: String): Result {
+    private suspend fun pauseAfterError(reason: String, definitelyUnsent: Boolean = false): Result {
         GalaxyReviews.lock.withLock {
-            current()?.let { session.save(if (it.uncertainWork != null) it.pauseForUncertain() else it.pauseWith(reason)) }
+            current()?.let { session.save(it.pauseAfterDispatchFailure(reason, definitelyUnsent)) }
         }
         return Result.success()
     }
@@ -758,9 +763,19 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
         }
     }
 
+    private data class VerifiedPage(val catalogue: List<MemoryGalaxy>, val permission: String,
+        val members: List<ReviewDispositionMember>)
+
     private suspend fun currentNoChangeGate(p: ReviewProgress): String? {
         checkAccess()
         val route = reviewDispositionRoute(store.awaitLoaded(), owner) ?: return null
+        val verified = verifiedPage(p, p.batch) ?: return null
+        return reviewDispositionGate(route, reviewDispositionCatalogue(verified.catalogue), verified.permission, verified.members)
+    }
+
+    // Recheck live original messages, member scope, row version and permissions at
+    // the last application dispatch boundary, not just when a page was assembled.
+    private suspend fun verifiedPage(p: ReviewProgress, ids: List<String>): VerifiedPage? {
         val rows = galaxies.observeAll(library).first()
         val memberships = membershipIds(rows)
         val scopes = atoms.recallScopes(library)
@@ -768,10 +783,10 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
             .flatMap { archive.observeBranchMetadata(it.id).first().mapNotNull { it.join?.archiveId?.toString() } }.toSet()
         val guard = me.rerere.rikkahub.data.ai.RecallIntent("", windows)
         val hidden = atoms.excludedSources(library, guard)
-        val live = atoms.visibleAtomsById(library, p.batch.toSet()).associateBy { it.id }
+        val live = atoms.visibleAtomsById(library, ids.toSet()).associateBy { it.id }
         val evidence = atoms.ledgerSourceEdges(library)
         val originals = session.liveSources(live.values.toList(), evidence)
-        val members = p.batch.map { id ->
+        val members = ids.map { id ->
             val atom = live[id] ?: return null
             val member = memberships[id].orEmpty().toSet()
             val original = originals[id] ?: return null
@@ -782,7 +797,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                 member.any { galaxy -> rows.none { it.id == galaxy && it.status == "ACTIVE" && it.lockLevel != "FIXED" } }) return null
             ReviewDispositionMember(id, atom.updatedAt, stamp, original, member)
         }
-        return reviewDispositionGate(route, reviewDispositionCatalogue(rows), reviewDispositionPermission(scopes, windows, hidden), members)
+        return VerifiedPage(rows, reviewDispositionPermission(scopes, windows, hidden), members)
     }
 
     private suspend fun prepare(p: ReviewProgress) {
@@ -802,7 +817,9 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
         val evidence = atoms.ledgerSourceEdges(library)
         val memberships = membershipIds(rows)
         val pageRows = p.batch.mapNotNull { byId[it] }
-        val original = if (p.fullReview) session.liveSources(pageRows, evidence) else emptyMap()
+        val claimAuthors = mutableMapOf<String, ReviewClaimAttribution>()
+        val verifiedSources = session.liveSources(pageRows, evidence, claimAuthors = claimAuthors)
+        val original = if (p.fullReview) verifiedSources else emptyMap()
         val batch = pageRows.filter { atom ->
             atom.id !in p.outputDeferredIds &&
             (!p.fullReview || original[atom.id] != null && original[atom.id] == p.originalStamps[atom.id]) &&
@@ -814,7 +831,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                     stamp == reviewIdentity(atom, source, memberships[atom.id].orEmpty(), evidence[atom.id].orEmpty()).stamp
                 } != false
         }
-        val pairs = exactPairs(batch.filter { !p.fullReview || ((it.importance ?: 0.0) < 0.8 && it.negativeFeedbackCount == 0) })
+        val pairs = exactPairs(batch.filter { !p.fullReview || ((it.importance ?: 0.0) < 0.8 && it.negativeFeedbackCount == 0) }, claimAuthors)
         val used = pairs.flatMapTo(hashSetOf()) { it.allIds }
         val pendingBefore = p.notes.flatMapTo(hashSetOf()) { it.allIds }
         val remaining = batch.filter { it.id !in used && it.id !in pendingBefore }
@@ -846,7 +863,8 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
             // The configured per-task AUDIT prompt still applies inside auditGalaxy.
             val injection = if (p.fullReview) "" else me.rerere.rikkahub.data.ai.memoryStageContext(records,
                 requireNotNull(settings.getAssistantById(owner)), "星系复核", settings = settings, atoms = atoms,
-                archived = guard.excludedWindows, rows = if (p.fullReview) batch else if (pairs.isEmpty()) all else null)
+                archived = guard.excludedWindows, rows = if (p.fullReview) batch else if (pairs.isEmpty()) all else null,
+                context = applicationContext)
             val unresolved = p.notes.flatMapTo(hashSetOf()) { it.allIds }
             val carry = p.carryIds.mapNotNull { byId[it] }.filter {
                 p.ownsReviewMember(it.id, memberships[it.id].orEmpty()) && (!p.fullReview || it.id in batch.map { a -> a.id }) &&
@@ -889,6 +907,13 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                     auditGalaxy(runtime, store, owner, row, disclosed, remaining, reference,
                         ledger, injection, wholeLibrary = p.wholeLibrary, keptReasons = kept.takeIf { p.fullReview }, disclosedTransfers = p.transferCatalog != null,
                         modelEvidence = modelEvidence.takeIf { route != null }, beforeDispatch = {
+                            if (p.fullReview) {
+                                // FULL context/lineage is derived from this authorized batch alone.
+                                // No DB transaction is held across the model request.
+                                val verified = db.withTransaction { verifiedPage(p, batch.map { it.id }) }
+                                    ?: throw ReviewExpired()
+                                if (!reviewOutboundCatalogIntact(row, disclosed, verified.catalogue)) throw ReviewExpired()
+                            }
                             GalaxyReviews.lock.withLock {
                                 val live = requireNotNull(current())
                                 checkAccess()
@@ -931,10 +956,26 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
 
     private suspend fun execute(p: ReviewProgress, plans: List<ReviewNote>): ReviewProgress {
         var result = p
-        for (note in plans) {
+        // Every action is independently reversible; only this page's own successfully
+        // committed membership writes may advance a frozen origin/destination version.
+        val revisions = ReviewTransferRevisions()
+        for (frozen in plans) {
             currentCoroutineContext().ensureActive()
+            val note = revisions.rebase(frozen)
             result = try {
-                db.withTransaction { act(result, note) }
+                if (note.destination == null) db.withTransaction { act(result, note) } else {
+                    val (after, increments) = db.withTransaction {
+                        val ids = listOf(note.moveFromId ?: source, note.destination).distinct()
+                        val dao = db.memoryGalaxyDao()
+                        val before = ids.associateWith { requireNotNull(dao.getGalaxy(it)).revision }
+                        val applied = act(result, note)
+                        applied to if (applied.placed == result.placed) emptyList() else ids.map { id ->
+                            Triple(id, before.getValue(id), requireNotNull(dao.getGalaxy(id)).revision)
+                        }
+                    }
+                    for ((id, from, to) in increments) revisions.afterCommit(id, from, to)
+                    after
+                }
             } catch (e: CancellationException) { throw e }
             catch (_: IllegalStateException) { result.copy(notes = result.notes + note) }
             catch (_: IllegalArgumentException) { result.copy(notes = result.notes + note) }
@@ -985,6 +1026,12 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
         }
         if (peers.isNotEmpty()) {
             val b = peers.first()
+            val mergeRows = listOf(a) + peers
+            val claimAuthors = mutableMapOf<String, ReviewClaimAttribution>()
+            val sourceEdges = mergeRows.associate { it.id to atoms.sourcesOf(library, it.id).toSet() }
+            session.liveSources(mergeRows, sourceEdges, claimAuthors = claimAuthors)
+            if (claimAuthors.values.map { it.authorKey }.distinct().size > 1) return skip()
+            if (!sameVerifiedAuthor(mergeRows, claimAuthors)) return ask()
             if (note.mergeSummary != null) {
                 if (groupSynthesisText(a, peers, note.mergeSummary, note.mergeKind) == null) return skip()
                 if (!autoGroupSynthesis(a, peers, note.mergeSummary, note.mergeKind)) return ask()
@@ -992,6 +1039,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                 if (peers.size != 1 || (a.occurredAt != b.occurredAt && !repeatedLedgerPreference(a, b))) return skip()
                 if (a.occurredAt != b.occurredAt) return ask()
                 if (!sameFact(a, b) && (a.statement.length > 800 || b.statement.length > 800)) return skip()
+                if (!verifiedSameFact(a, b, claimAuthors)) return ask()
             }
         }
         if ((listOf(a) + peers).any { it.pinned || it.state != MemoryAtomState.ACTIVE ||
@@ -1008,15 +1056,12 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
         if (operation != null && !maintenance.operationEnabled(library, operation)) return ask()
         if (note.retireReason != null && members.getValue(a.id).size > 1) return ask()
         if (note.retireReason != null || note.rewrite != null) {
+            val beforeProof = reviewAtomEditProof(session, p, a, atoms, library)
             val receipt = maintenance.review(library, owner, a, p.run, note) ?: return ask()
             val retire = note.retireReason != null
-            return p.affectedBy(members.values.flatten()).copy(
-                rewritten = p.rewritten + if (retire) 0 else 1,
-                retired = p.retired + if (retire) 1 else 0,
-                receipts = p.receipts + receipt,
-                changes = listOf(ReviewChange(a.id, if (retire) "已移除" else "已改写", receipt,
-                    operation = "memory_atom_batch")) + p.changes,
-            ).afterOwnMutation(a, originalEdges, atoms, service, library, session, retired = retire)
+            return p.affectedBy(members.values.flatten())
+                .recordReviewAtomEdit(a.id, if (retire) "已移除" else "已改写", receipt, beforeProof)
+                .afterOwnMutation(a, originalEdges, atoms, service, library, session, retired = retire)
         }
         val actor = UniverseActor.Aire(DADDY_ACTOR_ID)
         fun logged(next: ReviewProgress, action: String, vararg ids: String) = next.affectedBy(members.values.flatten()).copy(
@@ -1074,9 +1119,10 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
             note.tags != null -> {
                 val tags = note.tags.distinct()
                 if (tags == a.tags || tags.size > 12) return ask()
-                val updated = edit.update(library, a.id, a.updatedAt, MemoryAtomEditDraft.from(a).copy(tags = tags),
-                    reviewActor = DADDY_ACTOR_ID) as? MemoryAtomEditResult.Success ?: return skip()
-                logged(p.copy(tagged = p.tagged + 1), "已更新标签", updated.operationId)
+                val beforeProof = reviewAtomEditProof(session, p, a, atoms, library)
+                val receipt = merge.reviewAtomEdit(library, a, edit, tags = tags, reviewActor = DADDY_ACTOR_ID)
+                p.affectedBy(members.values.flatten())
+                    .recordReviewAtomEdit(a.id, "已更新标签", receipt, beforeProof)
                     .afterOwnMutation(a, originalEdges, atoms, service, library, session)
             }
             else -> ask()

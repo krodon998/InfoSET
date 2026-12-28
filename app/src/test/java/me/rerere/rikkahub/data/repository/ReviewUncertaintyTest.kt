@@ -30,6 +30,30 @@ class ReviewUncertaintyTest {
         assertTrue(retried.generation > paused.generation)
     }
 
+    @Test fun onlyCertainLocalRefusalsReleaseASingleFullPageDispatchFence() {
+        val inFlight = page.markUncertain(ReviewUncertainWork.MODEL_DISPATCH)
+        val denied = inFlight.pauseAfterDispatchFailure("本次预留将超过今日记忆预算", definitelyUnsent = true)
+        assertTrue(denied.paused)
+        assertNull(denied.uncertainWork)
+        assertTrue(denied.failure.contains("预算"))
+        assertEquals(ReviewUncertainWork.MODEL_DISPATCH, inFlight.pauseAfterDispatchFailure("timeout", false).uncertainWork)
+        assertEquals(ReviewUncertainWork.MODEL_DISPATCH,
+            inFlight.copy(fullReview = false).pauseAfterDispatchFailure("预算", true).uncertainWork)
+        assertEquals(ReviewUncertainWork.ROOM_APPLY,
+            page.markUncertain(ReviewUncertainWork.ROOM_APPLY).pauseAfterDispatchFailure("预算", true).uncertainWork)
+    }
+
+    @Test fun pairedTransfersOnlyAdvanceRevisionsFromOwnContiguousTransactions() {
+        val chain = ReviewTransferRevisions()
+        val frozen = ReviewNote("a", 10, destination = "C", destinationVersion = 8, moveFromId = "B", moveFromRevision = 3)
+        chain.afterCommit("B", 3, 4); chain.afterCommit("C", 8, 9)
+        assertEquals(4, chain.rebase(frozen).moveFromRevision)
+        assertEquals(9, chain.rebase(frozen).destinationVersion)
+        chain.afterCommit("C", 11, 12) // an external write between the two is not our grant
+        assertEquals(9, chain.rebase(frozen).destinationVersion)
+        assertEquals(7, chain.rebase(frozen.copy(destinationVersion = 7)).destinationVersion)
+    }
+
     @Test fun roomAmbiguityCannotBeReDispatchedAndDeferredPageDoesNotInventReceipts() {
         val applying = page.copy(prepared = listOf(ReviewNote("a", 1, merge = "b")),
             pendingPreparationMillis = 5_000L, verified = setOf("old", "a", "b"),

@@ -22,7 +22,7 @@ internal fun memoryStamp(text: String): String =
     }
 
 private val lineBreaks = Regex("""\s+""")
-internal data class LedgerFact(val ref: String, val text: String, val context: String) {
+internal data class LedgerFact(val ref: String, val text: String, val context: String, val sourceProof: String? = null) {
     val cost get() = text.length + 3
 }
 
@@ -142,10 +142,22 @@ internal fun selectedOrdinals(raw: String, count: Int): List<Int> {
 @kotlinx.serialization.Serializable
 internal data class LedgerCursor(val basis: String, val through: Int, val refs: List<String>)
 
+/** Opaque receipt for one exact ledger request. Null selection means the
+ * caller cannot know whether a provider accepted the request. No raw text saved. */
+@kotlinx.serialization.Serializable
+internal data class LedgerDispatchReceipt(val requestStamp: String, val selected: List<Int>? = null)
+
+internal fun ledgerPageDispatchKey(key: String, basis: String, page: List<LedgerFact>): String =
+    "dispatch/" + memoryStamp(key + "\u0000" + basis + "\u0000" +
+        page.joinToString("\n") { it.ref + "\u0000" + it.context + "\u0000" + it.sourceProof.orEmpty() })
+
 internal interface LedgerResume {
     fun load(key: String): LedgerCursor?
     fun save(key: String, cursor: LedgerCursor)
     fun clear(key: String)
+    fun loadDispatch(key: String): LedgerDispatchReceipt? = null
+    fun saveDispatch(key: String, receipt: LedgerDispatchReceipt) = Unit
+    fun clearDispatch(key: String) = Unit
 }
 
 // A review turn owns one model page across *all* ledgers and the final decision.

@@ -10,6 +10,25 @@ class DriftDisclosureTest {
     private fun atom(id: String, text: String) =
         MemoryAtom(id, "library", text, createdAt = 1, updatedAt = 1)
 
+    @Test fun chatPrimaryAndSupplementaryProofsCannotBeReplacedWhileNativeRowsStayIndependent() = kotlinx.coroutines.runBlocking {
+        val native = atom("native", "星空手写原子")
+        val stored = atom("old", "不能外发的摘录").copy(sourceKind = "CHAT", sourceRef = "win#msg")
+        val mixed = atom("import", "外部混合摘录").copy(sourceKind = "FILE", sourceRef = "file")
+        val all = listOf(native, stored, mixed)
+        val gate = DriftOriginals()
+        val links = mapOf(mixed.id to setOf("CHAT" to "win#msg"))
+        assertEquals(listOf(native, stored), gate.filter(all, links) { _, _ -> mapOf(stored.id to "old-hash") })
+        assertEquals(listOf(native), gate.filter(all, links) { _, _ -> mapOf(stored.id to "edited-hash") })
+        assertEquals(listOf(native), gate.filter(all, links) { _, _ -> emptyMap() })
+    }
+
+    @Test fun emptyModelTextOrMentioningIdsDoesNotClaimDisposition() {
+        val ids = setOf("a", "b", "c")
+        assertEquals(emptySet<String>(), driftDispositions(ids, emptySet(), "我看完了 a b c"))
+        assertEquals(setOf("a", "b"), driftDispositions(ids, setOf("a", "other"),
+            """{"kept":[{"id":"b","reason":"no_match"},{"id":"c","reason":"anything"}]}"""))
+    }
+
     @Test fun staleCandidatesNeverPassLiveGateForIndexOrOversizeFallback() {
         for (size in listOf(5000, 5001)) {
             val edited = atom("edited", "一起看蓝色星空的旧约定").copy(pinned = true)

@@ -9,7 +9,47 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.MemoryAtom
 
 /** Material stays local. Only the opaque hash is persisted in the review snapshot. */
-internal data class ReviewSourceProof(val line: EvidenceLine, val permissionStamp: String, val clock: String)
+internal data class ReviewSourceProof(val line: EvidenceLine, val permissionStamp: String, val clock: String,
+    val authorKey: String? = null)
+
+/** Ephemeral actual-source attribution, never model input or persisted as proof of a future write. */
+internal data class ReviewClaimAttribution(val authorKey: String, val primarySource: String, val exactPrimary: Boolean,
+    val claimStamp: String)
+
+internal fun reviewClaimAttribution(atom: MemoryAtom, edges: Set<Pair<String, String>>,
+    proofs: Map<String, ReviewSourceProof>): ReviewClaimAttribution? {
+    val primary = atom.sourceRef ?: return null
+    if (atom.sourceKind != AtomicMemoryRepository.CHAT_SOURCE) return null
+    val actual = proofs[primary]?.takeIf { it.line.source == primary && it.permissionStamp.isNotBlank() } ?: return null
+    val author = actual.authorKey ?: return null
+    // Context may involve different speakers. Such cases can be inspected by a
+    // human, but cannot prove that two independent first-person claims belong to one person.
+    if (edges.isEmpty() || (AtomicMemoryRepository.CHAT_SOURCE to primary) !in edges ||
+        edges.any { (kind, ref) -> kind != AtomicMemoryRepository.CHAT_SOURCE ||
+            proofs[ref]?.let { it.authorKey == author && it.line.source == ref && it.permissionStamp.isNotBlank() } != true }) return null
+    return ReviewClaimAttribution(author, primary, atom.statement.trim() == actual.line.text.trim(), atomDigest(atom.statement))
+}
+
+private val stableDuplicateCue = Regex("喜欢|偏好|习惯|长期约定|长期计划|prefer|likes?|habit|always", RegexOption.IGNORE_CASE)
+private val episodicDuplicateCue = Regex("昨天|今天|明天|刚才|上次|那次|这次|那天|当天|当时|去年|上周|本周|这周|曾经|以前|现在|取消|改变|不再|后来|周[一二三四五六日天]|\\d|yesterday|today|tomorrow|last time|used to|previous", RegexOption.IGNORE_CASE)
+
+private fun stableDuplicate(atom: MemoryAtom): Boolean = atom.event == null && atom.place == null && atom.change == null &&
+    atom.tags.any { it in setOf("偏好", "长期偏好", "约定", "长期约定") } &&
+    stableDuplicateCue.containsMatchIn(atom.statement) && !episodicDuplicateCue.containsMatchIn(atom.statement)
+
+internal fun sameVerifiedAuthor(rows: List<MemoryAtom>, claims: Map<String, ReviewClaimAttribution>): Boolean =
+    rows.isNotEmpty() && rows.map { atom -> claims[atom.id]?.takeIf {
+        it.primarySource == atom.sourceRef && it.claimStamp == atomDigest(atom.statement)
+    }?.authorKey ?: return false }.distinct().size == 1
+
+/** Identical spelling is just a candidate. Across distinct sources only stable,
+ * eventless claims with actual matching speakers may be deduplicated automatically. */
+internal fun verifiedSameFact(a: MemoryAtom, b: MemoryAtom, claims: Map<String, ReviewClaimAttribution>): Boolean {
+    if (!sameFact(a, b) || !sameVerifiedAuthor(listOf(a, b), claims)) return false
+    val x = claims.getValue(a.id); val y = claims.getValue(b.id)
+    return x.exactPrimary && y.exactPrimary && x.primarySource == a.sourceRef && y.primarySource == b.sourceRef &&
+        (x.primarySource == y.primarySource || stableDuplicate(a) && stableDuplicate(b))
+}
 
 private fun reviewUuid(value: String): Uuid? =
     try { Uuid.parse(value).takeIf { it.toString() == value } } catch (_: IllegalArgumentException) { null }
@@ -20,9 +60,9 @@ internal fun reviewChatReference(ref: String): Pair<String, String>? {
     return parts[0] to parts[1]
 }
 
-private fun reviewAssistantAllowed(assistant: Assistant, library: String): Boolean =
+private fun reviewAssistantAllowed(assistant: Assistant, library: String, requireModelEnabled: Boolean): Boolean =
     assistant.memoryId == library && !assistant.isSecretary && assistant.enableMemory &&
-        assistant.atomizationModelEnabled
+        (!requireModelEnabled || assistant.atomizationModelEnabled)
 
 private fun permissionStamp(assistant: Assistant) = atomDigest(
     listOf(assistant.id, assistant.memoryId, assistant.useGlobalMemory, assistant.isSecretary,
@@ -38,7 +78,7 @@ private fun permissionStamp(assistant: Assistant) = atomDigest(
  */
 private fun excerptsMatch(excerpt: String, lines: List<EvidenceLine>, verifiedLineage: Boolean): Boolean {
     if (excerpt.isBlank() || lines.isEmpty()) return false
-    val exact = lines.filter { excerpt in it.text }.mapTo(linkedSetOf()) { it.source }
+    val exact = lines.filter { quoteContextIntact(it.text, excerpt) }.mapTo(linkedSetOf()) { it.source }
     if (exact.size == lines.size) return true
     val capped = verifiedLineage && excerpt.length >= 4799
     val used = linkedSetOf<String>()
@@ -65,7 +105,7 @@ private fun excerptsMatch(excerpt: String, lines: List<EvidenceLine>, verifiedLi
         }
         val supporting = lines.filter { line ->
             quote.isNotBlank() && (author == null || (line.speaker ?: "隐") == author) &&
-                quote in line.text
+                quoteContextIntact(line.text, quote)
         }
         if (supporting.isEmpty()) {
             // 4800-character display truncation may split the final author
@@ -117,10 +157,12 @@ internal suspend fun liveReviewSourceFingerprints(
     atoms: List<MemoryAtom>, edges: Map<String, Set<Pair<String,String>>>,
     scopes: Map<String,String> = emptyMap(), excludedWindows: Set<String> = emptySet(),
     verifiedLineage: Set<String> = emptySet(),
+    claimAuthors: MutableMap<String, ReviewClaimAttribution>? = null,
+    requireModelEnabled: Boolean = true,
 ): Map<String,String> {
     val library = owner.memoryId
     val liveOwner = settings.getAssistantById(owner.id)
-        ?.takeIf { reviewAssistantAllowed(it, library) } ?: return emptyMap()
+        ?.takeIf { reviewAssistantAllowed(it, library, requireModelEnabled) } ?: return emptyMap()
     val guard = RecallIntent("", excludedWindows)
     val candidates = atoms.filter { atom ->
         val primary = atom.sourceRef ?: return@filter false
@@ -141,7 +183,7 @@ internal suspend fun liveReviewSourceFingerprints(
         val id = reviewUuid(window) ?: continue
         val header = archive.atomHeader(id) ?: continue
         val sourceOwner = settings.getAssistantById(header.assistantId)
-            ?.takeIf { reviewAssistantAllowed(it, library) } ?: continue
+            ?.takeIf { reviewAssistantAllowed(it, library, requireModelEnabled) } ?: continue
         val permission = atomDigest(permissionStamp(liveOwner) + permissionStamp(sourceOwner))
         val requestedIds = refs.map { it.substringAfter('#') }.toSet()
         val sources = try {
@@ -159,7 +201,8 @@ internal suspend fun liveReviewSourceFingerprints(
                         if (guard.sensitive(line.text)) continue
                         val ref = "$window#$key"
                         if (line.source != ref) continue
-                        put(ref, ReviewSourceProof(line, permission, message.createdAt.toString()))
+                        put(ref, ReviewSourceProof(line, permission, message.createdAt.toString(),
+                            if (line.speaker == null) "USER" else "ASSISTANT:${sourceOwner.id}"))
                     }
                 }
             }
@@ -169,6 +212,9 @@ internal suspend fun liveReviewSourceFingerprints(
         proof.putAll(sources.orEmpty())
     }
     return candidates.mapNotNull { atom ->
-        reviewSourceFingerprint(atom, edges[atom.id].orEmpty(), proof, atom.id in verifiedLineage)?.let { atom.id to it }
+        reviewSourceFingerprint(atom, edges[atom.id].orEmpty(), proof, atom.id in verifiedLineage)?.let { stamp ->
+            if (claimAuthors != null) reviewClaimAttribution(atom, edges[atom.id].orEmpty(), proof)?.let { claimAuthors[atom.id] = it }
+            atom.id to stamp
+        }
     }.toMap()
 }

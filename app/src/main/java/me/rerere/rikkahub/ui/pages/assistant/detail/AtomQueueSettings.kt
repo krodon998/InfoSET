@@ -348,6 +348,7 @@ internal fun AtomQueueSettings(
                                 ?.progress?.getString("reading")
                             return when {
                                 range != null && key in running -> range
+                                cursor.extractionDispatch != null && key !in running -> "上次请求结果未确认，需核对"
                                 cursor.paused -> cursor.status
                                 key in running -> range ?: "进行中"
                                 key in queued && cursor.status.contains("重试") -> "等待自动重试"
@@ -427,7 +428,9 @@ internal fun AtomQueueSettings(
                                         color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
                                     )
                                     Text(buildString {
-                                        append("已完成 ${cursor.batchNumber} 批")
+                                        append(if (cursor.deferredExtractionPages > 0) "已走完 ${cursor.batchNumber} 批"
+                                            else "已完成 ${cursor.batchNumber} 批")
+                                        if (cursor.deferredExtractionPages > 0) append(" · ${cursor.deferredExtractionPages} 页待复核")
                                         if (cursor.batchEnd > cursor.position) append(" · 本批至第 ${cursor.batchEnd} 条")
                                         if (cursor.offset > 0) append(" · 长消息已读 ${cursor.offset} 字")
                                     }, style = MaterialTheme.typography.labelMedium, color = colors.primary)
@@ -488,13 +491,15 @@ internal fun AtomQueueSettings(
                                     }, dismissButton = { TextButton({ batchOpen = false }) { Text("取消") } })
                             }
                             var reset by remember(id) { mutableStateOf(false) }
+                            var resolveDispatch by remember(id) { mutableStateOf(false) }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterHorizontally),
                                 verticalAlignment = Alignment.CenterVertically) {
                                 TextButton({ batchOpen = true }, modifier = Modifier.testTag("memory.batch.size"),
-                                    enabled = !busy && "atomize/$id" !in queued) { Text("每批 ${cursor.windowLimit} 条") }
+                                    enabled = !busy && cursor.extractionDispatch == null && "atomize/$id" !in queued) { Text("每批 ${cursor.windowLimit} 条") }
                                 val active = "atomize/$id" in queued && (!cursor.paused || "atomize/$id" in running)
                                 FilledTonalIconButton({
-                                    runAction {
+                                    if (!active && cursor.extractionDispatch != null) resolveDispatch = true
+                                    else runAction {
                                         AtomQueue.lock.withLock {
                                             val latest = AtomQueue.read(context, actor, id)
                                             if (latest.pauseRequested) {
@@ -507,6 +512,7 @@ internal fun AtomQueueSettings(
                                                 WorkManager.getInstance(context).cancelUniqueWork("idle-atoms/$id")
                                                 AtomQueue.save(context, actor, id, latest.copy(paused = true, pauseRequested = false, status = "已暂停"))
                                             } else {
+                                                check(latest.extractionDispatch == null) { "上次请求结果需单独确认" }
                                                 AtomQueue.save(context, actor, id, latest.copy(paused = false, pauseRequested = false, status = "等待开始"))
                                                 AtomQueue.enqueue(context, window.id, true)
                                             }
@@ -515,22 +521,39 @@ internal fun AtomQueueSettings(
                                     }
                                 }, enabled = !busy && (active || canExtract)) {
                                     Icon(if (active && !cursor.pauseRequested) HugeIcons.Pause else HugeIcons.Play,
-                                        if (cursor.pauseRequested) "取消待暂停" else if (active) "暂停" else if (cursor.position == 0) "开始整理" else "继续整理", Modifier.size(20.dp))
+                                        if (cursor.pauseRequested) "取消待暂停" else if (active) "暂停" else if (cursor.extractionDispatch != null) "核对中断" else if (cursor.position == 0) "开始整理" else "继续整理", Modifier.size(20.dp))
                                 }
                                 IconButton({ reset = true }, enabled = canExtract && !active && "atomize/$id" !in queued &&
-                                    cursor.writing.isEmpty() && (cursor.position > 0 || cursor.offset > 0 || cursor.pending.isNotEmpty())) {
+                                    cursor.extractionDispatch == null && cursor.writing.isEmpty() && (cursor.position > 0 || cursor.offset > 0 || cursor.pending.isNotEmpty())) {
                                     Icon(HugeIcons.Refresh01, "从头重读", Modifier.size(21.dp))
                                 }
                             }
+                            if (resolveDispatch && cursor.extractionDispatch != null) {
+                                fun resolve(retry: Boolean) {
+                                    resolveDispatch = false
+                                    runAction {
+                                        AtomQueue.resolveUncertainExtraction(context, actor, id, cursor, retry, archive)
+                                        if (retry) "已确认重发" else "本页待复核，其他内容继续"
+                                    }
+                                }
+                                SoftwareAlertDialog(onDismissRequest = { resolveDispatch = false },
+                                    title = { Text("核对上次中断") }, text = {
+                                        Column {
+                                            Text("上次提取可能已发送或计费，但结果未保存。确认重发可能再次计费；也可保留本页待复核。")
+                                            TextButton(onClick = { resolve(false) }) { Text("本页待复核，继续其他内容") }
+                                        }
+                                    }, confirmButton = { TextButton(onClick = { resolve(true) }) { Text("确认重发") } },
+                                    dismissButton = { TextButton({ resolveDispatch = false }) { Text("取消") } })
+                            }
                             if (cursor.writing.isEmpty() && "atomize/$id" !in queued) {
-                                if (reset) SoftwareAlertDialog(onDismissRequest = { reset = false },
+                                if (reset && cursor.extractionDispatch == null) SoftwareAlertDialog(onDismissRequest = { reset = false },
                                     title = { Text("重新整理这个窗口？") },
                                     text = { Text("将清空本窗待审候选，保留已保存的记忆和撤销记录。") },
                                     confirmButton = { TextButton(onClick = {
                                         reset = false
                                         runAction {
                                             AtomQueue.lock.withLock {
-                                                check(AtomQueue.read(context, actor, id) == cursor)
+                                                check(cursor.extractionDispatch == null && AtomQueue.read(context, actor, id) == cursor)
                                                 AtomQueue.save(context, actor, id, AtomCursor(windowLimit = cursor.windowLimit, receipts = cursor.receipts,
                                                     inputEpoch = UUID.randomUUID().toString()))
                                             }

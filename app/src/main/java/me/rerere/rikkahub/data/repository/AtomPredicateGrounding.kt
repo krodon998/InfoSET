@@ -1,0 +1,92 @@
+package me.rerere.rikkahub.data.repository
+
+/** Conservative clause grounding: lexical overlap is not evidence of who did what. */
+private val predicate = Regex("不喜欢|不偏爱|不爱吃|不爱|讨厌|偏爱|喜欢|爱吃|不想要|不想|不要|想要|希望|不愿|愿意|不会买|会买|不购买|购买|不买|买|不能|可以|决定|打算|计划|选择|约定|拒绝")
+private val padding = Regex("^(?:嗯|呃|啊|其实|平时|真的|就是|[\\s、])+")
+private val degree = Regex("(?:平时|其实|真的|一直|很|挺|特别|也|更|最|超)+$")
+private val ending = Regex("(?:啦|呀|啊|呢|哦|吧|嘛|了|[。！!?？\\s])+$")
+private val referenceObject = Regex("^(?:这[个位件款种只项些样]|那[个位件款种只项些样]|这个|那个|它|这|那)$")
+private val reported = Regex("说|表示|认为|觉得|听说|据说|告诉|转述|[「」“”\"]")
+
+private fun clean(value: String): String = value.trim().replace(padding, "").replace(ending, "").trim()
+private fun compact(value: String): String = clean(value).filter { it.isLetterOrDigit() }.lowercase()
+
+private data class Claim(val subject: String, val action: String, val target: String)
+
+private fun canonicalAction(word: String): String = when (word) {
+    "偏爱" -> "喜欢"
+    "不偏爱" -> "不喜欢"
+    else -> word
+}
+
+private fun claims(text: String, author: String?): List<Claim>? {
+    val result = mutableListOf<Claim>()
+    // A missing subject may inherit only within a comma-linked clause. A new
+    // sentence cannot borrow a person or target from an unrelated assertion.
+    var previous: String?
+    var seenSentence = false
+    for (sentence in text.split(Regex("[。！？!?；;\\n]"))) {
+        previous = null
+        for (raw in sentence.split('，', ',')) {
+            val clause = clean(raw)
+            if (clause.isBlank()) continue
+            val verbs = predicate.findAll(clause).toList()
+            if (verbs.size != 1) return null
+            val verb = verbs.single()
+            val rawPrefix = clean(clause.substring(0, verb.range.first))
+            val comparison = Regex("[更最]$").find(rawPrefix)?.value.orEmpty()
+            val prefix = rawPrefix.replace(degree, "").trim()
+            if (reported.containsMatchIn(prefix)) return null
+            val subject = when (prefix) {
+                "我" -> author ?: "@first-person"
+                "" -> previous ?: if (seenSentence) return null else author ?: "@first-person"
+                else -> compact(prefix).takeIf(String::isNotBlank) ?: return null
+            }
+            val target = clean(clause.substring(verb.range.last + 1))
+            result += Claim(subject, comparison + canonicalAction(verb.value), if (referenceObject.matches(target)) "@reference" else compact(target))
+            previous = subject
+        }
+        if (previous != null) seenSentence = true
+    }
+    return result.takeIf { it.isNotEmpty() }
+}
+
+private fun sameSubject(source: String, proposed: String): Boolean = source == proposed ||
+    (source == "@first-person" && proposed in setOf("隐", "aire"))
+
+private fun supportedObject(target: String, context: List<String>): Boolean = context.any { turn ->
+    val question = clean(turn).removeSuffix("怎么样").removeSuffix("吗")
+    val item = question.replace(Regex("^(?:换成|选|你(?:更)?喜欢|(?:更)?喜欢|你觉得|你看)"), "")
+    compact(item) == target
+}
+
+internal fun predicateGrounded(summary: String, primary: String, context: List<String>, author: String? = null): Boolean {
+    val normalizedAuthor = author?.let(::compact)
+    val source = claims(primary, normalizedAuthor)
+    val proposed = claims(summary, normalizedAuthor)
+    if (source != null && proposed != null) {
+        return proposed.all { claim -> source.any { evidence ->
+            sameSubject(evidence.subject, claim.subject) && evidence.action == claim.action &&
+                (evidence.target.isNotBlank() && evidence.target != "@reference" && evidence.target == claim.target ||
+                    source.size == 1 && evidence.target in setOf("", "@reference") &&
+                    claim.target.isNotBlank() && supportedObject(claim.target, context))
+        } }
+    }
+    // Unknown or multi-predicate grammar is not automatically asserted from
+    // bag-of-words similarity. Keep exact, independently readable wording and
+    // simple first-person substitution; everything else stays a review candidate.
+    val original = compact(primary)
+    val meaning = compact(summary)
+    return meaning == original || original.startsWith("我") &&
+        (normalizedAuthor?.let { meaning == it + original.removePrefix("我") }
+            ?: (meaning == "隐" + original.removePrefix("我") || meaning == "aire" + original.removePrefix("我")))
+}
+
+/** Reject a quoted predicate whose omitted left clause may name its subject. */
+internal fun predicateQuoteIntact(left: String, quote: String): Boolean {
+    val leading = clean(quote)
+    val verb = predicate.find(leading) ?: return true
+    if (verb.range.first != 0) return true
+    val prefix = clean(left)
+    return prefix.isBlank() || prefix == "我"
+}

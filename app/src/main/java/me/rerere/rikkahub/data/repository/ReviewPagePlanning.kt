@@ -83,13 +83,13 @@ internal data class ReviewPageBudget private constructor(
 }
 
 internal fun reviewPageDemand(atom: MemoryAtom): ReviewPageDemand {
-    // Match galaxyAuditInput's actual bounded fields. Count JSON escaping rather than
+    // Match galaxyAuditInput's complete statement and other bounded fields. Count JSON escaping rather than
     // relying on the plain-text length; fixed skeleton accounts for field names/ordinals.
-    val tokens = listOf(atom.statement.take(800), atom.reviewEvidence().orEmpty(), atom.topic.orEmpty().take(60),
+    val tokens = listOf(atom.statement, atom.reviewEvidence().orEmpty(), atom.topic.orEmpty().take(60),
         atom.tags.joinToString().take(160), atom.event.orEmpty().take(80), atom.people.joinToString("、").take(160),
         atom.place.orEmpty().take(80)).sumOf { ContextComposer.estimateTextTokens(JsonPrimitive(it).toString()).toLong() }
     return ReviewPageDemand(tokens + 128L, REVIEW_ROW_OUTPUT,
-        minOf(900, atom.statement.length).toLong() + minOf(MAX_ATOM_EVIDENCE, atom.sourceExcerpt.orEmpty().length) + 640L, 1)
+        atom.statement.length.toLong() + minOf(MAX_ATOM_EVIDENCE, atom.sourceExcerpt.orEmpty().length) + 640L, 1)
 }
 
 internal fun reviewPageDemand(rows: Iterable<MemoryAtom>): ReviewPageDemand =

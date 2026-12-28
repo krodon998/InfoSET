@@ -234,7 +234,7 @@ class ChatToolFactory internal constructor(
                         runtimeModels,
                         settingsStore,
                         daddyHome,
-                        me.rerere.rikkahub.data.ai.MemoryStageReader(memoryRepository, atomicMemoryRepository, conversationRepository),
+                        me.rerere.rikkahub.data.ai.MemoryStageReader(memoryRepository, atomicMemoryRepository, conversationRepository, context),
                     )
                 )
                 add(recallSettingsTool(assistant.id, settingsStore, daddyHome))

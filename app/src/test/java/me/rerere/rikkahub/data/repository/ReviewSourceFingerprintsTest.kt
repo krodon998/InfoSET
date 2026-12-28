@@ -16,6 +16,45 @@ class ReviewSourceFingerprintsTest {
         ReviewSourceProof(EvidenceLine(ref, text, speaker, atomDigest(text)), grant, "clock")
     private val live = mapOf(a to proof(a, "我喜欢蓝色的界面", null), b to proof(b, "画蓝色星图", "Aire"))
 
+    @Test fun exactDuplicatesNeedActualSameAuthorAndAnUnambiguousFact() {
+        val text = "我喜欢薄荷茶"
+        val x = atom.copy(id = "x", statement = text, sourceRef = a, sourceExcerpt = "隐：「$text」",
+            tags = listOf("偏好"))
+        val y = x.copy(id = "y", sourceRef = b)
+        fun attribution(ref: String, author: String, actual: String = text) =
+            reviewClaimAttribution(x.copy(sourceRef = ref), setOf("CHAT" to ref),
+                mapOf(ref to proof(ref, actual, null).copy(authorKey = author)))!!
+        val same = mapOf(x.id to attribution(a, "USER"), y.id to attribution(b, "USER"))
+        assertTrue(sameFact(x, y))
+        assertTrue(verifiedSameFact(x, y, same))
+        assertEquals(1, exactPairs(listOf(x, y), same).size)
+        val different = same + (y.id to attribution(b, "ASSISTANT:uuid-two"))
+        assertFalse(verifiedSameFact(x, y, different))
+        assertTrue(exactPairs(listOf(x, y), different).isEmpty())
+        val sameDisplayDifferentOwners = mapOf(x.id to attribution(a, "ASSISTANT:uuid-one"),
+            y.id to attribution(b, "ASSISTANT:uuid-two"))
+        assertFalse(sameVerifiedAuthor(listOf(x, y), sameDisplayDifferentOwners))
+        assertTrue(exactPairs(listOf(x, y), emptyMap()).isEmpty())
+        assertFalse(verifiedSameFact(x, y, same + (y.id to attribution(b, "USER", "我不喜欢薄荷茶"))))
+        val episode = "我去公园散步"
+        val ex = x.copy(statement = episode, tags = listOf("日常"))
+        val ey = y.copy(statement = episode, tags = listOf("日常"))
+        val episodes = mapOf(ex.id to reviewClaimAttribution(ex, setOf("CHAT" to a),
+            mapOf(a to proof(a, episode, null).copy(authorKey = "USER")))!!,
+            ey.id to reviewClaimAttribution(ey, setOf("CHAT" to b),
+                mapOf(b to proof(b, episode, null).copy(authorKey = "USER")))!!)
+        assertTrue(sameVerifiedAuthor(listOf(ex, ey), episodes))
+        assertFalse(verifiedSameFact(ex, ey, episodes))
+        // Repeated extraction of the very same message is distinguishable from a
+        // new independent occurrence even when event dates were not captured.
+        val sameOccurrence = ey.copy(sourceRef = a)
+        val sameOccurrenceClaims = episodes + (ey.id to episodes.getValue(ex.id))
+        assertTrue(verifiedSameFact(ex, sameOccurrence, sameOccurrenceClaims))
+        val mixedProof = mapOf(a to proof(a, text, null).copy(authorKey = "USER"),
+            b to proof(b, text, "Aire").copy(authorKey = "ASSISTANT:uuid-two"))
+        assertNull(reviewClaimAttribution(x, edges, mixedProof))
+    }
+
     @Test fun requiresEveryCurrentOriginalAndEveryQuote() {
         val stamp = reviewSourceFingerprint(atom, edges, live)
         assertNotNull(stamp)
@@ -25,6 +64,15 @@ class ReviewSourceFingerprintsTest {
         assertNull(reviewSourceFingerprint(atom.copy(sourceExcerpt = "隐：「喜欢蓝色」"), edges, live))
         assertNull(reviewSourceFingerprint(atom, edges + ("MARKDOWN" to "file"), live))
         assertNull(reviewSourceFingerprint(atom, edges - ("CHAT" to a), live))
+    }
+
+    @Test fun oldExcerptCannotReauthorizeWhenItsContextNowDeniesOrAttributesTheClaim() {
+        val fact = atom.copy(statement = "喜欢蓝色", sourceExcerpt = "喜欢蓝色")
+        val single = setOf("CHAT" to a)
+        assertNotNull(reviewSourceFingerprint(fact, single, mapOf(a to proof(a, "我喜欢蓝色", null))))
+        assertNull(reviewSourceFingerprint(fact, single, mapOf(a to proof(a, "我不喜欢蓝色", null))))
+        assertNull(reviewSourceFingerprint(fact.copy(sourceExcerpt = "隐：「喜欢蓝色」"), single,
+            mapOf(a to proof(a, "她表示喜欢蓝色", null))))
     }
 
     @Test fun editOutsideQuotationOrGrantChangeInvalidatesEvenIfQuoteRemains() {

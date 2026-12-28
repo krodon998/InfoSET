@@ -35,6 +35,10 @@ internal val Assistant.dreamExtractsChat: Boolean
  * change ID, never a failed assignment, a no-op or model-supplied input.
  */
 internal fun UIMessagePart.Tool.assignedAtomIds(): List<String> {
+    return driftAssignedIds(toolName, output)
+}
+
+internal fun driftAssignedIds(toolName: String, output: List<UIMessagePart>): List<String> {
     if (toolName != MemoryGalaxyToolNames.ASSIGN) return emptyList()
     val raw = (output.singleOrNull() as? UIMessagePart.Text)?.text ?: return emptyList()
     val result =

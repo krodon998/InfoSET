@@ -53,7 +53,10 @@ class V85ReviewWorkerLoopbackTest {
     @Test(timeout = 120_000)
     fun wholeLibraryMoveFromNonCoordinatorIntoEmptyGalaxyIsReversible() = exercise(true)
 
-    private fun exercise(moveOnly: Boolean) = runBlocking {
+    @Test(timeout = 75_000)
+    fun scopedFullReviewLocalBudgetRefusalNeverDispatchesAndAllowsOrdinaryResume() = exercise(false, budgetOnly = true)
+
+    private fun exercise(moveOnly: Boolean, budgetOnly: Boolean = false) = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val koin = GlobalContext.get()
         val settings = koin.get<SettingsStore>()
@@ -63,6 +66,7 @@ class V85ReviewWorkerLoopbackTest {
         val db = koin.get<AppDatabase>()
         val merge = koin.get<AtomMergeService>()
         val meter = koin.get<MemoryMeter>()
+        val previousLimits = if (budgetOnly) meter.load().limits else null
         val conversations = koin.get<ConversationRepository>()
         val previous = settings.awaitLoaded()
         val actor = Assistant(name = "V85 synthetic reviewer", enableMemory = true,
@@ -117,18 +121,55 @@ class V85ReviewWorkerLoopbackTest {
             ) }
             val firstGalaxy = galaxies.create(library, "阅读甲", "v85-fixture")
             val secondGalaxy = galaxies.create(library, "阅读乙", "v85-fixture")
+            if (budgetOnly) {
+                meter.configure { it.copy(enabled = true, paused = false, prices = emptyMap()) }
+                val item = fixture("阅读时喜欢清楚的章节目录")
+                assertTrue(galaxies.addAtomToGalaxy(item.id, firstGalaxy.id, "v85-fixture"))
+                val catalog = galaxies.observeAll(library).first()
+                val source = catalog.single { it.id == firstGalaxy.id }
+                val reviews = GalaxyReviews(context, actor.id, library, source.id)
+                session = reviews
+                reviews.start(source, listOf(item), 0, Int.MAX_VALUE, emptyList(), emptySet(), home,
+                    full = true, catalog = catalog, evidence = atoms.ledgerSourceEdges(library))
+                val run = requireNotNull(reviews.read()).run
+                waitFor { reviews.read()?.paused == true }
+                val paused = requireNotNull(reviews.read())
+                assertTrue(paused.failure.contains("人民币单价"))
+                assertFalse(paused.failure.contains("可能已经发送"))
+                assertNull(paused.uncertainWork)
+                assertEquals(0, paused.completed)
+                assertEquals(0, server.requests.size)
+                assertTrue(meter.load().charges.none { it.task == reviewChargeKey(run) })
+                // A proved local rejection is not an ambiguous dispatch. The normal
+                // resume action must be accepted (and fail closed at the same budget).
+                reviews.pause(run, false, home)
+                waitFor { reviews.read()?.let { it.paused && it.generation > paused.generation } == true }
+                val again = requireNotNull(reviews.read())
+                assertTrue(again.failure.contains("人民币单价"))
+                assertNull(again.uncertainWork)
+                assertEquals(0, again.completed)
+                delay(1_000)
+                assertEquals(0, server.requests.size)
+                assertEquals(again, reviews.read())
+                assertTrue(meter.load().charges.none { it.task == reviewChargeKey(run) })
+                return@runBlocking
+            }
             if (moveOnly) {
                 val emptyDestination = galaxies.create(library, "空目的地丙", "v85-fixture")
                 val untouched = galaxies.create(library, "仍保留丁", "v85-fixture")
                 val misplaced = fixture("移动书架条目来自整理工作")
-                assertTrue(galaxies.addAtomToGalaxy(misplaced.id, secondGalaxy.id, "v85-fixture"))
-                assertTrue(galaxies.addAtomToGalaxy(misplaced.id, untouched.id, "v85-fixture"))
-                val before = db.memoryGalaxyDao().getMembershipsForAtom(misplaced.id).toSet()
+                val another = fixture("移动书架条目另册独立画稿")
+                val movedRows = listOf(misplaced, another)
+                for (item in movedRows) {
+                    assertTrue(galaxies.addAtomToGalaxy(item.id, secondGalaxy.id, "v85-fixture"))
+                    assertTrue(galaxies.addAtomToGalaxy(item.id, untouched.id, "v85-fixture"))
+                }
+                val before = movedRows.associate { it.id to db.memoryGalaxyDao().getMembershipsForAtom(it.id).toSet() }
                 val catalog = galaxies.observeAll(library).first()
                 val coordinator = catalog.single { it.id == firstGalaxy.id }
                 val reviews = GalaxyReviews(context, actor.id, library, coordinator.id)
                 session = reviews
-                reviews.start(coordinator, listOf(misplaced), 0, Int.MAX_VALUE, emptyList(), emptySet(), home,
+                reviews.start(coordinator, movedRows, 0, Int.MAX_VALUE, emptyList(), emptySet(), home,
                     full = true, catalog = catalog, evidence = atoms.ledgerSourceEdges(library), wholeLibrary = true)
                 val run = requireNotNull(reviews.read()).run
                 waitFor { server.waiting.isNotEmpty() }
@@ -137,15 +178,19 @@ class V85ReviewWorkerLoopbackTest {
                 waitFor { reviews.read()?.let { it.paused && it.completed == 1 } == true }
                 val progress = requireNotNull(reviews.read())
                 assertEquals(1, server.requests.size)
-                assertEquals(1, progress.placed)
-                assertEquals(setOf(untouched.id, emptyDestination.id),
-                    db.memoryGalaxyDao().getMembershipsForAtom(misplaced.id).map { it.galaxyId }.toSet())
-                assertEquals(setOf(untouched.id, emptyDestination.id), progress.frozenMembers[misplaced.id])
-                assertTrue(misplaced.id in progress.ledgerIds)
-                val change = progress.changes.single { it.atomId == misplaced.id }
-                assertTrue(change.canUndo)
-                assertTrue(merge.undo(library, change.receipt, requireNotNull(change.undoAction)).isNotBlank())
-                assertEquals(before, db.memoryGalaxyDao().getMembershipsForAtom(misplaced.id).toSet())
+                assertEquals(2, progress.placed)
+                val expected = setOf(untouched.id, emptyDestination.id)
+                for (item in movedRows) {
+                    assertEquals(expected, db.memoryGalaxyDao().getMembershipsForAtom(item.id).map { it.galaxyId }.toSet())
+                    assertEquals(expected, progress.frozenMembers[item.id])
+                    assertTrue(item.id in progress.ledgerIds)
+                }
+                for (item in movedRows) {
+                    val change = progress.changes.single { it.atomId == item.id }
+                    assertTrue(change.canUndo)
+                    assertTrue(merge.undo(library, change.receipt, requireNotNull(change.undoAction)).isNotBlank())
+                    assertEquals(before[item.id], db.memoryGalaxyDao().getMembershipsForAtom(item.id).toSet())
+                }
                 return@runBlocking
             }
             val features = listOf("淡色背景", "大号字体", "纸质书页", "轻柔翻页", "宽松行距", "清楚目录",
@@ -351,6 +396,7 @@ class V85ReviewWorkerLoopbackTest {
                 atoms.deleteAll(library)
                 galaxies.deleteAll(library)
             } finally {
+                previousLimits?.let { limits -> meter.configure { limits } }
                 settings.update { previous }
             }
         }
@@ -410,10 +456,10 @@ class V85ReviewWorkerLoopbackTest {
             val rows = stars.filter { it.getValue("text").jsonPrimitive.content.startsWith("阅读时喜欢") }
             val groups = rows.chunked(3).filter { it.size == 3 }
             val changed = groups.flatten().map { it.getValue("n") }.toSet()
-            val move = stars.singleOrNull { it.getValue("text").jsonPrimitive.content.startsWith("移动书架条目") }
+            val moves = stars.filter { it.getValue("text").jsonPrimitive.content.startsWith("移动书架条目") }
             val answer = buildJsonObject {
                 put("changes", buildJsonArray {
-                    if (move != null) {
+                    for (move in moves) {
                         val targets = prompt.getValue("destinations").jsonArray.associate {
                             it.jsonObject.getValue("name").jsonPrimitive.content to it.jsonObject.getValue("i")
                         }
@@ -443,7 +489,7 @@ class V85ReviewWorkerLoopbackTest {
                 })
                 put("ledger", buildJsonArray { rows.forEach { add(it.getValue("n")) } })
                 put("kept", buildJsonArray {
-                    for (row in stars.filterNot { it === move || it.getValue("n") in changed }) {
+                    for (row in stars.filterNot { it in moves || it.getValue("n") in changed }) {
                         add(buildJsonObject {
                             put("n", row.getValue("n"))
                             put("reason", "independent")

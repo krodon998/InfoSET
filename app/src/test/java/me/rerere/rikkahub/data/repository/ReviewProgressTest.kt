@@ -209,7 +209,8 @@ class ReviewProgressTest {
         val a = atom("a")
         val b = atom("b")
         assertEquals(a.statement, mergeText(a, b))
-        assertEquals(1, exactPairs(listOf(a, b, atom("c"))).size)
+        // Equal text is a planning hint, never an automatic merge grant.
+        assertTrue(exactPairs(listOf(a, b, atom("c"))).isEmpty())
         for (other in listOf(a, b.copy(pinned = true), b.copy(sourceKind = "MARKDOWN"),
             b.copy(memoryId = "other"), b.copy(occurredAt = 20), b.copy(people = listOf("another")),
             b.copy(statement = "不一起看月亮的约定"), b.copy(statement = "一起看月亮的约定2"))) {

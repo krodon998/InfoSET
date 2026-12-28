@@ -79,6 +79,31 @@ class AtomEvidenceTest {
         assertTrue(atomExtractionPrompt.contains("不是记忆正文"))
     }
 
+    @Test fun completeEvidenceCannotReassignPredicatesObjectsOrPolarities() {
+        fun candidate(original: String, summary: String, speaker: String? = null) = parse(
+            """{"summary":"","quotes":[{"n":0,"quote":"$original","interpretation":"$summary","topic":"偏好","confidence":0.99}]}""",
+            mapOf(0 to line("grounding", original, speaker))).single()
+        fun deferred(original: String, summary: String, speaker: String? = null) {
+            val row = candidate(original, summary, speaker)
+            assertNull(row.interpretation)
+            assertTrue(row.needsInterpretation)
+            assertEquals(AtomLane.CHECK, row.reviewLane())
+            assertEquals(original, row.statement)
+        }
+        deferred("室友喜欢乌龙茶", "隐喜欢乌龙茶")
+        deferred("我喜欢白茶，不喜欢红茶", "隐喜欢红茶，不喜欢白茶")
+        deferred("我喜欢白茶。室友不喜欢红茶", "隐喜欢白茶，隐不喜欢红茶")
+        deferred("我喜欢白茶", "隐喜欢白茶", "Aire")
+        deferred("我喜欢白茶，不喜欢红茶", "隐不喜欢白茶")
+        assertEquals("隐喜欢白茶，不喜欢红茶", candidate("我喜欢白茶，不喜欢红茶", "隐喜欢白茶，不喜欢红茶").interpretation)
+        assertEquals("室友喜欢乌龙茶", candidate("室友喜欢乌龙茶", "室友喜欢乌龙茶").interpretation)
+        assertEquals("Aire喜欢白茶", candidate("我喜欢白茶", "Aire喜欢白茶", "Aire").interpretation)
+        assertEquals("隐偏爱白茶", candidate("我喜欢白茶", "隐偏爱白茶").interpretation)
+        val clipped = parse("""{"summary":"","quotes":[{"n":0,"quote":"喜欢乌龙茶","interpretation":"隐喜欢乌龙茶","topic":"偏好","confidence":0.99}]}""",
+            mapOf(0 to line("grounding", "室友喜欢乌龙茶")))
+        assertTrue(clipped.isEmpty())
+    }
+
     @Test fun partialExcerptCannotHideAnotherChoiceOrReverseADenial() {
         val options = turns + (-1 to line("a", "红色还是蓝色怎么样？", "Aire"))
         assertTrue(parse(response, options).isEmpty())

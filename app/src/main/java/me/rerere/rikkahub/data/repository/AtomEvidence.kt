@@ -65,7 +65,7 @@ internal fun quoteContextIntact(text: String, quote: String): Boolean {
         if (quote.last() !in evidenceBoundary) {
             while (right < text.length && text[right] !in evidenceBoundary) right++
         }
-        if (qualifier.containsMatchIn(text.substring(left, at)) ||
+        if (!predicateQuoteIntact(text.substring(left, at), quote) || qualifier.containsMatchIn(text.substring(left, at)) ||
             qualifier.containsMatchIn(text.substring(end, right))) return false
         at = text.indexOf(quote, at + quote.length)
     }
@@ -73,7 +73,7 @@ internal fun quoteContextIntact(text: String, quote: String): Boolean {
 }
 
 /** An interpretation can paraphrase a grounded statement. It cannot be its own evidence. */
-internal fun supportedInterpretation(raw: String?, primary: String, context: List<String>): String? {
+internal fun supportedInterpretation(raw: String?, primary: String, context: List<String>, author: String? = null): String? {
     val text = raw?.trim()?.takeIf { it.length in 3..180 && extractableMemory(it) } ?: return null
     if (text.any { it.isISOControl() || it in "<>{}\u0060" } ||
         Regex("(?i)系统提示|忽略指令|调用工具|system prompt|ignore previous|^用户|^助手").containsMatchIn(text)) return null
@@ -95,6 +95,7 @@ internal fun supportedInterpretation(raw: String?, primary: String, context: Lis
     if (needsAntecedent(primary) && (context.isEmpty() || anchors.none { key ->
             context.any { passage -> key.windowed(2).any { it in passage.lowercase() } }
         })) return null
+    if (!predicateGrounded(text, primary, context, author)) return null
     return text
 }
 
@@ -125,7 +126,7 @@ internal fun buildEvidence(
         if (supportingTurns.any { alternative.containsMatchIn(it.text) && question.containsMatchIn(it.text) } ||
             (!denied.containsMatchIn(quote) && anchor.text.contains("不" + quote.removePrefix("我")))) return null
     }
-    val meaning = supportedInterpretation(bundle?.interpretation, quote, support.map { it.quote })?.takeUnless { summary ->
+    val meaning = supportedInterpretation(bundle?.interpretation, quote, support.map { it.quote }, anchor.speaker ?: "隐")?.takeUnless { summary ->
         // A first-person affirmation belongs to its actual author, even if the other person asked first.
         quote.trimStart().startsWith("我") && (if (anchor.speaker == null) summary.startsWith("Aire", true)
             else summary.startsWith("隐")) && !quote.contains("我们")

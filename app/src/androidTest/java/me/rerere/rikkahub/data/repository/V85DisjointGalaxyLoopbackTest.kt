@@ -47,7 +47,10 @@ class V85DisjointGalaxyLoopbackTest {
     @Test(timeout = 120_000)
     fun overlappingFullGalaxyRequestsSerializeAndRetainSeparateUsageReceipts() = exercise(true)
 
-    private fun exercise(overlap: Boolean) = runBlocking {
+    @Test(timeout = 120_000)
+    fun actualDifferentSpeakersCannotFoldTheSameFirstPersonWords() = exercise(false, true)
+
+    private fun exercise(overlap: Boolean, authors: Boolean = false) = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val koin = GlobalContext.get()
         val settings = koin.get<SettingsStore>()
@@ -61,11 +64,11 @@ class V85DisjointGalaxyLoopbackTest {
             atomizationEnabled = true, atomizationModelEnabled = true,
             autoConsolidateMemory = false, useGlobalMemory = false)
         val library = actor.memoryId
-        val server = DualReviewServer(retag = !overlap)
+        val server = DualReviewServer(retag = !overlap && !authors)
         val sessions = mutableListOf<GalaxyReviews>()
         val windows = mutableListOf<Conversation>()
-        suspend fun fixture(statement: String): MemoryAtom {
-            val message = UIMessage.user(statement)
+        suspend fun fixture(statement: String, assistantSpeaker: Boolean = false): MemoryAtom {
+            val message = if (assistantSpeaker) UIMessage.assistant(statement) else UIMessage.user(statement)
             val conversation = Conversation.ofId(Uuid.random(), assistantId = actor.id)
                 .copy(title = "V85 concurrent isolated source")
                 .updateCurrentMessages(listOf(message))
@@ -77,7 +80,7 @@ class V85DisjointGalaxyLoopbackTest {
             val time = 1_720_000_000_000L
             val atom = MemoryAtom(UUID.randomUUID().toString(), library, statement,
                 topic = "并发测试资料", tags = listOf("偏好"), sourceKind = "CHAT", sourceRef = source,
-                sourceExcerpt = "隐：「$statement」", createdAt = time, updatedAt = time)
+                sourceExcerpt = "${if (assistantSpeaker) actor.name else "隐"}：「$statement」", createdAt = time, updatedAt = time)
             atoms.insertRevision(AtomRevision(atom, setOf("CHAT" to source)))
             return atom
         }
@@ -97,6 +100,36 @@ class V85DisjointGalaxyLoopbackTest {
                 assistants = current.assistants + actor) }
             val ga = galaxies.create(library, "并行甲", "v85-concurrent-fixture")
             val gb = galaxies.create(library, "并行乙", "v85-concurrent-fixture")
+            if (authors) {
+                // Two separate windows of the actual USER, plus one ASSISTANT
+                // literally repeating the same first-person text/metadata.
+                val text = "我喜欢薄荷茶"
+                val userA = fixture(text)
+                val userB = fixture(text)
+                val other = fixture(text, assistantSpeaker = true)
+                val selected = listOf(userA, userB, other)
+                for (row in selected) assertTrue(galaxies.addAtomToGalaxy(row.id, ga.id, "fixture"))
+                val otherBefore = atoms.revision(library, other.id)
+                val catalog = galaxies.observeAll(library).first()
+                val review = GalaxyReviews(context, actor.id, library, ga.id).also(sessions::add)
+                review.start(catalog.single { it.id == ga.id }, selected, 0, Int.MAX_VALUE, emptyList(), emptySet(),
+                    home, full = true, catalog = catalog, evidence = atoms.ledgerSourceEdges(library))
+                val start = requireNotNull(review.read())
+                // Only the two proven same-person stable claims may use the local
+                // duplicate path; the third speaker must remain a separate model row.
+                waitFor { server.requests.size == 1 }
+                assertEquals(listOf(text), server.requests.peek().statements)
+                review.pause(start.run, true, home)
+                server.requests.peek().gate.countDown()
+                waitFor { review.read()?.let { it.paused && it.completed == 1 } == true }
+                val stopped = requireNotNull(review.read())
+                assertEquals(1, stopped.merged)
+                val actual = stopped.changes.single { it.canUndo }
+                assertEquals(setOf(userA.id, userB.id), actual.contributors.keys)
+                assertEquals(otherBefore, atoms.revision(library, other.id))
+                assertTrue(meter.load().charges.any { it.task == reviewChargeKey(start.run) && it.stage == "星系复核" })
+                return@runBlocking
+            }
             val a = fixture("阅读时喜欢纸质书")
             val b = fixture("夜晚喜欢柔光照明")
             val shared = if (overlap) fixture("习惯阅读城市地图") else null

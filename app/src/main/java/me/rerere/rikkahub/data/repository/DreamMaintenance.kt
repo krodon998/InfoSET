@@ -5,6 +5,7 @@ import android.content.Context
 import me.rerere.rikkahub.data.ai.tools.HomeToolAccess
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.*
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
@@ -98,6 +99,19 @@ class DreamMaintenance internal constructor(
         return AtomQueue.sourceText(chat, ref)
     }
 
+    private suspend fun claimAuthors(library: String, actor: Uuid, rows: List<MemoryAtom>): Map<String, ReviewClaimAttribution> {
+        val current = settings.awaitLoaded()
+        val owner = current.getAssistantById(actor)?.takeIf { it.memoryId == library } ?: return emptyMap()
+        val windows = current.assistants.filter { it.memoryId == library }.flatMap { a ->
+            archive.observeBranchMetadata(a.id).first().mapNotNull { it.join?.archiveId?.toString() }
+        }.toSet()
+        val edges = rows.associate { it.id to atoms.sourcesOf(library, it.id).toSet() }
+        val verified = mutableMapOf<String, ReviewClaimAttribution>()
+        liveReviewSourceFingerprints(archive, current, owner, rows, edges,
+            atoms.recallScopes(library), windows, claimAuthors = verified)
+        return verified
+    }
+
     private suspend fun checked(library: String, expected: MemoryAtom, movingFrom: String? = null): MemoryAtom {
         val row = requireNotNull(atoms.getAtom(library, expected.id))
         check(row == expected && row.memoryId == library && dreamEligible(row))
@@ -175,9 +189,9 @@ class DreamMaintenance internal constructor(
         when (op) {
             "exact", "merge" -> {
                 val b = checked(library, requireNotNull(peer))
-                if (a.occurredAt == null && a.sourceRef?.substringBefore('#') != b.sourceRef?.substringBefore('#'))
-                    return@withTransaction null
-                if (op == "exact" && !sameFact(a, b)) return@withTransaction null
+                // Both deterministic sweep and model-proposed merge are automatic
+                // writes. Independently re-prove the same factual speaker/claim.
+                if (!verifiedSameFact(a, b, claimAuthors(library, actor, listOf(a, b)))) return@withTransaction null
                 val text = mergeText(a, b) ?: return@withTransaction null
                 if (original(library, requireNotNull(b.sourceRef)) == null) return@withTransaction null
                 guardRemoval(library, b)
@@ -254,7 +268,7 @@ class DreamMaintenance internal constructor(
         if (!allowed(library, actor)) return emptySet()
         val accepted = linkedSetOf<String>()
         val editable = rows.filter(::dreamEligible)
-        for (pair in exactPairs(editable)) {
+        for (pair in exactPairs(editable, claimAuthors(library, actor, editable))) {
             val a = editable.first { it.id == pair.id }
             val b = editable.first { it.id == pair.merge }
             if (attempt { apply(library, actor, a, b, op = "exact") } != null) accepted += listOf(a.id, b.id)
