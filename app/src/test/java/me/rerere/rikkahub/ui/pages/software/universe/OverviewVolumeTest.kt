@@ -40,6 +40,14 @@ class OverviewVolumeTest {
         }
     }
 
+    @Test fun openingUsesBothHalvesOfAnUprightPortraitWithoutStackingTheCentres() {
+        val view = opening(390f, 844f, 6)
+        assertEquals(0f, SKY_PITCH, 0f)
+        assertTrue(view.minOf { it.y } < 844f * .36f)
+        assertTrue(view.maxOf { it.y } > 844f * .64f)
+        assertTrue(view.all { it.x in it.radius..(390f-it.radius) && it.y in it.radius..(844f-it.radius) })
+    }
+
     @Test fun emptyAndCoincidentLayoutsStayInFrame() {
         assertTrue(opening(360f, 720f, 0).isEmpty())
         for ((w, h) in listOf(360f to 360f, 720f to 360f, 390f to 844f)) {

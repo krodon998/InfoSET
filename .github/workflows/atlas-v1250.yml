@@ -1,0 +1,133 @@
+name: InfoSET · V78–V83 Android evidence
+on:
+  push:
+    branches: [fix/tool-efficiency-reliability, preview/v1250-followup]
+    # The workflow-only signing gate does not change visuals.
+    paths-ignore: ['.github/workflows/migration-recovery.yml']
+permissions:
+  contents: read
+env:
+  INFOSET_CENTRAL_MIRROR: google
+  ATLAS_VARIANT: after
+jobs:
+  build-debug-capture:
+    if: github.repository == 'krodon998/InfoSET'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+      - working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build debug capture APKs once (never release-sign)
+        run: |
+          chmod +x gradlew
+          bash scripts/verify-tool-recovery.sh :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v1250-atlas-build
+          path: |
+            app/build/outputs/apk/github/debug/*x86_64*.apk
+            app/build/outputs/apk/androidTest/github/debug/*.apk
+          retention-days: 1
+          if-no-files-found: error
+  capture:
+    if: always() && !cancelled()
+    needs: build-debug-capture
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [memory, settings]
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: v1250-atlas-build
+          path: build/walkthrough-apks
+      - name: Confirm image and recording inspection tools
+        run: |
+          command -v ffmpeg && command -v ffprobe || { sudo apt-get update && sudo apt-get install -y ffmpeg; }
+          python3 -m py_compile scripts/capture-dot-walkthrough.py
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Use the exact Atlas native UI display path
+        run: |
+          Xvfb :97 -screen 0 1280x1600x24 -nolisten tcp > "$RUNNER_TEMP/walkthrough-xvfb.log" 2>&1 &
+          display_pid=$!
+          for attempt in {1..30}; do
+            kill -0 "$display_pid" || { cat "$RUNNER_TEMP/walkthrough-xvfb.log"; exit 1; }
+            [[ -S /tmp/.X11-unix/X97 ]] && break
+            sleep 1
+          done
+          test -S /tmp/.X11-unix/X97
+          echo "DISPLAY=:97" >> "$GITHUB_ENV"
+          echo "LIBGL_ALWAYS_SOFTWARE=true" >> "$GITHUB_ENV"
+          echo "GALLIUM_DRIVER=llvmpipe" >> "$GITHUB_ENV"
+          echo "LP_NUM_THREADS=2" >> "$GITHUB_ENV"
+      - uses: ReactiveCircus/android-emulator-runner@v2
+        with:
+          emulator-build: 13610412
+          api-level: 35
+          target: default
+          cores: 2
+          ram-size: 4096
+          emulator-options: -no-snapshot -no-window -memory 4096 -skin 720x1560 -gpu host -noaudio -no-boot-anim -camera-back none -camera-front none -feature -Vulkan
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: false
+          script: python3 scripts/atlas-v1250.py ${{ matrix.group }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v1250-scenes-${{ matrix.group }}
+          path: build/walkthrough/${{ matrix.group }}
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0
+  index:
+    needs: [build-debug-capture, capture]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: v1250-scenes-*
+          path: build/walkthrough-all
+          merge-multiple: false
+      - name: Build index from actual files; mark any uncaptured chapter
+        run: python3 scripts/atlas-v1250.py index build/walkthrough-all
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: InfoSET-V78-V83-Android
+          path: build/walkthrough-all
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0

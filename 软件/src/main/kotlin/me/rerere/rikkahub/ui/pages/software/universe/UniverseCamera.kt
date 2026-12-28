@@ -6,9 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import me.rerere.rikkahub.ui.pages.software.memoryGalaxyDragComponent
 import me.rerere.rikkahub.ui.pages.software.memoryPitchAfterVerticalDrag
-import me.rerere.rikkahub.ui.pages.software.memoryYawAfterHorizontalDrag
 import kotlin.math.PI
 
 @Stable
@@ -36,7 +34,6 @@ class UniverseCamera(
         dragX: Float,
         dragY: Float,
         focused: Boolean,
-        rotationDegrees: Float = 0f,
         viewportPx: Float = 0f,
     ) {
         if (focused) {
@@ -49,13 +46,11 @@ class UniverseCamera(
             pitch = (pitch - dragY * radiansPerPixel) % turn
             return
         }
-        val orbitX = memoryGalaxyDragComponent(dragX, focused)
-        val orbitY = memoryGalaxyDragComponent(dragY, focused)
-        sky.turn(orbitX * (.34f / 360f), orbitY * (.34f / 420f))
-        yaw =
-            memoryYawAfterHorizontalDrag(yaw, orbitX) +
-            rotationDegrees * (PI.toFloat() / 180f) * 0.35f
-        pitch = memoryPitchAfterVerticalDrag(pitch, orbitY)
+        // Orbit the catalogue, not the old flat chart: its near face follows the
+        // finger while its far side travels the other way. A level drag owns yaw only.
+        sky.turn(dragX * (.34f / 360f), dragY * (.34f / 420f))
+        yaw = (yaw + dragX / 360f) % (2f * PI.toFloat())
+        pitch = memoryPitchAfterVerticalDrag(pitch, dragY)
     }
 
     fun zoomBy(factor: Float) {

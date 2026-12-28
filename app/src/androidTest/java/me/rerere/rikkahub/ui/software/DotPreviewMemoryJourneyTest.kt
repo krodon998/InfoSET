@@ -318,7 +318,110 @@ class DotPreviewMemoryJourneyTest {
         }
     }
 
-    private fun withMemory(recordDemo: Boolean = false, body: (ActivityScenario<RouteActivity>, Fixture) -> Unit) {
+    // These are real page routes with disposable local fixtures. No account, model or GitHub calls.
+    @Test fun v1250Workbench() = withMemory(isolate = true) { scenario, f ->
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val koin = GlobalContext.get()
+        val actor = runBlocking { koin.get<SettingsStore>().awaitLoaded().assistantId }
+        val owner = actor.toString()
+        val session = me.rerere.rikkahub.data.repository.GalaxyReviews(ctx, actor, owner, f.galaxy)
+        val db = koin.get<me.rerere.rikkahub.data.db.AppDatabase>()
+        val path = me.rerere.rikkahub.data.repository.AIRE_LEDGER_LOCAL
+        val stamp = "a".repeat(40)
+        val bound = me.rerere.rikkahub.data.db.entity.MemoryFileEntity(owner, path,
+            "---\nkind: aire_ledger\nrevision: $stamp\nblob: $stamp\n---\nFixture", 10L)
+        check(session.read() == null)
+        val p = me.rerere.rikkahub.data.repository.ReviewProgress("fixture-run", f.galaxy, 1,
+            listOf(f.atom, "departed-fixture", f.atom), 0, 3, completed = 1, processedCursor = 3)
+        fun folder(id: String) = hasTestTag("memory.settings." + id)
+        try {
+            session.save(p)
+            runBlocking { db.memoryDao().upsertFile(bound) }
+            open(hasTestTag("memory.galaxy.settings"))
+            open(folder("process"))
+            open(folder("galaxies"))
+            await(hasText("当前 1 颗星"))
+            frame("v79-list")
+            open(hasText(f.name) and hasClickAction())
+            await(hasTestTag("memory.review.workCount") and hasText("上轮复核 · 3/3 项"))
+            await(hasTestTag("memory.review.liveCount") and hasText("当前 1 颗星"))
+            frame("v79-detail")
+            runBlocking {
+                @Suppress("DEPRECATION")
+                check(koin.get<MemoryGalaxyRepository>().removeAtomFromGalaxy(f.atom, f.galaxy))
+            }
+            await(hasTestTag("memory.review.liveCount") and hasText("当前 0 颗星"))
+            await(hasText("上轮复核 · 3/3 项"))
+            check(session.read() == p)
+            frame("v79-membership-changed")
+            session.clear(p.run)
+            absent(hasTestTag("memory.review.workCount"))
+            await(hasText("当前 0 颗星"))
+            back(scenario, hasText(f.name))
+            back(scenario, folder("galaxies"))
+            back(scenario, folder("settings"))
+            open(folder("settings"))
+            open(folder("process-settings"))
+            open(folder("decision-settings"))
+            await(hasContentDescription("刷新账本"))
+            absent(hasText("查看原文"))
+            compose.onNode(hasText("整理完成后同步总账本")).assertExists()
+            frame("v78-decision")
+            open(hasTestTag("memory.ledger.pull"))
+            await(hasText("确认读取"))
+            open(hasText("取消"))
+            check(runBlocking { db.memoryDao().getFile(owner, path) } == bound)
+        } finally {
+            if (session.read()?.run == p.run) session.clear(p.run)
+            runBlocking { db.memoryDao().deleteFile(owner, path) }
+        }
+    }
+
+    @Test fun v1250OverviewSwipe() = withMemory(isolate = true) { _, f ->
+        val tag = hasTestTag("memory.universe.semantic.galaxy/" + f.galaxy)
+        val canvas = compose.onNode(hasTestTag("memory.galaxy.canvas")).assertIsDisplayed()
+        compose.assertGalaxyOverview(f.galaxyCount)
+        await(tag)
+        compose.awaitUniverseFrame()
+        frame("v80-opening")
+        android.util.Log.i("DotMemoryPreview", "V1250_HORIZONTAL_BEGIN")
+        // Split a single continuous touch into display-paced pieces, not a synthetic camera pose.
+        canvas.performTouchInput { down(androidx.compose.ui.geometry.Offset(width * .22f, height * .47f)) }
+        for (i in 1..18) {
+            canvas.performTouchInput {
+                moveTo(androidx.compose.ui.geometry.Offset(width * (.22f + i * .028f), height * .47f), 45L)
+            }
+            compose.awaitUniverseFrame()
+            Thread.sleep(35L)
+        }
+        canvas.performTouchInput { up() }
+        compose.awaitUniverseFrame()
+        android.util.Log.i("DotMemoryPreview", "V1250_HORIZONTAL_END")
+        frame("v80-horizontal")
+        compose.onNode(tag).performSemanticsAction(SemanticsActions.OnClick)
+        await(hasTestTag("memory.galaxy.focused.info"))
+        settle()
+        open(hasContentDescription("返回全部星系") and hasClickAction())
+        compose.assertGalaxyOverview(f.galaxyCount)
+        frame("v80-return")
+    }
+
+    @Test fun v1250RecordType() = withMemory(recordDemo = true, isolate = true, longTitle = true) { _, f ->
+        val tag = hasTestTag("memory.universe.semantic.galaxy/" + f.galaxy)
+        await(tag)
+        compose.onNode(tag).performSemanticsAction(SemanticsActions.OnClick)
+        val title = hasTestTag("memory.galaxy.focused.name") and hasText(f.name)
+        await(title)
+        settle()
+        compose.onNode(title).assertIsDisplayed()
+        compose.onNode(hasContentDescription("切换星系") and hasClickAction()).assertIsDisplayed()
+        frame("v81-record")
+        open(hasTestTag("memory.record.face"))
+        await(hasTestTag("memory.record.lyrics"))
+        frame("v81-lyrics")
+    }
+
+    private fun withMemory(recordDemo: Boolean = false, isolate: Boolean = false, longTitle: Boolean = false, body: (ActivityScenario<RouteActivity>, Fixture) -> Unit) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val koin = GlobalContext.get()
         val store = koin.get<SettingsStore>()
@@ -327,7 +430,7 @@ class DotPreviewMemoryJourneyTest {
         val previous = runBlocking { store.awaitLoaded() }
         val files = koin.get<MemoryRepository>()
         var demoPath: String? = null
-        val assistant = Assistant(id = kotlin.uuid.Uuid.parse("5981c873-1722-438a-95b7-369cc7511aa7"),
+        val assistant = Assistant(id = if (isolate) kotlin.uuid.Uuid.random() else kotlin.uuid.Uuid.parse("5981c873-1722-438a-95b7-369cc7511aa7"),
             name = "预览专用 · 示例", useGlobalMemory = false,
             enableMemory = true, atomizationEnabled = false, atomizationModelEnabled = false)
         val owner = assistant.id.toString()
@@ -338,7 +441,10 @@ class DotPreviewMemoryJourneyTest {
                         memoryUniverseV2 = true)
                 }
                 galaxies.ensurePrimaryGalaxies(owner)
-                val target = galaxies.observe(owner).first().first { it.seedKey == "about_yin" }
+                val longName = "经由遥远星尘抵达的那一束晨光与所有仍然记得的回声"
+                if (longTitle) koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>()
+                    .create(owner, me.rerere.rikkahub.data.memory.universe.UniverseActor.User, longName)
+                val target = galaxies.observe(owner).first().first { if (longTitle) it.name == longName else it.seedKey == "about_yin" }
                 val atom = atoms.create(memoryId = owner, statement = "示例：晴日读书，记录海边的微光。",
                     occurredAt = 1_900_000_000_000L, topic = "示例记忆", importance = .9, pinned = true)
                 @Suppress("DEPRECATION")

@@ -48,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
@@ -216,42 +217,6 @@ private fun McpServerItem(
     val mcpManager = koinInject<McpManager>()
     val status by mcpManager.getStatus(item).collectAsStateWithLifecycle(McpStatus.Idle)
     var showDeleteDialog by remember { mutableStateOf(false) }
-    var errorDetail by remember { mutableStateOf<McpStatus.Error?>(null) }
-
-    errorDetail?.let { error ->
-        val context = LocalContext.current
-        val fullText = error.detail ?: error.message
-        SoftwareAlertDialog(
-            onDismissRequest = { errorDetail = null },
-            title = { Text(item.commonOptions.name.ifBlank { "MCP" }) },
-            text = {
-                SelectionContainer {
-                    Text(
-                        text = fullText,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier
-                            .heightIn(max = 320.dp)
-                            .verticalScroll(rememberScrollState()),
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        context.writeClipboardText(fullText)
-                        errorDetail = null
-                    }
-                ) {
-                    Text(stringResource(R.string.copy))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { errorDetail = null }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
-        )
-    }
     Card(
         onClick = { onEdit(item) },
         modifier = modifier,
@@ -320,16 +285,17 @@ private fun McpServerItem(
                         }
                     }
                 }
-                if (status is McpStatus.Error) {
-                    val error = status as McpStatus.Error
-                    Text(
-                        text = error.message,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.clickable { errorDetail = error },
-                    )
+                if (status is McpStatus.Error || status == McpStatus.NeedsAuthorization) {
+                    val safeDetail by mcpManager.diagnostic(item).collectAsStateWithLifecycle(null)
+                    val error = status as? McpStatus.Error
+                    val receipt = error?.detail ?: safeDetail
+                    if (error != null || receipt != null) {
+                        McpFailureRow(
+                            title = item.commonOptions.name.ifBlank { "MCP" },
+                            summary = error?.message ?: "查看连接诊断",
+                            detail = receipt ?: error?.message.orEmpty(),
+                        )
+                    }
                 }
                 if (status == McpStatus.NeedsAuthorization) {
                     val context = LocalContext.current
@@ -384,6 +350,45 @@ private fun McpServerItem(
         onDismiss = { showDeleteDialog = false },
     ) {
         Text(stringResource(R.string.common_delete_confirm_message, item.commonOptions.name))
+    }
+}
+
+/** The actual inline failure and copy sheet shared with Android visual acceptance. */
+@Composable
+internal fun McpFailureRow(title: String, summary: String, detail: String) {
+    var expanded by remember(detail) { mutableStateOf(false) }
+    val context = LocalContext.current
+    Text(
+        text = summary,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.error,
+        maxLines = 3,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.testTag("mcp.failure.open").clickable { expanded = true },
+    )
+    if (expanded) {
+        SoftwareAlertDialog(
+            onDismissRequest = { expanded = false },
+            title = { Text(title) },
+            text = {
+                SelectionContainer {
+                    Text(
+                        text = detail, style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("mcp.failure.detail").heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState()),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    modifier = Modifier.testTag("mcp.failure.copy"),
+                    onClick = { context.writeClipboardText(detail); expanded = false },
+                ) { Text(stringResource(R.string.copy)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { expanded = false }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
     }
 }
 

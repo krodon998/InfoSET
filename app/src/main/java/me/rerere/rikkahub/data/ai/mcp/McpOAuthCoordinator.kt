@@ -116,19 +116,27 @@ internal class McpOAuthCoordinator(
                 persistOAuthState(config.id, updated)
                 config.clone(commonOptions = config.commonOptions.copy(oauth = updated))
             }.getOrElse {
+                if (it is CancellationException) throw it
                 Log.w(TAG, "Token refresh failed for ${config.id} (${it.javaClass.simpleName})")
                 config
             }
         }
     }
 
-    suspend fun needsAuthorization(config: McpServerConfig, error: Throwable): Boolean {
+    suspend fun needsAuthorization(config: McpServerConfig, error: Throwable, receipt: McpDiagnostic? = null): Boolean {
         if (config.commonOptions.headers.any { it.first.equals("Authorization", ignoreCase = true) }) {
             return false
         }
+        // The presence of OAuth metadata alone does not explain an observed timeout,
+        // non-auth HTTP failure, or disconnected socket; don't replace that diagnosis.
+        val diagnostic = receipt ?: McpDiagnostic.capture(error, McpPhase.INITIALIZE, config.transportKind)
+        diagnostic.httpStatus?.let { return it == 401 }
+        if (diagnostic.kind !in setOf(McpFailureKind.UNKNOWN, McpFailureKind.PROTOCOL)) return false
         if (looksUnauthorized(error)) return true
+        if (diagnostic.rpcCode != null) return false
         return runCatching { discoveryClient.discoverProtectedResource(config.serverUrl) }
             .onFailure {
+                if (it is CancellationException) throw it
                 Log.i(TAG, "OAuth probe failed for ${config.id} (${it.javaClass.simpleName})")
             }
             .isSuccess

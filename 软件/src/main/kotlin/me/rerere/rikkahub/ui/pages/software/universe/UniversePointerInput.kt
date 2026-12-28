@@ -131,7 +131,7 @@ fun Modifier.universePointerInput(
             }
         }
         .pointerInput(runtime) {
-            detectTransformGestures { _, pan, gestureZoom, rotation ->
+            detectTransformGestures { _, pan, gestureZoom, _ ->
                 if (!enabledState.value || runtime.autoEnterTriggered || !runtime.inAperture) {
                     return@detectTransformGestures
                 }
@@ -159,7 +159,6 @@ fun Modifier.universePointerInput(
                         dragX = pan.x,
                         dragY = pan.y,
                         focused = focused,
-                        rotationDegrees = rotation,
                     )
                 }
                 camera.zoomBy(gestureZoom)

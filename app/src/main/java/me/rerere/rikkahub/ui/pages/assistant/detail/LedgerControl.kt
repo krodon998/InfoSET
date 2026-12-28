@@ -17,12 +17,10 @@ import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.updateMemorySync
 import me.rerere.rikkahub.ui.components.ui.SetGlassSwitch
-import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
 import me.rerere.rikkahub.data.memory.universe.UniverseActor
 import me.rerere.rikkahub.data.repository.*
-import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import org.koin.compose.koinInject
@@ -39,7 +37,6 @@ internal fun LedgerControl(library: String, owner: Uuid? = null) = key(library, 
     val settings by store.settingsFlow.collectAsState()
     val syncEnabled = settings.memorySync[library]?.canonicalWriteEnabled == true
     var confirmSync by remember { mutableStateOf(false) }
-    val nav = LocalNavController.current
     val scope = rememberCoroutineScope()
     val ledger = remember(db, files, service) { AireLedger(db, files, service) }
     val file by remember(files) { files.observeLedger(library) }.collectAsState(initial = null)
@@ -104,12 +101,6 @@ internal fun LedgerControl(library: String, owner: Uuid? = null) = key(library, 
                 else androidx.compose.material3.Icon(HugeIcons.Link01,
                     if (revision == null) "接入并归类" else "刷新账本")
             }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            if (revision != null) TextButton(
-                onClick = { nav.navigate(Screen.MemoryFile(library, AIRE_LEDGER_LOCAL)) },
-                enabled = !busy,
-            ) { Text("查看原文") }
         }
         }
         formItem {

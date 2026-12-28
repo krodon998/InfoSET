@@ -392,28 +392,11 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
                             Text(if (draft.presets.size >= 100) "已满 100 项" else "另存为")
                         }
                         }
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(
-                                selected = draft.activePresetId == null,
-                                enabled = canSave,
-                                onClick = { draft = draft.copy(activePresetId = null) },
-                                label = { Text("当前配置") },
-                            )
-                            draft.presets.forEach { preset ->
-                                key(preset.id) {
-                                    ContextPresetChip(
-                                        preset = preset,
-                                        active = draft.activePresetId == preset.id,
-                                        enabled = canSave,
-                                        version = draft.version,
-                                        onSelect = { draft = draft.copy(activePresetId = preset.id) },
-                                        onRename = { managePreset(preset.id, it) },
-                                        onExport = { exportPreset(preset.id) },
-                                        onDelete = { managePreset(preset.id, null) },
-                                    )
-                                }
-                            }
-                        }
+                        ContextPresetPicker(draft, canSave,
+                            onSelect = { draft = draft.copy(activePresetId = it) },
+                            onRename = { id, name -> managePreset(id, name) },
+                            onDelete = { id -> managePreset(id, null) },
+                            onExport = ::exportPreset)
 
                     }
                 }

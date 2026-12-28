@@ -247,6 +247,16 @@ internal fun observedVerifiedMemoryFile(library: String, path: String): MemoryFi
     }.collectAsStateWithLifecycle(initialValue = null).value
 }
 
+/** One Room projection for both list and detail. Null means loading; an absent row after emission is zero. */
+@Composable
+private fun currentGalaxySizes(db: AppDatabase, library: String): Map<String, Int>? = key(db, library) {
+    remember(db, library) {
+        db.memoryGalaxyDao().observeVisibleMembershipCounts(library).map { counts ->
+            counts.associate { it.galaxyId to it.atomCount }
+        }
+    }.collectAsStateWithLifecycle(initialValue = null).value
+}
+
 @Composable
 internal fun GalaxyWorkspace(header: ArchiveActions, library: String, rows: List<MemoryGalaxy>, assistant: Assistant,
     running: Boolean = false, open: (String, String) -> Unit) {
@@ -262,11 +272,7 @@ internal fun GalaxyWorkspace(header: ArchiveActions, library: String, rows: List
     ArchiveBindings(header, !busy, { showRemoved = true }, { input = ""; create = true })
     MemoryNotice(note) { note = "" }
     val db = koinInject<AppDatabase>()
-    val visibleCounts by remember(db, library) {
-        db.memoryGalaxyDao().observeVisibleMembershipCounts(library).map { counts ->
-            counts.associate { it.galaxyId to it.atomCount }
-        }
-    }.collectAsStateWithLifecycle(initialValue = null)
+    val visibleCounts = currentGalaxySizes(db, library)
     val app = LocalContext.current.applicationContext
     active.forEach { galaxy ->
         key(assistant.id, library, galaxy.id) {
@@ -276,7 +282,7 @@ internal fun GalaxyWorkspace(header: ArchiveActions, library: String, rows: List
                 report == null -> "未整理"
                 report.pending > 0 -> "待审 ${report.pending}"
                 report.failed -> "可重试"
-                report.done -> "已整理"
+                report.done -> "上轮完成"
                 report.paused -> "已暂停"
                 else -> report.label
             }
@@ -285,7 +291,7 @@ internal fun GalaxyWorkspace(header: ArchiveActions, library: String, rows: List
                 .padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(galaxy.name)
-                    Text(visibleCounts?.let { "${it[galaxy.id] ?: 0} 颗星" } ?: "读取星数",
+                    Text(visibleCounts?.let { "当前 ${it[galaxy.id] ?: 0} 颗星" } ?: "读取星数",
                         style = MaterialTheme.typography.labelSmall)
                 }
                 Text(detail, style = MaterialTheme.typography.labelMedium)
@@ -1201,12 +1207,19 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                 }
                 val taskKeys = setOf("galaxy-review/${source.id}")
                 GalaxyReviewSteps(p, assistant.id.toString(), library, taskKeys, signal?.active == true)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    val reviewed = p?.let { (it.completed * 16).coerceAtMost(it.ids.size) } ?: 0
-                    Text("已处理 $reviewed/${p?.ids?.size ?: source.atomIds.size}" +
-                        (p?.notes?.size?.takeIf { it > 0 }?.let { " · 待审 $it" } ?: ""))
+                val liveSize = currentGalaxySizes(db, library)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Top) {
+                    Column(Modifier.weight(1f)) {
+                        Text(liveSize?.let { "当前 ${it[source.id] ?: 0} 颗星" } ?: "读取星数",
+                            Modifier.testTag("memory.review.liveCount"))
+                        if (p != null) Text(p.workCountLabel +
+                            (p.notes.size.takeIf { it > 0 }?.let { " · 待审 $it" } ?: ""),
+                            Modifier.testTag("memory.review.workCount"), style = MaterialTheme.typography.bodySmall)
+                    }
                     Text(if (p?.pauseRequested == true) "本批完成后暂停" else signal?.title ?: p?.label ?: "未整理",
-                        Modifier.testTag("memory.review.status"))
+                        Modifier.weight(1f).testTag("memory.review.status"),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.End)
                 }
                 if (!enabled) Text(when {
                     !assistant.enableMemory -> "在基础与共享里开启记忆。"

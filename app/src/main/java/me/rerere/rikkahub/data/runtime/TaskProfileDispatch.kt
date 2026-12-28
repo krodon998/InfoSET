@@ -19,6 +19,7 @@ import me.rerere.rikkahub.data.datastore.ModelCandidateRef
 import me.rerere.rikkahub.data.datastore.TaskInstructionRole
 import me.rerere.rikkahub.data.datastore.TaskModelKey
 import me.rerere.rikkahub.data.datastore.TaskModelProfile
+import me.rerere.rikkahub.data.datastore.secretaryRows
 import me.rerere.rikkahub.data.datastore.allowedInstructionRoles
 import java.io.IOException
 
@@ -34,7 +35,8 @@ internal fun TaskModelProfile.checkCandidate(ref: ModelCandidateRef) {
  * Existing mandatory task instructions and evidence remain unchanged. No source retrieval occurs here. */
 internal fun TaskModelProfile.projectInstructions(key: TaskModelKey, messages: List<UIMessage>,
                                                   model: Model): List<UIMessage> {
-    val active = instructions.orEmpty().filter { it.enabled && (it.modelIds.isEmpty() || model.modelId in it.modelIds) }
+    val rows = if (key == TaskModelKey.SECRETARY) secretaryRows() else instructions.orEmpty()
+    val active = rows.filter { it.enabled && (it.modelIds.isEmpty() || model.modelId in it.modelIds) }
     if (active.isEmpty()) return messages
     if (key == TaskModelKey.TRANSLATION && ModelRegistry.QWEN_MT.match(model.modelId)) {
         throw TaskProfileBoundaryException("该专用翻译协议只接受原文；请关闭自定义上下文或选择通用翻译模型。")

@@ -84,8 +84,8 @@ internal fun BoxScope.RecordFaces(
     val gold = if (p.night) Color(0xFFFFD285) else Color(0xFF886020)
     val compact = Infoset.env.fontScale > 1.30f ||
         androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 690
-    val headline = if (compact) t.section else t.heading.copy(fontSize = 30.sp, lineHeight = 38.sp)
-    val countStyle = if (compact) t.mono else t.mono.copy(fontSize = 14.sp, lineHeight = 22.sp)
+    val headline = t.heading.copy(fontSize = if (compact) 20.sp else 24.sp, lineHeight = if (compact) 26.sp else 31.sp)
+    val countStyle = t.mono.copy(fontSize = if (compact) 11.sp else 12.sp, lineHeight = if (compact) 16.sp else 18.sp)
     if (turn < 1f) {
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
             // The outside measurement includes the dock/navigation reservation as well as the actual text/controls.
@@ -111,10 +111,10 @@ internal fun BoxScope.RecordFaces(
                 IText("·  $important 颗", countStyle, color = gold)
                 IText("·  $dormant 颗", countStyle, color = p.ink2)
             }
-            Text(track?.statement ?: "这个星系还没有记忆", style = if (compact) t.body else t.bodyLong.copy(fontSize = 19.sp), color = p.ink,
+            Text(track?.statement ?: "这个星系还没有记忆", style = t.bodyLong.copy(fontSize = if (compact) 14.sp else 16.sp, lineHeight = if (compact) 21.sp else 25.sp), color = p.ink,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth().clickable(enabled = track != null && detailInteractive) { track?.let { star(it.id) } }
-                    .padding(horizontal = 8.dp, vertical = if (compact) 5.dp else 16.dp))
+                    .padding(horizontal = 8.dp, vertical = if (compact) 5.dp else 10.dp))
             Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalAlignment = Alignment.End) {
                 val fraction = if (track == null) 0f else (index + 1f) / tracks.size
                 val progress by animateFloatAsState(fraction, if (motion && index > 0) tween(340) else snap(),

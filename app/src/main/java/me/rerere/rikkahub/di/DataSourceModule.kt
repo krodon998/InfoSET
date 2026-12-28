@@ -230,6 +230,7 @@ val dataSourceModule = module {
             filesManager = get(),
             githubAccountManager = get(),
             daddyHomeRepository = get(),
+            diagnosticCenter = get(),
         )
     }
 

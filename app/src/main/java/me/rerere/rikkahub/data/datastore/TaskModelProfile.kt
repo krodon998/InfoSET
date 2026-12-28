@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.datastore
 
 import kotlinx.serialization.Serializable
+import me.rerere.rikkahub.data.ai.ContextPreset
 import me.rerere.ai.provider.providers.openai.OfficialOpenAITier
 import kotlin.uuid.Uuid
 
@@ -82,6 +83,9 @@ data class TaskModelProfile(
     val instructions: List<TaskContextInstruction>? = null,
     val serviceTier: OfficialOpenAITier? = null,
     val revision: Long = 0,
+    // Omitted on all existing records. A secretary owns the controls over her own instruction IDs.
+    val secretaryPresets: List<ContextPreset> = emptyList(),
+    val activeSecretaryPresetId: String? = null,
 )
 
 fun TaskModelKey.allowedInstructionRoles(): Set<TaskInstructionRole> = when (this) {
@@ -166,6 +170,7 @@ internal fun Settings.withTaskModelProfile(ownerId: Uuid?, key: TaskModelKey, pr
             value.serviceTier == null && value.instructions.orEmpty().isEmpty())
         if (key == TaskModelKey.FAST_DEFAULT) require(value.maxOutputTokens == null && value.contextTokens == null &&
             value.serviceTier == null && value.instructions.orEmpty().isEmpty())
+        value.validateSecretaryPresets(key)
         val instructions = value.instructions.orEmpty()
         require(instructions.size <= 32 && instructions.map { it.id }.distinct().size == instructions.size)
         require(instructions.all { it.id.isNotBlank() && it.text.isNotBlank() && it.text.length <= 64_000 &&

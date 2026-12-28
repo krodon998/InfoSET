@@ -1,6 +1,13 @@
 package me.rerere.rikkahub.ui.pages.setting
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.FilterChip
+import androidx.compose.runtime.key
+import me.rerere.rikkahub.data.ai.ContextConfiguration
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,8 +48,10 @@ internal fun ContextPresetChip(
     version: Int,
     onSelect: () -> Unit,
     onRename: (String) -> Unit,
-    onExport: () -> Unit,
+    onExport: (() -> Unit)?,
     onDelete: () -> Unit,
+    deleteNote: String = "基础插槽和其他预设都会保留，可通过「恢复上一版」撤销。",
+    baseLabel: String = "当前配置",
 ) {
     var popup by rememberSaveable(preset.id, version) { mutableStateOf("") }
     var name by rememberSaveable(preset.id, version) { mutableStateOf(preset.name) }
@@ -72,7 +81,7 @@ internal fun ContextPresetChip(
                 text = { Text("重命名") }, modifier = Modifier.testTag("$id.rename"),
                 onClick = { name = preset.name; popup = "rename" },
             )
-            DropdownMenuItem(
+            if (onExport != null) DropdownMenuItem(
                 text = { Text("导出 Markdown（.md）") }, modifier = Modifier.testTag("$id.export"),
                 onClick = { popup = ""; onExport() },
             )
@@ -111,8 +120,8 @@ internal fun ContextPresetChip(
             title = { Text("删除预设「${preset.name}」？") },
             text = {
                 Column {
-                    if (active) Text("删除后将回到「当前配置」。")
-                    Text("基础插槽和其他预设都会保留，可通过「恢复上一版」撤销。")
+                    if (active) Text("删除后将回到「$baseLabel」。")
+                    Text(deleteNote)
                 }
             },
             confirmButton = {
@@ -123,5 +132,26 @@ internal fun ContextPresetChip(
             },
             dismissButton = { TextButton(onClick = { popup = "" }) { Text("取消") } },
         )
+    }
+}
+
+/** Shared selector for the full narration workbench and the capability-limited secretary projection. */
+@Composable
+internal fun ContextPresetPicker(
+    configuration: ContextConfiguration, enabled: Boolean, baseLabel: String = "当前配置",
+    onSelect: (String?) -> Unit, onRename: (String, String) -> Unit,
+    onDelete: (String) -> Unit, onExport: ((String) -> Unit)? = null,
+    deleteNote: String = "基础插槽和其他预设都会保留，可通过「恢复上一版」撤销。",
+) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(selected = configuration.activePresetId == null, enabled = enabled,
+            onClick = { onSelect(null) }, label = { Text(baseLabel) },
+            modifier = Modifier.testTag("context.preset.default"))
+        configuration.presets.forEach { preset -> key(preset.id) {
+            ContextPresetChip(preset, configuration.activePresetId == preset.id, enabled, configuration.version,
+                onSelect = { onSelect(preset.id) }, onRename = { onRename(preset.id, it) },
+                onExport = onExport?.let { action -> { action(preset.id) } },
+                onDelete = { onDelete(preset.id) }, deleteNote = deleteNote, baseLabel = baseLabel)
+        } }
     }
 }

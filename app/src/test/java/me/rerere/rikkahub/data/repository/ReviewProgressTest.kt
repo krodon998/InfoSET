@@ -5,6 +5,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReviewProgressTest {
+    @Test fun receiptCountsVisitedQueueEntriesNotLiveMembersOrCompletedTimesBatchSize() {
+        val p = ReviewProgress("r", "g", 1, listOf("first", "second", "first"), 0, Int.MAX_VALUE,
+            completed = 1, processedCursor = 1)
+        assertEquals("本轮复核 · 1/3 项", p.workCountLabel)
+        assertEquals("上轮复核 · 3/3 项", p.advance(1, emptyList(), 0).workCountLabel)
+        val restarted = ReviewProgress("r2", "g", 2, listOf("second"), 0, Int.MAX_VALUE)
+        assertEquals("本轮复核 · 0/1 项", restarted.workCountLabel)
+        assertEquals("本轮复核 · 1/3 项", p.workCountLabel)
+    }
+
     @Test fun affectedGalaxyScopePersistsAndCanReportDeferredGlobalDecision() {
         val scoped = ReviewProgress("run", "source", 1, emptyList(), 0, Int.MAX_VALUE,
             pendingDecision = true, affectedGalaxyIds = setOf("source"))

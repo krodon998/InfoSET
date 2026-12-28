@@ -93,6 +93,9 @@ internal data class ReviewProgress(
     }
 
     val processedStart: Int get() = (processedCursor ?: completed * 16).coerceAtMost(ids.size)
+    // Snapshot queue entries may repeat a changed atom. This is work performed, not membership.
+    val workCountLabel: String get() =
+        (if (done) "上轮复核" else "本轮复核") + " · ${processedStart}/${ids.size} 项"
     val total: Int get() = completed + (ids.size - processedStart + 15) / 16
     val readyForDecision: Boolean get() = completed >= total && ledgerCursor >= ledgerIds.size && pendingDecision
     val done: Boolean get() = completed >= total && ledgerCursor >= ledgerIds.size && !pendingDecision

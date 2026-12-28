@@ -13,6 +13,10 @@ internal fun ChatError.diagnosticText(): String = buildString {
         appendLine("providerId: ${model.providerId}")
         appendLine("modelId: ${model.modelId}")
     }
+    if (error is me.rerere.rikkahub.data.ai.mcp.SafeMcpDiagnosticException) {
+        appendLine(error.receipt.safeText())
+        return@buildString
+    }
     val causeChain = generateSequence(error) { it.cause }.take(8).toList()
     causeChain.forEachIndexed { i, cause ->
         appendLine("exception[$i]: ${cause.javaClass.name}")

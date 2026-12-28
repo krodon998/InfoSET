@@ -25,6 +25,7 @@ import me.rerere.rikkahub.data.ai.NARRATION_PERSPECTIVE
 import me.rerere.rikkahub.data.ai.prompts.*
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.TaskModelKey
+import me.rerere.rikkahub.ui.pages.setting.SecretaryContextWorkbench
 import me.rerere.rikkahub.ui.pages.setting.TaskProfileContextEditor
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.PromptBook
@@ -41,7 +42,7 @@ internal fun AssistantPromptStudio(
 ) {
     val tabs = if (actor.isSecretary) listOf("工作指令", "上下文编排") else listOf("叙说与模板", "上下文编排", "任务提示词")
     val pager = rememberPagerState { tabs.size }
-    var secretaryContext by remember(actor.id) { mutableStateOf(false) }
+    val tabScope = rememberCoroutineScope()
     LaunchedEffect(active, pager.currentPage, actor.isSecretary) {
         onContextVisible(active && pager.currentPage == 1 && !actor.isSecretary)
     }
@@ -71,14 +72,8 @@ internal fun AssistantPromptStudio(
             userScrollEnabled = false) { tab ->
             when (tab) {
                 0 -> narration()
-                1 -> if (actor.isSecretary) {
-                    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("只给秘书的受托工作配置说明，不读取叙说或私人记忆。")
-                        Button({ secretaryContext = true }) { Text("编辑秘书上下文编排") }
-                    }
-                    if (secretaryContext) TaskProfileContextEditor(settings, actor.id, TaskModelKey.SECRETARY,
-                        update = { edit -> vm.updateSettings(edit) }, close = { secretaryContext = false })
-                } else ContextWorkbenchPage(forAssistant = actor.id)
+                1 -> if (actor.isSecretary) SecretaryContextWorkbench(actor.id, { tabScope.launch { pager.animateScrollToPage(0) } })
+                     else ContextWorkbenchPage(forAssistant = actor.id)
                 else -> TaskPrompts(actor, settings, vm, TaskPrompt.entries.filterNot { it.group == "记忆" || it == TaskPrompt.COMPRESSION }.toSet(), active = active && pager.currentPage == 2)
             }
         }

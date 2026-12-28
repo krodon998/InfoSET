@@ -139,38 +139,7 @@ internal fun TaskProfileContextEditor(settings: Settings, owner: Uuid?, task: Ta
                 Text("这些说明只附加到本任务获准输入；不会读取其他 Agent 的对话、私库或未授权来源。",
                     style = MaterialTheme.typography.bodySmall)
                 if (roles.isEmpty()) Text("本任务使用既有完整编排或非文本协议。")
-                rows.forEachIndexed { index, row -> key(row.id) {
-                    fun rewrite(next: TaskContextInstruction) { rows = rows.toMutableList().also { it[index] = next } }
-                    HorizontalDivider()
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("说明 ${index + 1}", style = MaterialTheme.typography.titleSmall)
-                        Switch(row.enabled, { rewrite(row.copy(enabled = it)) })
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        roles.forEach { role -> FilterChip(selected = row.role == role,
-                            onClick = { rewrite(row.copy(role = role)) },
-                            label = { Text(if (role == TaskInstructionRole.SYSTEM) "系统" else "用户") }) }
-                    }
-                    OutlinedTextField(row.text, { rewrite(row.copy(text = it.take(64000))) },
-                        label = { Text("正文") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
-                    var modelIdsInput by remember(row.id) { mutableStateOf(row.modelIds.joinToString(",")) }
-                    OutlinedTextField(modelIdsInput, {
-                        modelIdsInput = it
-                        rewrite(row.copy(modelIds = it.split(",").map(String::trim).filter(String::isNotBlank).toSet()))
-                    }, label = { Text("仅指定模型 ID（可选，逗号分隔）") }, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(row.tokenBudget?.toString().orEmpty(), {
-                        rewrite(row.copy(tokenBudget = it.filter(Char::isDigit).take(9).toIntOrNull()))
-                    }, label = { Text("本说明 token 预算（可选）") }, singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TextButton(enabled = index > 0, onClick = { rows = rows.toMutableList().also { it.removeAt(index); it.add(index - 1, row) } }) { Text("上移") }
-                        TextButton(enabled = index < rows.lastIndex, onClick = { rows = rows.toMutableList().also { it.removeAt(index); it.add(index + 1, row) } }) { Text("下移") }
-                        TextButton({ rows = rows.filterNot { it.id == row.id } }) { Text("删除") }
-                    }
-                } }
-                TextButton(enabled = roles.isNotEmpty() && rows.size < 32, onClick = {
-                    rows = rows + TaskContextInstruction(Uuid.random().toString(), "", roles.first())
-                }) { Text("添加说明") }
+                TaskInstructionFields(rows, roles) { rows = it }
                 TextButton({
                     update { current -> current.withTaskModelProfile(owner, task,
                         current.localTaskModelProfile(owner, task).copy(instructions = null)) }
@@ -184,4 +153,42 @@ internal fun TaskProfileContextEditor(settings: Settings, owner: Uuid?, task: Ta
             close()
         }) { Text("保存") } },
         dismissButton = { TextButton(close) { Text("取消") } })
+}
+
+/** Both the task dialog and scoped context workbench edit the same instruction fields. */
+@Composable
+internal fun TaskInstructionFields(rows: List<TaskContextInstruction>, roles: Set<TaskInstructionRole>,
+                                   change: (List<TaskContextInstruction>) -> Unit) {
+    rows.forEachIndexed { index, row -> key(row.id) {
+        fun rewrite(next: TaskContextInstruction) { change(rows.toMutableList().also { it[index] = next }) }
+        HorizontalDivider()
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("说明 ${index + 1}", style = MaterialTheme.typography.titleSmall)
+            Switch(row.enabled, { rewrite(row.copy(enabled = it)) })
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            roles.forEach { role -> FilterChip(selected = row.role == role,
+                onClick = { rewrite(row.copy(role = role)) },
+                label = { Text(if (role == TaskInstructionRole.SYSTEM) "系统" else "用户") }) }
+        }
+        OutlinedTextField(row.text, { rewrite(row.copy(text = it.take(64000))) },
+            label = { Text("正文") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+        var modelIdsInput by remember(row.id) { mutableStateOf(row.modelIds.joinToString(",")) }
+        OutlinedTextField(modelIdsInput, {
+            modelIdsInput = it
+            rewrite(row.copy(modelIds = it.split(",").map(String::trim).filter(String::isNotBlank).toSet()))
+        }, label = { Text("仅指定模型 ID（可选，逗号分隔）") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(row.tokenBudget?.toString().orEmpty(), {
+            rewrite(row.copy(tokenBudget = it.filter(Char::isDigit).take(9).toIntOrNull()))
+        }, label = { Text("本说明 token 预算（可选）") }, singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(enabled = index > 0, onClick = { change(rows.toMutableList().also { it.removeAt(index); it.add(index - 1, row) }) }) { Text("上移") }
+            TextButton(enabled = index < rows.lastIndex, onClick = { change(rows.toMutableList().also { it.removeAt(index); it.add(index + 1, row) }) }) { Text("下移") }
+            TextButton({ change(rows.filterNot { it.id == row.id }) }) { Text("删除") }
+        }
+    } }
+    TextButton(enabled = roles.isNotEmpty() && rows.size < 32, onClick = {
+        change(rows + TaskContextInstruction(Uuid.random().toString(), "", roles.first()))
+    }) { Text("添加说明") }
 }

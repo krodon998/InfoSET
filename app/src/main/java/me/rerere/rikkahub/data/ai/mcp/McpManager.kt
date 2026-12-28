@@ -5,6 +5,8 @@ import me.rerere.ai.core.isPrivateVaultTool
 import android.content.Context
 import androidx.core.net.toUri
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpResponseValidator
+import me.rerere.rikkahub.service.AppDiagnosticCenter
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.sse.SSE
@@ -51,6 +53,7 @@ class McpManager(
     private val filesManager: FilesManager,
     private val githubAccountManager: GitHubAccountManager,
     daddyHomeRepository: DaddyHomeRepository,
+    private val diagnosticCenter: AppDiagnosticCenter,
 ) {
     private val githubCallGuard = GitHubMcpCallGuard(githubAccountManager, daddyHomeRepository)
     private val okHttpClient = OkHttpClient.Builder()
@@ -71,6 +74,7 @@ class McpManager(
                 isLenient = true
             })
         }
+        HttpResponseValidator { validateResponse { McpSetupTrace.observe(it) } }
         install(SSE)
     }
 
@@ -232,7 +236,20 @@ class McpManager(
 
     suspend fun removeClient(config: McpServerConfig) = sessionRegistry.removeClient(config)
 
-    suspend fun syncAll() = sessionRegistry.syncAll()
+    // Only explicit pull-to-refresh surfaces global cards. Background failures stay in the
+    // corresponding MCP row and safe logs instead of interrupting unrelated conversations.
+    suspend fun syncAll() {
+        sessionRegistry.syncAll()
+        statusStore.lastDiagnostics.value.forEach { (id, receipt) ->
+            val current = statusStore.status.value[id]
+            if (current is McpStatus.Error || current == McpStatus.NeedsAuthorization) {
+                diagnosticCenter.report(SafeMcpDiagnosticException(receipt), title = "MCP · ${receipt.summary}")
+            }
+        }
+    }
+
+    internal fun diagnostic(config: McpServerConfig): Flow<String?> =
+        statusStore.lastDiagnostics.map { it[config.id]?.safeText() }.distinctUntilChanged()
 
     fun startAuthorization(config: McpServerConfig, context: Context) {
         oauthCoordinator.startAuthorization(config, context)

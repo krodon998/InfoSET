@@ -431,7 +431,7 @@ fun MemoryUniverseScreen(
                 val current = focused
                 if (current != null && snapshot.version != 0L && snapshot.activeGalaxies.none { it.id == current }) {
                     focused = null
-                    camera.applyPose(overviewReturnPose ?: CameraPose(-.34f, .56f, 1f, 0f, 0f, 0f))
+                    camera.applyPose(overviewReturnPose ?: OVERVIEW_HOME)
                 }
                 if (firstGalaxy != focused) {
                     firstGalaxy = focused
@@ -523,7 +523,7 @@ fun MemoryUniverseScreen(
                         val previousId = previous?.focusedGalaxyId
                         val lens = previousId?.let { GalaxyLens.from(built, it) }
                         focusLens = lens
-                        val destination = overviewReturnPose ?: CameraPose(-.34f, .56f, 1f, 0f, 0f, 0f)
+                        val destination = overviewReturnPose ?: OVERVIEW_HOME
                         val start = lens?.overview(leaving) ?: destination
                         camera.applyPose(if (outgoing == null) destination else start)
                         settleAt = destination
@@ -903,7 +903,7 @@ fun MemoryUniverseScreen(
                 crossing = null
                 focused = firstGalaxy?.takeIf { key -> snapshot.activeGalaxies.any { it.id == key } }
                 mode = MemoryDisplayMode.ARCHIVE
-                camera.applyPose(archivePose ?: overviewReturnPose ?: CameraPose(-.34f, .56f, 1f, 0f, 0f, 0f))
+                camera.applyPose(archivePose ?: overviewReturnPose ?: OVERVIEW_HOME)
                 selectedId = id.takeIf { snapshot.atoms.any { atom -> atom.id == id } }
                 if (selectedId == null) archiveReaderId = null
             }

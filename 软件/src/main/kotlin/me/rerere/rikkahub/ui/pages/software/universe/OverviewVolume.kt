@@ -7,7 +7,8 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 internal const val SKY_YAW = -.34f
-internal const val SKY_PITCH = .56f
+internal const val SKY_PITCH = 0f
+internal val OVERVIEW_HOME = CameraPose(SKY_YAW, SKY_PITCH, 1f, 0f, 0f, 0f)
 
 /**
  * Compose the opening view once at scene construction. Preserve the bearings and depth
@@ -24,8 +25,10 @@ internal fun arrangeOverview(
     if (n == 0 || width <= 0f || height <= 0f) return
     val cy = cos(SKY_YAW)
     val sy = sin(SKY_YAW)
-    val cp = cos(SKY_PITCH)
-    val sp = sin(SKY_PITCH)
+    // Give the catalogue real height without tilting the viewer's horizontal orbit axis.
+    // This inclination belongs to the *layout*, not to the camera.
+    val cp = cos(.56f)
+    val sp = sin(.56f)
     val short = min(width, height)
     val halfW = (width / short * 1.06f).coerceAtMost(1.62f)
     val halfH = (height / short * .83f).coerceAtMost(1.78f)
@@ -44,6 +47,25 @@ internal fun arrangeOverview(
         y[i] = (y[i] * cp - v * sp) * halfH * 1.78f
         z[i] = depth
     }
+    // Centre the current catalogue, including highly asymmetric persisted layouts.
+    // Space into the actual viewport, not the tiny original span of the cached 2D graph.
+    if (n > 1) {
+        val left = x.minOrNull()!!; val right = x.maxOrNull()!!
+        val top = y.minOrNull()!!; val bottom = y.maxOrNull()!!
+        val midX = (left + right) * .5f
+        val midY = (top + bottom) * .5f
+        val spreadX = (right - left) * .5f
+        val spreadY = (bottom - top) * .5f
+        for (i in x.indices) {
+            x[i] = if (spreadX < .08f) halfW * .66f * sin((i + .5f) * 2.399963f)
+                else (x[i] - midX) * (halfW * .78f / spreadX).coerceAtMost(2.5f)
+            y[i] = if (spreadY < .12f) {
+                // A line or coincident centres has no meaningful vertical order.
+                // Use stable order and leave the original depth untouched.
+                halfH * .61f * cos((i + .5f) * 2.399963f)
+            } else (y[i] - midY) * (halfH * .77f / spreadY)
+        }
+    } else { x[0] = 0f; y[0] = 0f }
     // Bound large catalogues. Their names and the queue remain available during exploration.
     repeat(if (n <= 48) 18 else 2) {
         for (i in x.indices) {
@@ -75,9 +97,9 @@ internal fun arrangeOverview(
         val u = x[i] / magnification[i]
         val v = y[i] / magnification[i]
         val depth = z[i]
-        val w = depth * cp - v * sp
-        x[i] = u * cy - w * sy
-        y[i] = v * cp + depth * sp
-        z[i] = u * sy + w * cy
+        // The opening lens has zero pitch. Undo only its yaw; no baked-in camera roll.
+        x[i] = u * cy - depth * sy
+        y[i] = v
+        z[i] = u * sy + depth * cy
     }
 }
