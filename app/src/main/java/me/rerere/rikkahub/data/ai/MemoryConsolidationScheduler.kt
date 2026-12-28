@@ -197,6 +197,14 @@ class MemoryConsolidationScheduler(
     private val pending = mutableMapOf<String, Map<Uuid, PendingMemoryConversation>>()
     private val timers = mutableMapOf<String, Job>()
     private val runLocks = mutableMapOf<String, Mutex>()
+
+    // Sole release path for a possibly billed ledger dispatch. The UI has obtained
+    // explicit confirmation and the receipt object rechecks the exact saved request.
+    internal suspend fun reconcileLedgerDispatch(memoryId: String, pending: LedgerDispatchUnconfirmed) {
+        synchronized(lock) { runLocks.getOrPut(memoryId) { Mutex() } }.withLock {
+            pending.clearAfterConfirmation()
+        }
+    }
     private val fullReadGroups = mutableMapOf<String, MemoryReviewReadCohort>()
 
     // 上次整理失败、之后还没有新轮次的记忆库

@@ -95,7 +95,16 @@ class V1252LedgerDisclosureAndDispatchTest {
             assertNull(LedgerSnapshots(directory).loadDispatch(distinct))
             LedgerSnapshots(directory).saveDispatch(key, LedgerDispatchReceipt("stamp", listOf(0)))
             assertEquals(listOf(0), LedgerSnapshots(directory).loadDispatch(key)?.selected)
-            LedgerSnapshots(directory).clearDispatch(key)
+            val stale = LedgerDispatchUnconfirmed(LedgerSnapshots(directory), key, LedgerDispatchReceipt("stamp"))
+            try {
+                stale.clearAfterConfirmation()
+                fail("A stale consent must not clear a newer receipt")
+            } catch (_: IllegalStateException) {
+                assertEquals(listOf(0), LedgerSnapshots(directory).loadDispatch(key)?.selected)
+            }
+            val exact = LedgerDispatchUnconfirmed(LedgerSnapshots(directory), key,
+                LedgerDispatchReceipt("stamp", listOf(0)))
+            exact.clearAfterConfirmation()
             assertNull(LedgerSnapshots(directory).loadDispatch(key))
         } finally { directory.deleteRecursively() }
     }

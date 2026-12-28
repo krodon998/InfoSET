@@ -179,7 +179,15 @@ fun AssistantMemoryPage(
     val step by vm.step.collectAsStateWithLifecycle()
     val stepBusy = step?.let { it.library == vm.memoryId && it.running } == true
     step?.takeIf { it.library == vm.memoryId && !it.running }?.let { result ->
-        MemoryNotice(result.message) { vm.consumeStep(result) }
+        val retry = result.confirmLedgerRetry
+        if (retry == null) MemoryNotice(result.message) { vm.consumeStep(result) }
+        else SoftwareAlertDialog(
+            onDismissRequest = { vm.consumeStep(result) },
+            title = { Text("账本请求待核对") },
+            text = { Text("上一笔请求可能已被模型供应商接受。请先核对用量；确认重发这一页可能再次计费，已完成的其他页不会重做。") },
+            dismissButton = { TextButton({ vm.consumeStep(result) }) { Text("暂不重发") } },
+            confirmButton = { TextButton(retry) { Text("已核对，确认重发") } },
+        )
     }
     val navController = LocalNavController.current
     val context = LocalContext.current

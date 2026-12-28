@@ -89,7 +89,16 @@ internal fun scopedLedgerInputsCovered(expected: Map<String, LedgerFact>, live: 
 // these locally caught signals do not cancel the parent job.
 private class ScopedLedgerDeferred : CancellationException()
 private class ScopedLedgerDispatchBlocked(val reason: Throwable) : CancellationException()
-private class LedgerDispatchUnconfirmed : IllegalStateException("账本有一笔可能已发送的请求，请先核对用量；已暂停，不自动补发")
+internal class LedgerDispatchUnconfirmed(
+    private val resume: LedgerResume, private val key: String, private val expected: LedgerDispatchReceipt,
+) : IllegalStateException("账本有一笔可能已发送的请求，请先核对用量；已暂停，不自动补发") {
+    /** Caller owns the same library work lock and obtained explicit consent to
+     * potentially repay this exact request. Never clear a newer receipt. */
+    fun clearAfterConfirmation() {
+        check(resume.loadDispatch(key) == expected) { "待核账本请求已变化，请重新检查" }
+        resume.clearDispatch(key)
+    }
+}
 
 internal fun scopedSiblingReport(content: String?, basis: String, entries: List<LedgerFact>): List<LedgerFact>? {
     if (content == null) return emptyList<LedgerFact>().takeIf { entries.isEmpty() }
@@ -644,7 +653,7 @@ internal class MemoryDecisions(
         // remains uncertain and must never silently start a new billed request.
         resume?.loadDispatch(dispatchKey)?.let { saved ->
             if (saved.requestStamp != requestStamp || saved.selected == null)
-                throw LedgerDispatchUnconfirmed()
+                throw LedgerDispatchUnconfirmed(requireNotNull(resume), dispatchKey, saved)
             require(saved.selected.all { it in facts.indices } && saved.selected.distinct() == saved.selected)
             beforeRequest()
             return saved.selected
@@ -689,8 +698,15 @@ internal class MemoryDecisions(
                     .onFailure { failure.addSuppressed(it) }
             }
             if (failure is ScopedLedgerDispatchBlocked) throw failure.reason
-            if (marked && failure is me.rerere.rikkahub.data.runtime.MemoryBudgetStop)
+            if (marked && failure is me.rerere.rikkahub.data.runtime.MemoryBudgetStop) {
                 resume?.clearDispatch(dispatchKey) // definitely refused by local budget gate before sending
+            } else if (marked && failure !is CancellationException) {
+                resume?.loadDispatch(dispatchKey)?.takeIf { it.selected == null }?.let { receipt ->
+                    throw LedgerDispatchUnconfirmed(requireNotNull(resume), dispatchKey, receipt).also {
+                        it.initCause(failure)
+                    }
+                }
+            }
             throw failure
         }
         return output
