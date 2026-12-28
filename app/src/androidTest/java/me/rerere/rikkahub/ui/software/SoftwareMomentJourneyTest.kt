@@ -524,7 +524,7 @@ internal fun captureJourneyWindow(name: String) {
     check(!blockedBefore && !launcherAnrVisible()) { "Atlas system launcher ANR overlay on " + name }
 }
 
-private fun writeJourneyFrame(name: String, image: Bitmap) {
+internal fun writeJourneyFrame(name: String, image: Bitmap) {
     val resolver = InstrumentationRegistry.getInstrumentation().targetContext.contentResolver
     val values = ContentValues().apply {
         put(MediaStore.MediaColumns.DISPLAY_NAME, name)

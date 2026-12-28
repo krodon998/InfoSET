@@ -444,7 +444,7 @@ class DotPreviewMemoryJourneyTest {
     }
 
     /** Both directions go through the player's actual mode control, not a mocked sky. */
-    @Test fun v1252OrbitAndArchive() = withMemory(recordDemo = true, isolate = true) { _, f ->
+    @Test fun v1252OrbitAndArchive() = withMemory(recordDemo = true, isolate = true) { scenario, f ->
         val canvas = compose.onNode(hasTestTag("memory.galaxy.canvas"))
         compose.assertGalaxyOverview(f.galaxyCount)
         compose.awaitUniverseFrame()
@@ -494,11 +494,63 @@ class DotPreviewMemoryJourneyTest {
         compose.mainClock.autoAdvance = false
         try {
             fun sample(action: SemanticsMatcher, incoming: SemanticsMatcher, name: String): Float {
+                val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+                fun samplePixels(input: android.graphics.Bitmap): android.graphics.Bitmap {
+                    val small = android.graphics.Bitmap.createScaledBitmap(input, 90, 180, true)
+                    return try { small.copy(android.graphics.Bitmap.Config.ARGB_8888, false) }
+                    finally { if (small !== input) small.recycle() }
+                }
+                val initial = requireNotNull(automation.takeScreenshot())
+                val before = try { samplePixels(initial) } finally { initial.recycle() }
                 compose.onNode(action).performSemanticsAction(SemanticsActions.OnClick)
                 compose.mainClock.advanceTimeBy(208L)
                 compose.waitForIdle()
                 val mark = position(incoming)
-                captureJourneyWindow("dot-memory-v1252-$name.png")
+                // A Compose layout acknowledgement isn't a SurfaceFlinger presentation fence.
+                // Hold virtual animation time and ask for a completed Android app-window frame,
+                // not the old buffer UiAutomation can return immediately after a semantics update.
+                val frame = java.util.concurrent.CountDownLatch(1)
+                scenario.onActivity {
+                    val decor = it.window.decorView
+                    decor.viewTreeObserver.registerFrameCommitCallback { frame.countDown() }
+                    decor.invalidate()
+                    decor.findViewById<android.view.View>(android.R.id.content)?.postInvalidateOnAnimation()
+                }
+                frame.await(3, java.util.concurrent.TimeUnit.SECONDS)
+                try {
+                    fun distinct(bitmap: android.graphics.Bitmap): Boolean {
+                        if (bitmap.width != before.width || bitmap.height != before.height) return false
+                        var count = 0
+                        var changed = 0
+                        for (y in bitmap.height / 12 until bitmap.height * 11 / 12 step 2) {
+                            for (x in 0 until bitmap.width step 2) {
+                                val a = bitmap.getPixel(x, y)
+                                val b = before.getPixel(x, y)
+                                val distance = kotlin.math.abs(android.graphics.Color.red(a) - android.graphics.Color.red(b)) +
+                                    kotlin.math.abs(android.graphics.Color.green(a) - android.graphics.Color.green(b)) +
+                                    kotlin.math.abs(android.graphics.Color.blue(a) - android.graphics.Color.blue(b))
+                                count++
+                                if (distance >= 12) changed++
+                            }
+                        }
+                        return changed * 100 > count
+                    }
+                    val until = android.os.SystemClock.elapsedRealtime() + 6_000L
+                    var written = false
+                    while (!written && android.os.SystemClock.elapsedRealtime() < until) {
+                        val current = requireNotNull(automation.takeScreenshot())
+                        try {
+                            val pixels = samplePixels(current)
+                            val changed = try { distinct(pixels) } finally { pixels.recycle() }
+                            if (changed) {
+                                writeJourneyFrame("dot-memory-v1252-$name.png", current)
+                                written = true
+                            }
+                        } finally { current.recycle() }
+                        if (!written) Thread.sleep(120L)
+                    }
+                    check(written) { "Actual Android midpoint still showed the starting page: $name" }
+                } finally { before.recycle() }
                 compose.mainClock.advanceTimeBy(800L)
                 compose.waitForIdle()
                 return mark
