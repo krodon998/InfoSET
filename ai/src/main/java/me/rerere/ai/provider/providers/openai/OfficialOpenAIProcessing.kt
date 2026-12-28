@@ -121,7 +121,8 @@ internal class OfficialFlexRetryInterceptor : Interceptor {
         while (true) {
             if (chain.call().isCanceled()) throw IOException("Flex request cancelled")
             val response = chain.proceed(request)
-            if (response.code != 429) return response
+            // Durable memory attempts cannot repeat even a Flex rejection inside the same charge fence.
+            if (response.code != 429 || request.body?.isOneShot() == true) return response
             val code = runCatching {
                 json.parseToJsonElement(response.peekBody(64 * 1024L).string()).jsonObject["error"]
                     ?.jsonObject?.get("code")?.jsonPrimitive?.contentOrNull
