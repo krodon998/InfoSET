@@ -5,7 +5,6 @@ import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Context
 import android.content.pm.PackageManager
-import android.graphics.drawable.Icon
 import android.os.Build
 import androidx.annotation.RequiresPermission
 import androidx.core.app.ActivityCompat
@@ -39,15 +38,14 @@ class NotificationConfig {
 
 object NotificationUtil {
 
-    // The status bar uses an alpha mask. Supply the adaptive launcher by resource so
-    // notification shades can load its color layers at the display's own density.
+    // SystemUI owns the leading app badge (package icon or status mask, depending on OS).
+    // largeIcon is trailing content artwork, not the app identity; never duplicate the badge there.
     internal fun appBuilder(
         context: Context,
         channelId: String,
         smallIcon: Int = R.drawable.ic_stat_infoset,
     ): NotificationCompat.Builder = NotificationCompat.Builder(context, channelId)
         .setSmallIcon(smallIcon)
-        .setLargeIcon(Icon.createWithResource(context, R.mipmap.ic_launcher))
 
     /**
      * 检查是否有通知权限

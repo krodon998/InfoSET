@@ -30,7 +30,7 @@ import kotlin.math.roundToInt
 fun rememberAppLogoLayers(): List<Drawable> {
     val context = LocalContext.current
     return remember(context) {
-        val icon = ContextCompat.getDrawable(context, R.mipmap.ic_launcher)
+        val icon = ContextCompat.getDrawable(context, R.mipmap.infoset_planet)
         if (icon is AdaptiveIconDrawable) listOfNotNull(icon.background, icon.foreground) else listOfNotNull(icon)
     }
 }

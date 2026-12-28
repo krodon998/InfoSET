@@ -11,6 +11,7 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.utils.NotificationConfig
 import me.rerere.rikkahub.utils.NotificationUtil
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -18,8 +19,8 @@ class LauncherIconTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
     private fun launcher(): AdaptiveIconDrawable {
-        assertEquals(R.mipmap.ic_launcher, context.applicationInfo.icon)
-        return context.getDrawable(R.mipmap.ic_launcher) as AdaptiveIconDrawable
+        assertEquals(R.mipmap.infoset_planet, context.applicationInfo.icon)
+        return context.getDrawable(R.mipmap.infoset_planet) as AdaptiveIconDrawable
     }
 
     private fun Drawable.renderLayer(): Bitmap {
@@ -95,11 +96,22 @@ class LauncherIconTest {
         assertTrue(appMask.sameAs(oauthMask))
     }
 
-    @Test fun systemNotificationsCarryBothTheStatusMaskAndTheCurrentColorLauncher() {
+    @Test fun systemAppAndLauncherActivityExposeTheSamePlanet() {
+        val pm = context.packageManager
+        val launch = requireNotNull(pm.getLaunchIntentForPackage(context.packageName))
+        val activity = pm.getActivityInfo(requireNotNull(launch.component), 0)
+        assertEquals(R.mipmap.infoset_planet, activity.iconResource)
+        val expected = launcher().renderLayer()
+        assertTrue(pm.getApplicationIcon(context.packageName).renderLayer().sameAs(expected))
+        assertTrue(activity.loadIcon(pm).renderLayer().sameAs(expected))
+        assertTrue(requireNotNull(context.getDrawable(R.mipmap.ic_launcher)).renderLayer().sameAs(expected))
+    }
+
+    @Test fun systemNotificationsHaveOnlyTheStatusMaskAndNoTrailingArtwork() {
         val notification = NotificationUtil.buildNotification(context, "icon-test", NotificationConfig()).build()
         val status = requireNotNull(notification.smallIcon?.loadDrawable(context)).renderLayer()
-        val color = requireNotNull(notification.getLargeIcon()?.loadDrawable(context)).renderLayer()
         assertTrue(status.sameAs(requireNotNull(context.getDrawable(R.drawable.ic_stat_infoset)).renderLayer()))
-        assertTrue(color.sameAs(launcher().renderLayer()))
+        assertNull(notification.getLargeIcon())
+        assertTrue(status.sameAs(requireNotNull(context.getDrawable(R.drawable.ic_stat_rikkahub)).renderLayer()))
     }
 }
