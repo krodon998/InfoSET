@@ -40,6 +40,17 @@ class McpDiagnosticTest {
         assertNull(receipt(StreamableHttpError(-1, secret)).httpStatus)
     }
 
+    @Test fun rpcNumbersAndQuotedHttpStatusesAreNotOAuthChallenges() {
+        val incidental = McpException(401)
+        val otherBody = McpException(-32602, "query id 401: missing or invalid title")
+        val challenge = McpException(-32009, "Unauthorized: expired")
+        assertEquals(false, mcpAuthorizationEvidence(receipt(incidental), incidental))
+        assertEquals(false, mcpAuthorizationEvidence(receipt(otherBody), otherBody))
+        assertEquals(true, mcpAuthorizationEvidence(receipt(challenge), challenge))
+        assertEquals(false, mcpAuthorizationEvidence(receipt(challenge, 503), challenge))
+        assertEquals(true, mcpAuthorizationEvidence(receipt(otherBody, 401), otherBody))
+    }
+
     @Test fun wrappedSocketAndProtocolTimeoutDoNotBecomeSpuriousAuthorization() {
         assertEquals(McpFailureKind.TIMEOUT, receipt(RuntimeException("401", SocketTimeoutException(secret))).kind)
         assertEquals(McpFailureKind.TIMEOUT, receipt(McpException(RPCError.ErrorCode.REQUEST_TIMEOUT, secret)).kind)

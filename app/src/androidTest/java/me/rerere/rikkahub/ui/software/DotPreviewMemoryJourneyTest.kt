@@ -328,15 +328,21 @@ class DotPreviewMemoryJourneyTest {
         val db = koin.get<me.rerere.rikkahub.data.db.AppDatabase>()
         val path = me.rerere.rikkahub.data.repository.AIRE_LEDGER_LOCAL
         val stamp = "a".repeat(40)
+        // A realistic bound ledger must be parseable by the normal local import reconciler.
+        // Keep its entry outside the gallery fixture, and never fetch from GitHub.
+        val ledgerText = "# 长期记忆账本（测试数据）\n\n## 其他人事物\n- 示例：图书馆门前有一棵银杏。\n"
+        val ledgerBytes = ledgerText.toByteArray()
+        val sha = java.security.MessageDigest.getInstance("SHA-1")
+        sha.update("blob ${ledgerBytes.size}\u0000".toByteArray())
+        val blob = sha.digest(ledgerBytes).joinToString("") { "%02x".format(it) }
         val bound = me.rerere.rikkahub.data.db.entity.MemoryFileEntity(owner, path,
-            "---\nkind: aire_ledger\nrevision: $stamp\nblob: $stamp\n---\nFixture", 10L)
+            "---\nkind: aire_ledger\nrevision: $stamp\nblob: $blob\n---\n$ledgerText", 10L)
         check(session.read() == null)
         val p = me.rerere.rikkahub.data.repository.ReviewProgress("fixture-run", f.galaxy, 1,
             listOf(f.atom, "departed-fixture", f.atom), 0, 3, completed = 1, processedCursor = 3)
         fun folder(id: String) = hasTestTag("memory.settings." + id)
         try {
             session.save(p)
-            runBlocking { db.memoryDao().upsertFile(bound) }
             open(hasTestTag("memory.galaxy.settings"))
             open(folder("process"))
             open(folder("galaxies"))
@@ -347,8 +353,18 @@ class DotPreviewMemoryJourneyTest {
             await(hasTestTag("memory.review.liveCount") and hasText("当前 1 颗星"))
             frame("v79-detail")
             runBlocking {
-                @Suppress("DEPRECATION")
-                check(koin.get<MemoryGalaxyRepository>().removeAtomFromGalaxy(f.atom, f.galaxy))
+                val galaxies = koin.get<MemoryGalaxyRepository>()
+                val other = galaxies.observe(owner).first().first { it.id != f.galaxy && it.seedKey == "about_aire" }
+                // Ordinary membership editing cannot delete a classified atom's last home.
+                // Move the synthetic member through the real atomic replacement service.
+                koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>().setMemberships(
+                    library = owner,
+                    actor = me.rerere.rikkahub.data.memory.universe.UniverseActor.User,
+                    atomId = f.atom,
+                    galaxyIds = setOf(other.id),
+                    reason = "preview fixture transfers its active home",
+                )
+                check(galaxies.galaxyIdsForAtom(f.atom) == setOf(other.id))
             }
             await(hasTestTag("memory.review.liveCount") and hasText("当前 0 颗星"))
             await(hasText("上轮复核 · 3/3 项"))
@@ -360,6 +376,9 @@ class DotPreviewMemoryJourneyTest {
             back(scenario, hasText(f.name))
             back(scenario, folder("galaxies"))
             back(scenario, folder("settings"))
+            // Only the decision route needs a bound ledger. Insert it after measuring
+            // galaxy counts, so the legacy import reconciliation cannot add test members.
+            runBlocking { db.memoryDao().upsertFile(bound) }
             open(folder("settings"))
             open(folder("process-settings"))
             open(folder("decision-settings"))
