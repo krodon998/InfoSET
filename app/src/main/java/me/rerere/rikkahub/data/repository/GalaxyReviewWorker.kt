@@ -19,8 +19,6 @@ import me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.db.AppDatabase
-import me.rerere.rikkahub.data.memory.MemoryAtomEditDraft
-import me.rerere.rikkahub.data.memory.MemoryAtomEditResult
 import me.rerere.rikkahub.data.memory.MemoryAtomEditService
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
 import me.rerere.rikkahub.data.memory.universe.UniverseActor
@@ -1008,15 +1006,12 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
         if (operation != null && !maintenance.operationEnabled(library, operation)) return ask()
         if (note.retireReason != null && members.getValue(a.id).size > 1) return ask()
         if (note.retireReason != null || note.rewrite != null) {
+            val beforeProof = reviewAtomEditProof(session, p, a, atoms, library)
             val receipt = maintenance.review(library, owner, a, p.run, note) ?: return ask()
             val retire = note.retireReason != null
-            return p.affectedBy(members.values.flatten()).copy(
-                rewritten = p.rewritten + if (retire) 0 else 1,
-                retired = p.retired + if (retire) 1 else 0,
-                receipts = p.receipts + receipt,
-                changes = listOf(ReviewChange(a.id, if (retire) "已移除" else "已改写", receipt,
-                    operation = "memory_atom_batch")) + p.changes,
-            ).afterOwnMutation(a, originalEdges, atoms, service, library, session, retired = retire)
+            return p.affectedBy(members.values.flatten())
+                .recordReviewAtomEdit(a.id, if (retire) "已移除" else "已改写", receipt, beforeProof)
+                .afterOwnMutation(a, originalEdges, atoms, service, library, session, retired = retire)
         }
         val actor = UniverseActor.Aire(DADDY_ACTOR_ID)
         fun logged(next: ReviewProgress, action: String, vararg ids: String) = next.affectedBy(members.values.flatten()).copy(
@@ -1074,9 +1069,10 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
             note.tags != null -> {
                 val tags = note.tags.distinct()
                 if (tags == a.tags || tags.size > 12) return ask()
-                val updated = edit.update(library, a.id, a.updatedAt, MemoryAtomEditDraft.from(a).copy(tags = tags),
-                    reviewActor = DADDY_ACTOR_ID) as? MemoryAtomEditResult.Success ?: return skip()
-                logged(p.copy(tagged = p.tagged + 1), "已更新标签", updated.operationId)
+                val beforeProof = reviewAtomEditProof(session, p, a, atoms, library)
+                val receipt = merge.reviewAtomEdit(library, a, edit, tags = tags, reviewActor = DADDY_ACTOR_ID)
+                p.affectedBy(members.values.flatten())
+                    .recordReviewAtomEdit(a.id, "已更新标签", receipt, beforeProof)
                     .afterOwnMutation(a, originalEdges, atoms, service, library, session)
             }
             else -> ask()

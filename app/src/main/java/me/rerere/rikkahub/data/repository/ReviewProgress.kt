@@ -39,9 +39,14 @@ internal data class ReviewChange(
     val contributors: Map<String, Long?> = emptyMap(),
     val sourceCount: Int = 0,
     val sourceEvidence: Map<String, List<String>> = emptyMap(),
+    // The actual original-message fingerprint before a single-atom edit. It
+    // protects restoration against later hiding, source edits and revoked grants.
+    val originalProof: String? = null,
 ) {
     val undoAction: String? get() = operation ?: if (action == "已合并") "memory_atom_merge" else null
     val canUndo: Boolean get() = undo == null && undoAction != null
+    val isAtomEdit: Boolean get() = operation == "memory_atom_batch" &&
+        action in setOf("已改写", "已移除", "已更新标签")
 }
 
 /** Observed completed preparation times only, never queue wait or an estimated provider charge. */
@@ -209,6 +214,7 @@ internal data class ReviewProgress(
             merged = if (item.action == "已合并") (merged - 1).coerceAtLeast(0) else merged,
             rewritten = if (item.action == "已改写") (rewritten - 1).coerceAtLeast(0) else rewritten,
             retired = if (item.action == "已移除") (retired - 1).coerceAtLeast(0) else retired,
+            tagged = if (item.action == "已更新标签") (tagged - 1).coerceAtLeast(0) else tagged,
             placed = if (item.action.startsWith("移到「")) (placed - 1).coerceAtLeast(0) else placed,
             receipts = receipts + receipt,
             changes = changes.map { if (it == item) it.copy(undo = receipt) else it },

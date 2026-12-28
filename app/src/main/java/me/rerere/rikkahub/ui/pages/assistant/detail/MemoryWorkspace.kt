@@ -66,6 +66,10 @@ import me.rerere.rikkahub.data.repository.DADDY_ACTOR_ID
 import me.rerere.rikkahub.data.repository.DaddyCapability
 import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.repository.groupSynthesisText
+import me.rerere.rikkahub.data.repository.reviewAtomEdit
+import me.rerere.rikkahub.data.repository.reviewAtomEditProof
+import me.rerere.rikkahub.data.repository.recordReviewAtomEdit
+import me.rerere.rikkahub.data.repository.undoReviewedAtomEdit
 import me.rerere.rikkahub.data.repository.afterOwnMutation
 import me.rerere.rikkahub.data.repository.afterSynthesis
 import me.rerere.rikkahub.data.repository.StarReview
@@ -1139,12 +1143,16 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                                 val memberships = inputs.associate { atom -> atom.id to checkedMember(atom) }.toMutableMap()
                                 val atom = proposal.atom
                                 val oldSources = if (strict) repository.sourcesOf(library, atom.id).toSet() else emptySet()
+                                val isSingleEdit = proposal.retireReason != null || proposal.rewrite != null ||
+                                    (proposal.move == null && proposal.merge == null)
+                                val beforeProof = if (isSingleEdit) reviewAtomEditProof(session, live, atom, repository, library) else null
                                 when {
-                                    proposal.retireReason != null -> check(edit.delete(library,
-                                        atom.id, atom.updatedAt) is MemoryAtomEditResult.Success)
-                                    proposal.rewrite != null -> check(edit.update(library, atom.id,
-                                        atom.updatedAt, MemoryAtomEditDraft.from(atom).copy(statement = proposal.rewrite))
-                                        is MemoryAtomEditResult.Success)
+                                    proposal.retireReason != null -> {
+                                        receipt = merge.reviewAtomEdit(library, atom, edit, retire = true)
+                                    }
+                                    proposal.rewrite != null -> {
+                                        receipt = merge.reviewAtomEdit(library, atom, edit, rewrite = proposal.rewrite)
+                                    }
                                     proposal.move != null -> {
                                         val from = proposal.moveFrom ?: source
                                         val dest = proposal.move
@@ -1177,8 +1185,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                                         receipt = merge.merge(library, atom.id, donorIds, statement)
                                     }
                                     else -> {
-                                        val draft = MemoryAtomEditDraft.from(atom).copy(tags = requireNotNull(proposal.tags))
-                                        check(edit.update(library, atom.id, atom.updatedAt, draft) is MemoryAtomEditResult.Success)
+                                        receipt = merge.reviewAtomEdit(library, atom, edit, tags = requireNotNull(proposal.tags))
                                     }
                                 }
                                 // Recognise only changes to galaxies touched by this transaction, never
@@ -1193,6 +1200,14 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                                     next = next.copy(placed = next.placed + 1, receipts = next.receipts + moveReceipt,
                                         changes = listOf(ReviewChange(atom.id, "移到「${proposal.move.name.take(18)}」", moveReceipt,
                                             operation = "memory_atom_batch")) + next.changes)
+                                }
+                                if (isSingleEdit) {
+                                    val action = when {
+                                        proposal.retireReason != null -> "已移除"
+                                        proposal.rewrite != null -> "已改写"
+                                        else -> "已更新标签"
+                                    }
+                                    next = next.recordReviewAtomEdit(atom.id, action, requireNotNull(receipt), beforeProof)
                                 }
                                 if (receipt != null && proposal.merge != null && live.fullReview) {
                                     next = next.afterSynthesis(atom, proposal.allDonors,
@@ -1367,8 +1382,17 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                                                     check(session.read() == p)
                                                     val actor = requireNotNull(store.awaitLoaded().getAssistantById(assistant.id))
                                                     check(actor.enableMemory && actor.memoryId == library)
-                                                    val undo = merge.undo(library, item.receipt, requireNotNull(item.undoAction))
-                                                    session.saveAfterEdit(p.withUndo(item, undo), home)
+                                                    withContext(NonCancellable) {
+                                                        val restored = if (item.isAtomEdit) {
+                                                            db.withTransaction {
+                                                                p.undoReviewedAtomEdit(item, session, merge, repository, service, db, library)
+                                                            }
+                                                        } else {
+                                                            val undo = merge.undo(library, item.receipt, requireNotNull(item.undoAction))
+                                                            p.withUndo(item, undo)
+                                                        }
+                                                        session.saveAfterEdit(restored, home)
+                                                    }
                                                 }
                                             }
                                             status = "已恢复原有记忆和归属"

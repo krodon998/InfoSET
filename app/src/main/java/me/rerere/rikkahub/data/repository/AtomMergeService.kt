@@ -418,6 +418,13 @@ internal class AtomMergeService(
         return undoScoped(memoryId, reference, expectedAction, null, validateSource)
     }
 
+    // A reviewed edit is a genuine batch receipt, not the separate atom editor's
+    // update/delete receipt. Verify its complete original revision inside the
+    // same Room transaction as the compare-and-swap restoration.
+    internal suspend fun undoReviewAtomEdit(memoryId: String, reference: String,
+        validateRevision: suspend (AtomRevision) -> Unit): String =
+        undoScoped(memoryId, reference, "memory_atom_batch", validateRevision, null)
+
     internal suspend fun undoGalaxyRemoval(memoryId: String, reference: String,
         validateRevision: suspend (AtomRevision) -> Unit, validateSource: suspend (String, String) -> Unit): String =
         undoScoped(memoryId, reference, "memory_atom_galaxy_removal", validateRevision, validateSource)
