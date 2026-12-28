@@ -108,7 +108,7 @@ class MemoryConsolidator(
 
     private fun decisions() = MemoryDecisions(
         memoryRepository, atomicMemoryRepository, memoryGalaxyRepository, conversationRepo,
-        settingsStore, runtimeModelExecutor, onMemoryChanged, ledgerCacheDir?.let(::LedgerSnapshots),
+        settingsStore, runtimeModelExecutor, onMemoryChanged, ledgerCacheDir?.let(::LedgerSnapshots), database,
     )
 
     override suspend fun publishLedger(memoryId: String, actor: Uuid, galaxyId: String?, decide: Boolean): Int =
@@ -127,6 +127,15 @@ class MemoryConsolidator(
         if (outcome.complete) projectUniverse(memoryId, driftOnly = false)
         outcome
     }
+
+    override suspend fun publishScopedReviewStep(memoryId: String, actor: Uuid, galaxyId: String,
+        affectedGalaxies: Set<String>?, authorizedAtomIds: suspend () -> Set<String>): ReviewLedgerOutcome =
+        withContext(Dispatchers.IO) {
+            val outcome = decisions().scopedReviewStep(memoryId, actor, galaxyId,
+                affectedGalaxies, authorizedAtomIds)
+            if (outcome.complete && !outcome.globalDeferred) projectUniverse(memoryId, driftOnly = false)
+            outcome
+        }
 
     override suspend fun pendingOf(conversation: Conversation): PendingMemoryConversation? =
         withContext(Dispatchers.IO) {

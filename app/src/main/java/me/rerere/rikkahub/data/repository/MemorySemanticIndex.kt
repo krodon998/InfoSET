@@ -43,6 +43,33 @@ internal class MemorySemanticIndex(context: Context) {
     suspend fun rows(library: String, route: String): Map<String, IndexedSemanticVector> = withContext(Dispatchers.IO) {
         lock.withLock { read(library).rows.filter { it.route == route }.associateBy { it.atom } }
     }
+    /** Reuse existing vectors as local retrieval hints, never generate an embedding here.
+     * Ignore stale evidence and compare only within the same encoder route and dimension.
+     * A short deterministic sketch bounds planning work for the existing 512-row cache. */
+    suspend fun reviewNeighbours(library: String, proofs: Map<String, String>): Map<String, List<String>> =
+        withContext(Dispatchers.Default) {
+            val cached = withContext(Dispatchers.IO) { lock.withLock { read(library).rows } }
+            val result = mutableMapOf<String, MutableList<Pair<String, Double>>>()
+            for (group in cached.filter { proofs[it.atom] == it.evidence && it.values.isNotEmpty() }
+                .groupBy { it.route to it.values.size }.values) {
+                val vectors = group.associate { entry ->
+                    val size = minOf(entry.values.size, 48)
+                    val raw = DoubleArray(size) { entry.values[it * entry.values.size / size].toDouble() }
+                    val norm = kotlin.math.sqrt(raw.sumOf { it * it })
+                    entry.atom to if (!norm.isFinite() || norm == 0.0) null else DoubleArray(size) { raw[it] / norm }
+                }
+                for ((a, x) in vectors) if (x != null) {
+                    val ranked = vectors.asSequence().filter { (b, y) -> b != a && y != null }.map { (b, y) ->
+                        val vector = requireNotNull(y)
+                        b to x.indices.sumOf { k -> x[k] * vector[k] }
+                    }.filter { it.second >= 0.72 }.sortedWith(compareByDescending<Pair<String, Double>> { it.second }
+                        .thenBy { it.first }).take(12).toList()
+                    if (ranked.isNotEmpty()) result.getOrPut(a) { mutableListOf() }.addAll(ranked)
+                }
+            }
+            result.mapValues { (_, ranks) -> ranks.sortedByDescending { it.second }.map { it.first }.distinct().take(12) }
+        }
+
     suspend fun put(library: String, entries: List<IndexedSemanticVector>) = withContext(Dispatchers.IO) {
         if (entries.isEmpty()) return@withContext
         require(entries.all { it.values.size in 1..4096 && it.values.all(Float::isFinite) })
