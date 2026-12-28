@@ -272,7 +272,7 @@ class ChatRequestFactory(
             liveDecision(legacyMemories.firstOrNull { it.path == MEMORY_DECISION_PATH },
                 atomicMemoryRepository, memoryId, intent, if (wantAtoms) atoms else null,
                 assistant.memoryLedgerCapacity.normalized().injectionChars,
-                legacyMemories.firstOrNull { it.path == MEMORY_TOTAL_PATH })
+                legacyMemories.firstOrNull { it.path == MEMORY_TOTAL_PATH }, context, assistant)
         } else ""
         // Only reserve deduplication for a standing summary already active without a recall.
         // buildStep resolves conditional slots again with the actual tools and model.

@@ -31,12 +31,13 @@ class MemoryStageReader(
     private val records: MemoryRepository,
     private val atoms: AtomicMemoryRepository,
     private val chats: ConversationRepository,
+    private val context: android.content.Context? = null,
 ) {
     internal suspend fun read(
         settings: Settings, library: String, actorId: Uuid, stage: String, sources: Map<String, String>,
     ): String {
         val (actor, archived) = validate(settings, library, actorId, sources)
-        return memoryStageContext(records, actor, stage, settings = settings, atoms = atoms, archived = archived)
+        return memoryStageContext(records, actor, stage, settings = settings, atoms = atoms, archived = archived, context = context)
     }
 
     internal suspend fun validate(

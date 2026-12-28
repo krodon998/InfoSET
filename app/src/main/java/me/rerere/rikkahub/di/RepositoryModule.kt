@@ -136,7 +136,7 @@ val repositoryModule = module {
         GalaxyNamer(
             runtime = get(),
             settingsStore = get(),
-            background = me.rerere.rikkahub.data.ai.MemoryStageReader(get(), get(), get()),
+            background = me.rerere.rikkahub.data.ai.MemoryStageReader(get(), get(), get(), get<android.content.Context>()),
         )
     }
 

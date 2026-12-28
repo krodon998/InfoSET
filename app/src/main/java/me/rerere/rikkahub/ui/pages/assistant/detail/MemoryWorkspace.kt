@@ -221,11 +221,12 @@ internal fun observedMemoryFile(library: String, path: String): MemoryFile? = ke
  * observer still reads the original selection metadata and verifies it separately. */
 @Composable
 internal fun observedVerifiedMemoryFile(library: String, path: String): MemoryFile? = key(library, path) {
+    val context = LocalContext.current.applicationContext
     val db = koinInject<AppDatabase>()
     val repository = koinInject<AtomicMemoryRepository>()
     val settings = koinInject<SettingsStore>()
     val archive = koinInject<me.rerere.rikkahub.data.repository.ConversationRepository>()
-    remember(db, repository, settings, archive, library, path) {
+    remember(db, repository, settings, archive, library, path, context) {
         val owners = settings.settingsFlow.map { state ->
             if (state.init) emptyList() else state.assistants.filter { it.memoryId == library }.map { it.id }
         }.distinctUntilChanged()
@@ -252,7 +253,11 @@ internal fun observedVerifiedMemoryFile(library: String, path: String): MemoryFi
                         MemoryFile(it.path, it.content, it.updatedAt)
                     }
                 me.rerere.rikkahub.data.ai.verifiedLedgerPresentation(file, library, repository, guard,
-                    members, includeCanonical = !scopedGalaxy, total = total)
+                    members, includeCanonical = !scopedGalaxy, total = total, context = context,
+                    actor = settings.awaitLoaded().let { state ->
+                        state.assistants.firstOrNull { it.id == state.assistantId && it.memoryId == library }
+                            ?: state.assistants.singleOrNull { it.memoryId == library && it.enableMemory && !it.isSecretary }
+                    })
             }
         }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = null).value

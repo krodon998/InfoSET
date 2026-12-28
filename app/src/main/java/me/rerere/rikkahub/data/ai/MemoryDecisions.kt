@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.ai
 
 import me.rerere.rikkahub.data.ai.prompts.TaskPrompt
 
+import android.content.Context
 import java.util.UUID
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
@@ -24,28 +25,47 @@ import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.repository.*
 import me.rerere.rikkahub.data.runtime.RuntimeModelExecutor
 
+/** The actual original messages and current access, not the copied atom excerpt,
+ * are the authority for any chat-derived fact offered to a model. */
+internal typealias LedgerSourceProof = suspend (List<MemoryAtom>, Map<String, Set<Pair<String,String>>>) -> Map<String,String>
+
+private fun ledgerProof(context: Context?, actor: Assistant?, requireModel: Boolean): LedgerSourceProof? =
+    if (context == null || actor == null) null else { rows, edges ->
+        GalaxyReviews(context.applicationContext, actor.id, actor.memoryId, "ledger-source-proof")
+            .liveSources(rows, edges, requireModelEnabled = requireModel)
+    }
+
 private suspend fun AtomicMemoryRepository.liveFacts(
     library: String, intent: RecallIntent, rows: List<MemoryAtom>? = null,
-    wanted: Set<String>? = null,
+    wanted: Set<String>? = null, proof: LedgerSourceProof? = null,
 ): Map<String, LedgerFact> {
     val excluded = recallScopes(library).keys + excludedSources(library, intent)
     val evidence = ledgerSourceEdges(library)
-    return (rows ?: getAtoms(library)).asSequence().filter { it.memoryId == library && it.id !in excluded &&
-        (it.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE || it.sourceRef == AIRE_LEDGER_LOCAL) }
-        .mapNotNull { atom ->
+    val eligible = (rows ?: getAtoms(library)).filter { it.memoryId == library && it.id !in excluded &&
+        (it.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE || it.sourceRef == AIRE_LEDGER_LOCAL) &&
+        !intent.personal(it) }.mapNotNull { atom ->
             val fact = atom.ledgerFact(evidence[atom.id].orEmpty()) ?: return@mapNotNull null
-            if ((wanted == null || fact.ref in wanted) && !intent.personal(atom)) atom.id to fact else null
-        }.toMap()
+            if (wanted == null || fact.ref in wanted) atom to fact else null
+        }
+    val chatRows = eligible.map { it.first }.filter { it.sourceKind == AtomicMemoryRepository.CHAT_SOURCE }
+    val verified = if (chatRows.isEmpty()) emptyMap() else proof?.invoke(chatRows, evidence).orEmpty()
+    return eligible.mapNotNull { (atom, fact) ->
+        if (atom.sourceKind == AtomicMemoryRepository.CHAT_SOURCE) {
+            val stamp = verified[atom.id] ?: return@mapNotNull null
+            atom.id to fact.copy(sourceProof = stamp)
+        } else atom.id to fact
+    }.toMap()
 }
 
 // The remote Markdown body never becomes a system message. Resolve selected references locally again.
 internal suspend fun liveDecision(
     file: MemoryFile?, atoms: AtomicMemoryRepository, memoryId: String, intent: RecallIntent,
     rows: List<MemoryAtom>? = null, capacity: Int = 1320, total: MemoryFile? = null,
+    context: Context? = null, actor: Assistant? = null,
 ): String {
     val page = verifiedDecisionPage(file?.content, total?.content) ?: return ""
     if (page.refs.isEmpty()) return ""
-    val live = atoms.liveFacts(memoryId, intent, rows ?: atoms.getAtoms(memoryId), page.refs.toSet())
+    val live = atoms.liveFacts(memoryId, intent, rows ?: atoms.getAtoms(memoryId), page.refs.toSet(), ledgerProof(context, actor, false))
     return page.injection(live.values.associateBy { it.ref }, capacity)
 }
 
@@ -69,6 +89,7 @@ internal fun scopedLedgerInputsCovered(expected: Map<String, LedgerFact>, live: 
 // these locally caught signals do not cancel the parent job.
 private class ScopedLedgerDeferred : CancellationException()
 private class ScopedLedgerDispatchBlocked(val reason: Throwable) : CancellationException()
+private class LedgerDispatchUnconfirmed : IllegalStateException("账本有一笔可能已发送的请求，请先核对用量；已暂停，不自动补发")
 
 internal fun scopedSiblingReport(content: String?, basis: String, entries: List<LedgerFact>): List<LedgerFact>? {
     if (content == null) return emptyList<LedgerFact>().takeIf { entries.isEmpty() }
@@ -80,6 +101,7 @@ internal fun scopedSiblingReport(content: String?, basis: String, entries: List<
 internal suspend fun verifiedLedgerPresentation(
     file: MemoryFile, library: String, atoms: AtomicMemoryRepository, guard: RecallIntent,
     members: Set<String>, includeCanonical: Boolean, total: MemoryFile? = null,
+    context: Context? = null, actor: Assistant? = null,
 ): MemoryFile {
     val original = parseLedger(file.content)
         ?: return file.copy(content = "账本无法核验，等待重新整理。")
@@ -90,7 +112,7 @@ internal suspend fun verifiedLedgerPresentation(
         atom.id in members || (includeCanonical && atom.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE &&
             atom.sourceRef == AIRE_LEDGER_LOCAL)
     }
-    val proof = atoms.liveFacts(library, guard, rows, eligibleRefs).values.associateBy { it.ref }
+    val proof = atoms.liveFacts(library, guard, rows, eligibleRefs, ledgerProof(context, actor, false)).values.associateBy { it.ref }
     val resolved = page?.resolve(proof).orEmpty()
     return file.copy(content = verifiedLedgerBody(original, resolved))
 }
@@ -111,13 +133,13 @@ internal fun LedgerPage.injection(live: Map<String, LedgerFact>, capacity: Int):
 internal suspend fun memoryStageContext(
     records: MemoryRepository, actor: Assistant, stage: String, project: String = "",
     settings: Settings? = null, atoms: AtomicMemoryRepository? = null, archived: Set<String> = emptySet(),
-    rows: List<MemoryAtom>? = null,
+    rows: List<MemoryAtom>? = null, context: Context? = null,
 ): String {
     check(actor.enableMemory)
     val guard = RecallIntent("", archived)
     val prior = if (atoms == null) "" else liveDecision(records.getFile(actor.memoryId, MEMORY_DECISION_PATH),
         atoms, actor.memoryId, guard, rows, actor.memoryLedgerCapacity.normalized().injectionChars,
-        records.getFile(actor.memoryId, MEMORY_TOTAL_PATH))
+        records.getFile(actor.memoryId, MEMORY_TOTAL_PATH), context, actor)
     return stagePrompt(records, actor, stage, project, settings, guard, prior)
 }
 
@@ -169,6 +191,7 @@ internal class MemoryDecisions(
     private val onChange: (String) -> Unit,
     private val resume: LedgerResume? = null,
     private val database: AppDatabase? = null,
+    private val context: Context? = null,
 ) {
     suspend fun run(library: String, actorId: Uuid, galaxyId: String?, decide: Boolean): Int =
         checkNotNull(publish(library, actorId, galaxyId, decide, reviewTarget = null))
@@ -246,7 +269,26 @@ internal class MemoryDecisions(
             require(all.any { it.id == target }) { "该星系已变动" }
         }
         val sourceRows = atoms.getAtoms(library)
-        val facts = atoms.liveFacts(library, privacy, sourceRows)
+        val proof = ledgerProof(context, actor, true)
+        val facts = atoms.liveFacts(library, privacy, sourceRows, proof = proof)
+        val idsByRef = facts.entries.associate { it.value.ref to it.key }
+        // Recheck the exact facts about to leave the local device, even for a
+        // manually started (unscoped) decision. The frozen source stamp also
+        // catches a same-ref edit while a request waits for a provider route.
+        suspend fun verifyDisclosedPage(page: List<LedgerFact>) {
+            checkOwner()
+            if (page.isEmpty()) return
+            val liveArchived = store.awaitLoaded().assistants.filter { it.memoryId == library }.flatMap { a ->
+                chats.observeBranchMetadata(a.id).first().mapNotNull { it.join?.archiveId?.toString() }
+            }.toSet()
+            val wanted = page.mapTo(hashSetOf()) { it.ref }
+            val rows = atoms.visibleAtomsById(library, wanted.mapNotNull(idsByRef::get).toSet())
+            val live = atoms.liveFacts(library, RecallIntent("", liveArchived), rows, wanted, proof)
+                .values.associateBy { it.ref }
+            check(page.all { expected ->
+                live[expected.ref]?.let { it.text == expected.text && it.sourceProof == expected.sourceProof } == true
+            }) { "记忆原话或授权已变化，请重新选择" }
+        }
         val previous = records.getFiles(library).filter { isMemoryProjection(it.path) }.associateBy { it.path }
         val canonicalPath = me.rerere.rikkahub.data.repository.AIRE_LEDGER_LOCAL
         val canonicalVersion = records.getFile(library, canonicalPath)?.version
@@ -276,7 +318,7 @@ internal class MemoryDecisions(
             }.toSet()
             val livePrivacy = RecallIntent("", liveArchived)
             val liveRows = atoms.getAtoms(library)
-            val live = atoms.liveFacts(library, livePrivacy, liveRows)
+            val live = atoms.liveFacts(library, livePrivacy, liveRows, proof = proof)
             val liveGalaxies = galaxies.observe(library).first().filter {
                 it.status == "ACTIVE" && !livePrivacy.sensitive(it.name)
             }.associateBy { it.id }
@@ -335,7 +377,7 @@ internal class MemoryDecisions(
             val budget = budgetFor(path, final)
             val defaultBudget = if (path == MEMORY_TOTAL_PATH) 8000 else if (final) 1320 else 3700
             val version = if (budget == defaultBudget) "v2" else "v3/$budget"
-            return memoryStamp("$version\n$identity\n$title\n" + entries.joinToString("\n") { it.ref + it.context })
+            return memoryStamp("$version\n$identity\n$title\n" + entries.joinToString("\n") { it.ref + it.context + (it.sourceProof?.let { stamp -> "\u0000$stamp" } ?: "") })
         }
         suspend fun submit(
             path: String, title: String, entries: List<LedgerFact>, final: Boolean, sibling: Boolean = false,
@@ -355,7 +397,7 @@ internal class MemoryDecisions(
             if (sibling && cached != null) return cached
             val historyKey = "completed/$key"
             val policy = memoryStamp("delta-v1/$identity/$title/$budget")
-            val inputKeys = entries.map { memoryStamp(it.ref + it.context) }
+            val inputKeys = entries.map { memoryStamp(it.ref + it.context + (it.sourceProof?.let { stamp -> "\u0000$stamp" } ?: "")) }
             val proposed = cached ?: run {
                 val remembered = prior?.refs.orEmpty().toSet()
                 val history = resume?.load(historyKey)?.takeIf {
@@ -371,6 +413,7 @@ internal class MemoryDecisions(
                 // page. A concurrent update to these must not reset the source offset.
                 val checkpointBasis = memoryStamp("$basis\n${old?.version}" +
                     if (delta == null) "" else "/delta/${history?.basis}")
+                var completedDispatch: String? = null
                 val saved = resume?.load(key)?.let { cursor ->
                     if (delta == null && cursor.basis != checkpointBasis && cursor.basis == memoryStamp(basis + old?.version + prefix.legacy()))
                         cursor.copy(basis = checkpointBasis) else cursor
@@ -379,17 +422,26 @@ internal class MemoryDecisions(
                 if (delta != null && ordered.all { it.ref in remembered } && keep.size == remembered.size)
                     ordered else rollLedger(ordered, budget, resume = saved, basis = checkpointBasis, turn = turn,
                     winnerMetadataBudget = if (aggregate) maxOf(6500, budget) else maxOf(3000, budget * 4 / 5),
-                    save = { cursor -> resume?.save(key, cursor) }) { page ->
+                    save = { cursor ->
+                        resume?.save(key, cursor)
+                        completedDispatch?.let { resume?.clearDispatch(it) }
+                        completedDispatch = null
+                    }) { page ->
                     check(checkOwner().memoryLedgerCapacity.normalized() == capacity) { "账本容量已变化，请重新整理" }
-                    val result = select(actor, prefix, path, title, page, budget, final, reviewTarget) {
+                    val dispatchKey = ledgerPageDispatchKey(key, checkpointBasis, page)
+                    val result = select(actor, prefix, path, title, page, budget, final, reviewTarget, dispatchKey) {
                         checkScopedInputs(sourceGalaxyId, final)
+                        verifyDisclosedPage(page)
                     }
                     checkScopedInputs(sourceGalaxyId, final)
+                    verifyDisclosedPage(page)
+                    completedDispatch = dispatchKey
                     result
                 } ?: return null
             }
             val selected = fitLedgerFile(title, basis, proposed, budget, coverage)
             val document = ledgerDocument(title, basis, selected, coverage)
+            verifyDisclosedPage(selected)
             if (old?.content != document && (old != null || entries.isNotEmpty() || final || galaxyId != null ||
                     (reviewTarget != null && !sibling))) {
                 check(checkOwner().memoryLedgerCapacity.normalized() == capacity) { "账本容量已变化，请重新整理" }
@@ -401,7 +453,7 @@ internal class MemoryDecisions(
                     chats.observeBranchMetadata(a.id).first().mapNotNull { it.join?.archiveId?.toString() }
                 }.toSet()
                 val livePrivacy = RecallIntent("", liveArchived)
-                val liveFacts = atoms.liveFacts(library, livePrivacy)
+                val liveFacts = atoms.liveFacts(library, livePrivacy, proof = proof)
                 val liveGalaxies = galaxies.observe(library).first().filter {
                     it.status == "ACTIVE" && !livePrivacy.sensitive(it.name)
                 }.associateBy { it.id }
@@ -436,6 +488,7 @@ internal class MemoryDecisions(
                         old?.version ?: MemoryRepository.NEW_FILE_VERSION,
                         content = {
                             checkScopedInputs(sourceGalaxyId, final)
+                            verifyDisclosedPage(selected)
                             document
                         },
                         record = { _, _ -> Unit })
@@ -565,6 +618,7 @@ internal class MemoryDecisions(
     private suspend fun select(
         actor: Assistant, prefix: MemoryStagePromptParts, path: String, title: String,
         facts: List<LedgerFact>, budget: Int, final: Boolean, reviewTarget: String? = null,
+        dispatchKey: String,
         beforeRequest: suspend () -> Unit = {},
     ): List<Int> {
         val settings = store.awaitLoaded()
@@ -585,10 +639,22 @@ internal class MemoryDecisions(
                 }) }
             })
         }
+        val requestStamp = memoryStamp(prompt + "\u0000" + input.toString())
+        // Saved before provider invocation. A process death or transport failure
+        // remains uncertain and must never silently start a new billed request.
+        resume?.loadDispatch(dispatchKey)?.let { saved ->
+            if (saved.requestStamp != requestStamp || saved.selected == null)
+                throw LedgerDispatchUnconfirmed()
+            require(saved.selected.all { it in facts.indices } && saved.selected.distinct() == saved.selected)
+            beforeRequest()
+            return saved.selected
+        }
         val task = "memory-decision/" + UUID.randomUUID()
+        var marked = false
         val output = try {
             runtime.executeSingleStep(
                 taskId = task, checkpointRef = task, operation = ModelOperation.MEMORY_ORGANIZE,
+                allowFallbackAfterRequestFailure = false,
                 usageTag = UsageTag(UsageSource.MEMORY, actor.id, null,
                     memoryTask = reviewTarget?.let { "galaxy-review/$it" } ?: "ledger/${actor.id}/$path", memoryStage = if (final) "总决策" else "星系账本"),
                 request = { prepared ->
@@ -605,8 +671,15 @@ internal class MemoryDecisions(
                     } catch (blocked: Throwable) {
                         throw ScopedLedgerDispatchBlocked(blocked)
                     }
-                    prepared.provider.generateText(prepared.providerSetting,
+                    resume?.saveDispatch(dispatchKey, LedgerDispatchReceipt(requestStamp))
+                    marked = true
+                    val raw = prepared.provider.generateText(prepared.providerSetting,
                         listOf(UIMessage.system(prompt), UIMessage.user(input.toString())), params).message.toText()
+                    val result = selectedOrdinals(raw, facts.size)
+                    // Record the verified selection before the independent routing
+                    // commit and before moving the ledger cursor.
+                    resume?.saveDispatch(dispatchKey, LedgerDispatchReceipt(requestStamp, result))
+                    result
                 })
         } catch (failure: Throwable) {
             // A new request gets a new task ID. Only the saved ledger page can be
@@ -616,8 +689,10 @@ internal class MemoryDecisions(
                     .onFailure { failure.addSuppressed(it) }
             }
             if (failure is ScopedLedgerDispatchBlocked) throw failure.reason
+            if (marked && failure is me.rerere.rikkahub.data.runtime.MemoryBudgetStop)
+                resume?.clearDispatch(dispatchKey) // definitely refused by local budget gate before sending
             throw failure
         }
-        return selectedOrdinals(output, facts.size)
+        return output
     }
 }
