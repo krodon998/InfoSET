@@ -25,9 +25,6 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.service.CompressionEvent
@@ -54,6 +51,7 @@ internal fun CompressionTimeline(
     tokenLabel: String? = null,
     defaultKeep: Int? = null,
     backgroundLandings: Flow<String> = emptyFlow(),
+    viewportSignature: () -> Any? = { null },
     messages: @Composable (PaddingValues) -> Unit,
 ) {
     val env = Infoset.env
@@ -93,6 +91,7 @@ internal fun CompressionTimeline(
         }
         val currentBounds by rememberUpdatedState(quietBounds)
         val occupied by rememberUpdatedState(active || reading != null)
+        val viewSignature by rememberUpdatedState(viewportSignature)
         val lifecycle = LocalLifecycleOwner.current.lifecycle
         var quietId by remember(field) { mutableStateOf<String?>(null) }
         val drop = remember(field) { Animatable(0f) }
@@ -103,8 +102,15 @@ internal fun CompressionTimeline(
                     if (occupied) return@collectLatest
                     // The DB may publish the committed row one layout later. Never scroll to it,
                     // queue it for later viewing, or use the newest bubble as a guessed target.
-                    val found = withTimeoutOrNull(500L) {
-                        snapshotFlow { orbits.landing(id, origin, currentBounds) }.filterNotNull().first()
+                    val viewAtCommit = viewSignature()
+                    var found = orbits.landing(id, origin, currentBounds)
+                    // Two real layout frames at most. A user scroll, an offscreen historical
+                    // page, or the next visit may never resurrect a missed landing.
+                    repeat(2) {
+                        if (found == null && !occupied && viewAtCommit == viewSignature()) {
+                            withFrameNanos { }
+                            if (viewAtCommit == viewSignature()) found = orbits.landing(id, origin, currentBounds)
+                        }
                     }
                     if (found == null || occupied) return@collectLatest
                     try {

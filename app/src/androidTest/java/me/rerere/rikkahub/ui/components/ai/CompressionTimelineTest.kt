@@ -79,7 +79,7 @@ class CompressionTimelineTest {
         captureJourneyWindow("dot-checkpoint-v1252-landed.png")
         // An offscreen or never-laid-out checkpoint must not animate later when scrolled into view.
         compose.runOnIdle { signal.checkpointCommitted("offscreen", background = true) }
-        Thread.sleep(650)
+        compose.mainClock.advanceTimeBy(650)
         compose.runOnIdle { current = "offscreen" }
         compose.mainClock.advanceTimeBy(64)
         compose.onNodeWithTag("chat.checkpoint.marker.offscreen").assertExists()
