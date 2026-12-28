@@ -46,7 +46,9 @@ class AtomAssertionWorkerRoomTest {
         val window = Conversation.ofId(Uuid.random(), assistantId = actor.id).copy(title = "Assertion fixture")
             .updateCurrentMessages(listOf(UIMessage.user("我喜欢蓝莓吗？我可没这么说。"),
                 UIMessage.user("我以前喜欢蓝莓。现在不喜欢了。"), UIMessage.user("我喜欢蓝莓。我可没这么说。"),
-                UIMessage.user("我喜欢纸质书")))
+                UIMessage.user("我喜欢纸质书"), UIMessage.user("室友问我喜欢蓝莓还是草莓。"),
+                UIMessage.user("我喜欢红茶色的头发。"), UIMessage.user("有人猜我钟爱蓝莓。"),
+                UIMessage.user("别人喜欢咖啡。我喜欢白茶。")))
         val id = window.id.toString()
         val listener = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
         val model = Model(modelId = "assertion-test-" + UUID.randomUUID())
@@ -56,7 +58,11 @@ class AtomAssertionWorkerRoomTest {
             {"n":0,"quote":"喜欢蓝莓","interpretation":"隐喜欢蓝莓","topic":"偏好","confidence":0.99},
             {"n":1,"quote":"我以前喜欢蓝莓","interpretation":"隐喜欢蓝莓","topic":"偏好","confidence":0.99},
             {"n":2,"quote":"我喜欢蓝莓","interpretation":"隐喜欢蓝莓","topic":"偏好","confidence":0.99},
-            {"n":3,"quote":"我喜欢纸质书","interpretation":"隐喜欢纸质书","topic":"偏好","confidence":0.99}]}"""
+            {"n":3,"quote":"我喜欢纸质书","interpretation":"隐喜欢纸质书","topic":"偏好","confidence":0.99},
+            {"n":4,"quote":"我喜欢蓝莓","interpretation":"隐喜欢蓝莓","topic":"偏好","confidence":0.99},
+            {"n":5,"quote":"我喜欢红茶","interpretation":"隐喜欢红茶","topic":"偏好","confidence":0.99},
+            {"n":6,"quote":"我钟爱蓝莓","interpretation":"隐钟爱蓝莓","topic":"偏好","confidence":0.99},
+            {"n":7,"quote":"我喜欢白茶","interpretation":"隐喜欢白茶","topic":"偏好","confidence":0.99}]}"""
         fun line(input: BufferedInputStream): String = buildString {
             while (true) { val c = input.read(); if (c < 0 || c == 10) break; if (c != 13) append(c.toChar()) }
         }
@@ -86,11 +92,12 @@ class AtomAssertionWorkerRoomTest {
             AtomQueue.enqueueTracked(context, window.id, true, "", follow = false).await()
             withTimeout(35_000) { while (!AtomQueue.read(context, actor, id).paused) delay(50) }
             val state = AtomQueue.read(context, actor, id)
-            assertEquals(4, state.position)
-            assertEquals(1, state.acceptedCount)
+            assertEquals(8, state.position)
+            assertEquals(2, state.acceptedCount)
             val saved = atoms.getAtoms(actor.memoryId)
-            assertEquals(listOf("隐喜欢纸质书"), saved.map { it.statement })
+            assertEquals(setOf("隐喜欢纸质书", "隐喜欢白茶"), saved.map { it.statement }.toSet())
             assertFalse(saved.any { it.statement.contains("蓝莓") })
+            assertFalse(saved.any { it.statement.contains("红茶") })
             assertTrue(state.pending.any { it.statement.contains("以前") && it.needsInterpretation })
         } finally {
             try {

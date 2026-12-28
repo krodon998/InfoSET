@@ -45,6 +45,13 @@ interface ObjectReferenceDAO {
     @Query(
         "SELECT * FROM object_reference_edge WHERE owner_actor_id = :library " +
             "AND owner_app_id = 'infoset.memory' AND owner_object_type = 'memory_atom' " +
+            "AND slot_key GLOB 'source_*' AND owner_object_id IN (:atomIds) ORDER BY owner_object_id, id"
+    )
+    suspend fun libraryAtomSourceEdgesByIds(library: String, atomIds: List<String>): List<ObjectReferenceEdgeEntity>
+
+    @Query(
+        "SELECT * FROM object_reference_edge WHERE owner_actor_id = :library " +
+            "AND owner_app_id = 'infoset.memory' AND owner_object_type = 'memory_atom' " +
             "AND (slot_key GLOB 'source_*' OR slot_key = 'recall_scope') ORDER BY owner_object_id, id"
     )
     fun observeLibraryAtomLedgerEdges(library: String): Flow<List<ObjectReferenceEdgeEntity>>
@@ -154,6 +161,10 @@ interface ObjectReferenceDAO {
             "AND source_object_type = 'memory_atom' AND source_object_id IN (:ids))"
     )
     suspend fun referencesMemoryAtoms(ids: List<String>): Boolean
+
+    @Query("SELECT DISTINCT source_object_id FROM object_reference_edge WHERE source_app_id = 'infoset.memory' " +
+        "AND source_object_type = 'memory_atom' AND source_object_id IN (:ids)")
+    suspend fun referencedMemoryAtomIds(ids: List<String>): List<String>
 
     @Query("SELECT * FROM object_reference_edge WHERE id = :id LIMIT 1")
     suspend fun getEdge(id: String): ObjectReferenceEdgeEntity?

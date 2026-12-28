@@ -32,7 +32,7 @@ import org.koin.core.context.GlobalContext
 
 @RunWith(AndroidJUnit4::class)
 class AtomInterpretationReviewRoomTest {
-    @Test(timeout = 90_000) fun noAutomaticAcceptanceStillPreservesSuggestionAndExplicitRawReview() = runBlocking<Unit> {
+    @Test(timeout = 120_000) fun noAutomaticAcceptanceStillPreservesSuggestionAndExplicitRawReview() = runBlocking<Unit> {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val koin = GlobalContext.get()
         val settings = koin.get<SettingsStore>()
@@ -47,13 +47,22 @@ class AtomInterpretationReviewRoomTest {
         val original = "我把旧书捐给了图书馆"
         val suggestion = "隐将闲置书籍捐给图书馆"
         val message = UIMessage.user(original)
-        val window = Conversation.ofId(Uuid.random(), assistantId = actor.id).updateCurrentMessages(listOf(message))
+        val originals = listOf(original) + (1..26).map { "我把第${it}册闲置画册放进绿色收纳盒" }
+        val suggestions = listOf(suggestion) + (1..26).map {
+            if (it == 1) originals[it] else "隐将第${it}册闲置画册收纳到绿色盒中"
+        }
+        val messages = listOf(message) + originals.drop(1).map { UIMessage.user(it) }
+        val window = Conversation.ofId(Uuid.random(), assistantId = actor.id).updateCurrentMessages(messages)
         val id = window.id.toString()
         val listener = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
         val model = Model(modelId = "interpretation-fixture-" + UUID.randomUUID())
         val provider = ProviderSetting.OpenAI(name = "localhost-only interpretation fixture", models = listOf(model),
             baseUrl = "http://127.0.0.1:${listener.localPort}/v1", apiKey = "synthetic-fixture")
-        val reply = """{"summary":"","quotes":[{"n":0,"quote":"$original","interpretation":"$suggestion","topic":"共同经历","confidence":0.99}]}"""
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        fun reply(page: Int) = """{"summary":"","quotes":[${(0..8).joinToString(",") { n ->
+            val i = page * 9 + n
+            """{"n":$n,"quote":${JsonPrimitive(originals[i])},"interpretation":${JsonPrimitive(suggestions[i])},"topic":"共同经历","confidence":0.99}"""
+        }}]}"""
         fun line(input: BufferedInputStream): String = buildString {
             while (true) { val c = input.read(); if (c < 0 || c == 10) break; if (c != 13) append(c.toChar()) }
         }
@@ -66,7 +75,9 @@ class AtomInterpretationReviewRoomTest {
                     val headers = generateSequence { line(input).takeIf(String::isNotEmpty) }
                         .associate { it.substringBefore(':').lowercase() to it.substringAfter(':').trim() }
                     DataInputStream(input).readFully(ByteArray(headers.getValue("content-length").toInt()))
-                    val body = """{"id":"synthetic","model":${JsonPrimitive(model.modelId)},"choices":[{"message":{"role":"assistant","content":${JsonPrimitive(reply)}},"finish_reason":"stop"}],"usage":{"prompt_tokens":500,"completion_tokens":200,"total_tokens":700}}""".toByteArray()
+                    val page = calls.getAndIncrement()
+                    check(page in 0..2)
+                    val body = """{"id":"synthetic","model":${JsonPrimitive(model.modelId)},"choices":[{"message":{"role":"assistant","content":${JsonPrimitive(reply(page))}},"finish_reason":"stop"}],"usage":{"prompt_tokens":500,"completion_tokens":200,"total_tokens":700}}""".toByteArray()
                     socket.getOutputStream().apply {
                         write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray()); write(body); flush()
                     }
@@ -79,33 +90,43 @@ class AtomInterpretationReviewRoomTest {
                 modelRoutingPolicy = ModelRoutingPolicy(), memoryModelReasoningLevel = ReasoningLevel.OFF) }
             meter.configure { it.copy(enabled = false, paused = false, prices = emptyMap()) }
             archive.insertConversation(window)
-            AtomQueue.save(context, actor, id, AtomCursor())
+            AtomQueue.save(context, actor, id, AtomCursor(windowLimit = 9))
             AtomQueue.enqueueTracked(context, window.id, true, "", follow = false).await()
-            withTimeout(35_000) { while (!AtomQueue.read(context, actor, id).paused) delay(50) }
+            withTimeout(75_000) { while (!AtomQueue.read(context, actor, id).paused) delay(50) }
             val state = AtomQueue.read(context, actor, id) // independent encrypted snapshot read, not worker object
-            assertEquals(1, state.position)
+            assertEquals(27, state.position)
             assertEquals(0, state.acceptedCount)
-            assertEquals(1, state.interpretationReviewCount)
+            assertEquals(27, state.interpretationReviewCount)
+            assertEquals(27, state.pending.size)
+            assertEquals(3, calls.get())
+            assertEquals(0, state.skipped)
             assertTrue(atoms.getAtoms(actor.memoryId).isEmpty())
-            val pending = state.pending.single()
+            val pending = state.pending.first()
             assertTrue(pending.needsInterpretation)
             assertEquals(original, pending.statement)
             assertEquals(suggestion, pending.suggestedInterpretation)
             assertNull(pending.interpretation)
-            assertEquals(listOf(pending), AtomQueue.verifiedCandidateRows(settings, archive, actor, id, state.pending))
+            assertEquals(state.pending.take(24), AtomQueue.verifiedCandidateRows(settings, archive, actor, id, atomReviewPage(state.pending, 0)))
+            assertEquals(state.pending.drop(24), AtomQueue.verifiedCandidateRows(settings, archive, actor, id, atomReviewPage(state.pending, 1)))
+            assertEquals(originals[8], state.pending[8].statement)
+            assertEquals(originals[24], state.pending[24].statement)
+            assertTrue(state.pending[1].needsInterpretation)
+            assertEquals(originals[1], state.pending[1].suggestedInterpretation)
             val writing = pending.copy(needsInterpretation = false, interpretation = null) // explicit raw retention
-            val ready = state.copy(pending = emptyList(), writing = listOf(writing), batchKey = "review/$id/raw-fixture")
+            val ready = state.copy(pending = state.pending.drop(1), writing = listOf(writing), batchKey = "review/$id/raw-fixture")
             for (changed in listOf(message.copy(parts = listOf(UIMessagePart.Text("我没有捐书"))),
                 message.copy(hiddenSegments = setOf("synthetic-hidden")))) {
-                archive.updateConversation(window.updateCurrentMessages(listOf(changed)))
-                assertTrue(AtomQueue.verifiedCandidateRows(settings, archive, actor, id, state.pending).isEmpty())
+                archive.updateConversation(window.updateCurrentMessages(listOf(changed) + messages.drop(1)))
+                assertTrue(AtomQueue.verifiedCandidateRows(settings, archive, actor, id, listOf(pending)).isEmpty())
                 assertTrue(runCatching { AtomQueue.finish(context, actor, id, ready, archive, service, settings) }.isFailure)
                 assertTrue(atoms.getAtoms(actor.memoryId).isEmpty())
             }
-            archive.updateConversation(window.updateCurrentMessages(listOf(message)))
+            archive.updateConversation(window)
             AtomQueue.save(context, actor, id, ready)
             val accepted = AtomQueue.finish(context, actor, id, ready, archive, service, settings)
-            assertTrue(accepted.pending.isEmpty() && accepted.writing.isEmpty())
+            assertEquals(26, accepted.pending.size)
+            assertTrue(accepted.writing.isEmpty())
+            assertEquals(3, calls.get())
             assertEquals(1, accepted.receipts.size)
             val atom = atoms.getAtoms(actor.memoryId).single()
             assertEquals(original, atom.statement)

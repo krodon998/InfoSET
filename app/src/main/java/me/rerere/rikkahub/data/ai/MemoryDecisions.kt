@@ -40,17 +40,20 @@ private suspend fun AtomicMemoryRepository.liveFacts(
     wanted: Set<String>? = null, proof: LedgerSourceProof? = null,
 ): Map<String, LedgerFact> {
     val excluded = recallScopes(library).keys + excludedSources(library, intent)
-    val evidence = ledgerSourceEdges(library)
-    val eligible = (rows ?: getAtoms(library)).filter { it.memoryId == library && it.id !in excluded &&
+    val material = rows ?: getAtoms(library)
+    val evidence = if (rows == null) ledgerSourceEdges(library)
+        else ledgerSourceEdges(library, material.mapTo(hashSetOf()) { it.id })
+    currentCoroutineContext()[LedgerReadObservation]?.materialRead(material.size, evidence.values.sumOf { it.size })
+    val eligible = material.filter { it.memoryId == library && it.id !in excluded &&
         (it.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE || it.sourceRef == AIRE_LEDGER_LOCAL) &&
         !intent.personal(it) }.mapNotNull { atom ->
             val fact = atom.ledgerFact(evidence[atom.id].orEmpty()) ?: return@mapNotNull null
             if (wanted == null || fact.ref in wanted) atom to fact else null
         }
-    val sourceRows = eligible.map { it.first }.filter { it.sourceKind in setOf(AtomicMemoryRepository.CHAT_SOURCE, "MANUAL") }
+    val sourceRows = eligible.map { it.first }.filter { it.requiresLiveOriginalProof(evidence[it.id].orEmpty()) }
     val verified = if (sourceRows.isEmpty()) emptyMap() else proof?.invoke(sourceRows, evidence).orEmpty()
     return eligible.mapNotNull { (atom, fact) ->
-        if (atom.sourceKind in setOf(AtomicMemoryRepository.CHAT_SOURCE, "MANUAL")) {
+        if (atom.requiresLiveOriginalProof(evidence[atom.id].orEmpty())) {
             val stamp = verified[atom.id] ?: return@mapNotNull null
             atom.id to fact.copy(sourceProof = stamp)
         } else atom.id to fact
@@ -92,6 +95,7 @@ private class ScopedLedgerDispatchBlocked(val reason: Throwable) : CancellationE
 internal class LedgerDispatchUnconfirmed(
     private val resume: LedgerResume, private val key: String, private val expected: LedgerDispatchReceipt,
 ) : IllegalStateException("账本有一笔可能已发送的请求，请先核对用量；已暂停，不自动补发") {
+    val hold get() = ScopedLedgerHold(key, expected)
     /** Caller owns the same library work lock and obtained explicit consent to
      * potentially repay this exact request. Never clear a newer receipt. */
     fun clearAfterConfirmation() {
@@ -258,6 +262,8 @@ internal class MemoryDecisions(
         reviewScope: Set<String>? = null, onDeferred: () -> Unit = {},
         authorizedAtomIds: (suspend () -> Set<String>)? = null,
     ): Int? {
+        val observation = currentCoroutineContext()[MemoryStepObservation]
+        observation?.begin()
         val turn = reviewTarget?.let { LedgerReviewTurn() }
         suspend fun checkOwner(): Assistant {
             currentCoroutineContext().ensureActive()
@@ -277,7 +283,14 @@ internal class MemoryDecisions(
         (reviewTarget ?: galaxyId)?.let { target ->
             require(all.any { it.id == target }) { "该星系已变动" }
         }
-        val sourceRows = atoms.getAtoms(library)
+        // A completed scoped review publishes only its own authorized ledger
+        // paths; it deliberately does not compute a global decision. Its
+        // initial proof therefore needs the complete affected member union,
+        // not unrelated atom bodies on every yielded ledger page.
+        val localScopedOnly = authorizedAtomIds != null && !decide && reviewScope != null
+        val sourceRows = if (localScopedOnly) atoms.visibleAtomsById(library,
+            all.filter { it.id in requireNotNull(reviewScope) }.flatMapTo(linkedSetOf()) { it.atomIds })
+        else atoms.getAtoms(library)
         val proof = ledgerProof(context, actor, true)
         val facts = atoms.liveFacts(library, privacy, sourceRows, proof = proof)
         val idsByRef = facts.entries.associate { it.value.ref to it.key }
@@ -326,8 +339,6 @@ internal class MemoryDecisions(
                 chats.observeBranchMetadata(a.id).first().mapNotNull { it.join?.archiveId?.toString() }
             }.toSet()
             val livePrivacy = RecallIntent("", liveArchived)
-            val liveRows = atoms.getAtoms(library)
-            val live = atoms.liveFacts(library, livePrivacy, liveRows, proof = proof)
             val liveGalaxies = galaxies.observe(library).first().filter {
                 it.status == "ACTIVE" && !livePrivacy.sensitive(it.name)
             }.associateBy { it.id }
@@ -347,7 +358,7 @@ internal class MemoryDecisions(
                 if (records.getFile(library, canonicalPath)?.version != canonicalVersion)
                     throw ScopedLedgerDeferred()
                 expectedIds += canonicalIds(sourceRows)
-                currentIds += canonicalIds(liveRows)
+                currentIds += atoms.atomsBySource(library, AtomicMemoryRepository.MARKDOWN_SOURCE, canonicalPath).map { it.id }
                 // The result of a galaxy's selection is part of global coverage,
                 // even if its members and evidence are unchanged. Do not accept
                 // a stale cursor after a concurrent edit of that ledger.
@@ -361,6 +372,11 @@ internal class MemoryDecisions(
                     committedDecisionVersion?.let { records.getFile(library, MEMORY_DECISION_PATH)?.version != it } == true)
                     throw ScopedLedgerDeferred()
             }
+            // Completeness is proved by the complete current metadata member
+            // set above. Only its exact bodies and source edges are needed;
+            // unrelated galaxies cannot alter this scoped page's proof.
+            val liveRows = atoms.visibleAtomsById(library, currentIds)
+            val live = atoms.liveFacts(library, livePrivacy, liveRows, proof = proof)
             val expected = coveredFacts(expectedIds, facts)
             val current = coveredFacts(currentIds, live)
             // Call the worker's live grant/stamp check after reading the current
@@ -462,10 +478,15 @@ internal class MemoryDecisions(
                     chats.observeBranchMetadata(a.id).first().mapNotNull { it.join?.archiveId?.toString() }
                 }.toSet()
                 val livePrivacy = RecallIntent("", liveArchived)
-                val liveFacts = atoms.liveFacts(library, livePrivacy, proof = proof)
                 val liveGalaxies = galaxies.observe(library).first().filter {
                     it.status == "ACTIVE" && !livePrivacy.sensitive(it.name)
                 }.associateBy { it.id }
+                val liveIds = if (!final) requireNotNull(liveGalaxies[requireNotNull(sourceGalaxyId)]) {
+                    "星系已变动，请重新整理"
+                }.atomIds else liveGalaxies.values.flatMapTo(linkedSetOf()) { it.atomIds } +
+                    atoms.atomsBySource(library, AtomicMemoryRepository.MARKDOWN_SOURCE, canonicalPath).map { it.id }
+                val liveFacts = atoms.liveFacts(library, livePrivacy,
+                    atoms.visibleAtomsById(library, liveIds), proof = proof)
                 if (!final) {
                     val current = requireNotNull(liveGalaxies[requireNotNull(sourceGalaxyId)]) { "星系已变动，请重新整理" }
                     check(title == current.name + " · 长期账本" &&
@@ -506,6 +527,7 @@ internal class MemoryDecisions(
                         is MemoryWriteResult.Success) { "账本有并行变动，请重新整理" }
                 }
                 changed = true
+                observation?.fileChanged(path)
             }
             checkScopedInputs(sourceGalaxyId, final)
             val index = LedgerCursor("$policy/$basis", inputKeys.size, inputKeys)
@@ -522,6 +544,7 @@ internal class MemoryDecisions(
         var hasAuthorizedLocalInputs = false
         for (row in ordered) {
             if (galaxyId != null && row.id != galaxyId) continue
+            if (localScopedOnly && row.id !in requireNotNull(reviewScope)) continue
             val entries = row.atomIds.sorted().mapNotNull(facts::get)
             val path = galaxyLedgerPath(row.id)
             val title = row.name + " · 长期账本"
@@ -614,6 +637,7 @@ internal class MemoryDecisions(
                 checkOwner()
                 check(records.deleteFile(library, path, file.version) is MemoryWriteResult.Success)
                 changed = true
+                observation?.fileChanged(path)
             }
         }
         val sync = store.awaitLoaded().memorySync[library]
@@ -680,14 +704,15 @@ internal class MemoryDecisions(
                     } catch (blocked: Throwable) {
                         throw ScopedLedgerDispatchBlocked(blocked)
                     }
-                    resume?.saveDispatch(dispatchKey, LedgerDispatchReceipt(requestStamp))
+                    resume?.saveDispatch(dispatchKey, LedgerDispatchReceipt(requestStamp, attemptId = task))
                     marked = true
                     val raw = prepared.provider.generateText(prepared.providerSetting,
                         listOf(UIMessage.system(prompt), UIMessage.user(input.toString())), params).message.toText()
+                    currentCoroutineContext()[MemoryStepObservation]?.providerReturned()
                     val result = selectedOrdinals(raw, facts.size)
                     // Record the verified selection before the independent routing
                     // commit and before moving the ledger cursor.
-                    resume?.saveDispatch(dispatchKey, LedgerDispatchReceipt(requestStamp, result))
+                    resume?.saveDispatch(dispatchKey, LedgerDispatchReceipt(requestStamp, result, attemptId = task))
                     result
                 })
         } catch (failure: Throwable) {

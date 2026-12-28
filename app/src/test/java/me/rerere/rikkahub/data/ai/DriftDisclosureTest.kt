@@ -22,6 +22,24 @@ class DriftDisclosureTest {
         assertEquals(listOf(native), gate.filter(all, links) { _, _ -> emptyMap() })
     }
 
+    @Test fun manualProofIsMandatoryForPrimaryAndSupplementaryEdges() = kotlinx.coroutines.runBlocking {
+        val valid = atom("valid-manual", "真实本地手写").copy(sourceKind = "MANUAL", sourceRef = "valid-manual")
+        val forged = atom("forged-manual", "仅伪造手写类别").copy(sourceKind = "MANUAL", sourceRef = "forged-manual")
+        val mixed = atom("mixed-manual", "混合来源").copy(sourceKind = "FILE", sourceRef = "file")
+        val native = atom("native-only", "独立原子")
+        val rows = listOf(valid, forged, mixed, native)
+        val edges = mapOf(mixed.id to setOf("MANUAL" to "forged-manual"))
+        val gate = DriftOriginals()
+        var calls = 0
+        assertEquals(listOf(valid, native), gate.filter(rows, edges) { supplied, _ ->
+            calls++
+            assertEquals(setOf(valid.id, forged.id, mixed.id), supplied.map { it.id }.toSet())
+            mapOf(valid.id to "verified")
+        })
+        assertEquals(1, calls)
+        assertEquals(listOf(native), gate.filter(rows, edges) { _, _ -> emptyMap() })
+    }
+
     @Test fun emptyModelTextOrMentioningIdsDoesNotClaimDisposition() {
         val ids = setOf("a", "b", "c")
         assertEquals(emptySet<String>(), driftDispositions(ids, emptySet(), "我看完了 a b c"))

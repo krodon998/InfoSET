@@ -40,7 +40,7 @@ import org.koin.core.context.GlobalContext
 @RunWith(AndroidJUnit4::class)
 class ReviewDispositionReuseRoomTest {
     @Test(timeout = 120_000)
-    fun changedPageRequiresNewRequestButUnchangedReorderedPageReusesExactReceipt() = runBlocking {
+    fun changedEarlierPageWritesTagsButUnchangedLaterPageReusesExactReceipt() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val koin = GlobalContext.get()
         val store = koin.get<SettingsStore>()
@@ -78,18 +78,31 @@ class ReviewDispositionReuseRoomTest {
                     val user = Json.parseToJsonElement(bytes.decodeToString()).jsonObject.getValue("messages").jsonArray
                         .map { it.jsonObject }.last { it["role"] == JsonPrimitive("user") }.getValue("content")
                     val bodyText = if (user is JsonPrimitive) user.content else user.jsonArray.first().jsonObject.getValue("text").jsonPrimitive.content
-                    val stars = Json.parseToJsonElement(bodyText).jsonObject.getValue("stars").jsonArray.map { it.jsonObject }
-                    requests.add(stars.map { it.getValue("text").jsonPrimitive.content })
-                    val answer = buildJsonObject {
-                        put("changes", JsonArray(emptyList()))
-                        put("ledger", JsonArray(emptyList()))
-                        put("kept", buildJsonArray { stars.forEach { star ->
-                            add(buildJsonObject { put("n", star.getValue("n")); put("reason", "independent") })
-                        } })
-                    }.toString()
-                    val gate = CountDownLatch(1)
-                    waiting.add(gate)
-                    check(gate.await(30, TimeUnit.SECONDS))
+                    val prompt = Json.parseToJsonElement(bodyText).jsonObject
+                    val stars = prompt["stars"]?.jsonArray?.map { it.jsonObject }
+                    val answer = if (stars != null) {
+                        requests.add(stars.map { it.getValue("text").jsonPrimitive.content })
+                        val retag = stars.filter { row ->
+                            row.getValue("text").jsonPrimitive.content.let { it.startsWith("晨跑") || it.startsWith("晚餐") }
+                        }
+                        val result = buildJsonObject {
+                            put("changes", buildJsonArray { retag.forEach { star ->
+                                add(buildJsonObject {
+                                    put("n", star.getValue("n"))
+                                    put("tags", buildJsonArray { add(JsonPrimitive(
+                                        if (star.getValue("text").jsonPrimitive.content.startsWith("晨跑")) "晨间核验" else "晚间核验")) })
+                                })
+                            } })
+                            put("ledger", JsonArray(emptyList()))
+                            put("kept", buildJsonArray { stars.filterNot { it in retag }.forEach { star ->
+                                add(buildJsonObject { put("n", star.getValue("n")); put("reason", "independent") })
+                            } })
+                        }.toString()
+                        val gate = CountDownLatch(1)
+                        waiting.add(gate)
+                        check(gate.await(30, TimeUnit.SECONDS))
+                        result
+                    } else "{\"keep\":[]}" // genuine non-review ledger request; no fake review count
                     val body = """{"id":"synthetic","model":${JsonPrimitive(model.modelId)},"choices":[{"message":{"role":"assistant","content":${JsonPrimitive(answer)}},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":20,"total_tokens":120}}""".toByteArray()
                     socket.getOutputStream().apply {
                         write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray()); write(body); flush()
@@ -164,7 +177,8 @@ class ReviewDispositionReuseRoomTest {
             waitFor { reviews.read()?.let { it.paused && it.completed == 2 } == true }
             val firstFinished = requireNotNull(reviews.read())
             assertEquals(setOf(a.id, b.id), firstFinished.verified)
-            assertTrue(firstFinished.changes.isEmpty())
+            assertEquals(1, firstFinished.tagged)
+            assertEquals(listOf("晨间核验"), atoms.getAtom(library, a.id)?.tags)
             assertEquals(0, firstFinished.reused)
             // Wait for WorkManager's successful checkpoint/receipt persistence,
             // not just the early progress emission from save().
@@ -178,23 +192,28 @@ class ReviewDispositionReuseRoomTest {
             val old = windows.getValue(a.id)
             val msg = old.currentMessages.single().copy(parts = listOf(UIMessagePart.Text(changedText)))
             chats.updateConversation(old.updateCurrentMessages(listOf(msg)))
-            val updated = a.copy(statement = changedText, sourceExcerpt = "隐：「$changedText」", updatedAt = 2L)
+            val currentA = requireNotNull(atoms.getAtom(library, a.id))
+            val updated = currentA.copy(statement = changedText, sourceExcerpt = "隐：「$changedText」", updatedAt = currentA.updatedAt + 1L)
             atoms.upsert(updated)
-            // Same unchanged page B, now at ordinal zero rather than one.
-            val second = startPages(listOf(b, updated))
+            // Re-review the changed first page and actually commit another
+            // tag edit before evaluating the identical later page's receipt.
+            val second = startPages(listOf(updated, b))
             waitFor { requests.size == 3 && waiting.isNotEmpty() }
             assertEquals(listOf(changedText), requests.last())
-            val inFlight = requireNotNull(reviews.read())
-            assertEquals(1, inFlight.completed)
-            assertEquals(1, inFlight.reused)
-            assertEquals("independent", inFlight.retainedReasons[b.id])
             reviews.pause(second, true, home)
             waiting.remove().countDown()
-            waitFor { reviews.read()?.let { it.paused && it.completed == 2 } == true }
+            waitFor { reviews.read()?.let { it.paused && it.completed == 1 } == true }
+            val changedPage = requireNotNull(reviews.read())
+            assertEquals(1, changedPage.tagged)
+            assertEquals(listOf("晚间核验"), atoms.getAtom(library, a.id)?.tags)
+            assertEquals(0, changedPage.reused)
+            reviews.pause(second, false, home)
+            waitFor { reviews.read()?.let { it.completed >= 2 && it.reused == 1 } == true }
             val finished = requireNotNull(reviews.read())
             assertEquals(setOf(a.id, b.id), finished.verified)
             assertEquals(1, finished.reused)
-            assertTrue((finished.reuseMissReasons["changed"] ?: 0) > 0)
+            assertEquals("independent", finished.retainedReasons[b.id])
+            assertTrue((finished.reuseMissReasons["result"] ?: 0) > 0)
             assertEquals(3, requests.size)
         } finally {
             try {

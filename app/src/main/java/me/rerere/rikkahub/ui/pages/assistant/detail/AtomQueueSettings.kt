@@ -41,11 +41,13 @@ import me.rerere.rikkahub.ui.pages.software.localPageTravel
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.withLock
 import me.rerere.rikkahub.data.ai.tools.*
 import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.effectiveModelPool
+import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.datastore.enabledModelCandidates
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.narrationMain
@@ -120,24 +122,53 @@ internal fun AtomQueueSettings(
     }
     @Composable
     fun IdleDream(id: String) {
-        val linked = actor.autoConsolidateMemory && actor.atomizationTrigger == "idle_main" && actor.atomizationWindow == id
+        val linked = dreamLinked(actor, id)
+        val missing = remember(settings, actor) { dreamMissingRequirements(settings, actor) }
+        val ready = missing.isEmpty()
+        fun changeDream(on: Boolean) = runAction {
+            var previous: String? = null
+            if (on) {
+                val trusted = context.readStringPreference("infoset.primaryConversationIdV2.${actor.id}")
+                    ?.let { runCatching { kotlin.uuid.Uuid.parse(it) }.getOrNull() }
+                val liveMain = narrationMain(actor.id, trusted, archive.observeBranchMetadata(actor.id).first())
+                check(liveMain?.toString() == id)
+            }
+            liveSettings.update { currentSettings ->
+                val current = requireNotNull(currentSettings.getAssistantById(actor.id))
+                check(current.memoryId == actor.memoryId)
+                if (on) check(dreamMissingRequirements(currentSettings, current).isEmpty())
+                else check(dreamLinked(current, id))
+                previous = current.atomizationWindow
+                currentSettings.copy(assistants = currentSettings.assistants.map {
+                    if (it.id == actor.id) it.withDreamWindow(id, on) else it
+                })
+            }
+            previous?.takeIf { !on || it != id }?.let {
+                WorkManager.getInstance(context).cancelUniqueWork("idle-atoms/$it")
+            }
+            if (on) {
+                val saved = liveSettings.awaitLoaded().getAssistantById(actor.id)
+                check(saved != null && dreamLinked(saved, id) &&
+                    dreamMissingRequirements(liveSettings.awaitLoaded(), saved).isEmpty())
+                AtomQueue.enqueue(context, kotlin.uuid.Uuid.parse(id), true, "idle_main")
+                "已设置做梦时段，实际请求仍需通过运行时权限和预算检查。"
+            } else "已取消做梦设置，原文和断点保留。"
+        }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text("主时间线 · 每晚一次做梦", style = MaterialTheme.typography.titleSmall)
                 Text("有新增才开始；回到应用后不开始下一步。保留断点，分批提取、整理、决策与同步。",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            SetGlassSwitch(linked, { on ->
-                val previous = actor.atomizationWindow
-                update(actor.copy(atomizationTrigger = if (on) "idle_main" else "manual",
-                    atomizationWindow = if (on) id else null, autoConsolidateMemory = on || actor.autoConsolidateMemory))
-                if (previous != null && (!on || previous != id)) {
-                    WorkManager.getInstance(context).cancelUniqueWork("idle-atoms/$previous")
-                }
-                if (on) AtomQueue.enqueue(context, kotlin.uuid.Uuid.parse(id), true, "idle_main")
-            })
+            SetGlassSwitch(linked && ready, { on -> changeDream(on) }, enabled = ready && !busy)
         }
-        if (linked) {
+        if (!ready) {
+            Text(if (linked) "已配置，但做梦未就绪" else "做梦未启用：请先完成以下设置",
+                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+            missing.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+            if (linked) TextButton(onClick = { changeDream(false) }, enabled = !busy) { Text("取消已设做梦") }
+        }
+        if (linked && ready) {
             var range by remember(id) { mutableStateOf(NightDreamSchedule.window(context, id)) }
             var choosing by remember(id) { mutableStateOf(false) }
             var start by remember(id) { mutableStateOf(range.start.toString()) }
@@ -167,7 +198,11 @@ internal fun AtomQueueSettings(
                             try {
                                 NightDreamSchedule.setWindow(context, id, selectedRange)
                                 range = selectedRange
-                                AtomQueue.enqueue(context, kotlin.uuid.Uuid.parse(id), true, "idle_main")
+                                val latest = liveSettings.settingsFlow.value
+                                val current = latest.getAssistantById(actor.id)
+                                if (current != null && dreamLinked(current, id) &&
+                                    dreamMissingRequirements(latest, current).isEmpty())
+                                    AtomQueue.enqueue(context, kotlin.uuid.Uuid.parse(id), true, "idle_main")
                             } catch (_: Exception) {
                                 note = "时段保存失败，未替换原设置。"
                             }
@@ -615,19 +650,29 @@ internal fun AtomQueueSettings(
                                     Text("继续回填 ${cursor.writing.size} 条")
                                 }
                             } else if (cursor.pending.isNotEmpty()) {
-                                val choices by key(id, cursor.pending, actor.id, actor.memoryId, actor.enableMemory) {
+                                var reviewPage by rememberSaveable(id) { mutableIntStateOf(0) }
+                                val lastPage = (cursor.pending.size - 1) / ATOM_REVIEW_PAGE_SIZE
+                                val visiblePage = reviewPage.coerceIn(0, lastPage)
+                                LaunchedEffect(visiblePage, reviewPage) { reviewPage = visiblePage }
+                                val visibleRows = atomReviewPage(cursor.pending, visiblePage)
+                                val choices by key(id, visiblePage, visibleRows, actor.id, actor.memoryId, actor.enableMemory) {
                                     produceState<List<AtomCandidate>>(emptyList(), actor, settings) {
                                     value = emptyList()
                                     db.invalidationTracker.createFlow("message_node", "conversationentity").collect {
                                         value = emptyList()
                                         value = withContext(Dispatchers.IO) {
-                                            AtomQueue.verifiedCandidateRows(liveSettings, archive, actor, id, cursor.pending)
+                                            AtomQueue.verifiedCandidateRows(liveSettings, archive, actor, id, visibleRows)
                                         }
                                     }
                                     }
                                 }
-                                Text("待审 ${choices.size}", style = MaterialTheme.typography.titleSmall)
-                                if (choices.size < cursor.pending.size) Text("来源待核验或已失效的候选不会显示，也不会提交。")
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    TextButton({ reviewPage-- }, enabled = visiblePage > 0 && !busy) { Text("上一页") }
+                                    Text("待审 ${cursor.pending.size} · ${visiblePage + 1}/${lastPage + 1}", style = MaterialTheme.typography.titleSmall)
+                                    TextButton({ reviewPage++ }, enabled = visiblePage < lastPage && !busy) { Text("下一页") }
+                                }
+                                if (choices.size < visibleRows.size) Text("本页来源待核验或已失效的候选不会显示，也不会提交。")
                                 val actionable = choices.filter { !it.needsInterpretation || candidateDrafts[it]?.needsInterpretation == false }
                                 val selectedRows = actionable.filter { it in approved }
                                 val editedRows = selectedRows.map { candidateDrafts[it] ?: it }
@@ -637,8 +682,8 @@ internal fun AtomQueueSettings(
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
                                     verticalAlignment = Alignment.CenterVertically) {
                                     TextButton({
-                                        approved = if (selectedRows.size == actionable.size) emptySet() else actionable.toSet()
-                                    }, enabled = !busy && actionable.isNotEmpty()) { Text(if (selectedRows.size == actionable.size) "取消全选" else "全选") }
+                                        approved = if (selectedRows.size == actionable.size) approved - actionable.toSet() else approved + actionable
+                                    }, enabled = !busy && actionable.isNotEmpty()) { Text(if (selectedRows.size == actionable.size) "取消本页全选" else "全选本页") }
                                     Button({
                                         // Approve the complete selected set; write each related group at its
                                         // own durable checkpoint. No unselected source becomes editable.
@@ -701,13 +746,13 @@ internal fun AtomQueueSettings(
                                                 (if (uncertain) "；有一批回执待核对，可继续回填，未再提交其余候选。" else "")
                                         }
                                     }, enabled = enabled && unique && selectedRows.isNotEmpty()) {
-                                        Text("提交 ${selectedRows.size} 条")
+                                        Text("提交本页 ${selectedRows.size} 条")
                                     }
                                 }
                                 val appeared = remember(id) { mutableSetOf<AtomCandidate>() }
                                 androidx.compose.foundation.lazy.LazyColumn(
                                     modifier = Modifier.weight(1f).fillMaxWidth(),
-                                    state = key(id) { androidx.compose.foundation.lazy.rememberLazyListState() },
+                                    state = key(id, visiblePage) { androidx.compose.foundation.lazy.rememberLazyListState() },
                                 ) {
                                     items(choices.size) { index ->
                                         val item = choices[index]

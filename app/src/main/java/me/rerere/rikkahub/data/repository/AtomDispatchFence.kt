@@ -38,7 +38,7 @@ internal fun AtomCursor.skipUncertainExtraction(read: AtomRead, anchor: String?)
     return copy(position = page.end, offset = page.offset, partialStamp = page.partialStamp,
         batchEnd = if (page.finishedBatch) 0 else page.batchEnd,
         batchNumber = batchNumber + if (page.finishedBatch) 1 else 0, anchor = anchor,
-        paused = false, pauseRequested = false, extractionDispatch = null,
+        paused = false, pauseRequested = false, extractionDispatch = null, confirmedResendBasis = null,
         workHandoff = null, suppressPrior = true, deferredPages = deferredPages + frozen,
         deferredExtractionPages = deferredExtractionPages + 1,
         status = "本批留待复核")
@@ -62,7 +62,7 @@ internal fun AtomCursor.beginDeferred(pageId: String): AtomCursor {
         deferredReplay == null && !pauseRequested)
     val page = deferredPages.single { it.id == pageId }
     check(page.start.epoch == inputEpoch) { "来源版本已变化，不能重发这页旧内容" }
-    return at(page.start).copy(paused = false, workHandoff = null, suppressPrior = true,
+    return at(page.start).copy(paused = false, confirmedResendBasis = null, workHandoff = null, suppressPrior = true,
         deferredReplay = AtomDeferredReplay(pageId, pagePosition(), status), status = "等待复核所选页")
 }
 internal fun AtomCursor.restoreDeferred(success: Boolean): AtomCursor {

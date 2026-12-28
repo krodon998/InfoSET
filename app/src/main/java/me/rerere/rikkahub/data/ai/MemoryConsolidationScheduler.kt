@@ -205,6 +205,9 @@ class MemoryConsolidationScheduler(
             pending.clearAfterConfirmation()
         }
     }
+    internal suspend fun <T> withLedgerConfirmation(memoryId: String, block: suspend () -> T): T =
+        synchronized(lock) { runLocks.getOrPut(memoryId) { Mutex() } }.withLock { block() }
+
     private val fullReadGroups = mutableMapOf<String, MemoryReviewReadCohort>()
 
     // 上次整理失败、之后还没有新轮次的记忆库

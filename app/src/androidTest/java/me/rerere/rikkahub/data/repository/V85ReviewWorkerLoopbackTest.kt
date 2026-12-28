@@ -61,7 +61,11 @@ class V85ReviewWorkerLoopbackTest {
     fun allKeptFirstPassSchedulesOneBoundedCrossGalaxyBridgeWithoutRepeatingOriginalPages() =
         exercise(false, bridgeOnly = true)
 
-    private fun exercise(moveOnly: Boolean, budgetOnly: Boolean = false, bridgeOnly: Boolean = false) = runBlocking {
+    @Test(timeout = 120_000)
+    fun interruptedScopedLedgerCanResumeFromItsOwnGalaxyWithoutRepeatingReview() =
+        exercise(false, ledgerOnly = true)
+
+    private fun exercise(moveOnly: Boolean, budgetOnly: Boolean = false, bridgeOnly: Boolean = false, ledgerOnly: Boolean = false) = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val koin = GlobalContext.get()
         val settings = koin.get<SettingsStore>()
@@ -71,7 +75,7 @@ class V85ReviewWorkerLoopbackTest {
         val db = koin.get<AppDatabase>()
         val merge = koin.get<AtomMergeService>()
         val meter = koin.get<MemoryMeter>()
-        val previousLimits = if (budgetOnly) meter.load().limits else null
+        val previousLimits = if (budgetOnly || ledgerOnly) meter.load().limits else null
         val conversations = koin.get<ConversationRepository>()
         val previous = settings.awaitLoaded()
         val actor = Assistant(name = "V85 synthetic reviewer", enableMemory = true,
@@ -126,7 +130,40 @@ class V85ReviewWorkerLoopbackTest {
             ) }
             val firstGalaxy = galaxies.create(library, "阅读甲", "v85-fixture")
             val secondGalaxy = galaxies.create(library, "阅读乙", "v85-fixture")
-            if (bridgeOnly) {
+            suspend fun ledgerOnlyScenario() {
+                meter.configure { it.copy(enabled = false, paused = false, prices = emptyMap()) }
+                val atom = fixture("阅读时喜欢清楚的章节目录")
+                assertTrue(galaxies.addAtomToGalaxy(atom.id, firstGalaxy.id, "v85-fixture"))
+                val catalog = galaxies.observeAll(library).first()
+                val source = catalog.single { it.id == firstGalaxy.id }
+                val reviews = GalaxyReviews(context, actor.id, library, source.id)
+                session = reviews
+                server.failFirstLedger.set(true)
+                server.gateNext.set(false)
+                reviews.start(source, listOf(atom), 0, Int.MAX_VALUE, emptyList(), emptySet(), home,
+                    full = true, catalog = catalog, evidence = atoms.ledgerSourceEdges(library))
+                waitFor { reviews.read()?.scopedLedgerHold != null }
+                val interrupted = requireNotNull(reviews.read())
+                assertTrue(interrupted.paused)
+                assertTrue(interrupted.readyForDecision)
+                assertEquals(1, server.ledgerCalls.get())
+                assertEquals(1, server.requests.size)
+                val reopened = GalaxyReviews(context, actor.id, library, source.id)
+                val hold = requireNotNull(reopened.read()?.scopedLedgerHold)
+                assertTrue(hold.receipt.attemptId.isNotBlank())
+                reopened.recoverIfIdle(interrupted)
+                assertTrue(runCatching { reopened.pause(interrupted.run, false, home) }.isFailure)
+                assertEquals(1, server.ledgerCalls.get())
+                val stale = hold.copy(receipt = hold.receipt.copy(attemptId = "not-the-dispatched-attempt"))
+                assertTrue(runCatching { reopened.resolveLedgerHold(interrupted.run, stale, home) }.isFailure)
+                reopened.resolveLedgerHold(interrupted.run, hold, home)
+                waitFor { reopened.read()?.done == true }
+                assertNull(reopened.read()?.scopedLedgerHold)
+                assertEquals(2, server.ledgerCalls.get())
+                assertEquals("already committed atom review must not be billed twice", 1, server.requests.size)
+            }
+            if (ledgerOnly) { ledgerOnlyScenario(); return@runBlocking }
+            suspend fun bridgeOnlyScenario() {
                 val a = fixture("使用星图记录月相日期")
                 val b = fixture("查阅星图比较月相变化")
                 assertTrue(galaxies.addAtomToGalaxy(a.id, firstGalaxy.id, "v85-fixture"))
@@ -183,9 +220,9 @@ class V85ReviewWorkerLoopbackTest {
                 assertEquals(1, stopped.bridgeExtraPages)
                 assertTrue(stopped.changes.isEmpty())
                 assertEquals(3, server.requests.size)
-                return@runBlocking
             }
-            if (budgetOnly) {
+            if (bridgeOnly) { bridgeOnlyScenario(); return@runBlocking }
+            suspend fun budgetOnlyScenario() {
                 meter.configure { it.copy(enabled = true, paused = false, prices = emptyMap()) }
                 val item = fixture("阅读时喜欢清楚的章节目录")
                 assertTrue(galaxies.addAtomToGalaxy(item.id, firstGalaxy.id, "v85-fixture"))
@@ -216,9 +253,9 @@ class V85ReviewWorkerLoopbackTest {
                 assertEquals(0, server.requests.size)
                 assertEquals(again, reviews.read())
                 assertTrue(meter.load().charges.none { it.task == reviewChargeKey(run) })
-                return@runBlocking
             }
-            if (moveOnly) {
+            if (budgetOnly) { budgetOnlyScenario(); return@runBlocking }
+            suspend fun moveOnlyScenario() {
                 val emptyDestination = galaxies.create(library, "空目的地丙", "v85-fixture")
                 val untouched = galaxies.create(library, "仍保留丁", "v85-fixture")
                 val misplaced = fixture("移动书架条目来自整理工作")
@@ -255,8 +292,8 @@ class V85ReviewWorkerLoopbackTest {
                     assertTrue(merge.undo(library, change.receipt, requireNotNull(change.undoAction)).isNotBlank())
                     assertEquals(before[item.id], db.memoryGalaxyDao().getMembershipsForAtom(item.id).toSet())
                 }
-                return@runBlocking
             }
+            if (moveOnly) { moveOnlyScenario(); return@runBlocking }
             val features = listOf("淡色背景", "大号字体", "纸质书页", "轻柔翻页", "宽松行距", "清楚目录",
                 "进度显示", "舒适段距", "书签提示", "批注标记", "夜间模式", "章节标题", "清晰插图",
                 "封面索引", "词语注释", "目录导航", "双语对照", "字体切换", "边栏说明", "书页编号",
@@ -473,6 +510,8 @@ class V85ReviewWorkerLoopbackTest {
             baseUrl = "http://127.0.0.1:${listener.localPort}/v1", apiKey = "synthetic-fixture")
         val waiting = ConcurrentLinkedQueue<CountDownLatch>()
         val requests = ConcurrentLinkedQueue<List<String>>()
+        val ledgerCalls = java.util.concurrent.atomic.AtomicInteger()
+        val failFirstLedger = AtomicBoolean(false)
         val gateNext = AtomicBoolean(true)
         @Volatile var failure: Throwable? = null
         @Volatile private var activeGate: CountDownLatch? = null
@@ -488,7 +527,7 @@ class V85ReviewWorkerLoopbackTest {
                     require(size in 1..8_388_608)
                     val bytes = ByteArray(size)
                     java.io.DataInputStream(input).readFully(bytes)
-                    val response = respond(Json.parseToJsonElement(bytes.decodeToString()).jsonObject).toByteArray()
+                    val response = (respond(Json.parseToJsonElement(bytes.decodeToString()).jsonObject) ?: return@use).toByteArray()
                     val output = socket.getOutputStream()
                     output.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${response.size}\r\nConnection: close\r\n\r\n".toByteArray())
                     output.write(response)
@@ -506,13 +545,18 @@ class V85ReviewWorkerLoopbackTest {
                 if (ch != 13) append(ch.toChar())
             }
         }
-        private fun respond(body: JsonObject): String {
+        private fun respond(body: JsonObject): String? {
             val user = body.getValue("messages").jsonArray.map { it.jsonObject }
                 .last { it["role"] == JsonPrimitive("user") }.getValue("content")
             val text = if (user is JsonPrimitive) user.content else user.jsonArray
                 .first().jsonObject.getValue("text").jsonPrimitive.content
             val prompt = Json.parseToJsonElement(text).jsonObject
-            // This test deliberately stops before ledger/decision publication. Do not fabricate
+            if ("entries" in prompt) {
+                ledgerCalls.incrementAndGet()
+                if (failFirstLedger.compareAndSet(true, false)) return null // body read; reply lost
+                return completion("""{"keep":[0]}""")
+            }
+            // Other fixtures deliberately stop before ledger publication. Do not fabricate
             // successful ledger evidence or exercise another task on this scripted provider.
             val stars = prompt.getValue("stars").jsonArray.map { it.jsonObject }
             val statements = stars.map { it.getValue("text").jsonPrimitive.content }
@@ -568,6 +612,9 @@ class V85ReviewWorkerLoopbackTest {
                 check(gate.await(30, TimeUnit.SECONDS)) { "Test did not release the review response" }
                 activeGate = null
             }
+            return completion(answer)
+        }
+        private fun completion(answer: String): String {
             return buildJsonObject {
                 put("id", UUID.randomUUID().toString()); put("object", "chat.completion"); put("created", 1)
                 put("model", model.modelId)

@@ -20,11 +20,12 @@ internal data class EvidenceBundle(val context: List<QuotedSpan>, val interpreta
 internal data class EvidenceLine(val source: String, val text: String, val speaker: String?, val stamp: String)
 
 internal fun AtomCandidate.matchesEvidence(lookup: (String) -> EvidenceLine?): Boolean =
-    evidence.all { quote -> quote.matches(lookup(quote.source)) }
+    AtomQuote(source, statement, speaker, stamp = stamp).matches(lookup(source)) &&
+        context.all { quote -> quote.matches(lookup(quote.source), supportingContext = true) }
 
-private fun AtomQuote.matches(actual: EvidenceLine?): Boolean =
+private fun AtomQuote.matches(actual: EvidenceLine?, supportingContext: Boolean = false): Boolean =
     actual != null && actual.source == source && quote.isNotBlank() &&
-        quoteContextIntact(actual.text, quote) && speaker == actual.speaker &&
+        quoteContextIntact(actual.text, quote, supportingContext) && speaker == actual.speaker &&
         (stamp == null || actual.stamp == stamp)
 
 // A whole short answer may express a preference, but a substring of a denial may not.
@@ -53,7 +54,28 @@ private val terms = Regex("""[\u3400-\u9fff]{2,}|[a-z0-9]{2,}""")
 private val evidenceBoundary = setOf('。', '！', '？', ';', '；', '.', '!', '?', '\n')
 private val qualifier = Regex("""不|没|未|否认|拒绝|讨厌|原先|以前|曾经|过去|现在|后来|当时|不再|一度|只有|如果|假如|除非|也许|可能|据说|说[过道：:]?|表示|认为|[「」“”"]|\b(?:not|no|never|said|says|if|unless|formerly|but|maybe|might)\b|n['’]t\b""", RegexOption.IGNORE_CASE)
 
-internal fun quoteContextIntact(text: String, quote: String): Boolean {
+private fun insideQuotedSpeech(text: String, position: Int): Boolean {
+    val open = ArrayDeque<Char>()
+    for (i in 0 until position) {
+        val c = text[i]
+        if (open.lastOrNull() == c) open.removeLast()
+        else when (c) {
+            '「' -> open.addLast('」')
+            '『' -> open.addLast('』')
+            '“' -> open.addLast('”')
+            '‘' -> open.addLast('’')
+            '"' -> open.addLast('"')
+        }
+    }
+    return open.isNotEmpty()
+}
+
+/** A primary quote must be a complete independent sentence, not merely a
+ * substring that looks like one. Comma/colon can introduce indirect speech,
+ * subordinate clauses or object modifiers, so they are not hard boundaries.
+ * The only clipped supporting question shape retains its entire object and
+ * actual question, and cannot be used as a primary assertion. */
+internal fun quoteContextIntact(text: String, quote: String, supportingContext: Boolean = false): Boolean {
     if (quote.isBlank()) return false
     var at = text.indexOf(quote)
     if (at < 0) return false
@@ -67,9 +89,14 @@ internal fun quoteContextIntact(text: String, quote: String): Boolean {
         }
         // A trailing question mark belongs to the assertion even though it is a
         // sentence boundary. A clipped question is not a positive statement.
-        if (right < text.length && text[right] in setOf('?', '？') && quote.last() !in setOf('?', '？') ||
+        val prefix = text.substring(left, at)
+        val suffix = text.substring(end, right)
+        val completeBoundary = prefix.isBlank() && suffix.isBlank() || supportingContext &&
+            prefix.trim() == "换成" && suffix.isBlank() && quote.trimEnd().endsWith("怎么样？")
+        if (!completeBoundary || right < text.length && text[right] in setOf('?', '？') && quote.last() !in setOf('?', '？') ||
             question.containsMatchIn(text.substring(end, right)) ||
-            !predicateQuoteIntact(text.substring(left, at), quote) || qualifier.containsMatchIn(text.substring(left, at)) ||
+            insideQuotedSpeech(text, at) ||
+            qualifier.containsMatchIn(text.substring(left, at)) ||
             qualifier.containsMatchIn(text.substring(end, right))) return false
         at = text.indexOf(quote, at + quote.length)
     }
@@ -131,7 +158,7 @@ internal fun buildEvidence(
     val support = spans.sortedWith(compareBy({ it.n }, { lines[it.n]?.text?.indexOf(it.quote) ?: -1 })).map { span ->
         val line = lines[span.n] ?: return null
         if (line.source.substringBefore('#') != anchor.source.substringBefore('#') ||
-            !quoteContextIntact(line.text, span.quote) || !extractableMemory(span.quote)) return null
+            !quoteContextIntact(line.text, span.quote, supportingContext = true) || !extractableMemory(span.quote)) return null
         val after = span.n > index || span.n == index && line.text.indexOf(span.quote) > line.text.indexOf(quote)
         AtomQuote(line.source, span.quote, line.speaker, after, line.stamp)
     }.toMutableList()
@@ -149,7 +176,7 @@ internal fun buildEvidence(
             (!denied.containsMatchIn(quote) && anchor.text.contains("不" + quote.removePrefix("我")))) return null
     }
     val meaning = supportedInterpretation(bundle?.interpretation, quote, support.map { it.quote }, anchor.speaker ?: "隐")?.takeUnless { summary ->
-        adjacentWithdrawal(anchor.text, quote) ||
+        adjacentWithdrawal(anchor.text, quote) || unrefinedLiteralEcho(summary, quote, anchor.speaker ?: "隐") ||
         // A first-person affirmation belongs to its actual author, even if the other person asked first.
         quote.trimStart().startsWith("我") && (if (anchor.speaker == null) summary.startsWith("Aire", true)
             else summary.startsWith("隐")) && !quote.contains("我们")
@@ -280,6 +307,7 @@ internal fun verifiedQuotes(
     window: String, rows: List<AtomCandidate>, keys: List<String>, read: (Int) -> EvidenceLine?,
 ): Set<AtomQuote> {
     val wanted = rows.flatMap { it.evidence }.groupBy { it.source }
+    val primary = rows.mapTo(hashSetOf()) { AtomQuote(it.source, it.statement, it.speaker, stamp = it.stamp) }
     val result = hashSetOf<AtomQuote>()
     val seen = hashSetOf<String>()
     for (i in keys.indices.reversed()) {
@@ -287,7 +315,7 @@ internal fun verifiedQuotes(
         val quotes = wanted[ref] ?: continue
         if (!seen.add(ref)) continue
         val line = read(i)
-        for (quote in quotes) if (quote.matches(line)) result += quote
+        for (quote in quotes) if (quote.matches(line, supportingContext = quote !in primary)) result += quote
         if (seen.size == wanted.size) break
     }
     return result
@@ -306,7 +334,7 @@ n 为主句原序号，必须非负。quote 逐字截取连续原文，通常 4 
 完整回答“喜欢”“不喜欢”等短句时，须引用上一句明确的单一对象问题并给出含主体和对象的总结。多选未决、语义不清时跳过。
 context 最多四段逐字原话，每段含 n 和 quote，每段至多 360 字。负序号仅供上下文引用。
 需要上下文才能懂的句子要同时选出指代对象和回应。每条记录均给出 interpretation：用自然、简洁而可独立理解的事实陈述，使用隐、Aire 等实际称呼，不写“某某说”或抄录一段对话。
-即使原话可独立理解，也提炼它的意义，去掉口语填充与重复；保留必要的主体、否定、时间、条件、变化及不确定性。仅当用词本身有重要意义（明确约定的措辞、专名、纪念性称呼等）才在正文保留必要原话，其他原话全部置于 quote/context，勿丢弃或改写证据。
+即使原话可独立理解，也提炼它的意义，去掉口语填充与重复；保留必要的主体、否定、时间、条件、变化及不确定性。含事实谓词的 quote 必须保留独立完整的原句；不可剪掉转述者、问句或备选项，也不可截断宾语及其修饰语。仅当用词本身有重要意义（明确约定的措辞、专名、纪念性称呼等）才在正文保留必要原话，其他原话全部置于 quote/context，勿丢弃或改写证据。
 interpretation 只表述所附原话共同支持的内容，不推测未说出的事实，不把已有背景当作新证据；没有可靠可概括事实就不创建。topic 为 TOPIC_LABELS 之一。
 “这个、那个、它”等指代必须回到前后原文，附足以确定对象、说话人和态度的多段原话。
 若同一句列出多个选项，回应无法区分所指，就不要把任一选项记成偏好。

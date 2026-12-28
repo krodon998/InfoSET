@@ -84,7 +84,10 @@ internal fun reviewDreamEdit(
         }
         return null
     }
-    val quote = replacement?.trim()?.takeIf { it.length in 4..800 && it in source && it != prior } ?: return null
+    val quote = replacement?.trim()?.takeIf { it.length in 4..2000 && it in source && it != prior } ?: return null
+    // For longer stored/proposed text only a complete source match can support
+    // literal repair. Never use a short excerpt to drop the long atom's tail.
+    if ((prior.length > 800 || quote.length > 800) && quote != source.trim()) return null
     decideDreamEdit(atom, source, quote)?.takeIf { it.text == quote }?.let { return it }
     // Remove an accidental duplicated span only when the corrected text exactly matches the full source.
     if (quote != source.trim() || prior.length <= quote.length || prior.length > quote.length * 2) return null

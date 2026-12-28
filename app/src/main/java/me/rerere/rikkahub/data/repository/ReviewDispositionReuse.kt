@@ -19,7 +19,19 @@ import me.rerere.rikkahub.data.sync.EncryptedSnapshotStore
 /** Only complete, accepted *no-change* page dispositions can be reused. No raw
  * source text, output suggestions, ledger selection, or authorization is stored. */
 @Serializable
-internal data class ReviewNoChangeDisposition(val basis: String, val retained: Map<String, String>)
+internal data class ReviewNoChangeDisposition(val basis: String, val retained: Map<String, String>,
+    // Only explicit user retention can replay ledger nominations recorded by that very same page.
+    val ledger: Set<String> = emptySet())
+
+@Serializable
+internal data class ReviewHumanPage(val basis: String, val ids: List<String>, val candidates: Map<String, Set<String>>,
+    val otherReasons: Map<String, String>, val ledger: Set<String>) {
+    fun retainedBy(dismissed: Set<String>): ReviewNoChangeDisposition? {
+        if (candidates.isEmpty() || !dismissed.containsAll(candidates.keys)) return null
+        val reasons = otherReasons + candidates.values.flatten().associateWith { "user_kept" }
+        return ReviewNoChangeDisposition(basis, reasons, ledger).takeIf { it.matches(basis, ids) }
+    }
+}
 
 private val reusableReasons = setOf("independent", "different_subject", "no_change")
 
@@ -59,7 +71,7 @@ internal fun reusableReviewDisposition(basis: String?, pageIds: List<String>, re
 
 internal fun ReviewNoChangeDisposition.matches(basis: String, pageIds: List<String>): Boolean =
     this.basis == basis && pageIds.isNotEmpty() && pageIds.distinct().size == pageIds.size &&
-        retained.keys == pageIds.toSet() && retained.values.all { it in reusableReasons }
+        retained.keys == pageIds.toSet() && ledger.all { it in retained } && retained.values.all { it in reusableReasons || it == "user_kept" }
 
 internal data class ReviewDispositionLookup(val proof: ReviewNoChangeDisposition?, val reason: String?)
 
@@ -125,8 +137,21 @@ internal fun reviewDispositionRoute(settings: Settings, owner: Uuid): ReviewDisp
         profile?.copy(instructions = null).toString(), galaxyAuditSystem(actor, true), adult), model.modelId)
 }
 
+internal fun reviewDispositionPageContextIntact(progress: ReviewProgress): Boolean {
+    if (!progress.fullReview || progress.reviewPass != 0 || progress.batch.isEmpty()) return false
+    val page = progress.batch.toSet()
+    // A committed edit or pending candidate elsewhere is not part of this
+    // page's outbound input. Do reject every touched current member (including
+    // linked-row receipts/contributors/split children) and every current note.
+    if (progress.notes.any { note -> note.allIds.any(page::contains) }) return false
+    return progress.changes.none { change ->
+        change.atomId in page || change.contributors.keys.any(page::contains) ||
+            change.priorProofs.keys.any(page::contains) || change.splitChildIds.any(page::contains)
+    }
+}
+
 internal fun reviewDispositionRange(progress: ReviewProgress): List<ReviewDispositionMember>? {
-    if (!progress.fullReview || progress.reviewPass != 0 || progress.changes.isNotEmpty() || progress.notes.isNotEmpty()) return null
+    if (!reviewDispositionPageContextIntact(progress)) return null
     return progress.batch.map { id -> ReviewDispositionMember(id, progress.versions[id] ?: return null,
         progress.stamps[id] ?: return null, progress.originalStamps[id] ?: return null,
         progress.frozenMembers[id] ?: return null) }

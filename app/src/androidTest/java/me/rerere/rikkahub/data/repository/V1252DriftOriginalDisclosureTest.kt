@@ -26,7 +26,7 @@ import org.koin.core.context.GlobalContext
 @RunWith(AndroidJUnit4::class)
 class V1252DriftOriginalDisclosureTest {
     @Test(timeout = 60_000)
-    fun manualDriftNeverSendsStaleTextFromHiddenOrEditedRoomMessages() = runBlocking<Unit> {
+    fun manualDriftNeverSendsStaleTextFromHiddenEditedOrUnverifiedManualSources() = runBlocking<Unit> {
         val koin = GlobalContext.get()
         val settings = koin.get<SettingsStore>()
         val conversations = koin.get<ConversationRepository>()
@@ -64,11 +64,23 @@ class V1252DriftOriginalDisclosureTest {
                     sourceExcerpt = "隐：「$original」", createdAt = 5, updatedAt = 5)
                 atoms.insertRevision(AtomRevision(atom, setOf("CHAT" to ref))); ids += id
             }
+            // Neither a MANUAL self-edge nor supplementary MANUAL provenance
+            // proves user creation. No corresponding local create audit receipt.
+            val manualId = UUID.randomUUID().toString()
+            val manual = MemoryAtom(manualId, library, "合成未验证手写原子", sourceKind = "MANUAL",
+                sourceRef = manualId, createdAt = 5, updatedAt = 5)
+            atoms.insertRevision(AtomRevision(manual, setOf("MANUAL" to manualId)))
+            ids += manualId
+            val mixedId = UUID.randomUUID().toString()
+            val mixed = MemoryAtom(mixedId, library, "合成混合来源原子", sourceKind = "MANUAL",
+                sourceRef = mixedId, createdAt = 5, updatedAt = 5)
+            atoms.insertRevision(AtomRevision(mixed, setOf("MANUAL" to mixedId, "MANUAL" to manualId)))
+            ids += mixedId
             val run = requireNotNull(koin.get<MemoryConsolidator>().organizeDrifters(library, actor.id))
             assertEquals(0, requests.get())
             assertEquals(0, run.reviewedDrifters)
             assertEquals(0, run.placedDrifters)
-            assertTrue(run.error.orEmpty().contains("2"))
+            assertTrue(run.error.orEmpty().contains("4"))
             assertTrue(ids.all { db.memoryGalaxyDao().getMembershipsForAtom(it).isEmpty() })
         } finally {
             listener.close(); reader.join(1_000)

@@ -18,13 +18,14 @@ run_test () {
   adb shell am instrument -w -r -e class "$target" "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$dir/$name.txt"
   grep -Eq "^OK \\($expected tests?\\)" "$dir/$name.txt"
 }
+run_test budget-stop-journey me.rerere.rikkahub.data.repository.V1252BudgetStopJourneyTest 1
 run_test database me.rerere.rikkahub.data.repository.V85GroupedAtomMergeRoomTest 1
 run_test ledger-disclosure me.rerere.rikkahub.data.repository.V1252LedgerDisclosureAndDispatchTest 2
 run_test dream-undo-source me.rerere.rikkahub.data.repository.V1252DreamUndoSourceTest 1
 run_test history-receipts me.rerere.rikkahub.data.repository.V85ReviewHistoryReceiptTest 1
 run_test own-mutation me.rerere.rikkahub.data.repository.V85OwnMutationLedgerTest 1
 run_test disjoint me.rerere.rikkahub.data.repository.V85DisjointGalaxyLoopbackTest 4
-run_test worker me.rerere.rikkahub.data.repository.V85ReviewWorkerLoopbackTest 4
+run_test worker me.rerere.rikkahub.data.repository.V85ReviewWorkerLoopbackTest 5
 run_test cross-plan me.rerere.rikkahub.data.repository.CrossGalaxyDecisionPlannerRoomTest 1
 run_test cross-apply me.rerere.rikkahub.data.repository.V85CrossGalaxyApplyRoomTest 1
 run_test cross-ui me.rerere.rikkahub.ui.software.CrossGalaxyDecisionComposeTest 1
@@ -51,4 +52,18 @@ run_test drift me.rerere.rikkahub.data.memory.MemoryUniverseP6Test#p6_background
 for name in InfoSET-V85-review-scope InfoSET-V85-whole-library-confirmation InfoSET-V85-production-review-scope InfoSET-V85-production-whole-disclosure InfoSET-V85-group-evidence InfoSET-V1252-independent-review-0 InfoSET-V1252-independent-review-1 InfoSET-V1252-observed-review-timing InfoSET-V1252-galaxy-observer-preview; do
   adb exec-out run-as "$app" cat "cache/v85-review-frames/$name.png" > "$dir/$name.png"
   python3 -c 'import struct,sys; p=open(sys.argv[1],"rb").read(); assert p[:8]==bytes.fromhex("89504e470d0a1a0a") and min(struct.unpack(">II",p[16:24]))>=32 and len(p)>500' "$dir/$name.png"
+done
+
+run_test cross-fairness me.rerere.rikkahub.data.repository.V85CrossGalaxyFairnessRoomTest 2
+run_test seven-galaxy-journey me.rerere.rikkahub.data.repository.V1252SevenGalaxyJourneyTest 1
+run_test long-review me.rerere.rikkahub.data.repository.V85LongReviewEditRoomTest 1
+
+run_test decision-outcome me.rerere.rikkahub.data.repository.V1252DecisionOutcomeRoomTest 1
+
+run_test paid-post me.rerere.rikkahub.data.repository.V1252SingleDispatchRoomTest 2
+
+run_test semantic-schema me.rerere.rikkahub.data.repository.V85SemanticSchemaRoomTest 1
+for report in v1252-seven-galaxy-journey v1252-budget-stop-journey; do
+  adb exec-out run-as "$app" cat "cache/$report.json" > "$dir/$report.json"
+  python3 -m json.tool "$dir/$report.json" >/dev/null
 done

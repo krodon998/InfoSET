@@ -15,7 +15,7 @@ internal data class ReviewSourceProof(val line: EvidenceLine, val permissionStam
 
 /** Ephemeral actual-source attribution, never model input or persisted as proof of a future write. */
 internal data class ReviewClaimAttribution(val authorKey: String, val primarySource: String, val exactPrimary: Boolean,
-    val claimStamp: String)
+    val claimStamp: String, val schemaGrounded: Boolean = false)
 
 internal fun reviewClaimAttribution(atom: MemoryAtom, edges: Set<Pair<String, String>>,
     proofs: Map<String, ReviewSourceProof>): ReviewClaimAttribution? {
@@ -28,7 +28,8 @@ internal fun reviewClaimAttribution(atom: MemoryAtom, edges: Set<Pair<String, St
     if (edges.isEmpty() || (AtomicMemoryRepository.CHAT_SOURCE to primary) !in edges ||
         edges.any { (kind, ref) -> kind != AtomicMemoryRepository.CHAT_SOURCE ||
             proofs[ref]?.let { it.authorKey == author && it.line.source == ref && it.permissionStamp.isNotBlank() } != true }) return null
-    return ReviewClaimAttribution(author, primary, atom.statement.trim() == actual.line.text.trim(), atomDigest(atom.statement))
+    return ReviewClaimAttribution(author, primary, atom.statement.trim() == actual.line.text.trim(), atomDigest(atom.statement),
+        schemaGroundedFromSources(atom, edges.sortedBy { it.second }.map { proofs.getValue(it.second).line }))
 }
 
 private val stableDuplicateCue = Regex("喜欢|偏好|习惯|长期约定|长期计划|prefer|likes?|habit|always", RegexOption.IGNORE_CASE)

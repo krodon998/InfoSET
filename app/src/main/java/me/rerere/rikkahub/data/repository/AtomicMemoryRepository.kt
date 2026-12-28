@@ -160,6 +160,19 @@ class AtomicMemoryRepository(
     internal suspend fun ledgerSourceEdges(library: String): Map<String, Set<Pair<String, String>>> =
         ledgerEdges(objectReferenceDao.libraryAtomSourceEdges(library))
 
+    /** Revalidation of a known ledger page/galaxy needs every source edge of
+     * those exact members, never the bodies or edges of unrelated galaxies. */
+    internal suspend fun ledgerSourceEdges(library: String, ids: Set<String>): Map<String, Set<Pair<String, String>>> {
+        val edges = ArrayList<ObjectReferenceEdgeEntity>()
+        for (chunk in ids.chunked(100)) edges += objectReferenceDao.libraryAtomSourceEdgesByIds(library, chunk)
+        return ledgerEdges(edges)
+    }
+
+    /** Canonical source membership can grow or shrink independently of any
+     * galaxy. Recheck that exact local source, not every atom in the library. */
+    internal suspend fun atomsBySource(library: String, kind: String, ref: String): List<MemoryAtom> =
+        dao.getAtomsBySource(library, kind, ref).map(MemoryAtomEntity::toModel)
+
     internal fun observeLedgerEvidence(library: String): Flow<LedgerEvidenceSnapshot> =
         objectReferenceDao.observeLibraryAtomLedgerEdges(library).map { rows ->
             LedgerEvidenceSnapshot(

@@ -81,7 +81,7 @@ internal fun parseWindowDigest(answer: String, evidence: Map<Int, String>): Wind
         if (topic != null) labels[i to quote] = EvidenceLabel(topic, score)
         if (context.isNotEmpty() || interpretation != null) bundles[i to quote] = EvidenceBundle(context, interpretation)
         i to quote
-    }.distinct().take(40).groupBy({ it.first }, { it.second })
+    }.distinct().groupBy({ it.first }, { it.second })
     return WindowDigest(summary, quotes, labels, bundles = bundles)
 }
 
@@ -114,7 +114,9 @@ internal fun parseGalaxyReview(reply: String, count: Int, destinations: Int): Li
         } ?: return@mapNotNull null else envelope
         fun safeText(key: String, limit: Int) = (obj[key] as? JsonPrimitive)?.takeIf { it.isString }
             ?.content?.trim()?.takeIf { it.length in 1..limit && extractableMemory(it) }
-        val rewrite = safeText("rewrite", 800)
+        // Accept the storage/editor's complete statement limit; never clip a
+        // trailing qualification or silently lose an otherwise reviewable edit.
+        val rewrite = safeText("rewrite", 2000)
         val retire = safeText("retire_reason", 160)
         val transfer = obj["move"] as? JsonObject
         val origin = (transfer?.get("from") as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull

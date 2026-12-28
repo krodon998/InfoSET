@@ -145,7 +145,10 @@ internal data class LedgerCursor(val basis: String, val through: Int, val refs: 
 /** Opaque receipt for one exact ledger request. Null selection means the
  * caller cannot know whether a provider accepted the request. No raw text saved. */
 @kotlinx.serialization.Serializable
-internal data class LedgerDispatchReceipt(val requestStamp: String, val selected: List<Int>? = null)
+internal data class LedgerDispatchReceipt(val requestStamp: String, val selected: List<Int>? = null, val attemptId: String = "")
+
+@kotlinx.serialization.Serializable
+internal data class ScopedLedgerHold(val key: String, val receipt: LedgerDispatchReceipt, val confirmed: Boolean = false)
 
 internal fun ledgerPageDispatchKey(key: String, basis: String, page: List<LedgerFact>): String =
     "dispatch/" + memoryStamp(key + "\u0000" + basis + "\u0000" +

@@ -47,7 +47,8 @@ internal data class CrossGalaxyDecisionAction(val busy: Boolean, val click: () -
     val historyAvailable: Boolean, val openHistory: () -> Unit)
 
 internal fun canProceedWithoutCrossCandidates(plan: CrossGalaxyDecisionPlan): Boolean =
-    plan.valid && plan.unavailableReports == 0 && plan.groups.isEmpty() && plan.candidatePairs == 0
+    plan.valid && plan.unavailableReports == 0 && plan.incompleteGalaxies == 0 &&
+        plan.excludedAtoms == 0 && plan.groups.isEmpty() && plan.candidatePairs == 0
 
 /** A distinct local-only interstitial before manual decision publication. A candidate
  * scan is neither a merge nor authorization for model calls or a whole-library run. */
@@ -109,7 +110,8 @@ internal fun rememberCrossGalaxyDecisionAction(actor: Uuid, library: String, ena
             try {
                 val result = withContext(Dispatchers.IO) { planner.scan() }
                 plan = result
-                if (!result.valid || result.unavailableReports > 0) status = "有复核报告未能完整核对，没有自动统合。可保留原条并单独更新决策。"
+                if (result.incompleteGalaxies > 0) status = "仍有 ${result.incompleteGalaxies} 个星系未完成全量复核。可继续等待，或明确选择独立更新决策。"
+                else if (!result.valid || result.unavailableReports > 0) status = "有复核报告未能完整核对，没有自动统合。可保留原条并单独更新决策。"
                 if (continueWhenEmpty && canProceedWithoutCrossCandidates(result) && canProceed && stillSameScope()) {
                     shown = false
                     decide()
@@ -158,12 +160,29 @@ internal fun rememberCrossGalaxyDecisionAction(actor: Uuid, library: String, ena
             finally { busy = false }
         }
     }
+    fun retainSelected() {
+        val current = plan ?: return
+        val groups = selected.toSet()
+        if (busy || groups.isEmpty() || !canProceed || !stillSameScope()) return
+        busy = true
+        scope.launch {
+            try {
+                val retained = withContext(Dispatchers.IO) { service.retain(library, actor, current, groups) }
+                checked = emptyMap(); selected = emptySet()
+                plan = withContext(Dispatchers.IO) { planner.scan() }
+                status = if (retained > 0) "已保留 $retained 组原条，继续显示未处理候选。"
+                    else "候选已变化，请重新核对。"
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { status = "保留未确认，未改动记忆。请重新扫描。" }
+            finally { busy = false }
+        }
+    }
     if (shown) CrossGalaxyCandidateDialog(plan, checked, selected, busy, canProceed, status,
         inspect = ::inspect, choose = { groupId, chosen ->
             selected = if (chosen) selected + groupId else selected - groupId
         }, openAtom = ::openCheckedAtom, rescan = { scan(false) }, apply = { confirmation = selected.toSet() },
         proceed = { if (stillSameScope() && canProceed) { shown = false; checked = emptyMap(); selected = emptySet(); decide() } },
-        dismiss = { shown = false; checked = emptyMap(); selected = emptySet() })
+        dismiss = { shown = false; checked = emptyMap(); selected = emptySet() }, retain = ::retainSelected)
     confirmation?.let { groups ->
         SoftwareAlertDialog(onDismissRequest = { confirmation = null }, title = { Text("确认跨系统合 ${groups.size} 组？") },
             text = { Text("仅核验你勾选的组，不代表它们都是同一事实。本机再次判断原话、说话人、授权与归属；只有严格同事实的组才统合，其他保持原条。不调用模型。") },
@@ -224,7 +243,7 @@ internal fun rememberCrossGalaxyDecisionAction(actor: Uuid, library: String, ena
 internal fun CrossGalaxyCandidateDialog(plan: CrossGalaxyDecisionPlan?, checked: Map<String, List<MemoryAtom>>,
     selected: Set<String>, busy: Boolean, enabled: Boolean, status: String, inspect: (String) -> Unit,
     choose: (String, Boolean) -> Unit, openAtom: (String, String) -> Unit, rescan: () -> Unit,
-    apply: () -> Unit, proceed: () -> Unit, dismiss: () -> Unit) {
+    apply: () -> Unit, proceed: () -> Unit, dismiss: () -> Unit, retain: () -> Unit = {}) {
     SoftwareAlertDialog(
         onDismissRequest = { if (!busy) dismiss() }, title = { Text("跨星系候选") },
         text = { Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
@@ -233,6 +252,10 @@ internal fun CrossGalaxyCandidateDialog(plan: CrossGalaxyDecisionPlan?, checked:
                 style = MaterialTheme.typography.bodySmall)
             plan?.let { report ->
                 Text("${report.completedGalaxies} 个已完成星系 · ${report.eligibleAtoms} 颗可核对原子 · ${report.groups.size} 组候选")
+                if (report.incompleteGalaxies > 0) Text("${report.incompleteGalaxies} 个未完成全量复核；可等待，不会自动发起总决策。")
+                if (report.excludedAtoms > 0 || report.retainedAtoms > 0)
+                    Text("保留原条：${report.excludedAtoms} 颗不满足严格处置条件 · ${report.retainedAtoms} 颗已选择保留",
+                        style = MaterialTheme.typography.bodySmall)
                 if (report.groups.isEmpty()) Text(if (report.candidatePairs > 0) "线索不足以形成安全候选组，保留原条。" else "没有可单独确认的跨系组，保留原条。")
                 report.groups.forEach { group ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -264,6 +287,8 @@ internal fun CrossGalaxyCandidateDialog(plan: CrossGalaxyDecisionPlan?, checked:
                 enabled = !busy && enabled && selected.all(checked::containsKey), modifier = Modifier.testTag("memory.crossGalaxy.apply")) {
                 Text("仅统合已核对的 ${selected.size} 组 · 本机不调用模型")
             }
+            if (selected.isNotEmpty()) TextButton(onClick = retain,
+                enabled = !busy && enabled && selected.all(checked::containsKey)) { Text("保留所选，扫描下一组") }
             Text("继续更新决策将按原流程使用已配置模型，可能产生费用。", style = MaterialTheme.typography.bodySmall)
         } },
         confirmButton = { TextButton(onClick = proceed, enabled = !busy && enabled,

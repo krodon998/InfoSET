@@ -33,7 +33,7 @@ internal suspend fun ReviewProgress.undoReviewedMergeOrMove(
     item: ReviewChange, session: GalaxyReviews, merge: AtomMergeService,
     atoms: AtomicMemoryRepository, service: MemoryGalaxyService, db: AppDatabase, library: String,
 ): ReviewProgress = db.withTransaction {
-    check((done || paused) && session.library == library && session.source == source && session.read() == this@undoReviewedMergeOrMove &&
+    check((done || paused) && session.library == library && session.source == source && session.readRun(run) == this@undoReviewedMergeOrMove && session.read()?.let { it.done || it.paused } == true &&
         item in changes && item.canUndo && !item.isAtomEdit)
     val action = when {
         item.action == "已拆分" && item.undoAction == "memory_atom_split" -> "memory_atom_split"

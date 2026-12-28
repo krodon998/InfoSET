@@ -9,6 +9,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.ai.RecallIntent
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
@@ -22,6 +23,7 @@ internal data class CrossGalaxyDecisionGroup(
     val galaxyIds: Set<String>,
     val label: String,
     val memberIds: Set<String>,
+    val retentionKeys: Set<String> = emptySet(),
 ) {
     val memberCount: Int get() = memberIds.size
 }
@@ -36,6 +38,9 @@ internal data class CrossGalaxyDecisionPlan(
     val valid: Boolean = true,
     val unavailableReports: Int = 0,
     val memberProofs: Map<String, String> = emptyMap(),
+    val excludedAtoms: Int = 0,
+    val retainedAtoms: Int = 0,
+    val incompleteGalaxies: Int = 0,
 )
 
 /** Proof of a fresh local selection, not authorization to send or mutate. */
@@ -64,6 +69,7 @@ internal class CrossGalaxyDecisionPlanner(context: Context, private val actor: U
     private val atoms by inject<AtomicMemoryRepository>()
     private val galaxies by inject<MemoryGalaxyRepository>()
     private val archive by inject<ConversationRepository>()
+    private val db by inject<AppDatabase>()
 
     private data class Finished(val galaxy: MemoryGalaxy, val session: GalaxyReviews, val report: ReviewProgress)
 
@@ -87,7 +93,7 @@ internal class CrossGalaxyDecisionPlanner(context: Context, private val actor: U
         val openIds = open.mapTo(hashSetOf()) { it.id }
         var unavailable = 0
         val reports = readReports(lockHeld) {
-            open.sortedBy { it.id }.mapNotNull { galaxy ->
+            open.filter { it.atomIds.isNotEmpty() }.sortedBy { it.id }.mapNotNull { galaxy ->
                 val session = GalaxyReviews(app, actor, library, galaxy.id)
                 val report = try { session.read() }
                 catch (cancel: CancellationException) { throw cancel }
@@ -96,8 +102,10 @@ internal class CrossGalaxyDecisionPlanner(context: Context, private val actor: U
                     ?.let { Finished(galaxy, session, it) }
             }
         }
+        val reportIds = reports.mapTo(hashSetOf()) { it.galaxy.id }
+        val incomplete = open.count { g -> g.atomIds.isNotEmpty() && g.id !in reportIds }
         if (reports.size < 2) return@withContext CrossGalaxyDecisionPlan(
-            completedGalaxies = reports.size, unavailableReports = unavailable)
+            completedGalaxies = reports.size, unavailableReports = unavailable, incompleteGalaxies = incomplete)
         val membership = membershipIds(catalog)
         val blocked = atoms.recallScopes(library).keys + atoms.excludedSources(library, guard)
         val edges = atoms.ledgerSourceEdges(library)
@@ -111,13 +119,37 @@ internal class CrossGalaxyDecisionPlanner(context: Context, private val actor: U
         }
         val ids = candidatesByReport.values.flatten().toSet()
         val live = atoms.visibleAtomsById(library, ids).associateBy { it.id }
+        // Apply rejects any relation rewrite or external reference. Filter before
+        // ranking so high-score relation hints cannot starve executable pairs.
+        val relationBlocked = atoms.getAtoms(library).filter { it.state != MemoryAtomState.TOMBSTONED }
+            .flatMap { row -> if (row.relations.isEmpty()) emptyList() else row.relations + row.id }.toSet()
+        val referenced = ids.chunked(400).flatMap { db.objectReferenceDao().referencedMemoryAtomIds(it) }.toSet()
+        val locked = catalog.flatMap { db.memoryGalaxyDao().getMembershipsForGalaxy(it.id) }
+            .filter { it.locked }.mapTo(hashSetOf()) { it.atomId }
+        val unavailableIds = relationBlocked + referenced + locked
+        val sourceOwners = mutableMapOf<String, Boolean>()
+        suspend fun ownsSources(id: String): Boolean {
+            val sources = edges[id].orEmpty()
+            if (sources.isEmpty()) return false
+            for ((kind, ref) in sources) {
+                val window = reviewChatReference(ref)?.first ?: return false
+                if (kind != AtomicMemoryRepository.CHAT_SOURCE || window in windows) return false
+                val owns = sourceOwners[window] ?: (archive.atomHeader(Uuid.parse(window))?.assistantId == actor)
+                    .also { sourceOwners[window] = it }
+                if (!owns) return false
+            }
+            return true
+        }
         val rowsById = linkedMapOf<String, MemoryAtom>()
         val authorized = linkedMapOf<String, Set<String>>()
         val proofs = linkedMapOf<String, String>()
+        val claims = linkedMapOf<String, ReviewClaimAttribution>()
         for ((finished, candidates) in candidatesByReport) {
             val report = finished.report
             val visible = candidates.mapNotNull { id ->
                 val row = live[id] ?: return@mapNotNull null
+                if (id in unavailableIds || !ownsSources(id) || row.sourceKind != AtomicMemoryRepository.CHAT_SOURCE)
+                    return@mapNotNull null
                 val members = membership[id].orEmpty()
                 row.takeIf {
                     it.memoryId == library && it.state == MemoryAtomState.ACTIVE && !it.pinned &&
@@ -129,8 +161,11 @@ internal class CrossGalaxyDecisionPlanner(context: Context, private val actor: U
             }
             // Exact live selected message versions/visibility, original quote
             // coverage, scopes, archive window, and source-owner permission.
-            val originals = finished.session.liveSources(visible, edges)
-            val accepted = visible.filter { originals[it.id] == report.originalStamps[it.id] && it.id in originals }
+            val currentClaims = mutableMapOf<String, ReviewClaimAttribution>()
+            val originals = finished.session.liveSources(visible, edges, claimAuthors = currentClaims)
+            val accepted = visible.filter { originals[it.id] == report.originalStamps[it.id] && it.id in originals &&
+                currentClaims[it.id]?.exactPrimary == true }
+            accepted.forEach { row -> claims[row.id] = currentClaims.getValue(row.id) }
             authorized[report.source] = accepted.mapTo(linkedSetOf()) { it.id }
             accepted.forEach { row ->
                 rowsById[row.id] = row
@@ -138,22 +173,29 @@ internal class CrossGalaxyDecisionPlanner(context: Context, private val actor: U
                     report.run + "/" + report.versions[row.id] + "/" + report.stamps[row.id] + "/" + originals.getValue(row.id))
             }
         }
-        // A member present in two completed reports shares both prior groups;
-        // it cannot appear as a new cross-galaxy match with either report.
-        val local = reviewBridgePlan(rowsById.values.toList(), authorized.values.map { it.toList() },
-            MemorySemanticIndex(app).reviewNeighbours(library,
-                rowsById.values.associate { it.id to semanticEvidence(it, edges[it.id].orEmpty(), null) }))
-        // Packed model pages are an efficiency detail of the reusable local
-        // bridge planner. Here one shell is one independently selected pair,
-        // not every unrelated pair that happened to fit a common page.
-        val groups = local.pages.flatMap { it.chunked(2) }.mapNotNull { page ->
-            val members = page.toSet()
-            val sources = authorized.filterValues { it.any(members::contains) }.keys.toSortedSet()
-            if (sources.size < 2) return@mapNotNull null
+        // Require every current membership to be represented by a verified
+        // completed report for that atom; the selected pair cannot acquire
+        // authority over another unselected galaxy.
+        val sourcesFor = rowsById.keys.associateWith { id ->
+            authorized.filterValues { id in it }.keys.toSet()
+        }
+        val eligible = rowsById.values.filter { row ->
+            membership[row.id].orEmpty().let { it.isNotEmpty() && sourcesFor.getValue(row.id).containsAll(it) }
+        }
+        val retained = db.daddyHomeDao().crossGalaxyRetainedKeys(library, actor.toString()).toSet()
+        val memberKeys = eligible.associate { row ->
+            val material = sourcesFor.getValue(row.id).sorted().map { proofs.getValue("$it/${row.id}") }
+            row.id to atomDigest("retain/$actor/$library/${row.id}/" + material.joinToString("/"))
+        }
+        val remaining = eligible.filter { memberKeys.getValue(it.id) !in retained }
+        val groups = executableCrossPairs(remaining, sourcesFor, claims).map { pair ->
+            val members = pair.mapTo(linkedSetOf()) { it.id }
+            val sources = members.flatMap { sourcesFor.getValue(it) }.toSortedSet()
             val material = sources.flatMap { source -> members.mapNotNull { proofs["$source/$it"] } }.sorted()
             CrossGalaxyDecisionGroup(atomDigest(listOf(actor.toString(), library,
                 members.sorted().joinToString(","), material.joinToString(",")).joinToString("/")),
-                sources, sources.map { id -> open.first { it.id == id }.name }.joinToString(" × "), members)
+                sources, sources.map { id -> open.first { it.id == id }.name }.joinToString(" × "), members,
+                members.mapTo(linkedSetOf()) { memberKeys.getValue(it) })
         }
         // Never display a shell built from reports or owner permissions that
         // changed during the scan. No model or persistent write can occur here.
@@ -171,8 +213,10 @@ internal class CrossGalaxyDecisionPlanner(context: Context, private val actor: U
             proofs.toSortedMap().forEach { (key, proof) -> append('/').append(key).append('/').append(proof) }
             groups.forEach { append('/').append(it.id) }
         })
-        CrossGalaxyDecisionPlan(groups, reports.size, rowsById.size, local.candidatePairs, local.scheduledPairs,
-            basis, unavailableReports = unavailable, memberProofs = proofs)
+        CrossGalaxyDecisionPlan(groups, reports.size, remaining.size, groups.size, groups.size,
+            basis, unavailableReports = unavailable, memberProofs = proofs,
+            excludedAtoms = ids.size - eligible.size, retainedAtoms = eligible.size - remaining.size,
+            incompleteGalaxies = incomplete)
     }
 
     /** Re-run all permission/original/member checks just before accepting a

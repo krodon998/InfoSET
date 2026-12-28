@@ -778,8 +778,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                         (it.reviewLane() == AtomLane.KEEP || it.speaker != null)
                 }.take(200)
                 val review = candidatesForReview(fresh, auto,
-                    reviewRoom(state.acceptedCount + auto.size, (state.reviewCount - state.interpretationReviewCount).coerceAtLeast(0)),
-                    interpretationRoom = (24 - state.pending.count { it.explicitInterpretationCandidate() }).coerceAtLeast(0))
+                    reviewRoom(state.acceptedCount + auto.size, (state.reviewCount - state.interpretationReviewCount).coerceAtLeast(0)))
                     .map { row ->
                         if (row.ledgerId == null) row else {
                             val mark = snapshot.marks.values.first { it.id == row.source.substringAfter('#') }
@@ -1260,7 +1259,7 @@ internal suspend fun auditGalaxy(
             val tags = choice.tags?.takeUnless { it == atom.tags }
             if (rewrite == null && tags == null && choice.destination == null && other == null && choice.retireReason == null) continue
             if ((choice.rewrite != null || choice.retireReason != null) &&
-                (atom.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE || atom.statement.length > 800)) continue
+                atom.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE) continue
             if (choice.mergeSummary != null && other == null) continue
             val unverifiedSynthesis = choice.mergeSummary != null && other != null &&
                 groupSynthesisText(atom, listOf(other) + donors, choice.mergeSummary, choice.mergeKind) == null

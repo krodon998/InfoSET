@@ -9,6 +9,43 @@ class GroupSynthesisTest {
         sourceKind = "CHAT", sourceRef = "w#$id", sourceExcerpt = "隐：「$text」", tags = listOf("偏好"),
         createdAt = 1L, updatedAt = 1L)
 
+    @Test fun schemaPreservesEverySubjectPolarityConditionAndPhaseAcrossNaturalPhrasings() {
+        fun sourced(id: String, statement: String, original: String, author: String = "隐") =
+            atom(id, statement).copy(sourceExcerpt = "$author：「$original」")
+        val a = sourced("a", "隐在读书时偏爱纸质书", "我阅读的时候喜欢纸质书")
+        val b = sourced("b", "隐阅读时喜欢柔和灯光", "读书时我偏好柔和灯光")
+        val c = sourced("c", "隐夜晚偏好安静环境", "晚上我喜欢安静环境")
+        val natural = "隐阅读时偏好纸质书与柔和灯光，晚上喜欢安静环境"
+        val duplicate = sourced("same", "隐读书时喜欢纸质书", "阅读时我偏爱纸质书")
+        val old = sourced("old", "隐曾经喜欢白茶", "以前我偏好白茶")
+        val now = sourced("now", "隐现在不喜欢白茶", "如今我不喜欢白茶")
+        val negative = sourced("negative", "隐夜晚不喜欢安静环境", "晚上我不喜欢安静环境")
+        val contrary = sourced("contrary", "隐阅读时不喜欢纸质书", "读书时我不喜欢纸质书")
+        val differentPerson = sourced("other", "Aire阅读时喜欢柔和灯光", "我读书时喜欢柔和灯光", "Aire")
+        val results = listOf(
+            autoGroupSynthesis(a, listOf(b,c), natural, "theme"),
+            autoSynthesizable(a, duplicate, "隐阅读时喜欢纸质书", "theme"),
+            autoSynthesizable(old, now, "过去隐喜欢白茶，如今隐不喜欢白茶", "evolution"),
+            autoGroupSynthesis(a, listOf(b,negative), "隐阅读时偏好纸质书与柔和灯光，夜晚不喜欢安静环境", "theme"),
+            autoGroupSynthesis(a, listOf(b,c), "隐阅读时偏好纸质书与柔和灯光", "theme"),
+            autoGroupSynthesis(a, listOf(b,c), "隐阅读时偏好纸质书与柔和灯光与安静环境", "theme"),
+            autoGroupSynthesis(a, listOf(b,negative), natural, "theme"),
+            autoSynthesizable(old.copy(occurredAt = 1), now.copy(occurredAt = 2), "过去隐喜欢白茶，如今隐不喜欢白茶", "evolution"),
+            autoSynthesizable(old, now, "隐不喜欢白茶", "evolution"),
+            autoSynthesizable(a, contrary, "阅读时隐偏好纸质书，阅读时隐不喜欢纸质书", "theme"),
+            autoSynthesizable(a, differentPerson, "隐阅读时偏好纸质书与柔和灯光", "theme"),
+            autoGroupSynthesis(a, listOf(b,c), "$natural、木质书柜", "theme"),
+            autoSynthesizable(a.copy(sourceExcerpt = "隐：「室友问我阅读时喜欢纸质书」"), b,
+                "隐阅读时喜欢纸质书与柔和灯光", "theme"),
+        )
+        assertEquals(List(4) { true } + List(9) { false }, results)
+        assertTrue(schemaGroundedFromSources(a, listOf(EvidenceLine("w#a", "我阅读的时候喜欢纸质书", null, "stamp"))))
+        assertFalse(schemaGroundedFromSources(a, listOf(EvidenceLine("w#a", "我阅读的时候喜欢纸质书。晚上不喜欢白茶。", null, "stamp"))))
+        val ungrounded = mapOf(a.id to ReviewClaimAttribution("owner", "w#a", false, atomDigest(a.statement), false),
+            b.id to ReviewClaimAttribution("owner", "w#b", false, atomDigest(b.statement), true))
+        assertFalse(autoSynthesizable(a,b,"隐阅读时喜欢纸质书与柔和灯光","theme",ungrounded))
+    }
+
     @Test fun groupRetainsEveryDonorAndRejectsOmittedOrInventedEvidence() {
         val a = atom("a", "偏好蓝色星图")
         val b = atom("b", "偏好柔和光环")

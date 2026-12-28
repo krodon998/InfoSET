@@ -5,7 +5,47 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AtomEvidenceTest {
-    @Test fun highConfidenceUnverifiedNaturalSummaryHasItsOwnBoundedReviewRoom() {
+    @Test fun literalNarrationIsNotAutomaticallyACompletedInterpretation() {
+        fun read(original: String): AtomCandidate = parse(
+            """{"summary":"","quotes":[{"n":0,"quote":"$original","interpretation":"$original","topic":"共同经历","confidence":0.99}]}""",
+            mapOf(0 to line("echo", original))).single()
+        for (original in listOf("我把这学期的课程笔记全都装进绿色文件夹了", "昨晚下课后我和朋友一起整理了桌上的旧书", "我把旧书捐给图书馆")) {
+            val row = read(original)
+            assertTrue(original, row.needsInterpretation)
+            assertNull(row.interpretation)
+            assertEquals(original, row.suggestedInterpretation)
+        }
+        assertEquals("室友喜欢乌龙茶", read("室友喜欢乌龙茶").interpretation)
+        assertEquals("我们约定每年一起看海", read("我们约定每年一起看海").interpretation)
+    }
+    @Test fun completeSentenceBoundariesRejectReportedChoicesAndClippedObjectModifiers() {
+        fun read(turn: String, quote: String, meaning: String) = parse(
+            """{"summary":"","quotes":[{"n":0,"quote":"$quote","interpretation":"$meaning","topic":"偏好","confidence":0.99}]}""",
+            mapOf(0 to line("boundary", turn)))
+        for ((turn, quote) in listOf(
+            "室友问我喜欢蓝莓还是草莓。" to "我喜欢蓝莓",
+            "室友问我喜欢蓝莓。" to "我喜欢蓝莓",
+            "室友问，我喜欢蓝莓。" to "我喜欢蓝莓",
+            "我喜欢蓝莓或者草莓。" to "我喜欢蓝莓",
+            "室友问：『这是个例子。我喜欢蓝莓。』" to "我喜欢蓝莓",
+            "我喜欢红茶色的头发。" to "我喜欢红茶",
+            "我喜欢红茶味的蛋糕。" to "我喜欢红茶",
+            "有人猜我钟爱蓝莓。" to "我钟爱蓝莓")) {
+            assertTrue(turn, read(turn, quote, "隐" + quote.removePrefix("我")).isEmpty())
+            val candidate = AtomCandidate("create", quote, "w#boundary", stamp = atomDigest("boundary/$turn"))
+            assertFalse(turn, candidate.matchesEvidence { line("boundary", turn) })
+        }
+        val whole = read("我喜欢红茶色的头发。", "我喜欢红茶色的头发", "隐喜欢红茶").single()
+        assertTrue(whole.needsInterpretation)
+        assertNull(whole.interpretation)
+        assertEquals("我喜欢红茶色的头发", whole.statement)
+        val natural = read("我把旧书捐给图书馆。", "我把旧书捐给图书馆", "隐将闲置书籍捐给图书馆").single()
+        assertTrue(natural.needsInterpretation)
+        assertEquals("隐将闲置书籍捐给图书馆", natural.suggestedInterpretation)
+        assertEquals("隐喜欢蓝莓", read("朋友喜欢草莓。我喜欢蓝莓。", "我喜欢蓝莓", "隐喜欢蓝莓").single().interpretation)
+        assertEquals("隐喜欢红茶色的头发", read("我喜欢红茶色的头发。", "我喜欢红茶色的头发", "隐喜欢红茶色的头发").single().interpretation)
+    }
+    @Test fun highConfidenceUnverifiedNaturalSummaryHasItsOwnPersistentReviewRoom() {
         val quote = "我把旧书捐给了图书馆"
         val summary = "隐将闲置书籍捐给图书馆"
         val row = parse("""{"summary":"","quotes":[{"n":0,"quote":"$quote","interpretation":"$summary","topic":"共同经历","confidence":0.99}]}""",
@@ -14,10 +54,11 @@ class AtomEvidenceTest {
         assertNull(row.interpretation)
         assertEquals(summary, row.suggestedInterpretation)
         assertEquals(quote, row.fact)
-        assertEquals(listOf(row), candidatesForReview(listOf(row), emptyList(), 0, interpretationRoom = 8))
+        assertEquals(listOf(row), candidatesForReview(listOf(row), emptyList(), 0))
         val many = List(1000) { row.copy(source = "w#$it") }
-        assertEquals(8, candidatesForReview(many, emptyList(), 0, interpretationRoom = 24).size)
-        assertTrue(candidatesForReview(many, emptyList(), 0, interpretationRoom = 0).isEmpty())
+        val persisted = candidatesForReview(many, emptyList(), 0)
+        assertEquals(many, persisted)
+        assertEquals(many, (0..41).flatMap { atomReviewPage(persisted, it) })
     }
     @Test fun questionsAndNeighboringRetractionsNeverBecomePositiveAutoFacts() {
         fun read(turn: String, quote: String, meaning: String) = parse(

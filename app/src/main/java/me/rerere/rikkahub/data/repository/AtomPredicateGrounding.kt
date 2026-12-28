@@ -59,6 +59,26 @@ private fun supportedObject(target: String, context: List<String>): Boolean = co
     compact(item) == target
 }
 
+/** Literal wording is a valid evidence span, but not always a finished atomic
+ * interpretation. Compact single-subject factual clauses can already be atomic;
+ * longer unanalysed narration remains a review suggestion. Wording explicitly
+ * designated by the speaker as an agreement/name/phrase may be preserved. */
+internal fun unrefinedLiteralEcho(summary: String, primary: String, author: String): Boolean {
+    val raw = primary.filter { it.isLetterOrDigit() }.lowercase()
+    val proposed = summary.filter { it.isLetterOrDigit() }.lowercase()
+    val firstPersonRename = raw.startsWith("我") && proposed == compact(author) + raw.removePrefix("我")
+    if (raw != proposed && !firstPersonRename) return false
+    val explicitWording = Regex("^(?:请记住|记住)(?:这句话|这个称呼|这几个字|原话|我的名字|我的称呼)|^(?:我们|咱们)(?:明确)?约定|^我叫")
+    if (explicitWording.containsMatchIn(primary.trim())) return false
+    val parsed = claims(primary, compact(author))
+    val claim = parsed?.singleOrNull()
+    val noPadding = primary.trim().replace(ending, "").trim() == clean(primary)
+    // A small, complete predicate with no omitted subject/target or conversational
+    // padding was already atomic. Exact longer narration is not proven distilled.
+    return !(claim != null && claim.subject.isNotBlank() && claim.target !in setOf("", "@reference") &&
+        noPadding && raw.length <= 16 && !reported.containsMatchIn(primary))
+}
+
 internal fun predicateGrounded(summary: String, primary: String, context: List<String>, author: String? = null,
     complete: Boolean = false): Boolean {
     // A complete quoted/reported utterance is not the current writer's own claim.
@@ -84,11 +104,3 @@ internal fun predicateGrounded(summary: String, primary: String, context: List<S
         normalizedAuthor?.let { meaning == it + original.removePrefix("我") } == true
 }
 
-/** Reject a quoted predicate whose omitted left clause may name its subject. */
-internal fun predicateQuoteIntact(left: String, quote: String): Boolean {
-    val leading = clean(quote)
-    val verb = predicate.find(leading) ?: return true
-    if (verb.range.first != 0) return true
-    val prefix = clean(left)
-    return prefix.isBlank() || prefix == "我"
-}

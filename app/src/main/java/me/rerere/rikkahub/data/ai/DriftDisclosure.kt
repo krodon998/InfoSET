@@ -15,9 +15,13 @@ internal fun unchangedDisclosureRows(
     }
 }
 
-/** Keep native, independent records native. Any row with a CHAT primary or
- * supplementary link must be proved against the current selected visible CHAT
- * originals. Mixed or missing evidence is never an excuse to export a cached quote. */
+/** CHAT and MANUAL are authority-bearing links even if they are supplementary
+ * provenance. A local MANUAL label alone is not a creation receipt. */
+internal fun MemoryAtom.requiresLiveOriginalProof(edges: Set<Pair<String, String>>): Boolean =
+    sourceKind in setOf("CHAT", "MANUAL") || edges.any { it.first in setOf("CHAT", "MANUAL") }
+
+/** Preserve truly independent local rows. CHAT and MANUAL originals instead
+ * require current live proof, including mixed supplementary provenance. */
 internal class DriftOriginals {
     private val first = mutableMapOf<String, String>()
     suspend fun filter(rows: List<MemoryAtom>, edges: Map<String, Set<Pair<String, String>>>,
@@ -28,9 +32,9 @@ internal class DriftOriginals {
                 atom.sourceKind?.let { kind -> kind to ref }
             }))
         }
-        val chat = rows.filter { atom -> complete.getValue(atom.id).any { it.first == "CHAT" } || atom.sourceKind == "CHAT" }
-        val ids = chat.mapTo(hashSetOf()) { it.id }
-        val proofs = if (chat.isEmpty()) emptyMap() else resolve(chat, complete)
+        val guarded = rows.filter { atom -> atom.requiresLiveOriginalProof(complete.getValue(atom.id)) }
+        val ids = guarded.mapTo(hashSetOf()) { it.id }
+        val proofs = if (guarded.isEmpty()) emptyMap() else resolve(guarded, complete)
         return rows.filter { atom ->
             if (atom.id !in ids) atom.id !in first
             else proofs[atom.id]?.let { proof -> (first.putIfAbsent(atom.id, proof) ?: proof) == proof } == true

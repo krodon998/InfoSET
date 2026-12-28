@@ -108,6 +108,28 @@ internal class CrossGalaxyDecisionApplyService(
         }
     }
 
+    /** Explicit keep-original choice lasts only for the same immutable member
+     * evidence. No review grant, no model call, no mutation of any atom. */
+    suspend fun retain(library: String, actor: Uuid, plan: CrossGalaxyDecisionPlan,
+        selectedGroupIds: Set<String>): Int = GalaxyReviews.lock.withLock {
+        db.withTransaction {
+            owner(library, actor)
+            val selection = CrossGalaxyDecisionPlanner(context, actor, library).verifyLocked(plan, selectedGroupIds)
+                ?: return@withTransaction 0
+            check(selection.groups.map { it.id }.toSet() == selectedGroupIds)
+            for (group in selection.groups) {
+                check(group.retentionKeys.size == group.memberIds.size)
+                for (key in group.retentionKeys) {
+                    val id = UUID.nameUUIDFromBytes("cross-keep/$library/$actor/$key".toByteArray()).toString()
+                    audit.upsertAuditEvent(ActorAuditEventEntity(id, actor.toString(), "cross_galaxy_retain",
+                        executionSource = "CROSS_GALAXY_REVIEW_UI", sourceRef = library, targetRef = key,
+                        result = "SUCCEEDED", detail = group.id, occurredAt = System.currentTimeMillis()))
+                }
+            }
+            selection.groups.size
+        }
+    }
+
     /** A journal ID is a single-use confirmation bound to exact plan basis and group. */
     private fun journalId(library: String, actor: Uuid, basis: String, group: String) =
         UUID.nameUUIDFromBytes("cross-galaxy/$library/$actor/$basis/$group".toByteArray()).toString()

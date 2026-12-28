@@ -224,8 +224,11 @@ class DreamMaintenance internal constructor(
         val related = revision.sources.mapNotNull { (_, ref) ->
             if (ref == atom.sourceRef) null else originalEvidence(library, ref) ?: return@attempt null
         }
-        val action = verifiedEvidenceRewrite(atom, primary, related, requested) ?: return@attempt null
-        action.text?.takeIf { action.edit == DreamEdit.REWRITE && it == requested }
+        val literal = if (related.isEmpty() && (atom.statement.length > 800 || requested.length > 800) &&
+            requested == primary.text.trim()) reviewDreamEdit(atom, primary.text, requested, retire = false)
+                ?.takeIf { it.edit == DreamEdit.COMPACT } else null
+        val action = literal ?: verifiedEvidenceRewrite(atom, primary, related, requested) ?: return@attempt null
+        action.text.takeIf { action.edit in setOf(DreamEdit.REWRITE, DreamEdit.COMPACT, DreamEdit.CORRECT) && it == requested }
     }
 
     private suspend fun apply(

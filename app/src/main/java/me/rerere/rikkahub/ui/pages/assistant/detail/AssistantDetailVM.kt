@@ -306,8 +306,9 @@ class AssistantDetailVM internal constructor(
         _step.value = StepState(library, true, "正在更新$label")
         viewModelScope.launch {
             try {
-                val count = kotlinx.coroutines.withContext(Dispatchers.IO) { task(library) }
-                _step.value = StepState(library, false, "$label · 已更新 $count 条")
+                val observation = me.rerere.rikkahub.data.ai.MemoryStepObservation()
+                val count = kotlinx.coroutines.withContext(Dispatchers.IO + observation) { task(library) }
+                _step.value = StepState(library, false, observation.completedLabel(label, count))
             } catch (e: CancellationException) {
                 _step.value = null
                 throw e

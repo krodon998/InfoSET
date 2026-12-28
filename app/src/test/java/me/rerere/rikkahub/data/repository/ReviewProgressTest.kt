@@ -32,6 +32,24 @@ class ReviewProgressTest {
         assertNull(legacy.affectedBy(setOf("destination")).affectedGalaxyIds)
     }
 
+    @Test fun stageLabelsNeverClaimDeferredDecisionOrUnresolvedReviewIsDone() {
+        val p = ReviewProgress("r", "g", 1, listOf("a"), 0, 1,
+            completed = 1, processedCursor = 1, fullReview = true, pageEnds = listOf(1),
+            pendingDecision = true, affectedGalaxyIds = setOf("g"), ledgerIds = listOf("a"),
+            ledgerCursor = 1, ledgerVerifiedCount = 1)
+        assertEquals("汇总星系账本", p.stageLabels[2])
+        val deferred = p.advanceDecision(0, true, deferred = true)
+        assertTrue(deferred.done)
+        assertEquals("另行更新决策", deferred.stageLabels[2])
+        assertFalse(deferred.stageLabels[2].startsWith("✓"))
+        val missing = deferred.copy(outputDeferredIds = setOf("a"))
+        assertEquals(listOf("原子待核", "账本待核", "另行更新决策"), missing.stageLabels)
+        val pending = deferred.copy(notes = listOf(ReviewNote("a", 1L, rewrite = "隐喜欢阅读")))
+        assertEquals("原子待确认", pending.stageLabels[0])
+        val committedDecision = p.advanceDecision(0, true, deferred = false)
+        assertEquals("✓ 更新决策", committedDecision.stageLabels[2])
+    }
+
     @Test fun arrivingMemberStartsAfterPartialBatchAndPauseCommitsFirst() {
         val first = ReviewProgress("r", "g", 1, listOf("a"), 0, Int.MAX_VALUE,
             pendingDecision = true, followNewMembers = true, observedStamps = mapOf("a" to "v1"))

@@ -82,6 +82,7 @@ internal fun groupSynthesisText(
     }
     val text = summary.trim()
     if (text.length !in 1..1200 || !extractableMemory(text)) return null
+    if (stableSchemaSynthesis(members, text, kind)) return text
     val normalizedText = normalized(text)
     val originals = members.map { normalized(it.statement) }.distinct()
     if (normalizedText in originals) return null
@@ -191,10 +192,15 @@ internal fun extractiveSynthesisVerified(members: List<MemoryAtom>, summary: Str
  * The separately retained source edges still make each original independently inspectable. */
 internal fun autoGroupSynthesis(
     anchor: MemoryAtom, donors: List<MemoryAtom>, summary: String, kind: String?,
+    actual: Map<String, ReviewClaimAttribution>? = null,
 ): Boolean {
-    if (donors.size == 1) return autoSynthesizable(anchor, donors.single(), summary, kind)
-    if (kind != "theme" || groupSynthesisText(anchor, donors, summary, kind) == null) return false
+    if (donors.size == 1) return autoSynthesizable(anchor, donors.single(), summary, kind, actual)
+    if (groupSynthesisText(anchor, donors, summary, kind) == null) return false
     val members = listOf(anchor) + donors
+    if (donors.all { canCoalesce(anchor, it) && themeEligible(anchor, it) } &&
+        stableSchemaSynthesis(members, summary, kind) &&
+        (actual == null || sameVerifiedAuthor(members, actual) && members.all { actual[it.id]?.schemaGrounded == true })) return true
+    if (kind != "theme") return false
     if (!extractiveSynthesisVerified(members, summary)) return false
     val merged = normalized(summary)
     if (members.any { member -> (anchoredCues(member.statement, groupCues) +

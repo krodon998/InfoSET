@@ -103,15 +103,22 @@ internal fun identifyConflicts(rows: List<AtomCandidate>): List<AtomCandidate> {
 }
 
 internal fun candidatesForReview(
-    fresh: List<AtomCandidate>, auto: List<AtomCandidate>, room: Int, interpretationRoom: Int = 0,
+    fresh: List<AtomCandidate>, auto: List<AtomCandidate>, room: Int,
 ): List<AtomCandidate> {
     val explicit = fresh.filter { it !in auto && it.explicitInterpretationCandidate() }
-        .distinctBy { it.source to it.statement }.take(interpretationRoom.coerceIn(0, 8))
+        .distinctBy { it.source to it.statement }
     if (room <= 0) return explicit
     // Give ledger differences first choice of the same review slots. Overflow stays in the chat.
     val (ledger, ordinary) = fresh.filter { it !in auto && it !in explicit && !it.explicitInterpretationCandidate() }.partition { it.ledgerId != null }
     if (ledger.size >= room) return explicit + ledger.take(room)
     return explicit + ledger + ordinary.filter { it.confidence >= .4 }.sortedByDescending { it.conflict }.take(room - ledger.size)
+}
+
+// UI presentation is bounded, never persistence of a verified paid response.
+internal const val ATOM_REVIEW_PAGE_SIZE = 24
+internal fun atomReviewPage(rows: List<AtomCandidate>, page: Int): List<AtomCandidate> {
+    val from = (page.coerceAtLeast(0).toLong() * ATOM_REVIEW_PAGE_SIZE).coerceAtMost(rows.size.toLong()).toInt()
+    return rows.subList(from, (from + ATOM_REVIEW_PAGE_SIZE).coerceAtMost(rows.size))
 }
 
 internal fun AtomCandidate.explicitInterpretationCandidate(): Boolean = needsInterpretation && modelInterpretationReview && action == "create" &&
