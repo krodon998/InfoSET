@@ -59,19 +59,21 @@ private fun supportedObject(target: String, context: List<String>): Boolean = co
     compact(item) == target
 }
 
-internal fun predicateGrounded(summary: String, primary: String, context: List<String>, author: String? = null): Boolean {
+internal fun predicateGrounded(summary: String, primary: String, context: List<String>, author: String? = null,
+    complete: Boolean = false): Boolean {
     // A complete quoted/reported utterance is not the current writer's own claim.
     if (Regex("[「」“”\"]").containsMatchIn(primary)) return summary.trim() == primary.trim()
     val normalizedAuthor = author?.let(::compact)
     val source = claims(primary, normalizedAuthor)
     val proposed = claims(summary, normalizedAuthor)
     if (source != null && proposed != null) {
-        return proposed.all { claim -> source.any { evidence ->
+        fun matches(evidence: Claim, claim: Claim) =
             sameSubject(evidence.subject, claim.subject) && evidence.action == claim.action &&
                 (evidence.target.isNotBlank() && evidence.target != "@reference" && evidence.target == claim.target ||
                     source.size == 1 && evidence.target in setOf("", "@reference") &&
                     claim.target.isNotBlank() && supportedObject(claim.target, context))
-        } }
+        return proposed.all { claim -> source.any { evidence -> matches(evidence, claim) } } &&
+            (!complete || source.all { evidence -> proposed.any { claim -> matches(evidence, claim) } })
     }
     // Unknown or multi-predicate grammar is not automatically asserted from
     // bag-of-words similarity. Keep exact, independently readable wording and

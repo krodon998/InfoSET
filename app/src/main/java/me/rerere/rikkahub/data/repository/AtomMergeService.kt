@@ -122,6 +122,12 @@ internal class AtomMergeService(
         val proof = requireNotNull(resolve(actual.revision))
         check(proof.parentId == target && proof.parentVersion == parent.updatedAt &&
             expected.sources == setOf("CHAT" to proof.source) && proof.children.size == 2)
+        // Splitting an already represented source fact must not fabricate another atom.
+        val facts = proof.children.map { it.candidate.fact }.toSet()
+        check(atoms.getAtoms(library).none {
+            it.id != target && it.state != MemoryAtomState.TOMBSTONED &&
+                it.sourceRef == proof.source && it.statement in facts
+        }) { "该原话的独立记忆已存在" }
         val childId = UUID.randomUUID().toString()
         val ids = listOf(target, childId)
         val receipt = recordChange(library, target, "memory_atom_split", listOf(childId), before) { operationId ->

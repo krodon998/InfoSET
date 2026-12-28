@@ -167,9 +167,10 @@ internal data class ReviewProgress(
 
     fun dismiss(ids: Set<String>): ReviewProgress {
         val remaining = notes.filterNot { it.id in ids }
+        val held = notes.filter { it.id in ids && it.unverifiedSynthesis }.flatMapTo(hashSetOf()) { it.allIds }
         return copy(notes = remaining, skipped = skipped + notes.size - remaining.size,
-            mergeSkipped = mergeSkipped + notes.count { it.id in ids && it.merge != null },
-            ledgerIds = ledgerIds.take(ledgerCursor) + ledgerIds.drop(ledgerCursor).filterNot { it in ids })
+            mergeSkipped = mergeSkipped + notes.count { it.id in ids && it.merge != null }, verified = verified - held,
+            ledgerIds = ledgerIds.take(ledgerCursor) + ledgerIds.drop(ledgerCursor).filterNot { it in ids || it in held })
     }
 
     val processedStart: Int get() = (processedCursor ?: completed * 16).coerceAtMost(ids.size)

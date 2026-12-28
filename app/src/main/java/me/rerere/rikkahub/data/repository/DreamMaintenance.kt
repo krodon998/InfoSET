@@ -209,6 +209,27 @@ class DreamMaintenance internal constructor(
             requested = note.rewrite, reviewRun = run, reason = note.retireReason)
     }
 
+    /** Read-only gate for compound edits. The caller must hold the outer Room
+     * transaction and commit all validated effects through one compound receipt. */
+    internal suspend fun reviewVerifiedRewrite(library: String, actor: Uuid, expected: MemoryAtom,
+        run: String, requested: String): String? = attempt {
+        live(library, actor)
+        check(dao.findActiveGrant(DADDY_ACTOR_ID, DaddyCapability.MEMORY_WRITE.name,
+            "GALAXY_REVIEW", run, System.currentTimeMillis()) != null)
+        if (!operationEnabled(library, "rewrite")) return@attempt null
+        val atom = checked(library, expected)
+        val revision = atoms.revision(library, atom.id)
+        if (atom.id !in dreamUndoProofs(library, actor, listOf(revision))) return@attempt null
+        val primary = originalEvidence(library, requireNotNull(atom.sourceRef)) ?: return@attempt null
+        val related = revision.sources.mapNotNull { (_, ref) ->
+            if (ref == atom.sourceRef) null else original(library, ref) ?: return@attempt null
+        }
+        val author = primary.speaker ?: "隐"
+        if (!predicateGrounded(requested, primary.text, related, author, complete = true)) return@attempt null
+        val action = evidenceEdit(atom, primary.text, related, requested, null, author) ?: return@attempt null
+        action.text?.takeIf { action.edit == DreamEdit.REWRITE && it == requested }
+    }
+
     private suspend fun apply(
         library: String, actor: Uuid, expected: MemoryAtom, peer: MemoryAtom? = null,
         requested: String? = null, op: String = "local", from: String? = null, to: String? = null,

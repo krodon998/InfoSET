@@ -36,6 +36,7 @@ import me.rerere.rikkahub.data.runtime.MemoryMeter
 import me.rerere.rikkahub.data.runtime.reviewChargeKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -56,7 +57,11 @@ class V85ReviewWorkerLoopbackTest {
     @Test(timeout = 75_000)
     fun scopedFullReviewLocalBudgetRefusalNeverDispatchesAndAllowsOrdinaryResume() = exercise(false, budgetOnly = true)
 
-    private fun exercise(moveOnly: Boolean, budgetOnly: Boolean = false) = runBlocking {
+    @Test(timeout = 120_000)
+    fun allKeptFirstPassSchedulesOneBoundedCrossGalaxyBridgeWithoutRepeatingOriginalPages() =
+        exercise(false, bridgeOnly = true)
+
+    private fun exercise(moveOnly: Boolean, budgetOnly: Boolean = false, bridgeOnly: Boolean = false) = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val koin = GlobalContext.get()
         val settings = koin.get<SettingsStore>()
@@ -121,6 +126,65 @@ class V85ReviewWorkerLoopbackTest {
             ) }
             val firstGalaxy = galaxies.create(library, "阅读甲", "v85-fixture")
             val secondGalaxy = galaxies.create(library, "阅读乙", "v85-fixture")
+            if (bridgeOnly) {
+                val a = fixture("使用星图记录月相日期")
+                val b = fixture("查阅星图比较月相变化")
+                assertTrue(galaxies.addAtomToGalaxy(a.id, firstGalaxy.id, "v85-fixture"))
+                assertTrue(galaxies.addAtomToGalaxy(b.id, secondGalaxy.id, "v85-fixture"))
+                val rows = listOf(a, b)
+                val catalog = galaxies.observeAll(library).first()
+                val source = catalog.single { it.id == firstGalaxy.id }
+                val reviews = GalaxyReviews(context, actor.id, library, source.id)
+                session = reviews
+                val edges = atoms.ledgerSourceEdges(library)
+                val original = reviews.liveSources(rows, edges)
+                assertEquals(rows.map { it.id }.toSet(), original.keys)
+                val membership = membershipIds(catalog)
+                // Two original singleton pages represent a real frozen selection
+                // whose earlier route split related inputs. Use the production
+                // worker from the durable checkpoint rather than forcing a
+                // different budget into its already-issued requests.
+                val run = UUID.randomUUID().toString()
+                val initial = ReviewProgress(run, source.id, source.revision, rows.map { it.id },
+                    0, Int.MAX_VALUE, versions = rows.associate { it.id to it.updatedAt },
+                    fullReview = true, wholeLibrary = true, pendingDecision = true,
+                    pageEnds = listOf(1, 2),
+                    frozenMembers = rows.associate { it.id to membership[it.id].orEmpty().toSet() },
+                    originalStamps = original,
+                    stamps = rows.associate { it.id to reviewIdentity(it, source.id, membership[it.id].orEmpty(),
+                        edges[it.id].orEmpty()).stamp },
+                    affectedGalaxyIds = setOf(firstGalaxy.id, secondGalaxy.id))
+                home.grant(DaddyCapability.MEMORY_WRITE, "GALAXY_REVIEW", run,
+                    expiresAt = System.currentTimeMillis() + 60_000L * 60)
+                reviews.save(initial)
+                reviews.enqueue(initial)
+                for (expected in 1..2) {
+                    waitFor { server.requests.size == expected && server.waiting.isNotEmpty() }
+                    assertEquals(1, server.requests.last().size)
+                    server.gateNext.set(true)
+                    server.waiting.remove().countDown()
+                }
+                waitFor { server.requests.size == 3 && server.waiting.isNotEmpty() }
+                val planned = requireNotNull(reviews.read())
+                assertTrue(planned.bridgePlanned)
+                assertEquals(1, planned.bridgeCandidatePairs)
+                assertEquals(1, planned.bridgeScheduledPairs)
+                assertEquals(1, planned.bridgeExtraPages)
+                assertEquals(setOf(a.statement, b.statement), server.requests.last().toSet())
+                assertEquals(2, planned.completed)
+                assertEquals(listOf(1, 2, 4), planned.pageEnds)
+                assertEquals(setOf(a.id, b.id), planned.verified)
+                assertTrue(planned.nextPassAnchors.isEmpty())
+                reviews.pause(run, true, home)
+                server.waiting.remove().countDown()
+                waitFor { reviews.read()?.let { it.paused && it.completed == 3 } == true }
+                val stopped = requireNotNull(reviews.read())
+                assertTrue(stopped.bridgePlanned)
+                assertEquals(1, stopped.bridgeExtraPages)
+                assertTrue(stopped.changes.isEmpty())
+                assertEquals(3, server.requests.size)
+                return@runBlocking
+            }
             if (budgetOnly) {
                 meter.configure { it.copy(enabled = true, paused = false, prices = emptyMap()) }
                 val item = fixture("阅读时喜欢清楚的章节目录")

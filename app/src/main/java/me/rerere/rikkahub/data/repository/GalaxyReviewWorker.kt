@@ -312,7 +312,7 @@ internal fun MemoryAtom.reviewable() = state != MemoryAtomState.TOMBSTONED &&
     extractableMemory(statement + tags.joinToString() + topic.orEmpty())
 
 internal fun StarReview.note() = ReviewNote(atom.id, atom.updatedAt, move?.id, move?.revision,
-    tags, merge?.id, merge?.updatedAt, rewrite, retireReason, mergeSummary, mergeKind, donors.associate { it.id to it.updatedAt }, moveFrom?.id, moveFrom?.revision, splitPieces = splitPieces)
+    tags, merge?.id, merge?.updatedAt, rewrite, retireReason, mergeSummary, mergeKind, donors.associate { it.id to it.updatedAt }, moveFrom?.id, moveFrom?.revision, splitPieces = splitPieces, unverifiedSynthesis = unverifiedSynthesis)
 
 internal fun ReviewNote.restore(atoms: Map<String, MemoryAtom>, rows: Map<String, MemoryGalaxy>): StarReview? {
     val a = atoms[id]?.takeIf { it.updatedAt == version && it.reviewable() } ?: return null
@@ -323,10 +323,13 @@ internal fun ReviewNote.restore(atoms: Map<String, MemoryAtom>, rows: Map<String
         atoms[id]?.takeIf { it.updatedAt == expected && it.reviewable() } ?: return null
     }
     if (allIds.distinct() != allIds || (extras.isNotEmpty() && (other == null || mergeSummary == null))) return null
-    if (mergeSummary != null && (other == null || groupSynthesisText(a, listOf(other) + extras, mergeSummary, mergeKind) == null)) return null
+    if (unverifiedSynthesis && (other == null || mergeSummary.isNullOrBlank() || mergeSummary.length > 1200 ||
+            !extractableMemory(mergeSummary) || mergeKind !in setOf("theme", "evolution") ||
+            dest != null || tags != null || rewrite != null || retireReason != null || splitPieces.isNotEmpty())) return null
+    if (!unverifiedSynthesis && mergeSummary != null && (other == null || groupSynthesisText(a, listOf(other) + extras, mergeSummary, mergeKind) == null)) return null
     val from = moveFromId?.let { rows[it]?.takeIf { g -> g.revision == moveFromRevision && a.id in g.atomIds &&
         g.status == "ACTIVE" && g.lockLevel != "FIXED" } ?: return null }
-    return StarReview(a, dest, tags, other, rewrite, retireReason, mergeSummary, mergeKind, extras, from, splitPieces = splitPieces)
+    return StarReview(a, dest, tags, other, rewrite, retireReason, mergeSummary, mergeKind, extras, from, splitPieces = splitPieces, unverifiedSynthesis = unverifiedSynthesis)
 }
 
 /** Called in the same Room transaction as merge(), from automatic and explicit-human
@@ -1033,7 +1036,9 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
         val archived = atoms.excludedSources(library, guard)
         val affected = note.allIds
         val members = affected.associateWith { id -> service.memberships(library, id).map { it.galaxyId } }
-        fun skip() = p.copy(skipped = p.skipped + 1, mergeSkipped = p.mergeSkipped + if (note.merge == null) 0 else 1)
+        fun skip() = p.copy(skipped = p.skipped + 1, mergeSkipped = p.mergeSkipped + if (note.merge == null) 0 else 1,
+            verified = if (note.unverifiedSynthesis) p.verified - affected.toSet() else p.verified,
+            ledgerIds = if (note.unverifiedSynthesis) p.ledgerIds.filterNot(affected::contains) else p.ledgerIds)
         fun ask() = p.copy(notes = p.notes + note)
         if (affected.any { id -> id !in p.batch || id in scopes || id in archived || !p.ownsReviewMember(id, members.getValue(id)) ||
                 members.getValue(id).any { rows[it]?.lockLevel == "FIXED" || p.fullReview && rows[it]?.status != "ACTIVE" } }) return skip()
@@ -1076,7 +1081,14 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
             val sourceEdges = mergeRows.associate { it.id to atoms.sourcesOf(library, it.id).toSet() }
             session.liveSources(mergeRows, sourceEdges, claimAuthors = claimAuthors)
             if (claimAuthors.values.map { it.authorKey }.distinct().size > 1) return skip()
-            if (!sameVerifiedAuthor(mergeRows, claimAuthors)) return ask()
+            if (!sameVerifiedAuthor(mergeRows, claimAuthors)) return if (note.unverifiedSynthesis) skip() else ask()
+            if (note.unverifiedSynthesis) {
+                // Scope, provenance, actual authors and versions were checked above.
+                // This unresolved suggestion never authorizes an automatic write.
+                if (!p.fullReview || note.mergeSummary.isNullOrBlank() || note.mergeKind !in setOf("theme", "evolution") ||
+                    mergeRows.any { it.pinned || it.state != MemoryAtomState.ACTIVE }) return skip()
+                return ask().copy(ledgerIds = p.ledgerIds.filterNot(affected::contains), verified = p.verified - affected.toSet())
+            }
             if (note.mergeSummary != null) {
                 if (groupSynthesisText(a, peers, note.mergeSummary, note.mergeKind) == null) return skip()
                 if (!autoGroupSynthesis(a, peers, note.mergeSummary, note.mergeKind)) return ask()
@@ -1091,22 +1103,35 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                 ((p.fullReview || peers.size > 1) && ((it.importance ?: 0.0) >= 0.8 || it.negativeFeedbackCount > 0)) } ||
             p.requiresDeleteApproval(note)) return ask()
         if (note.isCompoundEdit) {
-            if (note.rewrite != null) return ask() // preserve all actions for explicit evidence review
-            if (!maintenance.operationEnabled(library, "retag") || !maintenance.operationEnabled(library, "move")) return ask()
-            val tags = note.tags?.distinct()?.takeIf { it.size in 1..12 && it != a.tags } ?: return ask()
-            val dest = rows[note.destination]?.takeIf { it.status == "ACTIVE" && it.lockLevel != "FIXED" &&
-                it.revision == note.destinationVersion && !guard.sensitive(it.name) && p.allowsTransferTarget(it.id, it.name) } ?: return skip()
-            val from = rows[note.moveFromId ?: source]?.takeIf { g -> g.id in members.getValue(a.id) && g.id != dest.id &&
-                (g.id == source || p.wholeLibrary && p.transferCatalog?.get(g.id) == g.name) &&
-                (note.moveFromRevision == null || note.moveFromRevision == g.revision) && g.status == "ACTIVE" &&
-                g.lockLevel != "FIXED" && !guard.sensitive(g.name) } ?: return skip()
+            val rewrite = note.rewrite?.let { requested ->
+                maintenance.reviewVerifiedRewrite(library, owner, a, p.run, requested) ?: return ask()
+            }
+            val tags = note.tags?.let { proposed ->
+                if (!maintenance.operationEnabled(library, "retag")) return ask()
+                proposed.takeIf { it.size in 1..12 && it.distinct().size == it.size && it != a.tags && it.all { tag ->
+                    tag.length in 1..24 && tag.isNotBlank() && tag == tag.trim() && extractableMemory(tag) && tag.none(Char::isISOControl)
+                } } ?: return ask()
+            }
+            val dest = note.destination?.let { id ->
+                if (!maintenance.operationEnabled(library, "move")) return ask()
+                rows[id]?.takeIf { it.status == "ACTIVE" && it.lockLevel != "FIXED" &&
+                    it.revision == note.destinationVersion && !guard.sensitive(it.name) && p.allowsTransferTarget(it.id, it.name) } ?: return ask()
+            }
+            val from = dest?.let { target -> rows[note.moveFromId ?: source]?.takeIf { g ->
+                g.id in members.getValue(a.id) && g.id != target.id &&
+                    (g.id == source || p.wholeLibrary && p.transferCatalog?.get(g.id) == g.name) &&
+                    (note.moveFromRevision == null || note.moveFromRevision == g.revision) && g.status == "ACTIVE" &&
+                    g.lockLevel != "FIXED" && !guard.sensitive(g.name)
+            } ?: return ask() }
             val proofs = reviewHistoryProofs(session, atoms, library, listOf(a))
             if (a.id !in proofs) return ask()
-            val receipt = merge.reviewCompoundEdit(library, a, edit, null, tags, {
+            val transfer: (suspend () -> Unit)? = if (from != null && dest != null) suspend {
                 service.transferMemberships(library, UniverseActor.Aire(DADDY_ACTOR_ID), listOf(a.id),
                     from.id, dest.id, from.revision, dest.revision, "星系复核组合归类")
-            }, reviewActor = DADDY_ACTOR_ID)
-            return p.affectedBy(members.values.flatten() + dest.id)
+                Unit
+            } else null
+            val receipt = merge.reviewCompoundEdit(library, a, edit, rewrite, tags, transfer, reviewActor = DADDY_ACTOR_ID)
+            return p.affectedBy(members.values.flatten() + listOfNotNull(dest?.id))
                 .recordReviewCompound(note, receipt, proofs[a.id]).bindHistoryProofs(receipt, proofs)
                 .afterOwnMutation(a, originalEdges, atoms, service, library, session)
         }

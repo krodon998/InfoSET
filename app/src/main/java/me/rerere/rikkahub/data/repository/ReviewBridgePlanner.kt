@@ -74,16 +74,16 @@ internal fun reviewBridgePlan(
         candidates += neighbours[i]
         candidates += relations[i]
         val best = candidates.asSequence().filter { cross(i, it) }.mapNotNull { j ->
-            val shared = rare[i].intersect(rare[j]).sortedByDescending(String::length)
-            val distinct = shared.indices.any { a ->
-                (a + 1 until shared.size).any { b -> independentBridgeClues(shared[a], shared[b]) }
-            }
+            val shared = rare[i].intersect(rare[j]).sortedWith(compareByDescending<String> { it.length }.thenBy { it })
+                .take(16)
             val explicit = j in relations[i] || i in relations[j]
             val semanticAndWord = shared.isNotEmpty() && (j in neighbours[i] || i in neighbours[j])
             val strength = when {
                 explicit -> 100
                 semanticAndWord -> 60
-                distinct -> 30
+                shared.indices.any { a ->
+                    (a + 1 until shared.size).any { b -> independentBridgeClues(shared[a], shared[b]) }
+                } -> 30
                 else -> return@mapNotNull null
             }
             Proposal(minOf(i, j), maxOf(i, j), strength + shared.size.coerceAtMost(8))
@@ -93,15 +93,17 @@ internal fun reviewBridgePlan(
             if ((retained[key]?.score ?: 0) < proposal.score) retained[key] = proposal
         }
     }
+    if (retained.isEmpty()) return ReviewBridgePlan(emptyList(), 0, 0)
     val used = hashSetOf<Int>()
-    val demands = rows.map(::reviewPageDemand)
+    val demands = hashMapOf<Int, ReviewPageDemand>()
+    fun costOf(index: Int) = demands.getOrPut(index) { reviewPageDemand(rows[index]) }
     val pages = mutableListOf<MutableList<Int>>()
     val costs = mutableListOf<ReviewPageDemand>()
     var scheduled = 0
     for ((a, b) in retained.values.sortedWith(order())) {
         if (used.size + 2 > MAX_REVIEW_BRIDGE_ATOMS) break
         if (a in used || b in used) continue
-        val demand = demands[a] + demands[b]
+        val demand = costOf(a) + costOf(b)
         if (!budget.fits(demand)) continue
         // Pack disjoint pairs into a route-fitting page only when every cross
         // pair is also new. Prefer a page with related rare clues over arbitrary

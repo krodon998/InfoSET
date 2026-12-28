@@ -283,7 +283,7 @@ fun AssistantMemoryPage(
             GalaxyReviewPage(row, memoryGalaxies, assistant, tab, consolidation.running || stepBusy,
                 { vm.updateLedger(galaxyId) },
                 { navController.navigate(Screen.AssistantMemory(id, true, "organize/galaxy/$galaxyId")) },
-                leave)
+                leave, openBudget = { navController.navigate(Screen.AssistantMemory(id, true, "base")) })
         }
         return
     }

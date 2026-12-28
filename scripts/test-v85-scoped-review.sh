@@ -23,9 +23,11 @@ run_test ledger-disclosure me.rerere.rikkahub.data.repository.V1252LedgerDisclos
 run_test dream-undo-source me.rerere.rikkahub.data.repository.V1252DreamUndoSourceTest 1
 run_test history-receipts me.rerere.rikkahub.data.repository.V85ReviewHistoryReceiptTest 1
 run_test own-mutation me.rerere.rikkahub.data.repository.V85OwnMutationLedgerTest 1
-run_test disjoint me.rerere.rikkahub.data.repository.V85DisjointGalaxyLoopbackTest 3
-run_test worker me.rerere.rikkahub.data.repository.V85ReviewWorkerLoopbackTest 3
+run_test disjoint me.rerere.rikkahub.data.repository.V85DisjointGalaxyLoopbackTest 4
+run_test worker me.rerere.rikkahub.data.repository.V85ReviewWorkerLoopbackTest 4
 run_test dream-author me.rerere.rikkahub.data.repository.DreamAuthorRoomTest 1
+run_test compound-author me.rerere.rikkahub.data.repository.CompoundVerifiedRewriteRoomTest 1
+run_test split-source me.rerere.rikkahub.data.repository.V85VerifiedSplitRoomTest 1
 run_test compound-receipt me.rerere.rikkahub.data.repository.V1252CompoundReceiptTest 1
 run_test atom-assertion me.rerere.rikkahub.data.repository.AtomAssertionWorkerRoomTest 1
 run_test merge-move-undo me.rerere.rikkahub.data.repository.V85ReviewMergeMoveUndoTest 1

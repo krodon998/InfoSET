@@ -50,7 +50,10 @@ class V85DisjointGalaxyLoopbackTest {
     @Test(timeout = 120_000)
     fun actualDifferentSpeakersCannotFoldTheSameFirstPersonWords() = exercise(false, true)
 
-    private fun exercise(overlap: Boolean, authors: Boolean = false) = runBlocking {
+    @Test(timeout = 120_000)
+    fun unverifiedNaturalSummaryRemainsPendingAndHiddenWhenOriginalChanges() = exercise(false, unverified = true)
+
+    private fun exercise(overlap: Boolean, authors: Boolean = false, unverified: Boolean = false) = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val koin = GlobalContext.get()
         val settings = koin.get<SettingsStore>()
@@ -64,7 +67,7 @@ class V85DisjointGalaxyLoopbackTest {
             atomizationEnabled = true, atomizationModelEnabled = true,
             autoConsolidateMemory = false, useGlobalMemory = false)
         val library = actor.memoryId
-        val server = DualReviewServer(retag = !overlap && !authors)
+        val server = DualReviewServer(retag = !overlap && !authors && !unverified, unverified = unverified)
         val sessions = mutableListOf<GalaxyReviews>()
         val windows = mutableListOf<Conversation>()
         suspend fun fixture(statement: String, assistantSpeaker: Boolean = false): MemoryAtom {
@@ -100,6 +103,41 @@ class V85DisjointGalaxyLoopbackTest {
                 assistants = current.assistants + actor) }
             val ga = galaxies.create(library, "并行甲", "v85-concurrent-fixture")
             val gb = galaxies.create(library, "并行乙", "v85-concurrent-fixture")
+            if (unverified) {
+                val a = fixture("阅读时喜欢纸质书")
+                val b = fixture("阅读时喜欢柔和灯光")
+                val selected = listOf(a, b)
+                for (row in selected) assertTrue(galaxies.addAtomToGalaxy(row.id, ga.id, "fixture"))
+                val before = selected.associate { it.id to atoms.revision(library, it.id) }
+                val catalog = galaxies.observeAll(library).first()
+                val review = GalaxyReviews(context, actor.id, library, ga.id).also(sessions::add)
+                review.start(catalog.single { it.id == ga.id }, selected, 0, Int.MAX_VALUE, emptyList(), emptySet(),
+                    home, full = true, catalog = catalog, evidence = atoms.ledgerSourceEdges(library))
+                val start = requireNotNull(review.read())
+                waitFor { server.requests.size == 1 }
+                review.pause(start.run, true, home)
+                server.requests.peek().gate.countDown()
+                waitFor { review.read()?.let { it.paused && it.completed == 1 } == true }
+                val stopped = requireNotNull(review.read())
+                val note = stopped.notes.single()
+                assertTrue(note.unverifiedSynthesis)
+                assertEquals(selected.map { it.id }.toSet(), note.allIds.toSet())
+                assertEquals(0, stopped.merged)
+                assertTrue(note.allIds.none { it in stopped.ledgerIds || it in stopped.verified })
+                for ((id, revision) in before) assertEquals(revision, atoms.revision(library, id))
+                val db = koin.get<me.rerere.rikkahub.data.db.AppDatabase>()
+                assertEquals(setOf(note.id), authorizedUnverifiedReviewNotes(review, stopped, library, actor.id,
+                    settings, db, atoms, conversations))
+                val window = windows.first()
+                val actual = requireNotNull(conversations.getConversationById(window.id))
+                val changed = actual.currentMessages.single().copy(parts = listOf(
+                    me.rerere.ai.ui.UIMessagePart.Text("阅读时不喜欢纸质书")))
+                conversations.updateConversation(actual.updateCurrentMessages(listOf(changed)))
+                assertTrue(authorizedUnverifiedReviewNotes(review, stopped, library, actor.id,
+                    settings, db, atoms, conversations).isEmpty())
+                assertEquals(note, requireNotNull(review.read()).notes.single())
+                return@runBlocking
+            }
             if (authors) {
                 // Two separate windows of the actual USER, plus one ASSISTANT
                 // literally repeating the same first-person text/metadata.
@@ -242,7 +280,7 @@ class V85DisjointGalaxyLoopbackTest {
 
     private data class Pending(val source: String, val statements: List<String>, val gate: CountDownLatch = CountDownLatch(1))
 
-    private class DualReviewServer(private val retag: Boolean) : Closeable {
+    private class DualReviewServer(private val retag: Boolean, private val unverified: Boolean = false) : Closeable {
         private val listener = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
         val model = Model(modelId = "v85-dual-local-review")
         val provider = ProviderSetting.OpenAI(name = "V85 dual localhost only", models = listOf(model),
@@ -297,13 +335,23 @@ class V85DisjointGalaxyLoopbackTest {
             } finally { active.decrementAndGet() }
             val reply = buildJsonObject {
                 put("changes", buildJsonArray {
+                    if (unverified) {
+                        require(stars.size == 2)
+                        add(buildJsonObject {
+                            put("n", stars[0].getValue("n"))
+                            put("synthesize", buildJsonObject {
+                                put("members", buildJsonArray { add(stars[1].getValue("n")) })
+                                put("text", "阅读习惯舒适"); put("kind", "theme")
+                            })
+                        })
+                    }
                     if (retag) for (star in stars) add(buildJsonObject {
                         put("n", star.getValue("n")); put("tags", buildJsonArray { add(JsonPrimitive("${source}已核验")) })
                     })
                 })
-                put("ledger", JsonArray(emptyList()))
+                put("ledger", buildJsonArray { if (unverified) for (star in stars) add(star.getValue("n")) })
                 put("kept", buildJsonArray {
-                    if (!retag) for (star in stars) add(buildJsonObject {
+                    if (!retag && !unverified) for (star in stars) add(buildJsonObject {
                         put("n", star.getValue("n")); put("reason", "independent")
                     })
                 })
