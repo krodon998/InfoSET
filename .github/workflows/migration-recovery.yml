@@ -16,7 +16,7 @@ env:
   INFOSET_BASELINE_TAG: v0.1.0-preview.1249-rc.1
   INFOSET_BASELINE_VERSION_CODE: "899174452"
   INFOSET_BASELINE_SOURCE_HEAD: bc845ef7635e598a2be9b82c7e67007b7996576b
-  INFOSET_BASELINE_ARM64_SHA256: "0000000000000000000000000000000000000000000000000000000000000000"
+  INFOSET_BASELINE_ARM64_SHA256: "9b3cc80ae148f8baed817bc5b254d9c637a29dfea792f1f756f4f816c1cda1d9"
 concurrency:
   group: migration-recovery-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -148,7 +148,7 @@ jobs:
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
       github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
-      github.event.before == '0000000000000000000000000000000000000000'
+      github.event.before == '27b95f6f5762f6ef6ea07c1932e7dae1babd7cbc'
     runs-on: ubuntu-latest
     timeout-minutes: 80
     permissions:
@@ -162,7 +162,7 @@ jobs:
         run: |
           set -euo pipefail
           case "$(git rev-parse HEAD^)" in
-            0000000000000000000000000000000000000000) ;;
+            27b95f6f5762f6ef6ea07c1932e7dae1babd7cbc) ;;
             *) exit 1 ;;
           esac
           git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/migration-recovery.yml'
