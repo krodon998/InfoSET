@@ -2,6 +2,9 @@ package me.rerere.rikkahub.service
 
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.updateAndGet
@@ -20,6 +23,28 @@ internal data class CompressionEvent(
 internal class CompressionSignal {
     private val events = MutableStateFlow<CompressionEvent?>(null)
     val state = events.asStateFlow()
+
+    // A notification to the currently visible page, not history. There is no replay when
+    // a conversation is opened, a window resumes, or a previously hidden marker is scrolled to.
+    private val quietLandings = MutableSharedFlow<String>(
+        replay = 0, extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val backgroundLandings = quietLandings.asSharedFlow()
+
+    /** Call only after a real summary node has been flushed and its exact message ID verified. */
+    fun checkpointCommitted(messageId: String, background: Boolean, foregroundToken: Long? = null) {
+        require(messageId.isNotBlank())
+        if (background) {
+            quietLandings.tryEmit(messageId)
+        } else {
+            // Finish the lens at the same durable boundary, not at a later runtime bookkeeping step.
+            events.updateAndGet { running ->
+                if (running != null && running.token == foregroundToken && running.success == null)
+                    running.copy(sources = emptySet(), success = true, checkpointId = messageId)
+                else running
+            }
+        }
+    }
 
     suspend fun track(
         sources: Set<String>,

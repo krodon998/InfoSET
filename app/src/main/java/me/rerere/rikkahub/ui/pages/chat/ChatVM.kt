@@ -160,6 +160,7 @@ class ChatVM(
             .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     internal val compressionFlow: StateFlow<CompressionEvent?> = chatService.getCompressionFlow(_conversationId)
+    internal val backgroundCheckpointLandings = chatService.getBackgroundCheckpointLandings(_conversationId)
 
     val processingStatus: StateFlow<String?> =
         chatService

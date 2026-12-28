@@ -1350,6 +1350,7 @@ private fun ChatPageContent(
                     visible = compressionOpen,
                     insets = innerPadding,
                     event = compressionEvent,
+                    backgroundLandings = vm.backgroundCheckpointLandings,
                     reduceMotion = systemReducedMotion(),
                     composerWidth = composerWidth.value,
                     usage = used,
