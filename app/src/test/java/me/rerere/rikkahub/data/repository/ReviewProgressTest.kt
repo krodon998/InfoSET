@@ -239,10 +239,10 @@ class ReviewProgressTest {
 
     @Test fun complementaryThemeSynthesisPreservesBothAnchorsAndSeparateEvents() {
         val first = atom("a", "偏好蓝色星图").copy(topic = "视觉偏好", sourceKind = "CHAT",
-            sourceRef = "w#a", sourceExcerpt = "偏好蓝色星图", tags = listOf("偏好"))
+            sourceRef = "w#a", sourceExcerpt = "隐：「偏好蓝色星图」", tags = listOf("偏好"))
         val second = first.copy(id = "b", statement = "偏好柔和光环",
-            sourceRef = "w#b", sourceExcerpt = "偏好柔和光环")
-        val summary = "星图偏好蓝色与柔和光环"
+            sourceRef = "w#b", sourceExcerpt = "隐：「偏好柔和光环」")
+        val summary = "偏好蓝色星图、柔和光环"
         assertTrue(themeEligible(first, second))
         assertTrue(autoSynthesizable(first, second, summary, "theme"))
         assertEquals(summary, synthesisText(first, second, summary, "theme"))

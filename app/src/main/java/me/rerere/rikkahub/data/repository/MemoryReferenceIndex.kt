@@ -57,7 +57,11 @@ internal class MemoryReferenceIndex(
     }
 
     fun references(query: String, exclude: Set<String> = emptySet()): String {
-        val data = index ?: return memoryReferences(atoms, scopes, permitted, query, exclude)
+        return referenceAtoms(query, exclude).joinToString("\n") { it.statement.take(160).trim() }
+    }
+
+    fun referenceAtoms(query: String, exclude: Set<String> = emptySet()): List<MemoryAtom> {
+        val data = index ?: return memoryReferenceAtoms(atoms, scopes, permitted, query, exclude)
         val words = hashSetOf<Long>()
         memoryReferenceGrams(query.take(6000)) { words.add(it) }
         val scores = IntArray(data.rows.size)
@@ -89,7 +93,7 @@ internal class MemoryReferenceIndex(
         }
         eligible.sortWith(compareByDescending<Triple<MemoryAtom, String, Int>> { it.third }
             .thenByDescending { it.first.pinned }.thenBy { it.first.id })
-        return formatMemoryReferences(eligible)
+        return selectMemoryReferences(eligible)
     }
 
     private companion object {

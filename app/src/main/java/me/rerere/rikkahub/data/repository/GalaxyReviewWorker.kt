@@ -50,6 +50,10 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
     private fun origins() = try { originStore.read(originKey) } catch (_: java.io.FileNotFoundException) { ReviewOriginReceipts() }
     private val index get() = EncryptedSnapshotStore(File(dir, "completed"), ReviewIndex.serializer(), compress = true)
     private fun previous() = try { index.read(id) } catch (_: java.io.FileNotFoundException) { ReviewIndex() }
+    private val noChangeDispositions get() = ReviewDispositionStore(File(dir, "dispositions"), "$actor/$library/$source")
+    fun reusableDisposition(page: Int, basis: String, ids: List<String>) = noChangeDispositions.read(page, basis, ids)
+    fun commitDisposition(page: Int, proof: ReviewNoChangeDisposition) = noChangeDispositions.write(page, proof)
+    fun discardDisposition(page: Int) = noChangeDispositions.discard(page)
 
 
 
@@ -102,7 +106,9 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
     suspend fun recoverIfIdle(p: ReviewProgress) = lock.withLock {
         if (p.done || p.paused || read() != p) return@withLock
         val key = tag(p)
-        if (manager.getWorkInfosByTagFlow(name).first().none { matches(key, it) }) enqueue(p)
+        if (manager.getWorkInfosByTagFlow(name).first().none { matches(key, it) }) {
+            if (p.uncertainWork != null) save(p.pauseForUncertain()) else enqueue(p)
+        }
     }
 
     suspend fun liveSources(rows: List<MemoryAtom>, edges: Map<String, Set<Pair<String, String>>>,
@@ -171,9 +177,11 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
         }
         val selected = incrementalReview(keys, if (full) ReviewIndex() else previous(), policy)
         val input = eligible.filter { it.id in selected }
+        val destinations = catalog.filter { it.id in open && !privacy.sensitive(it.name) && extractableMemory(it.name) }
         val pages = if (full) {
             val proofs = input.associate { it.id to semanticEvidence(it, actualEvidence[it.id].orEmpty(), null) }
-            reviewCandidatePages(input, MemorySemanticIndex(app).reviewNeighbours(library, proofs))
+            reviewCandidatePages(input, MemorySemanticIndex(app).reviewNeighbours(library, proofs),
+                reviewRouteBudget(settings, actor, row, destinations))
         } else emptyList()
         val ready = if (full) pages.flatten() else reviewOrder(input).map { it.id }
         val initial = ReviewProgress(UUID.randomUUID().toString(), source, row.revision,
@@ -182,6 +190,7 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
             reviewPolicy = policy, reused = eligible.size - ready.size,
             stamps = keys.filter { it.id in selected }.associate { it.id to it.stamp },
             fullReview = full, wholeLibrary = wholeLibrary, originalStamps = original,
+            transferCatalog = if (full) destinations.associate { it.id to it.name } else null,
             unverifiableOriginals = if (full) candidates.size - eligible.size else 0,
             frozenMembers = if (full) input.associate { it.id to memberships[it.id].orEmpty().toSet() } else emptyMap(),
             pageEnds = pages.runningFold(0) { sum, pageIds -> sum + pageIds.size }.drop(1),
@@ -215,14 +224,35 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
             return@withLock
         }
         if (old.paused == pause) {
+            if (!pause && old.uncertainWork != null && tag(old) !in activity.value) {
+                save(old.pauseForUncertain())
+                return@withLock
+            }
             if (!pause && manager.getWorkInfosByTagFlow(name).first().none { matches(tag(old), it) }) enqueue(old)
             return@withLock
         }
+        check(old.uncertainWork == null) { "上次请求或写入的结果需单独确认" }
         val p = old.copy(paused = false, pauseRequested = false, failure = "", generation = old.generation + 1)
         home.grant(DaddyCapability.MEMORY_WRITE, "GALAXY_REVIEW", run,
             expiresAt = System.currentTimeMillis() + 86_400_000L)
         save(p)
         enqueue(p, replace = true)
+    }
+
+    /** Never clear a crash fence using the ordinary resume button. */
+    suspend fun resolveUncertain(run: String, retryModel: Boolean, home: DaddyHomeRepository) = lock.withLock {
+        val old = requireNotNull(read())
+        check(old.run == run && old.paused && old.uncertainWork != null)
+        val next = if (retryModel) old.confirmUncertainModelRetry() else old.deferUncertainPage()
+        if (next.done) {
+            save(next)
+            home.revoke(DaddyCapability.MEMORY_WRITE, "GALAXY_REVIEW", run)
+        } else {
+            home.grant(DaddyCapability.MEMORY_WRITE, "GALAXY_REVIEW", run,
+                expiresAt = System.currentTimeMillis() + 86_400_000L)
+            save(next)
+            enqueue(next, replace = true)
+        }
     }
 
     // Called under the review lock after a confirmed edit or undo. A paused review stays paused.
@@ -247,6 +277,7 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
         if (old.done && old.reviewPolicy.isNotEmpty()) {
             val excluded = old.notes.flatMapTo(hashSetOf()) { it.allIds }
             excluded += old.changes.map { it.atomId }
+            excluded += old.outputDeferredIds
             val cache = previous()
             val members = liveMembers ?: (cache.stamps.keys + old.ids)
             index.write(id, cache.committed(old.reviewPolicy, members, old.ids,
@@ -261,7 +292,7 @@ internal fun MemoryAtom.reviewable() = state != MemoryAtomState.TOMBSTONED &&
     extractableMemory(statement + tags.joinToString() + topic.orEmpty())
 
 internal fun StarReview.note() = ReviewNote(atom.id, atom.updatedAt, move?.id, move?.revision,
-    tags, merge?.id, merge?.updatedAt, rewrite, retireReason, mergeSummary, mergeKind, donors.associate { it.id to it.updatedAt })
+    tags, merge?.id, merge?.updatedAt, rewrite, retireReason, mergeSummary, mergeKind, donors.associate { it.id to it.updatedAt }, moveFrom?.id, moveFrom?.revision)
 
 internal fun ReviewNote.restore(atoms: Map<String, MemoryAtom>, rows: Map<String, MemoryGalaxy>): StarReview? {
     val a = atoms[id]?.takeIf { it.updatedAt == version && it.reviewable() } ?: return null
@@ -273,7 +304,9 @@ internal fun ReviewNote.restore(atoms: Map<String, MemoryAtom>, rows: Map<String
     }
     if (allIds.distinct() != allIds || (extras.isNotEmpty() && (other == null || mergeSummary == null))) return null
     if (mergeSummary != null && (other == null || groupSynthesisText(a, listOf(other) + extras, mergeSummary, mergeKind) == null)) return null
-    return StarReview(a, dest, tags, other, rewrite, retireReason, mergeSummary, mergeKind, extras)
+    val from = moveFromId?.let { rows[it]?.takeIf { g -> g.revision == moveFromRevision && a.id in g.atomIds &&
+        g.status == "ACTIVE" && g.lockLevel != "FIXED" } ?: return null }
+    return StarReview(a, dest, tags, other, rewrite, retireReason, mergeSummary, mergeKind, extras, from)
 }
 
 /** Called in the same Room transaction as merge(), from automatic and explicit-human
@@ -359,6 +392,12 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
         try {
             var p = current() ?: return@withContext Result.success()
             key = session.tag(p)
+            if (p.uncertainWork != null) {
+                GalaxyReviews.lock.withLock {
+                    current()?.takeIf { it.uncertainWork != null }?.let { session.save(it.pauseForUncertain()) }
+                }
+                return@withContext Result.success()
+            }
             checkAccess()
             // A separately confirmed proposal may have published a new synthesis after
             // the original pass finished. Resume that same frozen selection first.
@@ -370,6 +409,17 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                 }
             }
             if (p.readyForDecision) {
+                // A singleton with malformed/truncated output has no verified
+                // disposition. Keep completed atom writes, but do not publish
+                // ledger/decision files as if the whole requested scope proved true.
+                if (p.outputDeferredIds.isNotEmpty()) {
+                    GalaxyReviews.lock.withLock {
+                        val live = current() ?: return@withLock
+                        checkAccess()
+                        checkpoint(live.advanceDecision(live.decisionSteps, finished = true, deferred = true))
+                    }
+                    return@withContext Result.success()
+                }
                 decisionStart = p
                 activity(p, "等待同库任务")
                 val validate: suspend () -> Unit = {
@@ -440,11 +490,32 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                     val live = current() ?: return@withLock
                     if (live.prepared == null) return@withLock
                     checkAccess()
-                    val next = applyPrepared(live)
+                    val marked = if (live.prepared.isNotEmpty())
+                        live.markUncertain(ReviewUncertainWork.ROOM_APPLY).also(session::save) else live
+                    val next = applyPrepared(marked).copy(uncertainWork = null)
                     checkpoint(next)
                 }
             }
             Result.success()
+        } catch (_: ReviewPageOutputFailure) {
+            // Only a classified output failure (or known pre-send capacity
+            // rejection) may trigger a new, smaller request. Do not repeat
+            // ambiguous network failures, timeouts, or prepared/applied pages.
+            try {
+                GalaxyReviews.lock.withLock {
+                    val live = current() ?: return@withLock Result.success()
+                    checkAccess()
+                    val known = live.takeIf { it.uncertainWork != ReviewUncertainWork.ROOM_APPLY }
+                        ?.copy(uncertainWork = null)
+                    val recovered = known?.recoverOutputPage()
+                    if (recovered == null) session.save(known?.pauseWith("本批输出不完整，已保留原进度。")
+                        ?: live.pauseForUncertain())
+                    else checkpoint(recovered)
+                    Result.success()
+                }
+            } catch (_: ReviewExpired) {
+                pauseAfterError("本轮整理授权已过期，点继续仅授权本轮。")
+            }
         } catch (_: MemoryConsolidationScheduler.ReviewQueueBusy) {
             GalaxyReviews.lock.withLock {
                 val live = current() ?: return@withLock Result.success()
@@ -495,13 +566,24 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
 
     private suspend fun pauseAfterError(reason: String): Result {
         GalaxyReviews.lock.withLock {
-            current()?.let { session.save(it.pauseWith(reason)) }
+            current()?.let { session.save(if (it.uncertainWork != null) it.pauseForUncertain() else it.pauseWith(reason)) }
         }
         return Result.success()
     }
 
     private suspend fun checkpoint(next: ReviewProgress) {
         val old = current()
+        val disposition = old?.let { prior -> prior.pendingNoChange?.takeIf {
+            next.completed > prior.completed && prior.prepared?.isEmpty() == true
+        } }
+        if (disposition != null) {
+            val prior = requireNotNull(old)
+            if (prior.pendingNoChangeGate == null || currentNoChangeGate(prior) != prior.pendingNoChangeGate) {
+                session.discardDisposition(prior.completed)
+                session.save(prior.invalidatePendingNoChange())
+                throw ReviewExpired()
+            }
+        }
         var saved = next
         if (next.followNewMembers) {
             val rows = galaxies.observeAll(library).first()
@@ -528,6 +610,8 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
             saved = regroupSurvivors(saved)
         if (saved.pauseRequested && !saved.done) saved = saved.pauseWith()
         session.save(saved)
+        if (disposition != null && old != null) session.commitDisposition(old.completed, disposition)
+        else if (old != null && old.fullReview && next.completed > old.completed) session.discardDisposition(old.completed)
         if (!saved.done) {
             if (!saved.paused) session.enqueue(saved)
             return
@@ -551,7 +635,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
             archive.observeBranchMetadata(it.id).first().mapNotNull { row -> row.join?.archiveId?.toString() }
         }.toSet()
         val guard = me.rerere.rikkahub.data.ai.RecallIntent("", archived)
-        val blocked = atoms.recallScopes(library).keys + atoms.excludedSources(library, guard) + p.notes.flatMap { it.allIds }
+        val blocked = atoms.recallScopes(library).keys + atoms.excludedSources(library, guard) + p.notes.flatMap { it.allIds } + p.outputDeferredIds
         val proof = atoms.ledgerSourceEdges(library)
         val live = atoms.visibleAtomsById(library, p.frozenMembers.keys).filter { atom ->
             val m = memberships[atom.id].orEmpty()
@@ -568,7 +652,9 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
         val neighbours = anchors.flatMapTo(hashSetOf()) { semantic[it.id].orEmpty() }
         val related = live.filter { it.id in neighbours || candidateRetrievalKeys(it).any(keys::contains) }
         val ordered = (anchors + related).distinctBy { it.id }
-        val planned = reviewCandidatePages(ordered, semantic)
+        val pageBudget = reviewRouteBudget(store.awaitLoaded(), owner, rows.first { it.id == source },
+            rows.filter { (it.id == source || p.allowsTransferTarget(it.id, it.name)) && !guard.sensitive(it.name) })
+        val planned = reviewCandidatePages(ordered, semantic, pageBudget)
         val byId = ordered.associateBy { it.id }
         val anchorHints = anchors.associate { it.id to candidateRetrievalKeys(it) }
         val pages = buildList<List<String>> {
@@ -585,19 +671,21 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                 // Bridge every remaining shard to its best live conclusion. Budgets are
                 // material limits, never a quota on which original candidates may be read.
                 val seed = byId.getValue(anchor)
-                fun cost(atom:MemoryAtom) = minOf(900, atom.statement.length) +
-                    minOf(me.rerere.rikkahub.data.ai.MAX_ATOM_EVIDENCE, atom.sourceExcerpt.orEmpty().length) + 640
                 var page = mutableListOf(anchor)
-                var weight = cost(seed)
+                var demand = reviewPageDemand(seed)
                 for (candidate in chunk) {
-                    val next = cost(byId.getValue(candidate))
-                    if (page.size >= 16 || weight + next > 12500) {
+                    val next = reviewPageDemand(byId.getValue(candidate))
+                    if (!pageBudget.fits(demand + next)) {
                         if (page.size > 1) add(page)
                         page = mutableListOf(anchor)
-                        weight = cost(seed)
+                        demand = reviewPageDemand(seed)
                     }
-                    page.add(candidate)
-                    weight += next
+                    // Both items were individually reviewed already: never smuggle an
+                    // over-budget bridge or reprocess a singleton as a "merge" page.
+                    if (pageBudget.fits(demand + next)) {
+                        page.add(candidate)
+                        demand += next
+                    }
                 }
                 if (page.size > 1) add(page)
             }
@@ -648,6 +736,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
         val excluded = rows.filter { it.lockLevel == "FIXED" }.flatMapTo(hashSetOf()) { it.atomIds }
         excluded += atoms.recallScopes(library).keys
         excluded += p.notes.flatMap { it.allIds }
+        excluded += p.outputDeferredIds
         val archived = store.awaitLoaded().assistants.filter { it.memoryId == library }
             .flatMap { archive.observeBranchMetadata(it.id).first().mapNotNull { row -> row.join?.archiveId?.toString() } }.toSet()
         val privacy = me.rerere.rikkahub.data.ai.RecallIntent("", archived)
@@ -669,6 +758,33 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
         }
     }
 
+    private suspend fun currentNoChangeGate(p: ReviewProgress): String? {
+        checkAccess()
+        val route = reviewDispositionRoute(store.awaitLoaded(), owner) ?: return null
+        val rows = galaxies.observeAll(library).first()
+        val memberships = membershipIds(rows)
+        val scopes = atoms.recallScopes(library)
+        val windows = store.awaitLoaded().assistants.filter { it.memoryId == library }
+            .flatMap { archive.observeBranchMetadata(it.id).first().mapNotNull { it.join?.archiveId?.toString() } }.toSet()
+        val guard = me.rerere.rikkahub.data.ai.RecallIntent("", windows)
+        val hidden = atoms.excludedSources(library, guard)
+        val live = atoms.visibleAtomsById(library, p.batch.toSet()).associateBy { it.id }
+        val evidence = atoms.ledgerSourceEdges(library)
+        val originals = session.liveSources(live.values.toList(), evidence)
+        val members = p.batch.map { id ->
+            val atom = live[id] ?: return null
+            val member = memberships[id].orEmpty().toSet()
+            val original = originals[id] ?: return null
+            val stamp = reviewIdentity(atom, source, member, evidence[id].orEmpty()).stamp
+            if (id in scopes || id in hidden || guard.maintenanceRestricted(atom) || guard.personal(atom) ||
+                !atom.reviewable() || atom.updatedAt != p.versions[id] || stamp != p.stamps[id] ||
+                original != p.originalStamps[id] || !p.ownsReviewMember(id, member) ||
+                member.any { galaxy -> rows.none { it.id == galaxy && it.status == "ACTIVE" && it.lockLevel != "FIXED" } }) return null
+            ReviewDispositionMember(id, atom.updatedAt, stamp, original, member)
+        }
+        return reviewDispositionGate(route, reviewDispositionCatalogue(rows), reviewDispositionPermission(scopes, windows, hidden), members)
+    }
+
     private suspend fun prepare(p: ReviewProgress) {
         val started = android.os.SystemClock.elapsedRealtime()
         val rows = galaxies.observeAll(library).first()
@@ -688,6 +804,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
         val pageRows = p.batch.mapNotNull { byId[it] }
         val original = if (p.fullReview) session.liveSources(pageRows, evidence) else emptyMap()
         val batch = pageRows.filter { atom ->
+            atom.id !in p.outputDeferredIds &&
             (!p.fullReview || original[atom.id] != null && original[atom.id] == p.originalStamps[atom.id]) &&
             p.ownsReviewMember(atom.id, memberships[atom.id].orEmpty()) &&
                 (!p.fullReview || memberships[atom.id].orEmpty().all { id -> rows.any { it.id == id && it.status == "ACTIVE" && it.lockLevel != "FIXED" } }) &&
@@ -706,12 +823,19 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
             val live = current()?.takeUnless { it.paused } ?: return
             checkAccess()
             val pendingIds = live.notes.flatMapTo(hashSetOf()) { it.allIds }
-            val after = execute(live, pairs.filter { it.allIds.none(pendingIds::contains) })
-            session.save(after)
+            val plans = pairs.filter { it.allIds.none(pendingIds::contains) }
+            if (plans.isNotEmpty()) {
+                val marked = live.markUncertain(ReviewUncertainWork.ROOM_APPLY).also(session::save)
+                val after = execute(marked, plans)
+                session.save(after.copy(uncertainWork = null))
+            }
         }
         if (current()?.paused != false) return
         val ledger = linkedSetOf<String>()
         val kept = linkedMapOf<String, String>()
+        var pendingDisposition: ReviewNoChangeDisposition? = null
+        var pendingGate: String? = null
+        var reusedCount = 0
         val notes = if (remaining.isEmpty()) emptyList() else {
             val permittedBackground = if (p.fullReview) batch else all
             val background = memoryReferences(permittedBackground, scopes, emptySet(),
@@ -736,17 +860,63 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                 }
             }.joinToString("\n")
             checkAccess()
-            withTimeout(240_000L) {
-                val disclosed = if (p.fullReview) rows.filter { (it.id == source || p.wholeLibrary && it.id in p.affectedGalaxyIds.orEmpty()) &&
-                    !guard.sensitive(it.name) && it.status == "ACTIVE" && it.lockLevel != "FIXED" } else rows
-                auditGalaxy(runtime, store, owner, row, disclosed, remaining, listOf(carry, background, lineage).filter(String::isNotBlank).joinToString("\n"),
-                    ledger, injection, wholeLibrary = p.wholeLibrary, keptReasons = kept.takeIf { p.fullReview }).map { it.note() }
+            val disclosed = if (p.fullReview) rows.filter { (it.id == source || p.allowsTransferTarget(it.id, it.name)) &&
+                !guard.sensitive(it.name) && it.status == "ACTIVE" && it.lockLevel != "FIXED" } else rows
+            val reference = listOf(carry, background, lineage).filter(String::isNotBlank).joinToString("\n")
+            val pageIds = remaining.map { it.id }
+            val route = if (p.fullReview && p.reviewPass == 0 && p.changes.isEmpty() && p.notes.isEmpty() &&
+                pageIds == p.batch && pairs.isEmpty() && pendingBefore.isEmpty()) reviewDispositionRoute(settings, owner) else null
+            val range = route?.let { reviewDispositionRange(p) }
+            val catalogue = route?.let { reviewDispositionCatalogue(rows) }
+            val permission = route?.let { reviewDispositionPermission(scopes, archivedWindows, archived) }
+            val basis = if (range != null && route != null && catalogue != null && permission != null) {
+                val scope = dispositionStamp(p.wholeLibrary.toString(), p.offset.toString(), p.portion.toString(),
+                    p.allowDelete.toString(), dispositionStamp(*p.pageEnds.map(Int::toString).toTypedArray()),
+                    dispositionStamp(*p.nextIds.toTypedArray()), dispositionStamp(*p.affectedGalaxyIds.orEmpty().sorted().toTypedArray()))
+                pendingGate = reviewDispositionGate(route, catalogue, permission, range.filter { it.id in pageIds })
+                reviewDispositionBasis(owner.toString(), library, source, scope, route.stamp, p.reviewPolicy,
+                    range, pageIds, catalogue, permission, reference)
+            } else null
+            val hit = basis?.let { session.reusableDisposition(p.completed, it, pageIds) }
+            if (hit != null) {
+                pendingDisposition = hit
+                kept.putAll(hit.retained)
+                reusedCount = pageIds.size
+                emptyList()
+            } else {
+                val modelEvidence = mutableListOf<Pair<String, String?>>()
+                val evaluated = withTimeout(240_000L) {
+                    auditGalaxy(runtime, store, owner, row, disclosed, remaining, reference,
+                        ledger, injection, wholeLibrary = p.wholeLibrary, keptReasons = kept.takeIf { p.fullReview }, disclosedTransfers = p.transferCatalog != null,
+                        modelEvidence = modelEvidence.takeIf { route != null }, beforeDispatch = {
+                            GalaxyReviews.lock.withLock {
+                                val live = requireNotNull(current())
+                                checkAccess()
+                                // Sequential incremental subrequests may share
+                                // this invocation; only the complete prepared
+                                // checkpoint clears the uncertainty fence.
+                                if (live.uncertainWork == null)
+                                    session.save(live.markUncertain(ReviewUncertainWork.MODEL_DISPATCH))
+                                else check(live.uncertainWork == ReviewUncertainWork.MODEL_DISPATCH)
+                            }
+                        }).map { it.note() }
+                }
+                if (route != null && reviewDispositionRoute(store.awaitLoaded(), owner) == route) {
+                    pendingDisposition = reusableReviewDisposition(basis, pageIds, kept, evaluated.isNotEmpty(),
+                        ledger.isNotEmpty(), route.model, modelEvidence, expectedCalls = 1)
+                }
+                evaluated
             }
         }
         GalaxyReviews.lock.withLock {
             val live = current() ?: return@withLock
+            checkAccess()
             session.save(live.copy(prepared = if (p.fullReview) pairs.filter { n -> n.allIds.none(pendingBefore::contains) } + notes else notes, verified = live.verified + remaining.map { it.id }, skipped = live.skipped + p.batch.size - batch.size,
+                uncertainWork = null,
                 pendingPreparationMillis = (android.os.SystemClock.elapsedRealtime() - started).coerceAtLeast(0),
+                pendingNoChange = pendingDisposition, pendingNoChangeGate = pendingGate.takeIf { pendingDisposition != null },
+                pendingNoChangeReused = reusedCount > 0,
+                reused = live.reused + reusedCount,
                 carryIds = (ledger.toList().ifEmpty { remaining.map { it.id } }).takeLast(6),
                 ledgerIds = (live.ledgerIds + ledger).distinct(),
                 retainedReasons = (live.retainedReasons - (pairs + notes).flatMap { it.allIds }.toSet()) + kept,
@@ -800,6 +970,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
             return stamp == reviewIdentity(atom, source, members.getValue(atom.id), sources).stamp
         }
         if (!proofMatches(a)) return skip()
+        val originalEdges = if (p.fullReview) atoms.sourcesOf(library, a.id).toSet() else emptySet()
         if (db.daddyHomeDao().findActiveGrant(DADDY_ACTOR_ID, DaddyCapability.MEMORY_WRITE.name,
                 "GALAXY_REVIEW", p.run, System.currentTimeMillis()) == null) throw ReviewExpired()
         if (affected.distinct() != affected || (note.extraDonors.isNotEmpty() &&
@@ -845,7 +1016,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                 receipts = p.receipts + receipt,
                 changes = listOf(ReviewChange(a.id, if (retire) "已移除" else "已改写", receipt,
                     operation = "memory_atom_batch")) + p.changes,
-            )
+            ).afterOwnMutation(a, originalEdges, atoms, service, library, session, retired = retire)
         }
         val actor = UniverseActor.Aire(DADDY_ACTOR_ID)
         fun logged(next: ReviewProgress, action: String, vararg ids: String) = next.affectedBy(members.values.flatten()).copy(
@@ -883,18 +1054,22 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                 updated.afterSynthesis(a, peers, linked.map { it.id }, atoms, service, library, session)
             }
             note.destination != null -> {
-                if (p.fullReview && (!p.wholeLibrary || note.destination !in p.affectedGalaxyIds.orEmpty())) return ask()
                 val dest = rows[note.destination]?.takeIf { it.status == "ACTIVE" && it.lockLevel != "FIXED" &&
-                    it.revision == note.destinationVersion } ?: return skip()
+                    it.revision == note.destinationVersion && !guard.sensitive(it.name) && p.allowsTransferTarget(it.id, it.name) } ?: return skip()
+                val from = rows[note.moveFromId ?: source]?.takeIf { g -> g.id in members.getValue(a.id) && g.id != dest.id &&
+                    (g.id == source || p.wholeLibrary && p.transferCatalog?.get(g.id) == g.name) &&
+                    (note.moveFromRevision == null || note.moveFromRevision == g.revision) && g.status == "ACTIVE" &&
+                    g.lockLevel != "FIXED" && !guard.sensitive(g.name) } ?: return skip()
                 // Reuse the review history's existing atom snapshot undo, so the
                 // visible "撤回" action restores both memberships in one operation.
                 val receipt = merge.editSelection(library, listOf(a.id)) {
-                    service.transferMemberships(library, actor, listOf(a.id), source, dest.id,
-                        row.revision, dest.revision, "星系复核归类")
+                    service.transferMemberships(library, actor, listOf(a.id), from.id, dest.id,
+                        from.revision, dest.revision, "星系复核归类")
                 }
                 p.affectedBy(members.values.flatten() + dest.id).copy(placed = p.placed + 1, receipts = p.receipts + receipt,
                     changes = listOf(ReviewChange(a.id, "移到「" + dest.name.take(18) + "」",
                         receipt, operation = "memory_atom_batch")) + p.changes)
+                    .afterOwnMutation(a, originalEdges, atoms, service, library, session)
             }
             note.tags != null -> {
                 val tags = note.tags.distinct()
@@ -902,6 +1077,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                 val updated = edit.update(library, a.id, a.updatedAt, MemoryAtomEditDraft.from(a).copy(tags = tags),
                     reviewActor = DADDY_ACTOR_ID) as? MemoryAtomEditResult.Success ?: return skip()
                 logged(p.copy(tagged = p.tagged + 1), "已更新标签", updated.operationId)
+                    .afterOwnMutation(a, originalEdges, atoms, service, library, session)
             }
             else -> ask()
         }

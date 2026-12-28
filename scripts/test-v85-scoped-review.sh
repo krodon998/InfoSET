@@ -19,7 +19,9 @@ run_test () {
   grep -Eq "^OK \\($expected tests?\\)" "$dir/$name.txt"
 }
 run_test database me.rerere.rikkahub.data.repository.V85GroupedAtomMergeRoomTest 1
-run_test worker me.rerere.rikkahub.data.repository.V85ReviewWorkerLoopbackTest 1
+run_test own-mutation me.rerere.rikkahub.data.repository.V85OwnMutationLedgerTest 1
+run_test disjoint me.rerere.rikkahub.data.repository.V85DisjointGalaxyLoopbackTest 2
+run_test worker me.rerere.rikkahub.data.repository.V85ReviewWorkerLoopbackTest 2
 run_test ui me.rerere.rikkahub.ui.software.MemoryUniverseV85ReviewScopeComposeTest 5
 run_test dispositions me.rerere.rikkahub.ui.software.ReviewRetentionAuditComposeTest 1
 run_test drift me.rerere.rikkahub.data.memory.MemoryUniverseP6Test#p6_backgroundConsolidationCreateAndUpdateWriteMinimalAssistantAudit 1

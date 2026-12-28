@@ -493,8 +493,8 @@ fun AssistantMemoryPage(
                         if (stepBusy && group == "decisions") {
                             MemoryWorkStatusLabel(
                                 step?.message.orEmpty(), assistant.id.toString(), vm.memoryId,
-                                setOf("ledger/${assistant.id}/${me.rerere.rikkahub.data.ai.MEMORY_DECISION_PATH}",
-                                    "ledger/${assistant.id}//memory-total.md"),
+                                me.rerere.rikkahub.data.runtime.manualLedgerTaskKeys(assistant.id.toString(),
+                                    memoryGalaxies.filter { it.status == "ACTIVE" }.map { it.id }),
                                 active = true, style = MaterialTheme.typography.labelMedium,
                             )
                             androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -526,7 +526,7 @@ fun AssistantMemoryPage(
                             val active = memoryGalaxies.filter { it.status == "ACTIVE" }
                             val submitted = active.count { galaxyLedgerPath(it.id) in paths }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                SetGlassAction(HugeIcons.Refresh01, "更新账本 $submitted/${active.size}", Modifier.weight(1f).testTag("memory.ledger.all"),
+                                SetGlassAction(HugeIcons.Refresh01, "更新账本（已有 $submitted 份）", Modifier.weight(1f).testTag("memory.ledger.all"),
                                     enabled = ready && active.isNotEmpty()) { vm.updateLedger(null) }
                                 SetGlassAction(HugeIcons.Brain02, "更新决策", Modifier.weight(1f).testTag("memory.decide"),
                                     enabled = ready) { vm.decideMemory() }

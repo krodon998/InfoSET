@@ -18,6 +18,8 @@ internal data class ReviewNote(
     val mergeSummary: String? = null,
     val mergeKind: String? = null,
     val extraDonors: Map<String, Long> = emptyMap(),
+    val moveFromId: String? = null,
+    val moveFromRevision: Int? = null,
 ) {
     val allIds: List<String> get() = listOfNotNull(id, merge) + extraDonors.keys
 }
@@ -98,6 +100,8 @@ internal data class ReviewProgress(
     val tailAttempts: Map<String, Int> = emptyMap(),
     // null = a legacy in-flight review without a recorded scope; never guess its receipts.
     val affectedGalaxyIds: Set<String>? = null,
+    // Only names of destinations disclosed when starting this run. Never a grant to inspect their contents.
+    val transferCatalog: Map<String, String>? = null,
     val globalDecisionDeferred: Boolean = false,
     val ledgerVerifiedCount: Int = 0,
     val fullReview: Boolean = false,
@@ -115,8 +119,22 @@ internal data class ReviewProgress(
     val retainedReasons: Map<String, String> = emptyMap(),
     val pendingPreparationMillis: Long? = null,
     val batchTiming: ReviewBatchTiming = ReviewBatchTiming(),
+    // Promote only after the immutable page advances and its live gate still matches.
+    val pendingNoChange: ReviewNoChangeDisposition? = null,
+    val pendingNoChangeGate: String? = null,
+    val pendingNoChangeReused: Boolean = false,
+    // A failed output is not a verified fact or a successful independent disposition.
+    val outputRecoveryAttempts: Int = 0,
+    val outputDeferredIds: Set<String> = emptySet(),
+    // The encrypted checkpoint crosses external effects. This is a conservative
+    // uncertainty fence, not a provider idempotency or atomic database receipt.
+    val uncertainWork: ReviewUncertainWork? = null,
+    val uncertainRoomIds: Set<String> = emptySet(),
 ) {
     /** Explicit whole-library consent does not follow new atoms or a later membership change. */
+    fun allowsTransferTarget(id: String, currentName: String): Boolean =
+        !fullReview || (transferCatalog?.let { it[id] == currentName } ?: (wholeLibrary && id in affectedGalaxyIds.orEmpty()))
+
     fun ownsReviewMember(id: String, live: Collection<String>): Boolean =
         if (fullReview) frozenMembers[id] == live.toSet() && (wholeLibrary || source in live)
         else source in live
@@ -153,6 +171,8 @@ internal data class ReviewProgress(
         " · 待确认 ${notes.size}" +
         (if (fullReview && unverifiableOriginals > 0) " · $unverifiableOriginals 颗缺少可核对的原话，保持原样" else "") +
         (if (fullReview && stayedIndependent > 0) " · 未提出可执行改动 ${stayedIndependent} 项次" else "") +
+        (if (outputDeferredIds.isNotEmpty()) " · ${outputDeferredIds.size} 项待再次复核" else "") +
+        (if (uncertainRoomIds.isNotEmpty()) " · ${uncertainRoomIds.size} 项可能已写入，回执待核对" else "") +
         (if (ledgerIds.isNotEmpty()) if (affectedGalaxyIds != null) " · 已核验 $ledgerVerifiedCount 颗" else " · 账本更新 $ledgerWrites" else "") +
         if (skipped == 0) "" else " · 跳过 $skipped"
     val stageIndex: Int get() = when {
@@ -162,6 +182,7 @@ internal data class ReviewProgress(
         else -> 0
     }
     val label: String get() = when {
+        done && outputDeferredIds.isNotEmpty() -> "部分复核完成 · ${outputDeferredIds.size} 项待复核 · 账本/总决策保留"
         done -> if (globalDecisionDeferred) (if (fullReview) "复核已完成 · 部分账本或总决策留待完整授权" else "星系账本已更新 · 总决策待其他星系整理") else "复核完成 · $total 批"
         readyForDecision -> (if (paused) "已暂停 · " else "") + "汇总星系账本 · 已处理 $decisionSteps 批"
         bindingLedger -> (if (paused) "已暂停 · " else "") + "核对原子 $ledgerCursor / ${ledgerIds.size} 颗"
@@ -202,7 +223,18 @@ internal data class ReviewProgress(
         return copy(completed = completed + 1, processedCursor = processedStart + current.size,
             prepared = null, notes = notes + additions, skipped = skipped + missed,
             pendingPreparationMillis = null,
+            pendingNoChange = null, pendingNoChangeGate = null, pendingNoChangeReused = false,
             batchTiming = pendingPreparationMillis?.let(batchTiming::record) ?: batchTiming)
+    }
+
+    fun invalidatePendingNoChange(): ReviewProgress {
+        val proof = pendingNoChange ?: return this
+        val invalid = proof.retained.keys
+        return copy(prepared = null, pendingNoChange = null, pendingNoChangeGate = null,
+            pendingNoChangeReused = false, pendingPreparationMillis = null, carryIds = emptyList(),
+            verified = verified - invalid, retainedReasons = retainedReasons - invalid,
+            stayedIndependent = (stayedIndependent - invalid.size).coerceAtLeast(0),
+            reused = (reused - if (pendingNoChangeReused) invalid.size else 0).coerceAtLeast(0))
     }
 }
 
@@ -239,7 +271,13 @@ internal fun ReviewProgress.followTail(
 internal fun memoryReferences(
     atoms: List<MemoryAtom>, scopes: Map<String, String>, permitted: Set<String>,
     query: String, exclude: Set<String> = emptySet(),
-): String {
+): String =
+    memoryReferenceAtoms(atoms, scopes, permitted, query, exclude).joinToString("\n") { it.statement.take(160).trim() }
+
+internal fun memoryReferenceAtoms(
+    atoms: List<MemoryAtom>, scopes: Map<String, String>, permitted: Set<String>,
+    query: String, exclude: Set<String> = emptySet(),
+): List<MemoryAtom> {
     // A 5,000-star library should not allocate 800,000 substrings just to rank one request.
     val words = hashSetOf<Long>()
     memoryReferenceGrams(query.take(6000)) { words.add(it) }
@@ -258,13 +296,13 @@ internal fun memoryReferences(
         Triple(atom, text, score)
     }.sortedWith(compareByDescending<Triple<MemoryAtom, String, Int>> { it.third }
         .thenByDescending { it.first.pinned }.thenBy { it.first.id }).toList()
-    return formatMemoryReferences(eligible)
+    return selectMemoryReferences(eligible)
 }
 
-internal fun formatMemoryReferences(eligible: List<Triple<MemoryAtom, String, Int>>): String {
+internal fun selectMemoryReferences(eligible: List<Triple<MemoryAtom, String, Int>>): List<MemoryAtom> {
     val pins = eligible.filter { it.first.pinned }
     val related = eligible.filter { !it.first.pinned }.take(4)
-    return (pins.take(4) + related + pins.drop(4)).distinctBy { it.second }.take(8).joinToString("\n") { it.second }
+    return (pins.take(4) + related + pins.drop(4)).distinctBy { it.second }.take(8).map { it.first }
 }
 
 internal inline fun memoryReferenceGrams(input: String, emit: (Long) -> Unit) {
@@ -420,6 +458,14 @@ internal fun synthesisText(a: MemoryAtom, b: MemoryAtom, summary: String, kind: 
         return if (keys.size < 4) text.contains(s.trim()) else (keys intersect grams(text)).size * 5 >= keys.size
     }
     if (!containsEvidence(a.statement) || !containsEvidence(b.statement)) return null
+    // The shared subject/location/date must not conceal a dropped unique predicate.
+    // This remains a proposal screen, not authorization to automatically write.
+    val proposed = grams(text)
+    val aKeys = grams(a.statement)
+    val bKeys = grams(b.statement)
+    for (unique in listOf(aKeys - bKeys, bKeys - aKeys)) {
+        if (unique.isNotEmpty() && (unique intersect proposed).size * 3 < unique.size) return null
+    }
     val originalNumbers = (synthesisNumbers.findAll(a.statement) + synthesisNumbers.findAll(b.statement))
         .map { it.value }.toSet()
     if (synthesisNumbers.findAll(text).map { it.value }.toSet() != originalNumbers) return null
@@ -432,7 +478,8 @@ internal fun synthesisText(a: MemoryAtom, b: MemoryAtom, summary: String, kind: 
 internal fun autoSynthesizable(a: MemoryAtom, b: MemoryAtom, summary: String, kind: String?): Boolean {
     if (kind != "theme" || !canCoalesce(a, b) || synthesisText(a, b, summary, kind) == null) return false
     fun cues(s: String) = synthesisChange.findAll(s).map { it.value.lowercase() }.toSet()
-    return cues(a.statement) == cues(b.statement) && cues(summary) == cues(a.statement)
+    return cues(a.statement) == cues(b.statement) && cues(summary) == cues(a.statement) &&
+        extractiveSynthesisVerified(listOf(a, b), summary)
 }
 
 /** Split beneath the normal material limit, but keep an eligible neighbouring pair together when possible. */

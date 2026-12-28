@@ -97,6 +97,7 @@ internal data class ReviewChoice(
     val mergeKind: String? = null,
     // Extra donors; duplicate remains the first donor for old callers.
     val donors: List<Int> = emptyList(),
+    val moveFrom: Int? = null,
 )
 
 internal fun parseGalaxyReview(reply: String, count: Int, destinations: Int): List<ReviewChoice> {
@@ -110,7 +111,12 @@ internal fun parseGalaxyReview(reply: String, count: Int, destinations: Int): Li
             ?.content?.trim()?.takeIf { it.length in 1..limit && extractableMemory(it) }
         val rewrite = safeText("rewrite", 800)
         val retire = safeText("retire_reason", 160)
-        val dest = (obj["move"] as? JsonPrimitive)?.intOrNull
+        val transfer = obj["move"] as? JsonObject
+        val origin = (transfer?.get("from") as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
+        val dest = if (transfer == null) (obj["move"] as? JsonPrimitive)?.intOrNull else {
+            if (transfer.keys != setOf("from", "to") || origin == null || origin !in 0 until destinations) return@mapNotNull null
+            (transfer["to"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
+        }
         val other = (obj["merge"] as? JsonPrimitive)?.intOrNull
         val synth = obj["synthesize"] as? JsonObject
         val peer = (synth?.get("peer") as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
@@ -142,7 +148,7 @@ internal fun parseGalaxyReview(reply: String, count: Int, destinations: Int): Li
             }
             rewrite != null -> ReviewChoice(index, rewrite = rewrite)
             retire != null -> ReviewChoice(index, retireReason = retire)
-            dest != null && dest in 0 until destinations -> ReviewChoice(index, destination = dest)
+            dest != null && dest in 0 until destinations && dest != origin -> ReviewChoice(index, destination = dest, moveFrom = origin)
             other != null && other in 0 until count && other != index && other !in used -> {
                 used.add(other)
                 ReviewChoice(index, duplicate = other)

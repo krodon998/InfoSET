@@ -6,6 +6,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GalaxyAuditCacheLayoutTest {
+    @Test fun ownsOnlyDisclosedDestinationsAndNeverTruncatesAnAuthorizedNewCatalog() {
+        val source = MemoryGalaxy("origin", "fixture", "源星系", null, null, "fixture", 1, 1, setOf("star"))
+        val empty = (0..94).map { source.copy(id = "g%03d".format(it), name = "目标星系$it", atomIds = emptySet()) }
+        val all = listOf(source, source.copy(id = "fixed", lockLevel = "FIXED"), source.copy(id = "otherLibrary", memoryId = "other")) + empty
+        assertEquals(empty.map { it.id }, reviewEditableCatalog(source, all, false, true).map { it.id })
+        assertEquals((empty + source).map { it.id }.toSet(), reviewEditableCatalog(source, all, true, true).map { it.id }.toSet())
+        assertEquals(empty.take(80).map { it.id }, reviewEditableCatalog(source, all, true, false).map { it.id })
+    }
+
     @Test fun stableAuthorizedDestinationPrefixChangesWhenCatalogChangesButNotForNewEvidence() {
         val source = MemoryGalaxy("g", "fixture", "源星系", null, null, "fixture", 1, 1, setOf("a"))
         val destination = source.copy(id = "other", name = "目的地", atomIds = emptySet())

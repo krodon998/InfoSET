@@ -48,7 +48,12 @@ import org.koin.core.context.GlobalContext
 @RunWith(AndroidJUnit4::class)
 class V85ReviewWorkerLoopbackTest {
     @Test(timeout = 120_000)
-    fun realWholeLibraryReviewCommitsGroupAndResumesFrozenSelection() = runBlocking {
+    fun realWholeLibraryReviewCommitsGroupAndResumesFrozenSelection() = exercise(false)
+
+    @Test(timeout = 120_000)
+    fun wholeLibraryMoveFromNonCoordinatorIntoEmptyGalaxyIsReversible() = exercise(true)
+
+    private fun exercise(moveOnly: Boolean) = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val koin = GlobalContext.get()
         val settings = koin.get<SettingsStore>()
@@ -112,6 +117,37 @@ class V85ReviewWorkerLoopbackTest {
             ) }
             val firstGalaxy = galaxies.create(library, "阅读甲", "v85-fixture")
             val secondGalaxy = galaxies.create(library, "阅读乙", "v85-fixture")
+            if (moveOnly) {
+                val emptyDestination = galaxies.create(library, "空目的地丙", "v85-fixture")
+                val untouched = galaxies.create(library, "仍保留丁", "v85-fixture")
+                val misplaced = fixture("移动书架条目来自整理工作")
+                assertTrue(galaxies.addAtomToGalaxy(misplaced.id, secondGalaxy.id, "v85-fixture"))
+                assertTrue(galaxies.addAtomToGalaxy(misplaced.id, untouched.id, "v85-fixture"))
+                val before = db.memoryGalaxyDao().getMembershipsForAtom(misplaced.id).toSet()
+                val catalog = galaxies.observeAll(library).first()
+                val coordinator = catalog.single { it.id == firstGalaxy.id }
+                val reviews = GalaxyReviews(context, actor.id, library, coordinator.id)
+                session = reviews
+                reviews.start(coordinator, listOf(misplaced), 0, Int.MAX_VALUE, emptyList(), emptySet(), home,
+                    full = true, catalog = catalog, evidence = atoms.ledgerSourceEdges(library), wholeLibrary = true)
+                val run = requireNotNull(reviews.read()).run
+                waitFor { server.waiting.isNotEmpty() }
+                reviews.pause(run, true, home)
+                server.waiting.remove().countDown()
+                waitFor { reviews.read()?.let { it.paused && it.completed == 1 } == true }
+                val progress = requireNotNull(reviews.read())
+                assertEquals(1, server.requests.size)
+                assertEquals(1, progress.placed)
+                assertEquals(setOf(untouched.id, emptyDestination.id),
+                    db.memoryGalaxyDao().getMembershipsForAtom(misplaced.id).map { it.galaxyId }.toSet())
+                assertEquals(setOf(untouched.id, emptyDestination.id), progress.frozenMembers[misplaced.id])
+                assertTrue(misplaced.id in progress.ledgerIds)
+                val change = progress.changes.single { it.atomId == misplaced.id }
+                assertTrue(change.canUndo)
+                assertTrue(merge.undo(library, change.receipt, requireNotNull(change.undoAction)).isNotBlank())
+                assertEquals(before, db.memoryGalaxyDao().getMembershipsForAtom(misplaced.id).toSet())
+                return@runBlocking
+            }
             val features = listOf("淡色背景", "大号字体", "纸质书页", "轻柔翻页", "宽松行距", "清楚目录",
                 "进度显示", "舒适段距", "书签提示", "批注标记", "夜间模式", "章节标题", "清晰插图",
                 "封面索引", "词语注释", "目录导航", "双语对照", "字体切换", "边栏说明", "书页编号",
@@ -142,6 +178,7 @@ class V85ReviewWorkerLoopbackTest {
             // Pause while actual inference is returning, not before dispatch. Its paid-equivalent
             // response must still commit, and the worker must durably stop at the checkpoint.
             waitFor { server.waiting.isNotEmpty() }
+            assertEquals(ReviewUncertainWork.MODEL_DISPATCH, requireNotNull(reviews.read()).uncertainWork)
             // A second galaxy can independently enroll while the first holds the
             // library's inference lane. Establish that this is a distinct persisted
             // run, not the first run's progress being displayed under a new name.
@@ -170,6 +207,12 @@ class V85ReviewWorkerLoopbackTest {
             assertEquals(3, staleStatements.size)
             val staleGroup = all.filter { it.statement in staleStatements }
             assertEquals(3, staleGroup.size)
+            // The second scripted group contains every original preference plus a
+            // fabricated fourth action. Lexical overlap cannot authorize this write.
+            val inventedStatements = requireNotNull(server.requests.peek())
+                .filter { it.startsWith("阅读时喜欢") }.drop(3).take(3).toSet()
+            val inventedGroup = all.filter { it.statement in inventedStatements }
+            assertEquals(3, inventedGroup.size)
             val changedDonor = all.single { it.statement == requireNotNull(server.requests.peek())
                 .filter { text -> text.startsWith("阅读时喜欢") }[1] }
             val originalWindow = requireNotNull(conversations.getConversationById(sourceWindows.getValue(changedDonor.id).id))
@@ -196,10 +239,24 @@ class V85ReviewWorkerLoopbackTest {
             assertEquals(0, queuedStopped.completed)
             assertEquals(1, server.requests.size)
             assertEquals(0, queuedStopped.batchTiming.batches)
+            // Simulate a process loss after an external effect began, without
+            // dispatching another request. The production orphan-recovery entry
+            // sees a new epoch without matching WorkManager work and must pause.
+            val orphan = queuedStopped.copy(paused = false, failure = "",
+                generation = queuedStopped.generation + 1,
+                uncertainWork = ReviewUncertainWork.MODEL_DISPATCH)
+            queued.save(orphan)
+            queued.recoverIfIdle(orphan)
+            val guarded = requireNotNull(queued.read())
+            assertTrue(guarded.paused)
+            assertEquals(ReviewUncertainWork.MODEL_DISPATCH, guarded.uncertainWork)
+            assertTrue(guarded.failure.contains("不会自动重发"))
+            assertEquals(1, server.requests.size)
             val charges = meter.load().charges
             assertTrue(charges.any { it.task == reviewChargeKey(initial.run) && it.stage == "星系复核" })
             assertTrue(charges.none { it.task == reviewChargeKey(queuedInitial.run) })
             val stopped = requireNotNull(reviews.read())
+            assertEquals(null, stopped.uncertainWork)
             assertEquals(1, stopped.batchTiming.batches)
             assertTrue(stopped.batchTiming.lastMillis > 0)
             assertTrue(stopped.failure.isEmpty())
@@ -218,6 +275,13 @@ class V85ReviewWorkerLoopbackTest {
             assertTrue(stopped.mergeSkipped > 0 || stopped.skipped > initial.skipped || stopped.notes.any { note ->
                 note.allIds.toSet() == staleGroup.map { it.id }.toSet()
             })
+            for (atom in inventedGroup) {
+                assertEquals(before.getValue(atom.id), atoms.revision(library, atom.id))
+                assertEquals(beforeMembers.getValue(atom.id), db.memoryGalaxyDao().getMembershipsForAtom(atom.id).toSet())
+                assertTrue(stopped.changes.none { atom.id in it.contributors.keys })
+            }
+            assertTrue(stopped.notes.any { note -> note.allIds.toSet() == inventedGroup.map { it.id }.toSet() } ||
+                inventedGroup.all { it.id in stopped.retainedReasons })
 
             for (change in stopped.changes.filter { it.canUndo }) {
                 val saved = atoms.revision(library, change.atomId)
@@ -346,9 +410,21 @@ class V85ReviewWorkerLoopbackTest {
             val rows = stars.filter { it.getValue("text").jsonPrimitive.content.startsWith("阅读时喜欢") }
             val groups = rows.chunked(3).filter { it.size == 3 }
             val changed = groups.flatten().map { it.getValue("n") }.toSet()
+            val move = stars.singleOrNull { it.getValue("text").jsonPrimitive.content.startsWith("移动书架条目") }
             val answer = buildJsonObject {
                 put("changes", buildJsonArray {
-                    for (group in groups) {
+                    if (move != null) {
+                        val targets = prompt.getValue("destinations").jsonArray.associate {
+                            it.jsonObject.getValue("name").jsonPrimitive.content to it.jsonObject.getValue("i")
+                        }
+                        val origin = targets.getValue("阅读乙")
+                        check(origin in move.getValue("homes").jsonArray)
+                        add(buildJsonObject {
+                            put("n", move.getValue("n"))
+                            put("move", buildJsonObject { put("from", origin); put("to", targets.getValue("空目的地丙")) })
+                        })
+                    }
+                    for ((groupIndex, group) in groups.withIndex()) {
                         val sorted = group.sortedBy { it.getValue("n").jsonPrimitive.int }
                         add(buildJsonObject {
                             put("n", sorted.first().getValue("n"))
@@ -356,9 +432,10 @@ class V85ReviewWorkerLoopbackTest {
                                 put("members", buildJsonArray {
                                     sorted.drop(1).forEach { add(it.getValue("n")) }
                                 })
-                                put("text", sorted.joinToString(prefix = "阅读偏好为：", separator = "、") {
+                                val summary = sorted.joinToString(prefix = "阅读时喜欢", separator = "、") {
                                     it.getValue("text").jsonPrimitive.content.removePrefix("阅读时喜欢")
-                                })
+                                }
+                                put("text", if (requests.size == 1 && groupIndex == 1) "$summary、划船" else summary)
                                 put("kind", "theme")
                             })
                         })
@@ -366,7 +443,7 @@ class V85ReviewWorkerLoopbackTest {
                 })
                 put("ledger", buildJsonArray { rows.forEach { add(it.getValue("n")) } })
                 put("kept", buildJsonArray {
-                    for (row in stars.filterNot { it.getValue("n") in changed }) {
+                    for (row in stars.filterNot { it === move || it.getValue("n") in changed }) {
                         add(buildJsonObject {
                             put("n", row.getValue("n"))
                             put("reason", "independent")

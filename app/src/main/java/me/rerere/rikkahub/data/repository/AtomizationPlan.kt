@@ -22,6 +22,7 @@ internal data class AtomCandidate(
     val context: List<AtomQuote> = emptyList(),
     val interpretation: String? = null,
     val stamp: String? = null,
+    val needsInterpretation: Boolean = false,
 ) {
     val evidence: List<AtomQuote> get() = context.filterNot { it.after } +
         AtomQuote(source, statement, speaker, stamp = stamp) + context.filter { it.after }
@@ -49,7 +50,7 @@ private val technical = Regex(
 )
 private val lasting = Regex("约定|答应|说好|纪念|偏好|喜欢|习惯|决定|计划|打算|记住|我叫|住在|我来自|生日|讨厌|以后请|偏爱|我爱你|我也爱你")
 internal fun AtomCandidate.reviewLane(): AtomLane = when {
-    conflict || action == "update" -> AtomLane.CHECK
+    needsInterpretation || conflict || action == "update" -> AtomLane.CHECK
     technical.containsMatchIn(statement) -> AtomLane.QUIET
     speaker != null || confidence < .7 -> AtomLane.CHECK
     action == "merge" || lasting.containsMatchIn(statement) || confidence >= .95 -> AtomLane.KEEP

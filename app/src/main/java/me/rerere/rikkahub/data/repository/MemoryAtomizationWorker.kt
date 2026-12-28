@@ -304,6 +304,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
         val answer = try {
             runtime.executeSingleStep(
                 taskId = task, operation = ModelOperation.MEMORY_EXTRACT, checkpointRef = task,
+                allowFallbackAfterRequestFailure = false,
                 usageTag = UsageTag(UsageSource.MEMORY, chat.assistantId, chat.id, memoryTask = "atomize/${chat.id}", memoryStage = "原子提取"),
                 request = { prepared ->
                     val model = prepared.model.copy(tools = emptySet())
@@ -491,22 +492,18 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 val quota = generateSequence(failure as Throwable?) { it.cause }.take(6).any {
                     it.message.orEmpty().contains("Subscription Sharing usage limit", ignoreCase = true)
                 }
-                val retry = !quota && runAttemptCount < 2
-                val message = when {
-                    quota -> "订阅共享额度已用完，重置后继续"
-                    retry -> "模型未完成，等待自动重试"
-                    else -> "记忆模型未完成，点击继续"
-                }
+                // A dropped connection does not prove that the provider never billed the request.
+                val message = if (quota) "订阅共享额度已用完，重置后继续"
+                    else "模型回执未确认，已暂停；手动继续可能产生新费用"
                 AtomQueue.lock.withLock {
                     val live = AtomQueue.read(applicationContext, owner, id)
                     if (oldState.sameExtractionInput(live)) {
                         AtomQueue.save(applicationContext, owner, id, live.copy(status = message,
-                            paused = !retry || live.pauseRequested, pauseRequested = false))
-                        if (idle && !retry && !live.pauseRequested) nightResult(owner, id, startedEvening, NightOutcome.FAILED)
+                            paused = true, pauseRequested = false))
+                        if (idle && !live.pauseRequested) nightResult(owner, id, startedEvening, NightOutcome.FAILED)
                     }
                 }
-                val paused = AtomQueue.read(applicationContext, owner, id).paused
-                return@withContext if (retry && !paused) Result.retry() else Result.failure()
+                return@withContext Result.failure()
             }
         } else WindowDigest(prior, emptyMap())
         var pendingIdleReview: IdleReviewBatch? = null
@@ -558,7 +555,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                         verified(it)
                 }
                 val auto = fresh.filter {
-                    !it.conflict && it.action == "create" && it.confidence >= .95 &&
+                    !it.needsInterpretation && !it.conflict && it.action == "create" && it.confidence >= .95 &&
                         (it.speaker == null || it.tags.any { tag -> tag in setOf("约定", "共同经历", "助手", "聊天上下文", "创作设定") }) &&
                         (it.reviewLane() == AtomLane.KEEP || it.speaker != null)
                 }.take(200)
@@ -849,6 +846,7 @@ internal data class StarReview(
     val mergeSummary: String? = null,
     val mergeKind: String? = null,
     val donors: List<me.rerere.rikkahub.data.model.MemoryAtom> = emptyList(),
+    val moveFrom: MemoryGalaxy? = null,
 )
 
 /** Emit the stable, authorised destination catalogue ahead of per-page material.
@@ -866,6 +864,7 @@ internal fun galaxyAuditInput(source: MemoryGalaxy, editable: List<MemoryGalaxy>
             batch.forEachIndexed { index, atom -> add(buildJsonObject {
                 put("n", index); put("text", atom.statement.take(800))
                 put("in_source", atom.id in source.atomIds)
+                put("homes", buildJsonArray { editable.forEachIndexed { i, g -> if (atom.id in g.atomIds) add(i) } })
                 put("quotes", atom.reviewEvidence())
                 put("topic", atom.topic?.take(60)); put("tags", atom.tags.joinToString().take(160))
                 put("occurred_at", atom.occurredAt)
@@ -877,6 +876,17 @@ internal fun galaxyAuditInput(source: MemoryGalaxy, editable: List<MemoryGalaxy>
         put("reference", reference)
     }
 
+internal class ReviewPageOutputFailure(message: String, val sent: Boolean = true) : IllegalStateException(message)
+
+internal fun galaxyAuditSystem(actor: Assistant, full: Boolean, injection: String = ""): String =
+    TaskPrompt.AUDIT.resolve(actor, galaxyAuditText) + "\n" +
+                            """结构化输出补充：主动寻找同一具体主题的互补事实和重复表达，可用 {"n":0,"synthesize":{"members":[1,2,3],"text":"根据全部证据重写为一条完整、简洁、独立可读的事实","kind":"theme"}}。n 是保留项，members 仅列其余待合并星的本页序号，不得包含 n、重复或跨页引用；每颗星（保留项或成员）只能用于一个动作。旧版单成员 peer 仍可用。保留全部来源、独有信息、限定词、数字和否定含义。稳定偏好跨提及日期或发生演变时分清过去与现在，kind=evolution 用于演变；不会因历史提及再次合并而抹去时间。不同事件、不同人物、地点或矛盾事实不能统合。不要只拼接、遗漏或重复某条；使用实际证据，不设想合并数量目标。reference 只供理解，不是事实证据。单星系只从当前星系迁出；整库复核（可见 homes 序号）允许 {"n":0,"move":{"from":原归属序号,"to":目的序号}}，仅移除这一条归属，其他归属不变。没有确定原归属不移。其余结构仍按原任务。""" + (if (!full) "" else "\n全量核对需逐项说明。在 changes 之外另给 kept 数组，每个未采取动作的 n 写一次 {\"n\":序号,\"reason\":原因码}。原因码仅用 independent（独立事件）、different_subject（主题不同）、insufficient_evidence（证据不足）、conflict（存在分歧）或 no_change（无须修改）。每一颗星必须且仅能归入一个动作或一个保留说明。") + "\n" + injection
+
+internal fun reviewEditableCatalog(source: MemoryGalaxy, galaxies: List<MemoryGalaxy>, wholeLibrary: Boolean, disclosedTransfers: Boolean): List<MemoryGalaxy> =
+    galaxies.sortedBy { it.id }.filter { it.memoryId == source.memoryId &&
+        (it.id != source.id || disclosedTransfers && wholeLibrary) && it.status == "ACTIVE" &&
+        it.lockLevel != "FIXED" && extractableMemory(it.name) }.let { if (disclosedTransfers) it else it.take(80) }
+
 internal suspend fun auditGalaxy(
     runtime: RuntimeModelExecutor, store: SettingsStore, actorId: Uuid, source: MemoryGalaxy,
     galaxies: List<MemoryGalaxy>, atoms: List<me.rerere.rikkahub.data.model.MemoryAtom>,
@@ -885,18 +895,21 @@ internal suspend fun auditGalaxy(
     injection: String = "",
     wholeLibrary: Boolean = false,
     keptReasons: MutableMap<String, String>? = null,
+    modelEvidence: MutableList<Pair<String, String?>>? = null,
+    disclosedTransfers: Boolean = false,
+    beforeDispatch: (suspend () -> Unit)? = null,
 ): List<StarReview> {
     require(source.status == "ACTIVE" && source.lockLevel != "FIXED")
-    val editable = galaxies.sortedBy { it.id }.filter { it.memoryId == source.memoryId && it.id != source.id &&
-        it.status == "ACTIVE" && it.lockLevel != "FIXED" && extractableMemory(it.name) }
-        .take(80)
+    val editable = reviewEditableCatalog(source, galaxies, wholeLibrary, disclosedTransfers)
     val protected = galaxies.filter { it.lockLevel == "FIXED" }.flatMapTo(hashSetOf()) { it.atomIds }
     val selected = atoms.filter { it.memoryId == source.memoryId && (wholeLibrary || it.id in source.atomIds) && it.id !in protected &&
         it.state != me.rerere.rikkahub.data.model.MemoryAtomState.TOMBSTONED &&
         extractableMemory(it.statement + it.tags.joinToString() + it.topic.orEmpty()) }
     require(extractableMemory(source.name) && selected.isNotEmpty())
     val suggestions = mutableListOf<StarReview>()
-    val batches = themeReviewPages(selected)
+    // Full review: the caller persists this precise authorized page. No hidden subrequests
+    // can charge a successful first half and then lose it on a later half's failure.
+    val batches = if (keptReasons != null) listOf(selected) else themeReviewPages(selected)
     for (batch in batches) {
         currentCoroutineContext().ensureActive()
         val settings = store.awaitLoaded()
@@ -908,31 +921,76 @@ internal suspend fun auditGalaxy(
             runtime.executeSingleStep(
                 taskId = task, checkpointRef = task, operation = ModelOperation.MEMORY_ORGANIZE,
                 usageTag = UsageTag(UsageSource.MEMORY, actorId, null, memoryStage = "星系复核", memoryTask = "galaxy-review/" + source.id),
+                allowFallbackAfterRequestFailure = keptReasons == null && beforeDispatch == null,
                 request = { prepared ->
                     val model = prepared.model.copy(tools = emptySet())
                     val level = settings.memoryModelReasoningLevel
                     val params = memoryTextGenerationParams(model,
                         memoryCacheSession(actorId, source.memoryId, "galaxy", source.id, model.id.toString()),
                         if (level == ReasoningLevel.OFF && model.modelId.contains("gpt-6.3-astra", true)) ReasoningLevel.LOW else level)
-                    runtime.annotateAttempt(prepared.attempt.id, params)
-                    prepared.provider.generateText(prepared.providerSetting, listOf(
-                        UIMessage.system(TaskPrompt.AUDIT.resolve(actor, galaxyAuditText) + "\n" +
-                            """结构化输出补充：主动寻找同一具体主题的互补事实和重复表达，可用 {"n":0,"synthesize":{"members":[1,2,3],"text":"根据全部证据重写为一条完整、简洁、独立可读的事实","kind":"theme"}}。n 是保留项，members 仅列其余待合并星的本页序号，不得包含 n、重复或跨页引用；每颗星（保留项或成员）只能用于一个动作。旧版单成员 peer 仍可用。保留全部来源、独有信息、限定词、数字和否定含义。稳定偏好跨提及日期或发生演变时分清过去与现在，kind=evolution 用于演变；不会因历史提及再次合并而抹去时间。不同事件、不同人物、地点或矛盾事实不能统合。不要只拼接、遗漏或重复某条；使用实际证据，不设想合并数量目标。reference 只供理解，不是事实证据。只有 in_source=true 的星可 move。其余结构仍按原任务。""" + (if (keptReasons == null) "" else "\n全量核对需逐项说明。在 changes 之外另给 kept 数组，每个未采取动作的 n 写一次 {\"n\":序号,\"reason\":原因码}。原因码仅用 independent（独立事件）、different_subject（主题不同）、insufficient_evidence（证据不足）、conflict（存在分歧）或 no_change（无须修改）。每一颗星必须且仅能归入一个动作或一个保留说明。") + "\n" + injection),
-                        UIMessage.user(input.toString())
-                    ), params).message.toText()
+                    val actual = if (keptReasons != null) reviewRouteBudget(settings, actorId, source,
+                        editable, model) else null
+                    val outbound = listOf(UIMessage.system(galaxyAuditSystem(actor, keptReasons != null, injection)),
+                        UIMessage.user(input.toString()))
+                    if (actual != null) {
+                        try {
+                            actual.requireOutboundFits(me.rerere.rikkahub.data.ai.ContextComposer.estimateTokens(outbound) +
+                                reviewExtraInstructionTokens(settings, actorId), reviewPageDemand(batch))
+                        } catch (_: ReviewPagePlanningException) {
+                            throw ReviewPageOutputFailure("复核页超出当前模型容量，尚未发出请求", sent = false)
+                        }
+                    }
+                    val effective = if (actual == null) params else params.copy(maxTokens = actual.outputTokens)
+                    runtime.annotateAttempt(prepared.attempt.id, effective)
+                    beforeDispatch?.invoke()
+                    val response = prepared.provider.generateText(prepared.providerSetting, outbound, effective)
+                    if (keptReasons != null) {
+                        if (me.rerere.rikkahub.data.ai.compressionOutputInterrupted(response.finishReason,
+                            response.usage?.completionTokens, effective.maxTokens)) {
+                            throw ReviewPageOutputFailure("复核输出被模型截断")
+                        }
+                        check(!me.rerere.rikkahub.data.ai.compressionUnsuccessfulFinish(response.finishReason) &&
+                            response.finishReason?.lowercase() !in setOf("aborted", "insufficient_system_resource")) {
+                            "复核模型未正常完成，请检查模型回执后继续"
+                        }
+                        modelEvidence?.add(response.model to response.modelEvidenceSource)
+                    }
+                    response.message.toText()
                 })
         } catch (failure: Throwable) {
             withContext(NonCancellable) { runCatching { runtime.abandonTask(task, "review_interrupted") } }
             throw failure
         }
-        ledger += reviewLedgerOrdinals(answer, batch.size).map { batch[it].id }
-        val choices = parseGalaxyReview(answer, batch.size, editable.size)
-        if (keptReasons != null) fullReviewKeeps(answer, batch.size, choices).forEach { (n, reason) -> keptReasons[batch[n].id] = reason }
+        val choices = try {
+            val parsed = parseGalaxyReview(answer, batch.size, editable.size)
+            val kept = if (keptReasons == null) emptyMap() else fullReviewKeeps(answer, batch.size, parsed)
+            val picked = reviewLedgerOrdinals(answer, batch.size)
+            if (modelEvidence != null && picked.isEmpty()) {
+                val raw = Json.parseToJsonElement(answer.trim().removePrefix("```json").removeSuffix("```").trim()).jsonObject
+                if ((raw["ledger"] as? JsonArray)?.isEmpty() != true) modelEvidence.clear()
+            }
+            ledger += picked.map { batch[it].id }
+            kept.forEach { (n, reason) -> keptReasons?.set(batch[n].id, reason) }
+            parsed
+        } catch (failure: RuntimeException) {
+            if (failure is CancellationException || keptReasons == null) throw failure
+            throw ReviewPageOutputFailure("复核回执格式或逐项覆盖不完整")
+        }
         for (choice in choices) {
             val atom = batch[choice.index]
             val other = choice.duplicate?.let { batch[it] }
             val donors = choice.donors.map { batch[it] }
-            if (choice.destination != null && atom.id !in source.atomIds) continue
+            val moveOrigin = if (choice.destination == null) null else {
+                val from = choice.moveFrom?.let(editable::get) ?: when {
+                    atom.id in source.atomIds -> source
+                    disclosedTransfers && wholeLibrary -> editable.singleOrNull { atom.id in it.atomIds }
+                    else -> null
+                }
+                if (from == null || atom.id !in from.atomIds ||
+                    (!wholeLibrary || !disclosedTransfers) && from.id != source.id ||
+                    editable[choice.destination].id == from.id) continue
+                from
+            }
             // The worker validates both live rows (including dates and protected sources)
             // in the transaction and counts blocked merge proposals in the progress report.
             if (choice.tags == atom.tags || choice.rewrite == atom.statement) continue
@@ -941,7 +999,7 @@ internal suspend fun auditGalaxy(
             if (choice.mergeSummary != null && (other == null ||
                     groupSynthesisText(atom, listOf(other) + donors, choice.mergeSummary, choice.mergeKind) == null)) continue
             suggestions += StarReview(atom, choice.destination?.let { editable[it] }, choice.tags, other,
-                choice.rewrite, choice.retireReason, choice.mergeSummary, choice.mergeKind, donors)
+                choice.rewrite, choice.retireReason, choice.mergeSummary, choice.mergeKind, donors, moveOrigin)
         }
     }
     // A well-formed model proposal can still fail local attribution/evidence guards.

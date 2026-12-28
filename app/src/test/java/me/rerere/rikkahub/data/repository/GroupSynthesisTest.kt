@@ -6,14 +6,14 @@ import org.junit.Test
 
 class GroupSynthesisTest {
     private fun atom(id: String, text: String) = MemoryAtom(id, "library", text, topic = "视觉偏好",
-        sourceKind = "CHAT", sourceRef = "w#$id", sourceExcerpt = text, tags = listOf("偏好"),
+        sourceKind = "CHAT", sourceRef = "w#$id", sourceExcerpt = "隐：「$text」", tags = listOf("偏好"),
         createdAt = 1L, updatedAt = 1L)
 
     @Test fun groupRetainsEveryDonorAndRejectsOmittedOrInventedEvidence() {
         val a = atom("a", "偏好蓝色星图")
         val b = atom("b", "偏好柔和光环")
         val c = atom("c", "偏好漂浮粒子")
-        val text = "星图偏好蓝色、柔和光环与漂浮粒子"
+        val text = "偏好蓝色星图、柔和光环与漂浮粒子"
         assertEquals(text, groupSynthesisText(a, listOf(b,c), text, "theme"))
         assertTrue(autoGroupSynthesis(a, listOf(b,c), text, "theme"))
         assertNull(groupSynthesisText(a, listOf(b,c), "星图偏好蓝色与柔和光环", "theme"))
@@ -62,6 +62,36 @@ class GroupSynthesisTest {
         val c = atom("c", "漂浮粒子使用4种形状")
         val text = "蓝色星图使用3层光环，中央星球使用2种配色，漂浮粒子使用4种形状"
         assertFalse(autoGroupSynthesis(a, listOf(b,c), text, "theme"))
+    }
+
+    @Test fun sharedSubjectAndLocationCannotAuthorizeInventedOrOmittedPredicates() {
+        val a = atom("walk", "林岚周日去公园散步").copy(topic = "公园活动", tags = emptyList())
+        val b = atom("photo", "林岚周日去公园拍照").copy(topic = "公园活动", tags = emptyList())
+        val c = atom("bird", "林岚周日去公园观鸟").copy(topic = "公园活动", tags = emptyList())
+        assertTrue(themeEligible(a, b))
+        assertNull(synthesisText(a, b, "林岚周日去公园划船", "theme"))
+        assertFalse(autoSynthesizable(a, b, "林岚周日去公园划船", "theme"))
+        assertFalse(autoGroupSynthesis(a, listOf(b, c), "林岚周日去公园散步、拍照、划船", "theme"))
+        // Retaining all old words but adding one unsupported action is also never auto-approved.
+        assertFalse(autoGroupSynthesis(a, listOf(b, c), "林岚周日去公园散步、拍照、观鸟与划船", "theme"))
+    }
+
+    @Test fun exactSharedFrameRetainsAllFactsAndEvidenceThroughRepeatedSynthesis() {
+        val a = atom("a", "阅读时喜欢纸质书")
+        val b = atom("b", "阅读时喜欢柔和灯光")
+        val c = atom("c", "阅读时喜欢安静环境")
+        val text = "阅读时喜欢纸质书、柔和灯光"
+        assertTrue(autoSynthesizable(a, b, text, "theme"))
+        assertFalse(autoSynthesizable(a, b, "$text、海浪声", "theme"))
+        assertFalse(autoSynthesizable(a, b, "阅读时喜欢纸质书与暖色灯光", "theme"))
+        assertFalse(autoSynthesizable(a, b.copy(sourceExcerpt = "隐：「阅读时不喜欢柔和灯光」"), text, "theme"))
+        assertFalse(autoSynthesizable(a, b.copy(sourceExcerpt = "Aire：「${b.statement}」"), text, "theme"))
+        assertFalse(autoSynthesizable(a, b.copy(sourceExcerpt = b.statement), text, "theme"))
+        val merged = a.copy(statement = text, sourceExcerpt = "隐：「${a.statement}」\n隐：「${b.statement}」")
+        assertTrue(autoSynthesizable(merged, c, "$text、安静环境", "theme"))
+        assertFalse(autoSynthesizable(merged.copy(sourceExcerpt = a.statement), c, "$text、安静环境", "theme"))
+        val uncertain = atom("d", "阅读时只喜欢纸质书")
+        assertFalse(extractiveSynthesisVerified(listOf(uncertain, b), "阅读时只喜欢纸质书、柔和灯光"))
     }
 
     @Test fun malformedGroupIsRejectedAndAllValidMembersBecomeOccupied() {

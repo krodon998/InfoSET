@@ -2,11 +2,8 @@ package me.rerere.rikkahub.data.repository
 
 import java.util.Locale
 import java.util.PriorityQueue
-import me.rerere.rikkahub.data.ai.MAX_ATOM_EVIDENCE
 import me.rerere.rikkahub.data.model.MemoryAtom
 
-private const val CANDIDATE_PAGE_SIZE = 16
-private const val CANDIDATE_PAGE_BUDGET = 12500
 private const val POSTING_WINDOW = 64
 private const val CANDIDATE_LINK_DEPTH = 2
 
@@ -78,10 +75,6 @@ internal fun candidateRetrievalKeys(atom: MemoryAtom): Set<String> = buildSet {
     atom.relations.take(32).forEach { add("relation/$it") }
 }
 
-private fun reviewCandidateWeight(atom: MemoryAtom): Int =
-    minOf(900, atom.statement.length) +
-        minOf(MAX_ATOM_EVIDENCE, atom.sourceExcerpt.orEmpty().length) + 640
-
 /** Whole-selection local retrieval before paging, with bounded postings and stable scoring.
  * Selection order breaks ties and unrelated rows retain their relative order. Each unique ID
  * occurs exactly once. Retrieval is not an identity check or a synthesis recommendation.
@@ -91,9 +84,14 @@ private fun reviewCandidateWeight(atom: MemoryAtom): Int =
 internal fun reviewCandidatePages(
     authorized: List<MemoryAtom>,
     semantic: Map<String, List<String>> = emptyMap(),
+    budget: ReviewPageBudget = ReviewPageBudget.legacy(),
 ): List<List<String>> {
     val rows = authorized.distinctBy { it.id }
     if (rows.isEmpty()) return emptyList()
+    val costs = rows.map { reviewPageDemand(it) }
+    // Fail locally before returning any partial plan if even one frozen member
+    // cannot fit. The caller can preserve the selection for another route.
+    costs.forEach(budget::requireFits)
     val retrieval = rows.map(::candidateRetrievalKeys)
     val positions = rows.withIndex().associate { it.value.id to it.index }
     // Reverse a bounded number of incoming cached hints as well; the changed atom
@@ -120,15 +118,14 @@ internal fun reviewCandidatePages(
         }
     }
     val used = BooleanArray(rows.size)
-    val costs = rows.map(::reviewCandidateWeight)
     val result = ArrayList<List<String>>()
     var page = ArrayList<String>()
-    var cost = 0
+    var cost = ReviewPageDemand()
     var pageLibrary: String? = null
     fun flush() {
         if (page.isNotEmpty()) result.add(page)
         page = ArrayList()
-        cost = 0
+        cost = ReviewPageDemand()
         pageLibrary = null
     }
     fun signalWeight(key: String, frequency: Int): Int = when {
@@ -191,13 +188,13 @@ internal fun reviewCandidatePages(
             }
         }
         expand(index, 1)
-        while (group.size < CANDIDATE_PAGE_SIZE && ordered.isNotEmpty()) {
+        while (group.size < budget.maxAtoms && ordered.isNotEmpty()) {
             val (candidate, hint) = ordered.remove()
             // An improved score/depth supersedes earlier heap entries.
             if (frontier[candidate] != hint) continue
             frontier.remove(candidate)
             if (used[candidate]) continue
-            if (groupCost + costs[candidate] > CANDIDATE_PAGE_BUDGET) {
+            if (!budget.fits(groupCost + costs[candidate])) {
                 rejected.add(candidate)
                 continue
             }
@@ -208,8 +205,7 @@ internal fun reviewCandidatePages(
         }
         // Even unrelated groups must never end up in the same model page if a
         // caller accidentally supplies selections from multiple libraries.
-        if (pageLibrary != rows[index].memoryId || page.size + group.size > CANDIDATE_PAGE_SIZE ||
-            cost + groupCost > CANDIDATE_PAGE_BUDGET) flush()
+        if (pageLibrary != rows[index].memoryId || !budget.fits(cost + groupCost)) flush()
         pageLibrary = rows[index].memoryId
         page.addAll(group.map { rows[it].id })
         cost += groupCost

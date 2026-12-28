@@ -679,7 +679,7 @@ internal fun AtomQueueSettings(
                                                                     .format(java.util.Date(it)) + " · "
                                                             }.orEmpty()
                                                             day + "另存原话，保留账本"
-                                                        } else if (item.conflict) "冲突 · $action" else action
+                                                        } else if (item.needsInterpretation) "未提炼 · 原话待核" else if (item.conflict) "冲突 · $action" else action
                                                         Text(label,
                                                             style = MaterialTheme.typography.labelMedium,
                                                             color = if (item.conflict) colors.error else colors.primary)

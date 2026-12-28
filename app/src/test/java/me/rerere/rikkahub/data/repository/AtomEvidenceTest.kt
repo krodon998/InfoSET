@@ -38,6 +38,25 @@ class AtomEvidenceTest {
         assertTrue(AtomizationPlan(emptyList()).candidates("w#b", "喜欢", selected = true).isEmpty())
     }
 
+    @Test fun directQuotesCannotHidePolarityTimingOrWhoWasSpeaking() {
+        fun read(turn: String, excerpt: String, meaning: String) = parse(
+            """{"summary":"","quotes":[{"n":0,"quote":"$excerpt","interpretation":"$meaning","topic":"偏好","confidence":0.99}]}""",
+            mapOf(0 to line("direct", turn)))
+        val quote = "喜欢薄荷冰淇淋"
+        assertTrue(read("我不喜欢薄荷冰淇淋。", quote, "隐喜欢薄荷冰淇淋").isEmpty())
+        assertTrue(read("以前我喜欢薄荷冰淇淋，现在不喜欢。", quote, "隐喜欢薄荷冰淇淋").isEmpty())
+        assertTrue(read("朋友说她喜欢薄荷冰淇淋。", quote, "隐喜欢薄荷冰淇淋").isEmpty())
+        assertTrue(read("朋友说她喜欢薄荷冰淇淋。", "朋友说她喜欢薄荷冰淇淋", "隐喜欢薄荷冰淇淋").single().needsInterpretation)
+        assertTrue(read("如果打折我会买薄荷冰淇淋。", "如果打折我会买薄荷冰淇淋", "隐会买薄荷冰淇淋").single().needsInterpretation)
+        val full = read("我不喜欢薄荷冰淇淋。", "我不喜欢薄荷冰淇淋", "隐喜欢薄荷冰淇淋").single()
+        assertTrue(full.needsInterpretation)
+        assertEquals(AtomLane.CHECK, full.reviewLane())
+        assertTrue(full.fact.contains("不喜欢"))
+        val correct = read("他不喜欢香菜。我喜欢薄荷冰淇淋。","我喜欢薄荷冰淇淋","隐喜欢薄荷冰淇淋").single()
+        assertFalse(correct.needsInterpretation)
+        assertFalse(correct.copy(statement = quote, stamp = null).matchesEvidence { line("direct", "我不喜欢薄荷冰淇淋。") })
+    }
+
     @Test fun directQuoteIsSeparateEvidenceAndTheFactIsAStandaloneMeaning() {
         val original = "嗯其实我平时更喜欢纸质书啦"
         val lines = mapOf(0 to line("direct", original))

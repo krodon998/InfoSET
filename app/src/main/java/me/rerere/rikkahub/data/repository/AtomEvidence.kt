@@ -24,7 +24,7 @@ internal fun AtomCandidate.matchesEvidence(lookup: (String) -> EvidenceLine?): B
 
 private fun AtomQuote.matches(actual: EvidenceLine?): Boolean =
     actual != null && actual.source == source && quote.isNotBlank() &&
-        quote in actual.text && (speaker == null) == (actual.speaker == null) &&
+        quoteContextIntact(actual.text, quote) && speaker == actual.speaker &&
         (stamp == null || actual.stamp == stamp)
 
 // A whole short answer may express a preference, but a substring of a denial may not.
@@ -47,6 +47,31 @@ private val numbers = Regex("""\d+(?:[:./-]\d+)*""")
 private val generic = Regex("""隐|用户|助手|[我你他她它的了是有在很也好啊呢吧呀]|喜欢|偏爱|偏好|约定|以后|这个|那个|以及|和|还有|这些|那些|表示|觉得|认为|以及|就是|真的|可以|一直|一个|我们|他们|想要|希望|决定|打算|计划|选择|Aire""", RegexOption.IGNORE_CASE)
 private val terms = Regex("""[\u3400-\u9fff]{2,}|[a-z0-9]{2,}""")
 
+// A substring is not evidence if it trims away who said it, a denial, a condition,
+// or the later reversal in the same sentence. Check every identical occurrence:
+// an ambiguous bare fragment must not be silently bound to the favorable one.
+private val evidenceBoundary = setOf('。', '！', '？', ';', '；', '.', '!', '?', '\n')
+private val qualifier = Regex("""不|没|未|否认|拒绝|讨厌|原先|以前|曾经|过去|现在|后来|当时|不再|一度|只有|如果|假如|除非|也许|可能|据说|说[过道：:]?|表示|认为|[「」“”"]|\b(?:not|no|never|said|says|if|unless|formerly|but|maybe|might)\b|n['’]t\b""", RegexOption.IGNORE_CASE)
+
+internal fun quoteContextIntact(text: String, quote: String): Boolean {
+    if (quote.isBlank()) return false
+    var at = text.indexOf(quote)
+    if (at < 0) return false
+    while (at >= 0) {
+        val end = at + quote.length
+        var left = at
+        while (left > 0 && text[left - 1] !in evidenceBoundary) left--
+        var right = end
+        if (quote.last() !in evidenceBoundary) {
+            while (right < text.length && text[right] !in evidenceBoundary) right++
+        }
+        if (qualifier.containsMatchIn(text.substring(left, at)) ||
+            qualifier.containsMatchIn(text.substring(end, right))) return false
+        at = text.indexOf(quote, at + quote.length)
+    }
+    return true
+}
+
 /** An interpretation can paraphrase a grounded statement. It cannot be its own evidence. */
 internal fun supportedInterpretation(raw: String?, primary: String, context: List<String>): String? {
     val text = raw?.trim()?.takeIf { it.length in 3..180 && extractableMemory(it) } ?: return null
@@ -55,6 +80,14 @@ internal fun supportedInterpretation(raw: String?, primary: String, context: Lis
     val evidence = (context + primary).joinToString(" ")
     if (numbers.findAll(text).any { it.value !in numbers.findAll(evidence).map { match -> match.value } }) return null
     if (denied.containsMatchIn(text) != denied.containsMatchIn(primary)) return null
+    // Never turn a reported person's preference into the reporter's own preference,
+    // or turn a contingent or superseded fact into a current unconditional fact.
+    val quotedPerson = Regex("""(朋友|同学|同事|妈妈|爸爸|同桌|对方|他|她)(?:曾经|之前|刚才|曾)?(?:表示|说|认为)""")
+        .find(primary)?.groupValues?.get(1)
+    if (quotedPerson != null && quotedPerson !in text) return null
+    val scopes = listOf(Regex("如果|假如|只有|除非|若是"), Regex("可能|也许|或许|未定"),
+        Regex("以前|曾经|原先|过去|一度|从前"), Regex("后来|现在|如今|目前|不再"))
+    if (scopes.any { it.containsMatchIn(primary) && !it.containsMatchIn(text) }) return null
     if (storyMaterial.containsMatchIn(text) && !storyMaterial.containsMatchIn(evidence)) return null
     val grounded = evidence.lowercase()
     val anchors = terms.findAll(generic.replace(text, " ").lowercase()).map { it.value }.toList()
@@ -70,12 +103,12 @@ internal fun buildEvidence(
     index: Int, quote: String, lines: Map<Int, EvidenceLine>, bundle: EvidenceBundle?,
 ): Pair<List<AtomQuote>, String?>? {
     val anchor = lines[index] ?: return null
-    if (quote !in anchor.text || !extractableMemory(quote)) return null
+    if (!quoteContextIntact(anchor.text, quote) || !extractableMemory(quote)) return null
     val spans = bundle?.context.orEmpty()
     val support = spans.sortedWith(compareBy({ it.n }, { lines[it.n]?.text?.indexOf(it.quote) ?: -1 })).map { span ->
         val line = lines[span.n] ?: return null
         if (line.source.substringBefore('#') != anchor.source.substringBefore('#') ||
-            span.quote !in line.text || !extractableMemory(span.quote)) return null
+            !quoteContextIntact(line.text, span.quote) || !extractableMemory(span.quote)) return null
         val after = span.n > index || span.n == index && line.text.indexOf(span.quote) > line.text.indexOf(quote)
         AtomQuote(line.source, span.quote, line.speaker, after, line.stamp)
     }.toMutableList()
@@ -276,6 +309,7 @@ internal fun pageCandidates(
         if (grounded == null) emptyList() else {
             plan.candidates(line.source, quote, line.speaker, selected = !local && topic != null, label = topic,
                 context = grounded.first, interpretation = grounded.second, stamp = line.stamp)
+                .map { row -> if (useModel && row.interpretation == null) row.copy(needsInterpretation = true) else row }
                 .filterNot { it.action == "skip" || local && (it.reviewLane() == AtomLane.QUIET ||
                     line.speaker != null && it.action == "create") }
         }

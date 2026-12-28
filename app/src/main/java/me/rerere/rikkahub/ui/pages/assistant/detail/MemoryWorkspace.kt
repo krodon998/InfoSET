@@ -66,6 +66,7 @@ import me.rerere.rikkahub.data.repository.DADDY_ACTOR_ID
 import me.rerere.rikkahub.data.repository.DaddyCapability
 import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.repository.groupSynthesisText
+import me.rerere.rikkahub.data.repository.afterOwnMutation
 import me.rerere.rikkahub.data.repository.afterSynthesis
 import me.rerere.rikkahub.data.repository.StarReview
 import me.rerere.rikkahub.data.repository.GalaxyReviews
@@ -125,10 +126,12 @@ private fun MemoryTile(title: String, detail: String, selected: Boolean, tag: St
 internal data class ReviewReport(
     val tag: String, val label: String, val summary: String, val pending: Int,
     val done: Boolean, val paused: Boolean, val failed: Boolean,
+    val incomplete: Boolean = false,
 )
 
 private fun GalaxyReviews.report(p: ReviewProgress) = ReviewReport(
     tag(p), p.label, p.summary, p.notes.size, p.done, p.paused, p.failure.isNotBlank(),
+    incomplete = p.outputDeferredIds.isNotEmpty(),
 )
 
 internal enum class ReviewQueue { CHECKING, MISSING, WAITING, RETRYING, RUNNING }
@@ -290,6 +293,7 @@ internal fun GalaxyWorkspace(header: ArchiveActions, library: String, rows: List
             val detail = when {
                 report == null -> "未整理"
                 !report.done && !report.paused -> signal?.title ?: report.label
+                report.done && report.incomplete -> report.label
                 report.pending > 0 -> "待审 ${report.pending}"
                 report.failed -> "可重试"
                 report.done -> "上轮完成"
@@ -711,7 +715,7 @@ internal fun GalaxyReviewScopePicker(mode: GalaxyReviewMode, enabled: Boolean,
     }
     Text(when (mode) {
         GalaxyReviewMode.INCREMENTAL -> "只复核本星系变化的记忆。"
-        GalaxyReviewMode.FULL_GALAXY -> "重新复核本星系内全部符合条件的记忆。"
+        GalaxyReviewMode.FULL_GALAXY -> "复核本星系合规记忆，可移入其他可整理星系；不读取其他星系的正文。"
         GalaxyReviewMode.FULL_LIBRARY -> "复核当前库所有符合条件的记忆，可能跨星系统合。"
     }, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("memory.review.scope.description"))
 }
@@ -719,7 +723,7 @@ internal fun GalaxyReviewScopePicker(mode: GalaxyReviewMode, enabled: Boolean,
 @Composable
 internal fun WholeLibraryReviewConfirmation(cancel: () -> Unit, confirm: () -> Unit, enabled: Boolean = true) {
     SoftwareAlertDialog(onDismissRequest = cancel, title = { Text("整库全量复核？") },
-        text = { Text("将复核当前记忆库的所有合规记忆，包括其他星系与未分类原子；可能产生跨星系统合。私密、受保护或固定的内容不参与。只授权本轮复核，不开启全局工具权限。") },
+        text = { Text("将复核当前记忆库的所有合规记忆，包括其他星系与未分类原子；可跨星系移动或统合。私密、受保护或固定的内容不参与。只授权本轮复核，不开启全局工具权限。") },
         confirmButton = { TextButton(confirm, modifier = Modifier.testTag("memory.review.scope.confirm"),
             enabled = enabled) { Text("开始整库复核") } },
         dismissButton = { TextButton(cancel) { Text("取消") } })
@@ -947,6 +951,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
     var allowDelete by androidx.compose.runtime.saveable.rememberSaveable(session.name) { mutableStateOf(true) }
     var reviewMode by remember(session) { mutableStateOf(GalaxyReviewMode.INCREMENTAL) }
     var confirmWhole by remember(session) { mutableStateOf(false) }
+    var confirmUncertain by remember(session) { mutableStateOf(false) }
     var pendingOnly by remember(session) { mutableStateOf(false) }
     LaunchedEffect(loaded, state) { if (loaded && state == null) pendingOnly = false }
     var ledger by remember(session) { mutableStateOf(tab == "ledger") }
@@ -1004,7 +1009,8 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
     val pickedOriginals = changes.filter { it.atom.id in chosen }
     val picked = pickedOriginals.map(::draftProposal)
     editingProposal?.let { proposal ->
-        val destinations = rows.filter { it.memoryId == library && it.id != source.id &&
+        val destinations = rows.filter { it.memoryId == library && it.id != (proposal.moveFrom?.id ?: source.id) &&
+            p?.allowsTransferTarget(it.id, it.name) != false &&
             it.status == "ACTIVE" && it.lockLevel != "FIXED" }.distinctBy { it.id }
         val validMove = editMove?.let { dest -> destinations.any { it.id == dest.id && it.revision == dest.revision } } == true
         val validMerge = proposal.merge?.let { donor ->
@@ -1048,7 +1054,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                 }) { Text("保留编辑") }
             }, dismissButton = { TextButton({ editingProposal = null }) { Text("取消") } })
     }
-    val stable = p != null && (p.done || p.paused)
+    val stable = p != null && p.uncertainWork == null && (p.done || p.paused)
     val pause = signal?.active == true
     fun launchChange(block: suspend () -> Unit) {
         busy = true
@@ -1072,7 +1078,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                 GalaxyReviews.lock.withLock {
                     // Original UI notes stay immutable; only exact matching live notes may be applied.
                     val originalNotes = displayed.notes.associateBy { it.id }
-                    val expected = (listOf(source) + selection.mapNotNull { it.second.move })
+                    val expected = (listOf(source) + selection.flatMap { listOfNotNull(it.second.move, it.second.moveFrom) })
                         .associate { it.id to it.revision }.toMutableMap()
                     for ((original, proposal) in selection) {
                         if (uncertain) break
@@ -1099,7 +1105,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                                     DADDY_ACTOR_ID, DaddyCapability.MEMORY_WRITE.name, "GALAXY_REVIEW", live.run,
                                     System.currentTimeMillis()) != null)
                                 val galaxies = db.memoryGalaxyDao().getGalaxies(library).associateBy { it.id }
-                                for (g in listOf(source) + listOfNotNull(proposal.move)) {
+                                for (g in listOf(source) + listOfNotNull(proposal.move, proposal.moveFrom)) {
                                     val actual = galaxies.getValue(g.id)
                                     check(actual.revision == expected[g.id] && actual.status == "ACTIVE" &&
                                         actual.lockLevel != "FIXED" && actual.name == g.name)
@@ -1132,6 +1138,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                                 }
                                 val memberships = inputs.associate { atom -> atom.id to checkedMember(atom) }.toMutableMap()
                                 val atom = proposal.atom
+                                val oldSources = if (strict) repository.sourcesOf(library, atom.id).toSet() else emptySet()
                                 when {
                                     proposal.retireReason != null -> check(edit.delete(library,
                                         atom.id, atom.updatedAt) is MemoryAtomEditResult.Success)
@@ -1139,10 +1146,15 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                                         atom.updatedAt, MemoryAtomEditDraft.from(atom).copy(statement = proposal.rewrite))
                                         is MemoryAtomEditResult.Success)
                                     proposal.move != null -> {
-                                        check(proposal.move.id != source.id && proposal.move.memoryId == library && source.id in memberships.getValue(atom.id))
-                                        service.setMemberships(library, UniverseActor.User, atom.id,
-                                            (memberships.getValue(atom.id) - source.id + proposal.move.id).distinct(),
-                                            reason = "已确认的星系复核")
+                                        val from = proposal.moveFrom ?: source
+                                        val dest = proposal.move
+                                        check(from.id != dest.id && dest.memoryId == library && from.id in memberships.getValue(atom.id))
+                                        check((from.id == source.id || live.wholeLibrary && live.transferCatalog?.get(from.id) == from.name) &&
+                                            live.allowsTransferTarget(dest.id, dest.name) && !guard.sensitive(from.name) && !guard.sensitive(dest.name))
+                                        receipt = merge.editSelection(library, listOf(atom.id)) {
+                                            service.transferMemberships(library, UniverseActor.User, listOf(atom.id), from.id, dest.id,
+                                                expected.getValue(from.id), expected.getValue(dest.id), "已确认的星系复核")
+                                        }
                                     }
                                     proposal.merge != null -> {
                                         val donorIds = proposal.allDonors.map { it.id }
@@ -1175,10 +1187,19 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                                 val nextVersions = db.memoryGalaxyDao().getGalaxies(library)
                                     .filter { it.id in expected && it.id in touched }.associate { it.id to it.revision }
                                 var next = live.confirmedNotes(setOf(atom.id),
-                                    receipt?.let { mapOf(atom.id to it) }.orEmpty()).affectedBy(touched)
-                                if (receipt != null && live.fullReview) {
+                                    receipt?.takeIf { proposal.merge != null }?.let { mapOf(atom.id to it) }.orEmpty()).affectedBy(touched)
+                                if (proposal.move != null && receipt != null) {
+                                    val moveReceipt = requireNotNull(receipt)
+                                    next = next.copy(placed = next.placed + 1, receipts = next.receipts + moveReceipt,
+                                        changes = listOf(ReviewChange(atom.id, "移到「${proposal.move.name.take(18)}」", moveReceipt,
+                                            operation = "memory_atom_batch")) + next.changes)
+                                }
+                                if (receipt != null && proposal.merge != null && live.fullReview) {
                                     next = next.afterSynthesis(atom, proposal.allDonors,
                                         memberships.keys - inputs.map { it.id }.toSet(), repository, service, library, session)
+                                } else if (live.fullReview && proposal.merge == null) {
+                                    next = next.afterOwnMutation(atom, oldSources, repository, service, library, session,
+                                        retired = proposal.retireReason != null)
                                 }
                                 next to nextVersions
                             }
@@ -1265,6 +1286,26 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
         confirm = { confirmWhole = false; startReview() },
         enabled = !running && !busy && loaded && enabled,
     )
+    if (confirmUncertain && p?.paused == true && p.uncertainWork != null) {
+        val model = p.uncertainWork == me.rerere.rikkahub.data.repository.ReviewUncertainWork.MODEL_DISPATCH
+        fun resolve(retry: Boolean) {
+            confirmUncertain = false
+            launchChange { withContext(Dispatchers.IO) { session.resolveUncertain(p.run, retry, home) } }
+        }
+        SoftwareAlertDialog(onDismissRequest = { confirmUncertain = false },
+            title = { Text("核对上次中断") },
+            text = {
+                Column {
+                    Text(if (model) "上次请求可能已经计费，但完整候选未保存。确认重发可能再次计费。"
+                        else "上次本地写入可能已经生效，回执未确认。不会再次执行这批写入，可将本批留待人工核对，继续其他批次。")
+                    if (model) TextButton(onClick = { resolve(false) }) { Text("本批留待复核，继续其他批次") }
+                }
+            },
+            confirmButton = { TextButton(onClick = { resolve(model) }) {
+                Text(if (model) "确认重发" else "留待复核，继续")
+            } },
+            dismissButton = { TextButton({ confirmUncertain = false }) { Text("取消") } })
+    }
     fun close() {
         if (busy) return
         when {
@@ -1416,6 +1457,12 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                     else -> "星系已归档。"
                 })
                 if (p != null) {
+                    if (p.outputDeferredIds.isNotEmpty()) Text(
+                        if (p.uncertainRoomIds.isNotEmpty())
+                            "${p.outputDeferredIds.size} 项待复核，其中 ${p.uncertainRoomIds.size} 项可能已有本地改动。账本和总决策暂不更新。"
+                        else "${p.outputDeferredIds.size} 项输出未完成，记忆保持原状，账本和总决策暂不更新。",
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("memory.review.outputDeferred"))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         ReviewRetentionAuditCard(p, onOpenAtomArchive = openAtoms)
                         GalaxyReviewUsageReceipt(session, p)
@@ -1499,6 +1546,8 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
             }), onClick = {
                 if (p == null || p.done) {
                     if (reviewMode.whole) confirmWhole = true else startReview()
+                } else if (p.paused && p.uncertainWork != null) {
+                    confirmUncertain = true
                 } else launchChange {
                     withContext(Dispatchers.IO) { session.pause(p.run, pause && !p.pauseRequested, home) }
                 }
@@ -1507,11 +1556,12 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                 p.pauseRequested -> "取消待暂停"
                 pause -> "暂停"
                 signal?.checking == true -> "核对进度中"
+                p.paused && p.uncertainWork != null -> "核对中断"
                 p.failure.isNotBlank() -> "继续重试"
                 else -> "继续整理"
             }) }
             if (changes.isNotEmpty()) FilledTonalButton(
-                enabled = p != null && loaded && result != null && enabled && !busy && picked.isNotEmpty(),
+                enabled = p != null && !(p.paused && p.uncertainWork != null) && loaded && result != null && enabled && !busy && picked.isNotEmpty(),
                 onClick = {
                     val selection = pickedOriginals.map { it to draftProposal(it) }
                     if (selection.any { it.second.retireReason != null || it.second.donors.isNotEmpty() || p?.fullReview == true && it.second.merge != null }) confirmSelection = selection

@@ -334,6 +334,7 @@ class RuntimeModelExecutor(
         preferredCandidate: ModelCandidateRef? = null,
         requiredAbilities: Set<ModelAbility> = emptySet(),
         requiredInputModalities: Set<Modality> = emptySet(),
+        allowFallbackAfterRequestFailure: Boolean = true,
         request: suspend (RuntimePreparedModelStep) -> T,
         commit: suspend (T) -> Unit = {},
     ): T {
@@ -363,6 +364,10 @@ class RuntimeModelExecutor(
                 }
                 if (e is MemoryBudgetStop) {
                     routingEngine.failTask(taskId, "memory_budget")
+                    throw e
+                }
+                if (!allowFallbackAfterRequestFailure) {
+                    routingEngine.failTask(taskId, "review_request_unconfirmed")
                     throw e
                 }
                 continue
