@@ -848,6 +848,7 @@ internal data class StarReview(
     val retireReason: String? = null,
     val mergeSummary: String? = null,
     val mergeKind: String? = null,
+    val donors: List<me.rerere.rikkahub.data.model.MemoryAtom> = emptyList(),
 )
 
 internal suspend fun auditGalaxy(
@@ -856,13 +857,15 @@ internal suspend fun auditGalaxy(
     reference: String,
     ledger: MutableSet<String> = linkedSetOf(),
     injection: String = "",
+    wholeLibrary: Boolean = false,
+    keptReasons: MutableMap<String, String>? = null,
 ): List<StarReview> {
     require(source.status == "ACTIVE" && source.lockLevel != "FIXED")
     val editable = galaxies.sortedBy { it.id }.filter { it.memoryId == source.memoryId && it.id != source.id &&
         it.status == "ACTIVE" && it.lockLevel != "FIXED" && extractableMemory(it.name) }
         .take(80)
     val protected = galaxies.filter { it.lockLevel == "FIXED" }.flatMapTo(hashSetOf()) { it.atomIds }
-    val selected = atoms.filter { it.memoryId == source.memoryId && it.id in source.atomIds && it.id !in protected &&
+    val selected = atoms.filter { it.memoryId == source.memoryId && (wholeLibrary || it.id in source.atomIds) && it.id !in protected &&
         it.state != me.rerere.rikkahub.data.model.MemoryAtomState.TOMBSTONED &&
         extractableMemory(it.statement + it.tags.joinToString() + it.topic.orEmpty()) }
     require(extractableMemory(source.name) && selected.isNotEmpty())
@@ -884,6 +887,7 @@ internal suspend fun auditGalaxy(
             put("stars", buildJsonArray {
                 batch.forEachIndexed { index, atom -> add(buildJsonObject {
                     put("n", index); put("text", atom.statement.take(800))
+                    put("in_source", atom.id in source.atomIds)
                     put("quotes", atom.reviewEvidence())
                     put("topic", atom.topic?.take(60)); put("tags", atom.tags.joinToString().take(160))
                     put("occurred_at", atom.occurredAt)
@@ -907,7 +911,7 @@ internal suspend fun auditGalaxy(
                     runtime.annotateAttempt(prepared.attempt.id, params)
                     prepared.provider.generateText(prepared.providerSetting, listOf(
                         UIMessage.system(TaskPrompt.AUDIT.resolve(actor, galaxyAuditText) + "\n" +
-                            """结构化输出补充：互补的同一主题事实可用 {"n":0,"synthesize":{"peer":1,"text":"依据两颗星证据重写为完整总结","kind":"theme"}}；保留双方源边和各自信息。稳定偏好变化可用 kind=evolution，清楚区分过去与现在。不同事件不能统合，不能编造或平均化矛盾。不能只是拼接，也不能只留下其中一条。reference 只供理解。其余结构仍按原任务。""" + "\n" + injection),
+                            """结构化输出补充：主动寻找同一具体主题的互补事实和重复表达，可用 {"n":0,"synthesize":{"members":[1,2,3],"text":"根据全部证据重写为一条完整、简洁、独立可读的事实","kind":"theme"}}。n 是保留项，members 仅列其余待合并星的本页序号，不得包含 n、重复或跨页引用；每颗星（保留项或成员）只能用于一个动作。旧版单成员 peer 仍可用。保留全部来源、独有信息、限定词、数字和否定含义。稳定偏好跨提及日期或发生演变时分清过去与现在，kind=evolution 用于演变；不会因历史提及再次合并而抹去时间。不同事件、不同人物、地点或矛盾事实不能统合。不要只拼接、遗漏或重复某条；使用实际证据，不设想合并数量目标。reference 只供理解，不是事实证据。只有 in_source=true 的星可 move。其余结构仍按原任务。""" + (if (keptReasons == null) "" else "\n全量核对需逐项说明。在 changes 之外另给 kept 数组，每个未采取动作的 n 写一次 {\"n\":序号,\"reason\":原因码}。原因码仅用 independent（独立事件）、different_subject（主题不同）、insufficient_evidence（证据不足）、conflict（存在分歧）或 no_change（无须修改）。每一颗星必须且仅能归入一个动作或一个保留说明。") + "\n" + injection),
                         UIMessage.user(input.toString())
                     ), params).message.toText()
                 })
@@ -916,19 +920,28 @@ internal suspend fun auditGalaxy(
             throw failure
         }
         ledger += reviewLedgerOrdinals(answer, batch.size).map { batch[it].id }
-        for (choice in parseGalaxyReview(answer, batch.size, editable.size)) {
+        val choices = parseGalaxyReview(answer, batch.size, editable.size)
+        if (keptReasons != null) fullReviewKeeps(answer, batch.size, choices).forEach { (n, reason) -> keptReasons[batch[n].id] = reason }
+        for (choice in choices) {
             val atom = batch[choice.index]
             val other = choice.duplicate?.let { batch[it] }
+            val donors = choice.donors.map { batch[it] }
+            if (choice.destination != null && atom.id !in source.atomIds) continue
             // The worker validates both live rows (including dates and protected sources)
             // in the transaction and counts blocked merge proposals in the progress report.
             if (choice.tags == atom.tags || choice.rewrite == atom.statement) continue
             if ((choice.rewrite != null || choice.retireReason != null) &&
                 (atom.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE || atom.statement.length > 800)) continue
             if (choice.mergeSummary != null && (other == null ||
-                    synthesisText(atom, other, choice.mergeSummary, choice.mergeKind) == null)) continue
+                    groupSynthesisText(atom, listOf(other) + donors, choice.mergeSummary, choice.mergeKind) == null)) continue
             suggestions += StarReview(atom, choice.destination?.let { editable[it] }, choice.tags, other,
-                choice.rewrite, choice.retireReason, choice.mergeSummary, choice.mergeKind)
+                choice.rewrite, choice.retireReason, choice.mergeSummary, choice.mergeKind, donors)
         }
+    }
+    // A well-formed model proposal can still fail local attribution/evidence guards.
+    if (keptReasons != null) {
+        val proposed = suggestions.flatMapTo(hashSetOf()) { listOfNotNull(it.atom.id, it.merge?.id) + it.donors.map { donor -> donor.id } }
+        selected.filter { it.id !in proposed }.forEach { keptReasons.putIfAbsent(it.id, "local_guard") }
     }
     return suggestions
 }

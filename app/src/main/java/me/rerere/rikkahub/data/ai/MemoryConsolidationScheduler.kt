@@ -95,6 +95,11 @@ interface MemoryConsolidationWorker {
     suspend fun publishScopedReviewStep(memoryId: String, actor: Uuid, galaxyId: String,
         affectedGalaxies: Set<String>?): ReviewLedgerOutcome = ReviewLedgerOutcome(publishReviewStep(memoryId, actor, galaxyId))
 
+    // A disclosed atom-scoped review must never fall through to the legacy broad path.
+    suspend fun publishScopedReviewStep(memoryId: String, actor: Uuid, galaxyId: String,
+        affectedGalaxies: Set<String>?, authorizedAtomIds: suspend () -> Set<String>): ReviewLedgerOutcome =
+        ReviewLedgerOutcome(complete = true, globalDeferred = true)
+
     suspend fun publishLedger(memoryId: String, actor: Uuid, galaxyId: String?, decide: Boolean): Int =
         error("未配置记忆决策")
 
@@ -267,6 +272,17 @@ class MemoryConsolidationScheduler(
     ): ReviewLedgerOutcome = reviewTurn(memoryId) {
         checkLive()
         worker.publishScopedReviewStep(memoryId, actor, galaxyId, affectedGalaxies)
+    }
+
+    internal suspend fun publishScopedReviewStep(
+        memoryId: String, actor: Uuid, galaxyId: String, affectedGalaxies: Set<String>?,
+        authorizedAtomIds: suspend () -> Set<String>, checkLive: suspend () -> Unit,
+    ): ReviewLedgerOutcome = reviewTurn(memoryId) {
+        checkLive()
+        worker.publishScopedReviewStep(memoryId, actor, galaxyId, affectedGalaxies) {
+            checkLive()
+            authorizedAtomIds()
+        }
     }
 
     fun statusOf(memoryId: String): Flow<MemoryConsolidationStatus> =

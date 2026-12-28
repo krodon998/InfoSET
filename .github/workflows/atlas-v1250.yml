@@ -1,7 +1,7 @@
 name: InfoSET · V78–V83 Android evidence
 on:
   push:
-    branches: [fix/tool-efficiency-reliability, preview/v1250-followup]
+    branches: [preview/v1250-followup]
     # The workflow-only signing gate does not change visuals.
     paths-ignore: ['.github/workflows/migration-recovery.yml']
 permissions:

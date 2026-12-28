@@ -1,0 +1,174 @@
+package me.rerere.rikkahub.data.repository
+
+import kotlinx.coroutines.CancellationException
+import kotlin.uuid.Uuid
+import me.rerere.rikkahub.data.ai.RecallIntent
+import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.getAssistantById
+import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.MemoryAtom
+
+/** Material stays local. Only the opaque hash is persisted in the review snapshot. */
+internal data class ReviewSourceProof(val line: EvidenceLine, val permissionStamp: String, val clock: String)
+
+private fun reviewUuid(value: String): Uuid? =
+    try { Uuid.parse(value).takeIf { it.toString() == value } } catch (_: IllegalArgumentException) { null }
+
+internal fun reviewChatReference(ref: String): Pair<String, String>? {
+    val parts = ref.split('#')
+    if (parts.size != 2 || parts.any { reviewUuid(it) == null }) return null
+    return parts[0] to parts[1]
+}
+
+private fun reviewAssistantAllowed(assistant: Assistant, library: String): Boolean =
+    assistant.memoryId == library && !assistant.isSecretary && assistant.enableMemory &&
+        assistant.atomizationModelEnabled
+
+private fun permissionStamp(assistant: Assistant) = atomDigest(
+    listOf(assistant.id, assistant.memoryId, assistant.useGlobalMemory, assistant.isSecretary,
+        assistant.enableMemory, assistant.atomizationModelEnabled,
+        assistant.recallPolicy.revision, assistant.recallPolicy.current).joinToString("\u0000")
+)
+
+/**
+ * Validate each available excerpt against the actual selected sources. Raw
+ * legacy display lines and the rendered author/quote format are both supported.
+ * Display concatenation/capping is not canonical provenance: only the caller's
+ * independently verified lineage may extend coverage beyond the capped display.
+ */
+private fun excerptsMatch(excerpt: String, lines: List<EvidenceLine>, verifiedLineage: Boolean): Boolean {
+    if (excerpt.isBlank() || lines.isEmpty()) return false
+    val exact = lines.filter { excerpt in it.text }.mapTo(linkedSetOf()) { it.source }
+    if (exact.size == lines.size) return true
+    val capped = verifiedLineage && excerpt.length >= 4799
+    val used = linkedSetOf<String>()
+    val startsRendered = Regex("""^([^：]+)：「(.*)$""")
+    val display = excerpt.split('\n')
+    var index = 0
+    while (index < display.size) {
+        val part = display[index++]
+        if (part.isBlank()) continue
+        val start = startsRendered.matchEntire(part)
+        val author: String?
+        val quote: String
+        if (start != null) {
+            author = start.groupValues[1]
+            val accumulated = StringBuilder(start.groupValues[2])
+            while (!accumulated.endsWith("」") && index < display.size) {
+                accumulated.append('\n').append(display[index++])
+            }
+            if (!accumulated.endsWith("」") && !capped) return false
+            quote = accumulated.toString().removeSuffix("」")
+        } else {
+            author = null
+            quote = part
+        }
+        val supporting = lines.filter { line ->
+            quote.isNotBlank() && (author == null || (line.speaker ?: "隐") == author) &&
+                quote in line.text
+        }
+        if (supporting.isEmpty()) {
+            // 4800-character display truncation may split the final author
+            // label or closing quote. This is permitted only for trusted prior
+            // lineage and only after some complete display material was grounded.
+            if (capped && index == display.size && used.isNotEmpty()) break
+            return false
+        }
+        used += supporting.map { it.source }
+    }
+    return used.isNotEmpty() && (capped || lines.all { it.source in used })
+}
+
+internal fun reviewSourceFingerprint(
+    atom: MemoryAtom, edges: Set<Pair<String, String>>, proofs: Map<String, ReviewSourceProof>,
+    verifiedLineage: Boolean = false,
+): String? {
+    val primary = atom.sourceRef ?: return null
+    if (atom.sourceKind != AtomicMemoryRepository.CHAT_SOURCE || edges.isEmpty() ||
+        (AtomicMemoryRepository.CHAT_SOURCE to primary) !in edges) return null
+    if (edges.any { (kind, ref) -> kind != AtomicMemoryRepository.CHAT_SOURCE || reviewChatReference(ref) == null }) return null
+    val references = edges.map { it.second }.sorted()
+    val matched = references.map { ref ->
+        proofs[ref]?.takeIf { it.line.source == ref && it.permissionStamp.isNotBlank() } ?: return null
+    }
+    if (!excerptsMatch(atom.sourceExcerpt.orEmpty(), matched.map { it.line }, verifiedLineage)) return null
+    // Length-prefix the variable fields so raw text cannot construct a collision.
+    val material = buildString {
+        fun field(v: String) { append(v.length).append(':').append(v) }
+        field("review-live-source-v1"); field(atom.memoryId); field(primary)
+        for (source in matched) {
+            field(source.line.source); field(source.line.stamp); field(source.line.speaker.orEmpty())
+            field(source.permissionStamp); field(source.clock)
+        }
+    }
+    return atomDigest(material)
+}
+
+/**
+ * Resolve only requested CHAT references from currently selected Room message
+ * versions. No fallback to copied snippets, archive nodes, hidden versions or
+ * arbitrary tags. Perform once before disclosure, then again inside the caller's
+ * Room write transaction with current settings/edges/scopes/archive exclusions.
+ * The caller must check every member's hash against its persisted baseline before
+ * any mutation and separately verify its live operation grant.
+ */
+internal suspend fun liveReviewSourceFingerprints(
+    archive: ConversationRepository, settings: Settings, owner: Assistant,
+    atoms: List<MemoryAtom>, edges: Map<String, Set<Pair<String,String>>>,
+    scopes: Map<String,String> = emptyMap(), excludedWindows: Set<String> = emptySet(),
+    verifiedLineage: Set<String> = emptySet(),
+): Map<String,String> {
+    val library = owner.memoryId
+    val liveOwner = settings.getAssistantById(owner.id)
+        ?.takeIf { reviewAssistantAllowed(it, library) } ?: return emptyMap()
+    val guard = RecallIntent("", excludedWindows)
+    val candidates = atoms.filter { atom ->
+        val primary = atom.sourceRef ?: return@filter false
+        atom.memoryId == library && atom.id !in scopes && !guard.personal(atom) &&
+            atom.sourceKind == AtomicMemoryRepository.CHAT_SOURCE && !atom.sourceExcerpt.isNullOrBlank() &&
+            edges[atom.id].orEmpty().let { sources ->
+                sources.isNotEmpty() && (AtomicMemoryRepository.CHAT_SOURCE to primary) in sources &&
+                    sources.all { (kind, ref) ->
+                        kind == AtomicMemoryRepository.CHAT_SOURCE &&
+                            reviewChatReference(ref)?.first?.let { it !in excludedWindows } == true
+                    }
+            }
+    }
+    val requested = candidates.flatMap { atom -> edges[atom.id].orEmpty().map { it.second } }
+        .distinct().groupBy { it.substringBefore('#') }
+    val proof = mutableMapOf<String, ReviewSourceProof>()
+    for ((window, refs) in requested) {
+        val id = reviewUuid(window) ?: continue
+        val header = archive.atomHeader(id) ?: continue
+        val sourceOwner = settings.getAssistantById(header.assistantId)
+            ?.takeIf { reviewAssistantAllowed(it, library) } ?: continue
+        val permission = atomDigest(permissionStamp(liveOwner) + permissionStamp(sourceOwner))
+        val requestedIds = refs.map { it.substringAfter('#') }.toSet()
+        val sources = try {
+            archive.withAtomMessages(id) { actual, keys, read ->
+                if (actual.assistantId != sourceOwner.id || actual.id != id) return@withAtomMessages emptyMap()
+                val positions = keys.withIndex().filter { it.value in requestedIds }.groupBy { it.value }
+                buildMap<String, ReviewSourceProof> {
+                    for ((key, indices) in positions) {
+                        if (indices.size != 1) continue
+                        val message = read(indices.single().index)
+                        // Partial hides also revoke the stored proof; the whole old
+                        // turn is not valid evidence when a part has been hidden.
+                        if (message.hiddenSegments.isNotEmpty()) continue
+                        val line = message.evidenceLine(window, sourceOwner) ?: continue
+                        if (guard.sensitive(line.text)) continue
+                        val ref = "$window#$key"
+                        if (line.source != ref) continue
+                        put(ref, ReviewSourceProof(line, permission, message.createdAt.toString()))
+                    }
+                }
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (_: IllegalArgumentException) { null }
+        catch (_: IllegalStateException) { null }
+        proof.putAll(sources.orEmpty())
+    }
+    return candidates.mapNotNull { atom ->
+        reviewSourceFingerprint(atom, edges[atom.id].orEmpty(), proof, atom.id in verifiedLineage)?.let { atom.id to it }
+    }.toMap()
+}

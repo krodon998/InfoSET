@@ -1,0 +1,366 @@
+package me.rerere.rikkahub.data.repository
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.work.WorkManager
+import androidx.work.await
+import java.io.BufferedInputStream
+import java.io.Closeable
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.UUID
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
+import kotlin.uuid.Uuid
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.*
+import me.rerere.ai.core.ReasoningLevel
+import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.datastore.ModelRoutingPolicy
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.MemoryAtom
+import me.rerere.rikkahub.data.model.MemoryAtomState
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.koin.core.context.GlobalContext
+
+/**
+ * Real WorkManager + runtime + local-only scripted model response + Room.
+ * The test stops at a deliberate second pause, before ledger model publication.
+ */
+@RunWith(AndroidJUnit4::class)
+class V85ReviewWorkerLoopbackTest {
+    @Test(timeout = 120_000)
+    fun realWholeLibraryReviewCommitsGroupAndResumesFrozenSelection() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val koin = GlobalContext.get()
+        val settings = koin.get<SettingsStore>()
+        val atoms = koin.get<AtomicMemoryRepository>()
+        val galaxies = koin.get<MemoryGalaxyRepository>()
+        val home = koin.get<DaddyHomeRepository>()
+        val db = koin.get<AppDatabase>()
+        val merge = koin.get<AtomMergeService>()
+        val conversations = koin.get<ConversationRepository>()
+        val previous = settings.awaitLoaded()
+        val actor = Assistant(name = "V85 synthetic reviewer", enableMemory = true,
+            atomizationEnabled = true, atomizationModelEnabled = true, autoConsolidateMemory = false)
+        val library = actor.memoryId
+        val server = ScriptedReviewProvider()
+        var session: GalaxyReviews? = null
+        val time = 1_720_000_000_000L
+        // A new assistant owns all fixture windows. Neither the owner's original
+        // messages nor its archive permissions are touched.
+        val sourceWindows = linkedMapOf<String, Conversation>()
+        suspend fun fixture(statement: String, date: Long = time, event: String? = null): MemoryAtom {
+            val id = UUID.randomUUID().toString()
+            val primaryMessage = UIMessage.user(statement)
+            val supplementaryMessage = UIMessage.user("$statement。补充记录")
+            val conversation = Conversation.ofId(Uuid.random(), assistantId = actor.id)
+                .copy(title = "V85 synthetic source")
+                .updateCurrentMessages(listOf(primaryMessage, supplementaryMessage))
+            conversations.insertConversation(conversation)
+            sourceWindows[id] = conversation
+            val stored = requireNotNull(conversations.getConversationById(conversation.id))
+            assertEquals(actor.id, stored.assistantId)
+            assertEquals(listOf(primaryMessage.id, supplementaryMessage.id), stored.currentMessages.map { it.id })
+            val primary = AtomicMemoryRepository.chatSourceRef(stored.id.toString(), primaryMessage.id.toString())
+            val supplementary = AtomicMemoryRepository.chatSourceRef(stored.id.toString(), supplementaryMessage.id.toString())
+            val atom = MemoryAtom(id = id, memoryId = library, statement = statement,
+                occurredAt = date, event = event, topic = "阅读", tags = listOf("偏好"),
+                sourceKind = "CHAT", sourceRef = primary,
+                sourceExcerpt = "隐：「$statement」\n隐：「$statement。补充记录」",
+                createdAt = time, updatedAt = time)
+            atoms.insertRevision(AtomRevision(atom, setOf("CHAT" to primary, "CHAT" to supplementary)))
+            return atom
+        }
+        suspend fun waitFor(predicate: () -> Boolean) {
+            withTimeout(35_000) {
+                while (!predicate()) {
+                    server.failure?.let { throw AssertionError("Loopback provider failed", it) }
+                    delay(50)
+                }
+            }
+        }
+
+        try {
+            // Only one test-only provider is configured, and it binds localhost.
+            settings.update { current -> current.copy(
+                providers = listOf(server.provider),
+                chatModelId = server.model.id, fastModelId = server.model.id,
+                memoryModelId = server.model.id, memoryModelReasoningLevel = ReasoningLevel.OFF,
+                modelRoutingPolicy = ModelRoutingPolicy(),
+                assistants = current.assistants + actor,
+            ) }
+            val firstGalaxy = galaxies.create(library, "阅读甲", "v85-fixture")
+            val secondGalaxy = galaxies.create(library, "阅读乙", "v85-fixture")
+            val features = listOf("淡色背景", "大号字体", "纸质书页", "轻柔翻页", "宽松行距", "清楚目录",
+                "进度显示", "舒适段距", "书签提示", "批注标记", "夜间模式", "章节标题", "清晰插图",
+                "封面索引", "词语注释", "目录导航", "双语对照", "字体切换", "边栏说明", "书页编号",
+                "亮度调节", "横向排版", "阅读计时", "全文查找", "章节预览", "最近书籍", "书架分类", "离线书本")
+            val preferences = features.map { fixture("阅读时喜欢$it") }
+            val events = listOf(fixture("参加阅读活动并朗读诗歌", time + 86_400_000, "诗歌朗读"),
+                fixture("在图书馆阅读完成报告", time + 172_800_000, "图书馆报告"))
+            val all = preferences + events
+            for ((index, atom) in all.withIndex()) {
+                val galaxy = if (index % 2 == 0) firstGalaxy else secondGalaxy
+                assertTrue(galaxies.addAtomToGalaxy(atom.id, galaxy.id, "v85-fixture"))
+            }
+            val before = all.associate { it.id to atoms.revision(library, it.id) }
+            val beforeMembers = all.associate { it.id to db.memoryGalaxyDao().getMembershipsForAtom(it.id).toSet() }
+            val catalog = galaxies.observeAll(library).first()
+            val source = catalog.single { it.id == firstGalaxy.id }
+            val reviews = GalaxyReviews(context, actor.id, library, source.id)
+            session = reviews
+            reviews.start(source, all, 0, Int.MAX_VALUE, emptyList(), emptySet(), home,
+                full = true, catalog = catalog, evidence = atoms.ledgerSourceEdges(library), wholeLibrary = true)
+            val initial = requireNotNull(reviews.read())
+            assertEquals(all.map { it.id }.toSet(), initial.ids.toSet())
+            assertTrue(initial.pageEnds.size > 1)
+            assertTrue(initial.batch.size <= 16)
+            assertTrue(initial.wholeLibrary)
+            assertTrue(initial.frozenMembers.values.any { secondGalaxy.id in it })
+
+            // Pause while actual inference is returning, not before dispatch. Its paid-equivalent
+            // response must still commit, and the worker must durably stop at the checkpoint.
+            waitFor { server.waiting.isNotEmpty() }
+            // The first proposed multi-member group has already been sent to
+            // the provider. Alter only the supplementary original of one
+            // donor, preserving its ID, visibility and the exact quoted words.
+            // An edge-ID/revision-only check therefore cannot detect the edit.
+            val staleStatements = requireNotNull(server.requests.peek())
+                .filter { it.startsWith("阅读时喜欢") }.take(3).toSet()
+            assertEquals(3, staleStatements.size)
+            val staleGroup = all.filter { it.statement in staleStatements }
+            assertEquals(3, staleGroup.size)
+            val changedDonor = all.single { it.statement == requireNotNull(server.requests.peek())
+                .filter { text -> text.startsWith("阅读时喜欢") }[1] }
+            val originalWindow = requireNotNull(conversations.getConversationById(sourceWindows.getValue(changedDonor.id).id))
+            val originalMessages = originalWindow.currentMessages
+            val edited = originalMessages.last().copy(
+                parts = listOf(UIMessagePart.Text("${changedDonor.statement}。补充记录。新增另一句旁注"))
+            )
+            conversations.updateConversation(originalWindow.updateCurrentMessages(listOf(originalMessages.first(), edited)))
+            val currentWindow = requireNotNull(conversations.getConversationById(originalWindow.id))
+            assertEquals(originalMessages.last().id, currentWindow.currentMessages.last().id)
+            assertTrue(currentWindow.currentMessages.last().toText().contains(originalMessages.last().toText()))
+            assertFalse(currentWindow.currentMessages.last().toText() == originalMessages.last().toText())
+            assertEquals(edited.parts.filterIsInstance<UIMessagePart.Text>().map { it.text },
+                currentWindow.currentMessages.last().parts.filterIsInstance<UIMessagePart.Text>().map { it.text })
+            assertEquals(before.getValue(changedDonor.id), atoms.revision(library, changedDonor.id))
+
+            reviews.pause(initial.run, true, home)
+            assertTrue(requireNotNull(reviews.read()).pauseRequested)
+            server.waiting.remove().countDown()
+            waitFor { reviews.read()?.let { it.paused && it.completed == 1 } == true }
+            val stopped = requireNotNull(reviews.read())
+            assertTrue(stopped.failure.isEmpty())
+            assertTrue(stopped.merged >= 1)
+            assertTrue(stopped.changes.any { it.contributors.size >= 3 })
+            assertEquals(initial.run, stopped.run)
+            assertEquals(initial.processedStart + initial.batch.size, stopped.processedStart)
+
+            // The stale source invalidates the entire proposal, while other
+            // unaffected groups still commit using the same model response.
+            for (atom in staleGroup) {
+                assertEquals(before.getValue(atom.id), atoms.revision(library, atom.id))
+                assertEquals(beforeMembers.getValue(atom.id), db.memoryGalaxyDao().getMembershipsForAtom(atom.id).toSet())
+                assertTrue(stopped.changes.none { atom.id in it.contributors.keys })
+            }
+            assertTrue(stopped.mergeSkipped > 0 || stopped.skipped > initial.skipped || stopped.notes.any { note ->
+                note.allIds.toSet() == staleGroup.map { it.id }.toSet()
+            })
+
+            for (change in stopped.changes.filter { it.canUndo }) {
+                val saved = atoms.revision(library, change.atomId)
+                val expected = change.contributors.keys.flatMap { before.getValue(it).sources }.toSet()
+                assertEquals(expected, saved.sources)
+                assertEquals(expected.size, change.sourceCount)
+                assertTrue(change.atomId in stopped.ledgerIds)
+                val donorIds = change.contributors.keys - change.atomId
+                assertTrue(donorIds.all { atoms.getAtom(library, it)?.state == MemoryAtomState.TOMBSTONED })
+            }
+            // New arrivals must not silently join the already-authorized snapshot.
+            val late = fixture("阅读时喜欢新添的桌灯")
+            assertTrue(galaxies.addAtomToGalaxy(late.id, secondGalaxy.id, "v85-fixture"))
+            val lateBefore = atoms.revision(library, late.id)
+
+            server.gateNext.set(true)
+            reviews.pause(initial.run, false, home)
+            waitFor { server.waiting.isNotEmpty() }
+            val resumed = requireNotNull(reviews.read())
+            assertEquals(initial.run, resumed.run)
+            assertEquals(stopped.completed, resumed.completed)
+            assertTrue(resumed.generation > stopped.generation)
+            assertFalse(late.id in resumed.ids)
+            reviews.pause(initial.run, true, home)
+            server.waiting.remove().countDown()
+            waitFor { reviews.read()?.let { it.paused && it.completed > stopped.completed } == true }
+            val checkpoint = requireNotNull(reviews.read())
+            assertTrue(checkpoint.failure.isEmpty())
+            assertTrue(checkpoint.merged > stopped.merged)
+            assertEquals(initial.run, checkpoint.run)
+            assertFalse(late.id in checkpoint.ids)
+            assertEquals(lateBefore, atoms.revision(library, late.id))
+            for (event in events) assertEquals(before.getValue(event.id), atoms.revision(library, event.id))
+
+            // Use actual persisted merge receipts in reverse order, not a fake restore.
+            // Pause is required so no WorkManager task competes with these undo operations.
+            for (change in checkpoint.changes.filter { it.canUndo }) {
+                val receipt = merge.undo(library, change.receipt, requireNotNull(change.undoAction))
+                assertTrue(receipt.isNotBlank())
+            }
+            for (atom in all) {
+                val original = before.getValue(atom.id)
+                val actual = atoms.revision(library, atom.id)
+                assertEquals(original, actual.copy(atom = actual.atom.copy(updatedAt = original.atom.updatedAt)))
+                assertEquals(beforeMembers.getValue(atom.id), db.memoryGalaxyDao().getMembershipsForAtom(atom.id).toSet())
+            }
+            assertEquals(lateBefore, atoms.revision(library, late.id))
+            assertTrue(server.requests.size >= 2)
+        } finally {
+            // Restore the prior routing even if the worker or fixture cleanup fails.
+            try {
+                server.close()
+                session?.let { reviews ->
+                    WorkManager.getInstance(context).cancelUniqueWork(reviews.name).await()
+                    val current = reviews.read()
+                    if (current != null) {
+                        if (!current.paused && !current.done) reviews.save(current.pauseWith())
+                        reviews.clear(current.run)
+                        home.revoke(DaddyCapability.MEMORY_WRITE, "GALAXY_REVIEW", current.run)
+                    }
+                }
+                // Delete only this unique test assistant's windows, atoms and galaxies.
+                for (window in sourceWindows.values) {
+                    conversations.getConversationById(window.id)?.let { conversations.deleteConversation(it) }
+                }
+                atoms.deleteAll(library)
+                galaxies.deleteAll(library)
+            } finally {
+                settings.update { previous }
+            }
+        }
+    }
+
+    private class ScriptedReviewProvider : Closeable {
+        private val listener = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
+        val model = Model(modelId = "v85-local-review")
+        val provider = ProviderSetting.OpenAI(name = "V85 loopback only", models = listOf(model),
+            baseUrl = "http://127.0.0.1:${listener.localPort}/v1", apiKey = "synthetic-fixture")
+        val waiting = ConcurrentLinkedQueue<CountDownLatch>()
+        val requests = ConcurrentLinkedQueue<List<String>>()
+        val gateNext = AtomicBoolean(true)
+        @Volatile var failure: Throwable? = null
+        @Volatile private var activeGate: CountDownLatch? = null
+        private val worker = thread(name = "v85-loopback-review", isDaemon = true) {
+            try {
+                while (!listener.isClosed) listener.accept().use { socket ->
+                    socket.soTimeout = 15_000
+                    val input = socket.getInputStream().buffered()
+                    require(line(input).startsWith("POST /v1/chat/completions "))
+                    val headers = generateSequence { line(input).takeIf(String::isNotEmpty) }
+                        .associate { it.substringBefore(':').lowercase() to it.substringAfter(':').trim() }
+                    val size = headers.getValue("content-length").toInt()
+                    require(size in 1..8_388_608)
+                    val bytes = ByteArray(size)
+                    java.io.DataInputStream(input).readFully(bytes)
+                    val response = respond(Json.parseToJsonElement(bytes.decodeToString()).jsonObject).toByteArray()
+                    val output = socket.getOutputStream()
+                    output.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${response.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                    output.write(response)
+                    output.flush()
+                }
+            } catch (e: Exception) {
+                if (!listener.isClosed) failure = e
+            }
+        }
+        private fun line(input: BufferedInputStream): String = buildString {
+            while (true) {
+                val ch = input.read()
+                require(ch >= 0 && length < 8192)
+                if (ch == 10) break
+                if (ch != 13) append(ch.toChar())
+            }
+        }
+        private fun respond(body: JsonObject): String {
+            val user = body.getValue("messages").jsonArray.map { it.jsonObject }
+                .last { it["role"] == JsonPrimitive("user") }.getValue("content")
+            val text = if (user is JsonPrimitive) user.content else user.jsonArray
+                .first().jsonObject.getValue("text").jsonPrimitive.content
+            val prompt = Json.parseToJsonElement(text).jsonObject
+            // This test deliberately stops before ledger/decision publication. Do not fabricate
+            // successful ledger evidence or exercise another task on this scripted provider.
+            val stars = prompt.getValue("stars").jsonArray.map { it.jsonObject }
+            val statements = stars.map { it.getValue("text").jsonPrimitive.content }
+            requests.add(statements)
+            val rows = stars.filter { it.getValue("text").jsonPrimitive.content.startsWith("阅读时喜欢") }
+            val groups = rows.chunked(3).filter { it.size == 3 }
+            val changed = groups.flatten().map { it.getValue("n") }.toSet()
+            val answer = buildJsonObject {
+                put("changes", buildJsonArray {
+                    for (group in groups) {
+                        val sorted = group.sortedBy { it.getValue("n").jsonPrimitive.int }
+                        add(buildJsonObject {
+                            put("n", sorted.first().getValue("n"))
+                            put("synthesize", buildJsonObject {
+                                put("members", buildJsonArray {
+                                    sorted.drop(1).forEach { add(it.getValue("n")) }
+                                })
+                                put("text", sorted.joinToString(prefix = "阅读偏好为：", separator = "、") {
+                                    it.getValue("text").jsonPrimitive.content.removePrefix("阅读时喜欢")
+                                })
+                                put("kind", "theme")
+                            })
+                        })
+                    }
+                })
+                put("ledger", buildJsonArray { rows.forEach { add(it.getValue("n")) } })
+                put("kept", buildJsonArray {
+                    for (row in stars.filterNot { it.getValue("n") in changed }) {
+                        add(buildJsonObject {
+                            put("n", row.getValue("n"))
+                            put("reason", "independent")
+                        })
+                    }
+                })
+            }.toString()
+            if (gateNext.compareAndSet(true, false)) {
+                val gate = CountDownLatch(1)
+                activeGate = gate
+                waiting.add(gate)
+                check(gate.await(30, TimeUnit.SECONDS)) { "Test did not release the review response" }
+                activeGate = null
+            }
+            return buildJsonObject {
+                put("id", UUID.randomUUID().toString()); put("object", "chat.completion"); put("created", 1)
+                put("model", model.modelId)
+                put("choices", buildJsonArray { add(buildJsonObject {
+                    put("index", 0)
+                    put("message", buildJsonObject { put("role", "assistant"); put("content", answer) })
+                    put("finish_reason", "stop")
+                }) })
+            }.toString()
+        }
+        override fun close() {
+            activeGate?.countDown()
+            waiting.forEach { it.countDown() }
+            listener.close()
+            worker.join(1000)
+        }
+    }
+}

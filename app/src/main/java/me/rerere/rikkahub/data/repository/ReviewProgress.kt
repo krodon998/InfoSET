@@ -17,12 +17,26 @@ internal data class ReviewNote(
     val retireReason: String? = null,
     val mergeSummary: String? = null,
     val mergeKind: String? = null,
-)
+    val extraDonors: Map<String, Long> = emptyMap(),
+) {
+    val allIds: List<String> get() = listOfNotNull(id, merge) + extraDonors.keys
+}
+
+@Serializable
+internal data class ReviewOriginReceipt(val basis: String, val original: String)
+
+@Serializable
+internal data class ReviewOriginReceipts(val anchors: Map<String, ReviewOriginReceipt> = emptyMap())
 
 @Serializable
 internal data class ReviewChange(
     val atomId: String, val action: String, val receipt: String, val undo: String? = null,
     val operation: String? = null,
+    // Per-operation contribution trail. Original rows, all original quotes and complete revisions
+    // remain in the encrypted merge receipt. Never put excerpts in UI/WorkManager logs.
+    val contributors: Map<String, Long?> = emptyMap(),
+    val sourceCount: Int = 0,
+    val sourceEvidence: Map<String, List<String>> = emptyMap(),
 ) {
     val undoAction: String? get() = operation ?: if (action == "已合并") "memory_atom_merge" else null
     val canUndo: Boolean get() = undo == null && undoAction != null
@@ -76,7 +90,25 @@ internal data class ReviewProgress(
     val affectedGalaxyIds: Set<String>? = null,
     val globalDecisionDeferred: Boolean = false,
     val ledgerVerifiedCount: Int = 0,
+    val fullReview: Boolean = false,
+    val unverifiableOriginals: Int = 0,
+    val wholeLibrary: Boolean = false,
+    val frozenMembers: Map<String, Set<String>> = emptyMap(),
+    // Hashes of the actual authorized messages, not the cached excerpts on the atoms.
+    val originalStamps: Map<String, String> = emptyMap(),
+    val provenOrigins: Map<String, ReviewOriginReceipt> = emptyMap(),
+    val pageEnds: List<Int> = emptyList(),
+    val nextPassAnchors: Set<String> = emptySet(),
+    val reviewPass: Int = 0,
+    val stayedIndependent: Int = 0,
+    // One local, bounded reason code per member; no raw model text, human quotes or new instructions.
+    val retainedReasons: Map<String, String> = emptyMap(),
 ) {
+    /** Explicit whole-library consent does not follow new atoms or a later membership change. */
+    fun ownsReviewMember(id: String, live: Collection<String>): Boolean =
+        if (fullReview) frozenMembers[id] == live.toSet() && (wholeLibrary || source in live)
+        else source in live
+
     fun accepts(runId: String?, batch: Int, cursor: Int, step: Int, epoch: Int) =
         !done && !paused && runId == run && batch == completed && cursor == ledgerCursor &&
             step == decisionSteps && epoch == generation
@@ -96,16 +128,19 @@ internal data class ReviewProgress(
     // Snapshot queue entries may repeat a changed atom. This is work performed, not membership.
     val workCountLabel: String get() =
         (if (done) "上轮复核" else "本轮复核") + " · ${processedStart}/${ids.size} 项"
-    val total: Int get() = completed + (ids.size - processedStart + 15) / 16
+    val total: Int get() = if (fullReview) pageEnds.size else completed + (ids.size - processedStart + 15) / 16
     val readyForDecision: Boolean get() = completed >= total && ledgerCursor >= ledgerIds.size && pendingDecision
     val done: Boolean get() = completed >= total && ledgerCursor >= ledgerIds.size && !pendingDecision
     val bindingLedger: Boolean get() = completed >= total && ledgerCursor < ledgerIds.size
     val ledgerBatch: List<String> get() = ledgerIds.drop(ledgerCursor).take(16)
-    val batch: List<String> get() = ids.drop(processedStart).take(16)
+    val batch: List<String> get() = if (fullReview) ids.subList(processedStart, pageEnds.getOrNull(completed) ?: processedStart)
+        else ids.drop(processedStart).take(16)
     val summary: String get() = "合并 $merged · 归类 $placed · 补标签 $tagged" +
         (if (reused > 0) " · 复用 $reused" else "") +
         (if (rewritten + retired == 0) "" else " · 改写 $rewritten · 移除 $retired") +
         " · 待确认 ${notes.size}" +
+        (if (fullReview && unverifiableOriginals > 0) " · $unverifiableOriginals 颗缺少可核对的原话，保持原样" else "") +
+        (if (fullReview && stayedIndependent > 0) " · 未提出可执行改动 ${stayedIndependent} 项次" else "") +
         (if (ledgerIds.isNotEmpty()) if (affectedGalaxyIds != null) " · 已核验 $ledgerVerifiedCount 颗" else " · 账本更新 $ledgerWrites" else "") +
         if (skipped == 0) "" else " · 跳过 $skipped"
     val stageIndex: Int get() = when {
@@ -115,7 +150,7 @@ internal data class ReviewProgress(
         else -> 0
     }
     val label: String get() = when {
-        done -> if (globalDecisionDeferred) "星系账本已更新 · 总决策待其他星系整理" else "复核完成 · $total 批"
+        done -> if (globalDecisionDeferred) (if (fullReview) "复核已完成 · 部分账本或总决策留待完整授权" else "星系账本已更新 · 总决策待其他星系整理") else "复核完成 · $total 批"
         readyForDecision -> (if (paused) "已暂停 · " else "") + "汇总星系账本 · 已处理 $decisionSteps 批"
         bindingLedger -> (if (paused) "已暂停 · " else "") + "核对原子 $ledgerCursor / ${ledgerIds.size} 颗"
         pauseRequested -> "本批完成后暂停 · $completed / $total 批"
@@ -150,7 +185,7 @@ internal data class ReviewProgress(
     fun advance(expected: Int, additions: List<ReviewNote>, missed: Int): ReviewProgress {
         check(!paused && completed < total && completed == expected)
         val current = batch
-        val touched = additions.flatMap { listOfNotNull(it.id, it.merge) }
+        val touched = additions.flatMap { it.allIds }
         require(missed in 0..current.size && touched.all { it in current } && touched.distinct().size == touched.size)
         return copy(completed = completed + 1, processedCursor = processedStart + current.size,
             prepared = null, notes = notes + additions, skipped = skipped + missed)

@@ -95,6 +95,8 @@ internal data class ReviewChoice(
     val retireReason: String? = null,
     val mergeSummary: String? = null,
     val mergeKind: String? = null,
+    // Extra donors; duplicate remains the first donor for old callers.
+    val donors: List<Int> = emptyList(),
 )
 
 internal fun parseGalaxyReview(reply: String, count: Int, destinations: Int): List<ReviewChoice> {
@@ -112,6 +114,9 @@ internal fun parseGalaxyReview(reply: String, count: Int, destinations: Int): Li
         val other = (obj["merge"] as? JsonPrimitive)?.intOrNull
         val synth = obj["synthesize"] as? JsonObject
         val peer = (synth?.get("peer") as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
+        val members = (synth?.get("members") as? JsonArray)?.map { entry ->
+            (entry as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull ?: return@mapNotNull null
+        }
         val summary = (synth?.get("text") as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()
             ?.takeIf { it.length in 1..1200 && extractableMemory(it) }
         val kind = (synth?.get("kind") as? JsonPrimitive)?.takeIf { it.isString }?.content
@@ -121,6 +126,14 @@ internal fun parseGalaxyReview(reply: String, count: Int, destinations: Int): Li
             text
         }?.distinct()
         val choice = when {
+            synth != null && synth.keys == setOf("members", "text", "kind") &&
+                members != null && members.isNotEmpty() && members.distinct().size == members.size &&
+                members.all { it in 0 until count && it != index && it !in used } &&
+                summary != null && kind in setOf("theme", "evolution") -> {
+                used.addAll(members)
+                ReviewChoice(index, duplicate = members.first(), mergeSummary = summary,
+                    mergeKind = kind, donors = members.drop(1))
+            }
             synth != null && synth.keys == setOf("peer", "text", "kind") && peer != null &&
                 peer in 0 until count && peer != index && peer !in used && summary != null &&
                 kind in setOf("theme", "evolution") -> {
@@ -140,6 +153,29 @@ internal fun parseGalaxyReview(reply: String, count: Int, destinations: Int): Li
         used.add(index)
         choice
     }
+}
+
+/** The full sweep must account for every selected item, not claim a whole page
+ * was reviewed on the strength of an empty or malformed model answer. */
+internal fun fullReviewKeeps(reply: String, count: Int, changes: List<ReviewChoice>): Map<Int, String> {
+    val raw = Json.parseToJsonElement(reply.trim().removePrefix("```json").removeSuffix("```").trim()).jsonObject
+    require(raw.getValue("changes").jsonArray.size == changes.size) { "复核建议格式不完整" }
+    val seen = mutableSetOf<Int>()
+    changes.forEach { c ->
+        (listOfNotNull(c.index, c.duplicate) + c.donors).forEach { require(it in 0 until count && seen.add(it)) }
+    }
+    val result = mutableMapOf<Int, String>()
+    val kept = raw["kept"] as? JsonArray ?: JsonArray(emptyList())
+    val reasons = setOf("independent", "insufficient_evidence", "different_subject", "no_change", "conflict")
+    for (entry in kept) {
+        val row = entry.jsonObject
+        val n = row.getValue("n").jsonPrimitive.takeUnless { it.isString }?.intOrNull
+        val reason = row.getValue("reason").jsonPrimitive.content
+        require(n != null && n in 0 until count && seen.add(n) && reason in reasons) { "保留理由无效或重叠" }
+        result[n] = reason
+    }
+    require(seen.size == count) { "没有逐项核对全部候选" }
+    return result
 }
 
 /** Selection only. A generated summary or arbitrary object ID cannot become a ledger entry. */
