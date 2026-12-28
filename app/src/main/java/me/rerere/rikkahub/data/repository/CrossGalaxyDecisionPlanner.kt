@@ -269,7 +269,8 @@ internal class CrossGalaxyDecisionPlanner(context: Context, private val actor: U
                 row.sourceKind == AtomicMemoryRepository.CHAT_SOURCE && membership.isNotEmpty() &&
                 membership.all { member -> !member.locked && homes[member.galaxyId]?.let {
                     it.memoryId == library && it.status == "ACTIVE" && it.lockLevel != "FIXED" && !guard.sensitive(it.name)
-                } == true } && edges[row.id].orEmpty().isNotEmpty() && edges[row.id].orEmpty().all { (kind, ref) ->
+                } == true } && row.sourceRef?.let { (AtomicMemoryRepository.CHAT_SOURCE to it) in edges[row.id].orEmpty() } == true &&
+                edges[row.id].orEmpty().all { (kind, ref) ->
                     val window = reviewChatReference(ref)?.first
                     kind == AtomicMemoryRepository.CHAT_SOURCE && window != null && window !in windows &&
                         (sourceOwners[window] ?: (archive.atomHeader(Uuid.parse(window))?.assistantId == actor)

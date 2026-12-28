@@ -73,10 +73,21 @@ internal fun unrefinedLiteralEcho(summary: String, primary: String, author: Stri
     val parsed = claims(primary, compact(author))
     val claim = parsed?.singleOrNull()
     val noPadding = primary.trim().replace(ending, "").trim() == clean(primary)
-    // A small, complete predicate with no omitted subject/target or conversational
-    // padding was already atomic. Exact longer narration is not proven distilled.
-    return !(claim != null && claim.subject.isNotBlank() && claim.target !in setOf("", "@reference") &&
-        noPadding && raw.length <= 16 && !reported.containsMatchIn(primary))
+    // A compact contrast between two objects of the same preference is already
+    // a single useful comparison. Preserve both poles, rather than forcing the
+    // model to remove one or to invent a paraphrase merely to pass a rule.
+    val contrast = parsed?.takeIf { it.size == 2 }?.let { pair ->
+        val a = pair[0]; val b = pair[1]
+        a.subject == b.subject && a.subject.isNotBlank() &&
+            setOf(a.action, b.action) == setOf("喜欢", "不喜欢") &&
+            a.target !in setOf("", "@reference") && b.target !in setOf("", "@reference") &&
+            a.target != b.target && raw.length <= 24 &&
+            predicateGrounded(summary, primary, emptyList(), author, complete = true)
+    } == true
+    // Long narration or unrelated multi-fact echo is not proven distilled.
+    val alreadyAtomic = claim != null && claim.subject.isNotBlank() &&
+        claim.target !in setOf("", "@reference") && raw.length <= 16
+    return !((alreadyAtomic || contrast) && noPadding && !reported.containsMatchIn(primary))
 }
 
 internal fun predicateGrounded(summary: String, primary: String, context: List<String>, author: String? = null,

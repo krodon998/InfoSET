@@ -35,16 +35,33 @@ jobs:
       - name: Compile and run scoped JVM tests
         run: |
           chmod +x gradlew
-          bash scripts/verify-tool-recovery.sh :app:testGithubDebugUnitTest \
+          bash scripts/verify-tool-recovery.sh --continue :app:testGithubDebugUnitTest \
             --tests '*CrossGalaxyDecisionPlannerTest' --tests '*CrossGalaxyDecisionGateTest' --tests '*ReviewRetentionAuditTest' --tests '*MemoryReviewReadCohortTest' --tests '*ReviewUsageReceiptTest' --tests '*MemorySpendingTest' --tests '*AtomEvidenceTest' --tests '*DreamRulesTest' --tests '*V1252CompoundReviewTest' --tests '*VerifiedAtomSplitTest' --tests '*FullReviewBudgetTest' --tests '*UnverifiedSynthesisReviewTest' --tests '*GalaxyAuditCacheLayoutTest' --tests '*DriftBatchPlanningTest' --tests '*MemoryReferenceIndexTest' --tests '*MemoryConsolidationSchedulerTest' --tests '*MemoryWorkObserverTest' --tests '*DriftDisclosureTest' --tests '*ReviewDispositionReuseTest' --tests '*ReviewPagePlanningTest' --tests '*ReviewOutputRecoveryTest' --tests '*ReviewUncertaintyTest' --tests '*MemoryPromptCacheTest' --tests '*ReviewCandidatePlanTest' --tests '*GroupSynthesisTest' --tests '*ReviewSourceFingerprintsTest' \
             --tests '*AtomSemanticValidationTest' --tests '*RecallIntentTest' --tests '*ReviewStartSelectionTest' --tests '*MemoryStepObservationTest' --tests '*DreamReadinessTest' --tests '*ReviewProgressTest' --tests '*IncrementalReviewTest' --tests '*ScopedLedgerCoverageTest' --tests '*ReviewLedgerTest' --tests '*GalaxyReviewStatusTest' --tests '*V85ReviewCheckpointTest' --tests '*AtomDispatchFenceTest' --tests '*ReviewBridgePlannerTest' \
             :ai:testDebugUnitTest --tests '*MemorySingleDispatchTest' :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
+      # Preserve the JVM failure on this job; independently runnable device
+      # gates must not disappear just because one JVM assertion was red.
+      - name: Check disposable emulator APKs
+        id: devicebuild
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          if [[ -n "$(find app/build/outputs/apk/github/debug -type f -iname '*x86_64*.apk' -size +0c -print -quit 2>/dev/null)" && -n "$(find app/build/outputs/apk/androidTest/github/debug -type f -iname '*.apk' -size +0c -print -quit 2>/dev/null)" ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::error::The two installable emulator test APKs were not produced; device coverage is unverified."
+            exit 1
+          fi
       - name: Enable emulator acceleration
+        id: acceleration
+        if: ${{ !cancelled() && steps.devicebuild.outputs.ready == 'true' }}
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
+        if: ${{ !cancelled() && steps.acceleration.outcome == 'success' && steps.devicebuild.outputs.ready == 'true' }}
         with:
           api-level: 35
           target: default

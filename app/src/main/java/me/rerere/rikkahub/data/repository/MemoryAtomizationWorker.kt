@@ -1206,7 +1206,8 @@ internal data class StarReview(
 /** Emit the stable, authorised destination catalogue ahead of per-page material.
  * Prefix reuse is opportunistic; only provider usage can prove a billed cache hit. */
 internal fun galaxyAuditInput(source: MemoryGalaxy, editable: List<MemoryGalaxy>,
-    batch: List<me.rerere.rikkahub.data.model.MemoryAtom>, reference: String): JsonObject =
+    batch: List<me.rerere.rikkahub.data.model.MemoryAtom>, reference: String,
+    recoveredEvidence: Map<String, String> = emptyMap()): JsonObject =
     buildJsonObject {
         put("source", source.name.take(80))
         put("destinations", buildJsonArray {
@@ -1222,7 +1223,10 @@ internal fun galaxyAuditInput(source: MemoryGalaxy, editable: List<MemoryGalaxy>
                 if (atom.sourceKind == "MANUAL") put("source_kind", "local_authored_note")
                 put("in_source", atom.id in source.atomIds)
                 put("homes", buildJsonArray { editable.forEachIndexed { i, g -> if (atom.id in g.atomIds) add(i) } })
-                put("quotes", atom.reviewEvidence())
+                // Recovered legacy evidence is the current complete authorised
+                // source, not the old clipped display. Planning uses this same
+                // full string; an oversized source is refused, never truncated.
+                put("quotes", recoveredEvidence[atom.id] ?: atom.reviewEvidence())
                 put("topic", atom.topic?.take(60)); put("tags", atom.tags.joinToString().take(160))
                 put("occurred_at", atom.occurredAt)
                 put("event", atom.event?.take(80))
@@ -1265,6 +1269,7 @@ internal suspend fun auditGalaxy(
     keptReasons: MutableMap<String, String>? = null,
     modelEvidence: MutableList<Pair<String, String?>>? = null,
     disclosedTransfers: Boolean = false,
+    recoveredEvidence: Map<String, String> = emptyMap(),
     beforeDispatch: (suspend () -> Unit)? = null,
 ): List<StarReview> {
     require(source.status == "ACTIVE" && source.lockLevel != "FIXED")
@@ -1283,7 +1288,7 @@ internal suspend fun auditGalaxy(
         val settings = store.awaitLoaded()
         val actor = requireNotNull(settings.getAssistantById(actorId))
         check(actor.memoryId == source.memoryId && actor.enableMemory && actor.atomizationModelEnabled)
-        val input = galaxyAuditInput(source, editable, batch, reference)
+        val input = galaxyAuditInput(source, editable, batch, reference, recoveredEvidence)
         val task = "galaxy-review/" + UUID.randomUUID()
         val answer = try {
             runtime.executeSingleStep(
@@ -1303,7 +1308,7 @@ internal suspend fun auditGalaxy(
                     if (actual != null) {
                         try {
                             actual.requireOutboundFits(me.rerere.rikkahub.data.ai.ContextComposer.estimateTokens(outbound) +
-                                reviewExtraInstructionTokens(settings, actorId), reviewPageDemand(batch))
+                                reviewExtraInstructionTokens(settings, actorId), reviewPageDemand(batch, recoveredEvidence))
                         } catch (_: ReviewPagePlanningException) {
                             throw ReviewPageOutputFailure("复核页超出当前模型容量，尚未发出请求", sent = false)
                         }

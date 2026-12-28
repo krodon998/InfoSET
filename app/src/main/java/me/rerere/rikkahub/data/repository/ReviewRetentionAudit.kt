@@ -37,6 +37,7 @@ internal fun ReviewProgress.retentionAudit(): ReviewRetentionAudit? {
         startup(startBreakdown.unauthorized, "初始无权或私密")
         startup(startBreakdown.protectedCount, "初始受保护")
         startup(startBreakdown.ineligible, "初始不适合复核")
+        startup(legacyLocatorOnlyCount, "来源可定位，但旧摘录不足以证实正文")
     }
     return ReviewRetentionAudit(categories, retainedReasons.size, unverifiableOriginals, notes.size,
         stayedIndependent.takeIf { retainedReasons.isEmpty() } ?: 0)

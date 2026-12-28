@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.data.repository
 
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.rikkahub.data.model.MemoryAtom
 import org.junit.Assert.*
 import org.junit.Test
@@ -9,12 +12,12 @@ class ReviewSourceFingerprintsTest {
     private val a = "$window#12345678-1234-1234-1234-123456789abd"
     private val b = "$window#12345678-1234-1234-1234-123456789abe"
     private val edges = setOf("CHAT" to a, "CHAT" to b)
-    private val atom = MemoryAtom("atom", "library", "偏好蓝色星图", sourceKind = "CHAT",
-        sourceRef = a, sourceExcerpt = "隐：「喜欢蓝色」\nAire：「蓝色星图」",
+    private val atom = MemoryAtom("atom", "library", "隐喜欢蓝色星图", sourceKind = "CHAT",
+        sourceRef = a, sourceExcerpt = "隐：「我喜欢蓝色星图」\nAire：「蓝色星图怎么样？」",
         createdAt = 1L, updatedAt = 1L)
     private fun proof(ref: String, text: String, speaker: String?, grant: String = "grant-v1") =
         ReviewSourceProof(EvidenceLine(ref, text, speaker, atomDigest(text)), grant, "clock")
-    private val live = mapOf(a to proof(a, "我喜欢蓝色的界面", null), b to proof(b, "画蓝色星图", "Aire"))
+    private val live = mapOf(a to proof(a, "我喜欢蓝色星图。今天看了图册。", null), b to proof(b, "蓝色星图怎么样？", "Aire"))
 
     @Test fun exactDuplicatesNeedActualSameAuthorAndAnUnambiguousFact() {
         val text = "我喜欢薄荷茶"
@@ -60,8 +63,8 @@ class ReviewSourceFingerprintsTest {
         assertNotNull(stamp)
         assertNull(reviewSourceFingerprint(atom, edges, live - b))
         assertNull(reviewSourceFingerprint(atom, edges, live + (a to proof(a, "更喜欢红色", null))))
-        assertNull(reviewSourceFingerprint(atom, edges, live + (b to proof(b, "蓝色星图", null))))
-        assertNull(reviewSourceFingerprint(atom.copy(sourceExcerpt = "隐：「喜欢蓝色」"), edges, live))
+        assertNull(reviewSourceFingerprint(atom, edges, live + (b to proof(b, "蓝色星图怎么样？", null))))
+        assertNull(reviewSourceFingerprint(atom.copy(sourceExcerpt = "隐：「我喜欢蓝色星图」"), edges, live))
         assertNull(reviewSourceFingerprint(atom, edges + ("MARKDOWN" to "file"), live))
         assertNull(reviewSourceFingerprint(atom, edges - ("CHAT" to a), live))
     }
@@ -69,7 +72,7 @@ class ReviewSourceFingerprintsTest {
     @Test fun oldExcerptCannotReauthorizeWhenItsContextNowDeniesOrAttributesTheClaim() {
         val fact = atom.copy(statement = "喜欢蓝色", sourceExcerpt = "喜欢蓝色")
         val single = setOf("CHAT" to a)
-        assertNotNull(reviewSourceFingerprint(fact, single, mapOf(a to proof(a, "我喜欢蓝色", null))))
+        assertNotNull(reviewSourceFingerprint(fact, single, mapOf(a to proof(a, "我喜欢蓝色", null).copy(authorKey = "USER"))))
         assertNull(reviewSourceFingerprint(fact, single, mapOf(a to proof(a, "我不喜欢蓝色", null))))
         assertNull(reviewSourceFingerprint(fact.copy(sourceExcerpt = "隐：「喜欢蓝色」"), single,
             mapOf(a to proof(a, "她表示喜欢蓝色", null))))
@@ -78,15 +81,15 @@ class ReviewSourceFingerprintsTest {
     @Test fun editOutsideQuotationOrGrantChangeInvalidatesEvenIfQuoteRemains() {
         val stamp = reviewSourceFingerprint(atom, edges, live)
         assertNotEquals(stamp, reviewSourceFingerprint(atom, edges,
-            live + (a to proof(a, "我喜欢蓝色的窗框", null))))
+            live + (a to proof(a, "我喜欢蓝色星图。昨天看了图册。", null))))
         assertNotEquals(stamp, reviewSourceFingerprint(atom, edges,
-            live + (a to proof(a, "我喜欢蓝色的界面", null, "grant-v2"))))
+            live + (a to proof(a, "我喜欢蓝色星图。今天看了图册。", null, "grant-v2"))))
         assertNotEquals(stamp, reviewSourceFingerprint(atom, edges,
             live + (a to live.getValue(a).copy(clock = "new"))))
     }
 
     @Test fun rawMultiSourceDisplayAndVerifiedCappedLineageKeepCanonicalHash() {
-        val raw = atom.copy(sourceExcerpt = "喜欢蓝色\n蓝色星图")
+        val raw = atom.copy(sourceExcerpt = "我喜欢蓝色星图\n蓝色星图怎么样？")
         assertEquals(reviewSourceFingerprint(atom, edges, live), reviewSourceFingerprint(raw, edges, live))
         val common = "蓝色星图"
         val shared = mapOf(a to proof(a, common, null), b to proof(b, common, "Aire"))
@@ -110,7 +113,54 @@ class ReviewSourceFingerprintsTest {
         assertNull(reviewChatReference("$a#extra"))
         assertNull(reviewSourceFingerprint(atom.copy(sourceRef = "old-window#old-message"),
             setOf("CHAT" to "old-window#old-message"), emptyMap()))
-        assertNull(reviewSourceFingerprint(atom.copy(sourceExcerpt = "隐：「喜欢蓝色」\nAire：「蓝色"), edges, live))
-        assertNotNull(reviewSourceFingerprint(atom.copy(sourceExcerpt = "喜欢蓝色"), setOf("CHAT" to a), live))
+        assertNull(reviewSourceFingerprint(atom.copy(sourceExcerpt = "隐：「我喜欢蓝色星图」\nAire：「蓝色"), edges, live))
+        assertNotNull(reviewSourceFingerprint(atom.copy(sourceExcerpt = "我喜欢蓝色星图"), setOf("CHAT" to a), live))
+    }
+
+    @Test fun clippedLegacyPointersCanLocateButNeverBecomeAutomaticFactProofs() {
+        val stale = atom.copy(statement = "偏好蓝色星图", sourceExcerpt = "隐：「喜欢蓝色」\nAire：「蓝色星图」")
+        val originals = mapOf(a to proof(a, "我喜欢蓝色的界面", null), b to proof(b, "画蓝色星图", "Aire"))
+        assertNull(reviewSourceFingerprint(stale, edges, originals))
+        val locator = reviewSourceLocatorFingerprint(stale, edges, originals)
+        assertNotNull(locator)
+        assertNotEquals(locator, reviewSourceLocatorFingerprint(stale, edges,
+            originals + (a to proof(a, "我喜欢蓝色的窗框", null))))
+        assertNull(reviewSourceLocatorFingerprint(stale, edges, originals - b))
+        assertNull(reviewSourceLocatorFingerprint(stale, edges, originals + (b to proof(b, "画蓝色星图", null))))
+        val tea = atom.copy(statement = "我喜欢红茶", sourceExcerpt = "隐：「我喜欢红茶」")
+        val teaSource = mapOf(a to proof(a,"我喜欢红茶色的头发",null).copy(authorKey = "USER"))
+        assertNotNull(reviewSourceLocatorFingerprint(tea, setOf("CHAT" to a), teaSource))
+        assertNull(reviewSourceFingerprint(tea, setOf("CHAT" to a), teaSource))
+        assertFalse(reviewClaimAttribution(tea, setOf("CHAT" to a), teaSource)!!.schemaGrounded)
+        val repaired = tea.copy(statement = "隐喜欢红茶色的头发")
+        val complete = mutableListOf<String>()
+        val recovered = reviewSourceFingerprint(repaired, setOf("CHAT" to a), teaSource, onRecovered = { complete.add(it) })
+        assertNotNull("complete current source independently proves the entire existing atom", recovered)
+        assertEquals(listOf("隐：「我喜欢红茶色的头发」"), complete)
+        val galaxy = MemoryGalaxy("g", "library", "偏好", null, null, "user", 1, 1, setOf(repaired.id))
+        val wire = mapOf(repaired.id to complete.single())
+        val json = galaxyAuditInput(galaxy, emptyList(), listOf(repaired), "", wire)
+        assertEquals(complete.single(), json.getValue("stars").jsonArray.single().jsonObject.getValue("quotes").jsonPrimitive.content)
+        assertEquals("隐：「我喜欢红茶」", repaired.sourceExcerpt) // no database/display rewrite
+        assertTrue(reviewPageDemand(repaired, complete.single()).legacyMaterial > reviewPageDemand(repaired).legacyMaterial)
+        val longProof = "原".repeat(13_000) + "我不喜欢红茶"
+        assertEquals(longProof, galaxyAuditInput(galaxy, emptyList(), listOf(repaired), "", mapOf(repaired.id to longProof))
+            .getValue("stars").jsonArray.single().jsonObject.getValue("quotes").jsonPrimitive.content)
+        assertFalse(ReviewPageBudget.legacy().fits(reviewPageDemand(repaired, longProof)))
+        val neverProjected = mutableListOf<String>()
+        assertNull(reviewSourceFingerprint(tea, setOf("CHAT" to a), teaSource, onRecovered = { neverProjected.add(it) }))
+        assertTrue(neverProjected.isEmpty())
+        val changed = mapOf(a to proof(a, "我不喜欢红茶色的头发", null).copy(authorKey = "USER"))
+        assertNull(reviewSourceFingerprint(repaired, setOf("CHAT" to a), changed, onRecovered = { neverProjected.add(it) }))
+        assertTrue(neverProjected.isEmpty())
+        assertNotEquals(recovered, reviewSourceLocatorFingerprint(repaired, setOf("CHAT" to a), teaSource))
+        assertNull(reviewSourceFingerprint(repaired, setOf("CHAT" to a), teaSource.mapValues { (_, p) -> p.copy(authorKey = null) }))
+        val sameSpeaker = originals.mapValues { (_, p) -> p.copy(authorKey = "USER") }
+        assertNull("lexical overlap alone still cannot establish a stitched fact", reviewSourceFingerprint(stale, edges, sameSpeaker))
+        for (text in listOf("我不喜欢红茶", "朋友问我喜欢红茶还是咖啡", "我喜欢红茶吗？", "我喜欢红茶。现在不喜欢了。"))
+            assertNull(text, reviewSourceLocatorFingerprint(tea, setOf("CHAT" to a), mapOf(a to proof(a,text,null))))
+        val strict = reviewSourceFingerprint(atom, edges, live)
+        assertNotNull(strict)
+        assertNotEquals(strict, reviewSourceLocatorFingerprint(atom, edges, live))
     }
 }

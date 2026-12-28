@@ -85,10 +85,11 @@ internal fun reviewCandidatePages(
     authorized: List<MemoryAtom>,
     semantic: Map<String, List<String>> = emptyMap(),
     budget: ReviewPageBudget = ReviewPageBudget.legacy(),
+    recoveredEvidence: Map<String, String> = emptyMap(),
 ): List<List<String>> {
     val rows = authorized.distinctBy { it.id }
     if (rows.isEmpty()) return emptyList()
-    val costs = rows.map { reviewPageDemand(it) }
+    val costs = rows.map { reviewPageDemand(it, recoveredEvidence[it.id]) }
     // Fail locally before returning any partial plan if even one frozen member
     // cannot fit. The caller can preserve the selection for another route.
     costs.forEach(budget::requireFits)
