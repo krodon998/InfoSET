@@ -26,6 +26,7 @@ import me.rerere.rikkahub.data.runtime.MemoryWorkKey
 import me.rerere.rikkahub.data.runtime.MemoryWorkPhase
 import me.rerere.rikkahub.data.runtime.MemoryWorkText
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.View
 import me.rerere.hugeicons.stroke.ArrowLeft01
 import me.rerere.hugeicons.stroke.ArrowDown01
 import org.koin.compose.koinInject
@@ -40,11 +41,17 @@ internal fun MemoryWorkStatusLabel(
     style: TextStyle = MaterialTheme.typography.bodySmall,
 ) {
     var open by rememberSaveable(owner, library, taskKeys.sorted().joinToString("|")) { mutableStateOf(false) }
-    Text(
-        text, modifier = modifier.testTag("memory.workObserver.entry")
-            .combinedClickable(enabled = taskKeys.isNotEmpty(), onClick = { open = true }),
-        color = color, style = style, maxLines = 2, overflow = TextOverflow.Ellipsis,
-    )
+    if (taskKeys.isEmpty()) {
+        Text(text, modifier = modifier, color = color, style = style, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        return
+    }
+    Row(modifier = modifier.testTag("memory.workObserver.entry")
+        .combinedClickable(onClickLabel = "旁观本项工作", onClick = { open = true }),
+        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(HugeIcons.View, contentDescription = "旁观本项工作", modifier = Modifier.size(16.dp),
+            tint = if (color == androidx.compose.ui.graphics.Color.Unspecified) MaterialTheme.colorScheme.primary else color)
+        Text(text, color = color, style = style, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
     if (open) MemoryWorkObserverPage(owner, library, taskKeys, text, active) { open = false }
 }
 

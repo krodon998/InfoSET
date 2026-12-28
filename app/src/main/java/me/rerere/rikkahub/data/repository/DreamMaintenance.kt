@@ -302,8 +302,11 @@ class DreamMaintenance internal constructor(
     )
 
     /** Selection is captured by this closure. Model input cannot choose the actor or a different library. */
-    internal fun tool(library: String, actor: Uuid, rows: List<MemoryAtom>, touched: MutableSet<String>): Tool {
-        require(rows.size <= 16)
+    internal fun tool(library: String, actor: Uuid, rows: List<MemoryAtom>, touched: MutableSet<String>,
+        assignmentPage: Boolean = false): Tool {
+        // Assignment may present more selected atoms, but each invocation still
+        // performs at most sixteen already-authorized edits and cannot escape byId.
+        require(rows.size <= if (assignmentPage) 64 else 16)
         val byId = rows.associateBy { it.id }
         return Tool(
             name = "memory_dream_tidy",

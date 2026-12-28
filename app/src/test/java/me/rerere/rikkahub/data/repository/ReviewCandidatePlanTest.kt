@@ -88,6 +88,68 @@ class ReviewCandidatePlanTest {
         assertTrue(reviewCandidatePages(selected, reverseOnly).any { it.containsAll(listOf(first.id, peer.id)) })
     }
 
+    @Test fun twoHopBridgeGroupsComplementaryDistantMembersInOnePage() {
+        val first = atom("old", "纸质书")
+        val middle = atom("transition", "更换阅读设备", relations = listOf(first.id))
+        val last = atom("new", "平板读小说", relations = listOf(middle.id))
+        // Both edges are valid candidate hints, but endpoints share no direct keys.
+        assertFalse(candidateRetrievalKeys(first).any { it in candidateRetrievalKeys(last) })
+        val fillers = (0 until 33).map { atom("noise$it", "z$it") }
+        val pages = reviewCandidatePages(listOf(first) + fillers + listOf(middle, last))
+        assertTrue(pages.any { it.containsAll(listOf(first.id, middle.id, last.id)) })
+        assertFalse(sameFact(first, last))
+        assertEquals(36, pages.flatten().distinct().size)
+    }
+
+    @Test fun noPageCrossesLibrariesAndHintsCannotExpandSelection() {
+        val a = atom("a", "图书馆座位", topic = "阅读")
+        val b = atom("b", "英文小说", topic = "阅读", relations = listOf(a.id), library = "other")
+        val c = atom("c", "阅读设备", relations = listOf(b.id, "outside"))
+        val selected = listOf(a, b, c)
+        val pages = reviewCandidatePages(selected, mapOf(a.id to listOf(b.id, "outside"), b.id to listOf(c.id)))
+        val byId = selected.associateBy { it.id }
+        assertTrue(pages.all { page -> page.map { byId.getValue(it).memoryId }.distinct().size == 1 })
+        assertEquals(selected.map { it.id }.toSet(), pages.flatten().toSet())
+        assertEquals(selected.size, pages.flatten().size)
+    }
+
+    @Test fun fiveThousandSyntheticAtomsPreserveScopeWhileRecoveringCrossBatchChains() {
+        val chainCount = 1_000
+        val old = (0 until chainCount).map { atom("old$it") }
+        val middle = (0 until chainCount).map { atom("transition$it", relations = listOf(old[it].id)) }
+        val recent = (0 until chainCount).map { atom("recent$it", relations = listOf(middle[it].id)) }
+        val unrelated = (0 until 2_000).map { atom("noise$it") }
+        val selected = old + middle + recent + unrelated
+        // In this fixture only relation keys connect members. Reproduce the old
+        // seed-only planner's exact grouping: old + transition, then the unused
+        // recent and unrelated rows in selection order. No generic/semantic keys.
+        val legacyStart = System.nanoTime()
+        val legacyPages = ((0 until chainCount).flatMap { listOf(old[it].id, middle[it].id) } +
+            (recent + unrelated).map { it.id }).chunked(16)
+        val legacyMs = (System.nanoTime() - legacyStart) / 1_000_000
+        val start = System.nanoTime()
+        val pages = reviewCandidatePages(selected)
+        val elapsedMs = (System.nanoTime() - start) / 1_000_000
+        fun wholeChains(candidatePages: List<List<String>>): Int {
+            val pageFor = candidatePages.flatMapIndexed { page, ids -> ids.map { it to page } }.toMap()
+            return (0 until chainCount).count {
+                pageFor[old[it].id] == pageFor[middle[it].id] && pageFor[old[it].id] == pageFor[recent[it].id]
+            }
+        }
+        val legacyCoverage = wholeChains(legacyPages)
+        val coverage = wholeChains(pages)
+        println("5k candidate fixture: seed-only layout=${legacyPages.size} pages/$legacyCoverage whole chains " +
+            "(layout construction only ${legacyMs}ms); bounded planner=${pages.size} pages/$coverage whole chains/" +
+            "${elapsedMs}ms")
+        assertEquals(0, legacyCoverage)
+        assertEquals(chainCount, coverage)
+        assertEquals(5_000, pages.flatten().size)
+        assertEquals(selected.map { it.id }.toSet(), pages.flatten().toSet())
+        assertTrue(pages.all { it.isNotEmpty() && it.size <= 16 })
+        assertEquals(313, legacyPages.size)
+        assertEquals(325, pages.size)
+    }
+
     @Test fun unrelatedOrderAndEmptyInputAreStable() {
         val selected = (0 until 40).map { atom("id$it", "z$it") }
         assertTrue(reviewCandidatePages(emptyList()).isEmpty())

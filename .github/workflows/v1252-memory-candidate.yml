@@ -1,0 +1,64 @@
+name: InfoSET · V1252 isolated memory reliability
+on:
+  push:
+    branches: [fix/v1252-memory-progress-dedup]
+permissions:
+  contents: read
+concurrency:
+  group: infoset-v1252-memory-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  INFOSET_CENTRAL_MIRROR: google
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+      - working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compile and run scoped JVM tests
+        run: |
+          chmod +x gradlew
+          bash scripts/verify-tool-recovery.sh :app:testGithubDebugUnitTest \
+            --tests '*ReviewRetentionAuditTest' --tests '*MemoryReviewReadCohortTest' --tests '*ReviewUsageReceiptTest' --tests '*MemorySpendingTest' --tests '*AtomEvidenceTest' --tests '*GalaxyAuditCacheLayoutTest' --tests '*DriftBatchPlanningTest' --tests '*MemoryReferenceIndexTest' --tests '*MemoryConsolidationSchedulerTest' --tests '*ReviewCandidatePlanTest' --tests '*GroupSynthesisTest' --tests '*ReviewSourceFingerprintsTest' \
+            --tests '*ReviewProgressTest' --tests '*IncrementalReviewTest' --tests '*ScopedLedgerCoverageTest' --tests '*ReviewLedgerTest' --tests '*GalaxyReviewStatusTest' --tests '*V85ReviewCheckpointTest' \
+            :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          cores: 2
+          ram-size: 4096
+          profile: pixel_6
+          script: bash scripts/test-v85-scoped-review.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: InfoSET-V1252-Changed-Screens-and-Tests
+          path: |
+            app/build/test-results/testGithubDebugUnitTest/TEST-*.xml
+            build/v85-review
+          retention-days: 7
+          if-no-files-found: error

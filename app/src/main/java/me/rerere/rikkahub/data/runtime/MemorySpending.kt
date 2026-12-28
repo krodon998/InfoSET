@@ -120,6 +120,8 @@ internal data class MemoryCharge(
     val pricing: MemoryCostPolicy = MemoryCostPolicy(),
     val writes30m: Int? = null, val writes12h: Int? = null, val writeTotal: Int? = null,
     val serviceTier: String? = null, val cacheEvidenceComplete: Boolean? = null,
+    // Distinguish known zero cached input from an omitted provider read receipt.
+    val cacheReadReported: Boolean? = null,
 ) {
     val counted get() = when {
         status == "费率待核" -> null
@@ -201,6 +203,7 @@ internal data class MemorySpending(
             row.copy(input = prompt, output = output, hits = hits, reasoning = reasoning, estimate = charge,
                 writes30m = writes30m, writes12h = writes12h, writeTotal = writeTotal, serviceTier = serviceTier,
                 cacheEvidenceComplete = readReported == true && (!policy.explicitWrite || verifiedTtl && writeReported == true),
+                cacheReadReported = readReported,
                 status = when {
                     unknownRate -> "费率待核"
                     failed -> "失败待核"

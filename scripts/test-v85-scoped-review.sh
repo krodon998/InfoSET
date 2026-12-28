@@ -20,8 +20,10 @@ run_test () {
 }
 run_test database me.rerere.rikkahub.data.repository.V85GroupedAtomMergeRoomTest 1
 run_test worker me.rerere.rikkahub.data.repository.V85ReviewWorkerLoopbackTest 1
-run_test ui me.rerere.rikkahub.ui.software.MemoryUniverseV85ReviewScopeComposeTest 3
-for name in InfoSET-V85-review-scope InfoSET-V85-whole-library-confirmation InfoSET-V85-production-review-scope InfoSET-V85-production-whole-disclosure InfoSET-V85-group-evidence; do
+run_test ui me.rerere.rikkahub.ui.software.MemoryUniverseV85ReviewScopeComposeTest 5
+run_test dispositions me.rerere.rikkahub.ui.software.ReviewRetentionAuditComposeTest 1
+run_test drift me.rerere.rikkahub.data.memory.MemoryUniverseP6Test#p6_backgroundConsolidationCreateAndUpdateWriteMinimalAssistantAudit 1
+for name in InfoSET-V85-review-scope InfoSET-V85-whole-library-confirmation InfoSET-V85-production-review-scope InfoSET-V85-production-whole-disclosure InfoSET-V85-group-evidence InfoSET-V1252-independent-review-0 InfoSET-V1252-independent-review-1 InfoSET-V1252-observed-review-timing InfoSET-V1252-galaxy-observer-preview; do
   adb exec-out run-as "$app" cat "cache/v85-review-frames/$name.png" > "$dir/$name.png"
   python3 -c 'import struct,sys; p=open(sys.argv[1],"rb").read(); assert p[:8]==bytes.fromhex("89504e470d0a1a0a") and min(struct.unpack(">II",p[16:24]))>=32 and len(p)>500' "$dir/$name.png"
 done

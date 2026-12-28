@@ -46,6 +46,8 @@ import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
 import me.rerere.rikkahub.data.memory.universe.UniverseActor
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryFile
+import me.rerere.rikkahub.data.ai.MemoryConsolidationStatus
+import me.rerere.rikkahub.data.ai.MemoryWorkLane
 import me.rerere.rikkahub.data.ai.galaxyLedgerPath
 import me.rerere.rikkahub.ui.components.ui.SetGlassAction
 import me.rerere.hugeicons.HugeIcons
@@ -284,8 +286,10 @@ internal fun GalaxyWorkspace(header: ArchiveActions, library: String, rows: List
         key(assistant.id, library, galaxy.id) {
             val session = remember { GalaxyReviews(app, assistant.id, library, galaxy.id) }
             val report = reviewReport(session)
+            val signal = report?.let { reviewSignal(session, it) }
             val detail = when {
                 report == null -> "未整理"
+                !report.done && !report.paused -> signal?.title ?: report.label
                 report.pending > 0 -> "待审 ${report.pending}"
                 report.failed -> "可重试"
                 report.done -> "上轮完成"
@@ -400,7 +404,7 @@ internal fun filterWorkspaceAtoms(rows: List<MemoryAtom>, galaxies: List<MemoryG
 @Composable
 internal fun AtomWorkspace(header: ArchiveActions, library: String, atoms: List<MemoryAtom>, galaxies: List<MemoryGalaxy>,
     source: String?, initial: String?, enabled: Boolean, running: Boolean,
-    ownerId: String, classify: (Set<String>) -> Unit, openAtom: ((String) -> Unit)? = null, onDecide: () -> Unit) {
+    ownerId: String, consolidation: MemoryConsolidationStatus, classify: (Set<String>) -> Unit, openAtom: ((String) -> Unit)? = null, onDecide: () -> Unit) {
     val db = koinInject<AppDatabase>()
     val edit = koinInject<MemoryAtomEditService>()
     val repository = koinInject<AtomicMemoryRepository>()
@@ -555,7 +559,15 @@ internal fun AtomWorkspace(header: ArchiveActions, library: String, atoms: List<
     if (showRemoved && enabled) {
         RemovedAtomsDialog(library, ownerId, edit) { showRemoved = false }
     }
-    if (running || busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    val drift = consolidation.progress(MemoryWorkLane.DRIFT)?.takeIf { it.owner == ownerId }
+    val last = consolidation.lastDrift?.takeIf { it.owner == ownerId }
+    if (drift != null || last != null) {
+        val shown = requireNotNull(drift ?: last)
+        MemoryWorkStatusLabel(shown.label(), ownerId, library, setOfNotNull(drift?.taskKey), active = drift != null)
+    }
+    if (drift != null && drift.total > 0)
+        LinearProgressIndicator(progress = { drift.completed.toFloat() / drift.total }, modifier = Modifier.fillMaxWidth())
+    else if (drift != null || busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     MemoryNotice(note) { note = "" }
     if (rows.isEmpty()) Text(if (duplicates) "当前范围没有相同原文" else "当前范围没有可整理的原子")
     rows.take(count).forEach { atom ->
@@ -604,7 +616,7 @@ internal fun AtomWorkspace(header: ArchiveActions, library: String, atoms: List<
                                 FilterChip(cap == limit, { cap = limit }, { Text(if (limit == Int.MAX_VALUE) "全部" else "$limit 颗") })
                             }
                         }
-                        Text("约 ${(group.size + 15) / 16} 批，每批最多 16 颗。每批可能多次调用模型。只补充星系归属，保留现有分类和长期摘要。")
+                        Text("将按所选原子的长度和模型可用额度分批。开始后可看实际批数；一批可能多次调用模型。归类不等于合并。")
                     }
                     "删除" -> Text("从记忆库删除所选原子，保留聊天原文。")
                     "重要" -> Text(if (clearImportance) "取消所选原子的重要标记？" else "标记为重要记忆？不会自动将它们设为常驻候选。")
@@ -675,11 +687,25 @@ internal enum class GalaxyReviewMode(val label: String, val full: Boolean, val w
     FULL_LIBRARY("整库全量", true, true),
 }
 
+// The scheduler's running flag describes the entire library, not this galaxy's
+// WorkManager chain. A separate scoped review may be started while it is busy.
+internal fun GalaxyReviewMode.canStartWhileLibraryBusy(libraryBusy: Boolean): Boolean =
+    !whole || !libraryBusy
+
+internal fun me.rerere.rikkahub.data.repository.ReviewBatchTiming.observedLabel(): String? {
+    if (batches <= 0) return null
+    fun duration(ms: Long): String = if (ms < 1_000) "<1 秒" else "${ms / 1_000} 秒"
+    return "已计时 $batches 批 · 最近准备 ${duration(lastMillis)}" +
+        if (batches > 1) " · 平均 ${duration(averageMillis)}" else ""
+}
+
 @Composable
-internal fun GalaxyReviewScopePicker(mode: GalaxyReviewMode, enabled: Boolean, select: (GalaxyReviewMode) -> Unit) {
+internal fun GalaxyReviewScopePicker(mode: GalaxyReviewMode, enabled: Boolean,
+    libraryBusy: Boolean = false, select: (GalaxyReviewMode) -> Unit) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         GalaxyReviewMode.entries.forEach { item ->
-            FilterChip(mode == item, { select(item) }, { Text(item.label) }, enabled = enabled,
+            FilterChip(mode == item, { select(item) }, { Text(item.label) },
+                enabled = enabled && item.canStartWhileLibraryBusy(libraryBusy),
                 modifier = Modifier.testTag("memory.review.scope/" + item.name))
         }
     }
@@ -691,10 +717,11 @@ internal fun GalaxyReviewScopePicker(mode: GalaxyReviewMode, enabled: Boolean, s
 }
 
 @Composable
-internal fun WholeLibraryReviewConfirmation(cancel: () -> Unit, confirm: () -> Unit) {
+internal fun WholeLibraryReviewConfirmation(cancel: () -> Unit, confirm: () -> Unit, enabled: Boolean = true) {
     SoftwareAlertDialog(onDismissRequest = cancel, title = { Text("整库全量复核？") },
         text = { Text("将复核当前记忆库的所有合规记忆，包括其他星系与未分类原子；可能产生跨星系统合。私密、受保护或固定的内容不参与。只授权本轮复核，不开启全局工具权限。") },
-        confirmButton = { TextButton(confirm, modifier = Modifier.testTag("memory.review.scope.confirm")) { Text("开始整库复核") } },
+        confirmButton = { TextButton(confirm, modifier = Modifier.testTag("memory.review.scope.confirm"),
+            enabled = enabled) { Text("开始整库复核") } },
         dismissButton = { TextButton(cancel) { Text("取消") } })
 }
 
@@ -1236,6 +1263,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
     if (confirmWhole) WholeLibraryReviewConfirmation(
         cancel = { confirmWhole = false },
         confirm = { confirmWhole = false; startReview() },
+        enabled = !running && !busy && loaded && enabled,
     )
     fun close() {
         if (busy) return
@@ -1372,10 +1400,14 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                         Modifier.weight(1f).testTag("memory.review.status"),
                         textAlign = androidx.compose.ui.text.style.TextAlign.End)
                 }
+                p?.batchTiming?.observedLabel()?.let {
+                    Text(it, Modifier.testTag("memory.review.observedTiming"), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 if (p != null && p.wholeLibrary) Text("本轮范围：整库全量", Modifier.testTag("memory.review.currentScope"))
                 else if (p != null && p.fullReview) Text("本轮范围：本星系全量", Modifier.testTag("memory.review.currentScope"))
                 if (p == null || p.done && changes.isEmpty()) {
-                    GalaxyReviewScopePicker(reviewMode, loaded && !busy && !running && enabled) { reviewMode = it }
+                    GalaxyReviewScopePicker(reviewMode, loaded && !busy && enabled, libraryBusy = running) { reviewMode = it }
                 }
                 if (!enabled) Text(when {
                     !assistant.enableMemory -> "在基础与共享里开启记忆。"
@@ -1384,6 +1416,10 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                     else -> "星系已归档。"
                 })
                 if (p != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ReviewRetentionAuditCard(p, onOpenAtomArchive = openAtoms)
+                        GalaxyReviewUsageReceipt(session, p)
+                    }
                     if (!p.readyForDecision) LinearProgressIndicator(progress = {
                         if (p.bindingLedger) p.ledgerCursor.toFloat() / p.ledgerIds.size.coerceAtLeast(1)
                         else p.completed.toFloat() / p.total.coerceAtLeast(1)
@@ -1457,8 +1493,8 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
         controls = {
             val count = picked.count { it.retireReason != null }
             FilledTonalButton(enabled = loaded && result != null && !busy && signal?.checking != true && (pause || enabled && when {
-                p == null -> !running && (reviewMode.whole || page.isNotEmpty())
-                p.done -> changes.isEmpty() && !running
+                p == null -> reviewMode.canStartWhileLibraryBusy(running) && (reviewMode.whole || page.isNotEmpty())
+                p.done -> changes.isEmpty() && reviewMode.canStartWhileLibraryBusy(running)
                 else -> true
             }), onClick = {
                 if (p == null || p.done) {

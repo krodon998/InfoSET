@@ -15,6 +15,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import me.rerere.rikkahub.data.model.Conversation
@@ -78,11 +79,38 @@ internal operator fun MemoryConsolidationRun.plus(next: MemoryConsolidationRun):
     )
 }
 
+enum class MemoryWorkLane(val label: String) {
+    DRIFT("漂流归类"), DREAM("做梦"), REVIEW("星系复核"), LEDGER("更新账本"), DECISION("记忆决策"), SYNC("整理账本增量"), GENERAL("记忆整理")
+}
+
+/** Only in-process coordination metadata, never prompt contents or permission. */
+data class MemoryLaneProgress(
+    val lane: MemoryWorkLane, val phase: String = "准备中", val owner: String? = null,
+    val taskKey: String? = null, val completed: Int = 0, val total: Int = 0,
+    val atoms: Int = 0,
+) {
+    fun label() = buildString {
+        append(lane.label).append(" · ").append(phase)
+        if (total > 0) append(" · 已处理 ").append(completed).append('/').append(total).append(" 批（共 ").append(atoms).append(" 颗）")
+    }
+}
+
+internal class MemoryLaneReporter(val update: (MemoryLaneProgress) -> Unit) :
+    kotlin.coroutines.AbstractCoroutineContextElement(Key) {
+    companion object Key : kotlin.coroutines.CoroutineContext.Key<MemoryLaneReporter>
+}
+
 data class MemoryConsolidationStatus(
     val pendingTurns: Int = 0,
-    val running: Boolean = false,
     val lastRun: MemoryConsolidationRun? = null,
-)
+    val active: MemoryLaneProgress? = null,
+    // The manual request may still be scanning or waiting on another lock holder.
+    val requested: MemoryLaneProgress? = null,
+    val lastDrift: MemoryLaneProgress? = null,
+) {
+    val running get() = active != null || requested != null
+    fun progress(lane: MemoryWorkLane) = active?.takeIf { it.lane == lane } ?: requested?.takeIf { it.lane == lane }
+}
 
 /** A source galaxy can finish while the distinct global decision waits for unrelated stale pages. */
 data class ReviewLedgerOutcome(val complete: Boolean, val globalDeferred: Boolean = false)
@@ -169,6 +197,7 @@ class MemoryConsolidationScheduler(
     private val pending = mutableMapOf<String, Map<Uuid, PendingMemoryConversation>>()
     private val timers = mutableMapOf<String, Job>()
     private val runLocks = mutableMapOf<String, Mutex>()
+    private val fullReadGroups = mutableMapOf<String, MemoryReviewReadCohort>()
 
     // 上次整理失败、之后还没有新轮次的记忆库
     private val failed = mutableSetOf<String>()
@@ -186,11 +215,11 @@ class MemoryConsolidationScheduler(
 
     private suspend fun publish(memoryId: String, actor: Uuid, galaxyId: String?, decide: Boolean): Int =
         synchronized(lock) { runLocks.getOrPut(memoryId) { Mutex() } }.withLock {
-            updateStatus(memoryId) { it.copy(running = true) }
+            updateStatus(memoryId) { it.copy(active = MemoryLaneProgress(if (decide) MemoryWorkLane.DECISION else MemoryWorkLane.LEDGER, "处理中", actor.toString())) }
             try {
                 keepAlive.acquire().use { worker.publishLedger(memoryId, actor, galaxyId, decide) }
             } finally {
-                updateStatus(memoryId) { it.copy(running = false) }
+                updateStatus(memoryId) { it.copy(active = null) }
             }
         }
 
@@ -203,7 +232,7 @@ class MemoryConsolidationScheduler(
      * Imported entries already placed by the canonical importer only need new ledger pages. */
     internal suspend fun afterLedgerPull(memoryId: String, selection: Set<String>, owner: Uuid): Unit =
         synchronized(lock) { runLocks.getOrPut(memoryId) { Mutex() } }.withLock {
-            updateStatus(memoryId) { it.copy(running = true) }
+            updateStatus(memoryId) { it.copy(active = MemoryLaneProgress(MemoryWorkLane.SYNC, "处理中", owner.toString())) }
             try {
                 keepAlive.acquire().use {
                     for (batch in selection.chunked(16)) {
@@ -212,14 +241,34 @@ class MemoryConsolidationScheduler(
                     }
                     worker.publishLedger(memoryId, owner, null, true)
                 }
-            } finally { updateStatus(memoryId) { it.copy(running = false) } }
+            } finally { updateStatus(memoryId) { it.copy(active = null) } }
         }
 
     // A queue timeout has made no model call and is safe to reschedule. A timed-out
     // model call must be surfaced to the owner, never blindly replayed.
     internal class ReviewQueueBusy : Exception()
 
-    private suspend fun <T> reviewTurn(memoryId: String, step: suspend () -> T): T {
+    // Per-galaxy workers may coexist, but each page takes the same library write lane.
+    // A model timeout remains a genuine result; only pre-dispatch queue timeouts are replayable.
+    internal suspend fun <T> withGalaxyReviewLane(memoryId: String, step: suspend () -> T): T =
+        reviewTurn(memoryId, limitStep = false, step = step)
+
+    // Only read-only plans for two distinct frozen galaxy selections of the same actor
+    // may share the outer library mutex. All mutations, whole reviews and ledgers stay exclusive.
+    internal suspend fun <T> withDisjointGalaxyAnalysis(memoryId: String, actor: Uuid, ids: Set<String>,
+        step: suspend () -> T): T {
+        val gate = synchronized(lock) {
+            fullReadGroups.getOrPut(memoryId) {
+                MemoryReviewReadCohort(runLocks.getOrPut(memoryId) { Mutex() }, onBusy = { busy ->
+                    updateStatus(memoryId) { it.copy(active = if (busy) MemoryLaneProgress(
+                        MemoryWorkLane.REVIEW, "正在核对本星系") else null) }
+                })
+            }
+        }
+        return gate.read(actor.toString(), ids) { keepAlive.acquire().use { step() } }
+    }
+
+    private suspend fun <T> reviewTurn(memoryId: String, limitStep: Boolean = true, step: suspend () -> T): T {
         val mutex = synchronized(lock) { runLocks.getOrPut(memoryId) { Mutex() } }
         var acquired = false
         try {
@@ -228,11 +277,11 @@ class MemoryConsolidationScheduler(
                 mutex.lock()
                 acquired = true
             } ?: throw ReviewQueueBusy()
-            updateStatus(memoryId) { it.copy(running = true) }
-            return keepAlive.acquire().use { withTimeout(4.minutes) { step() } }
+            updateStatus(memoryId) { it.copy(active = MemoryLaneProgress(MemoryWorkLane.REVIEW, "处理中")) }
+            return keepAlive.acquire().use { if (limitStep) withTimeout(4.minutes) { step() } else step() }
         } finally {
             if (acquired) {
-                updateStatus(memoryId) { it.copy(running = false) }
+                updateStatus(memoryId) { it.copy(active = null) }
                 mutex.unlock()
             }
         }
@@ -344,17 +393,17 @@ class MemoryConsolidationScheduler(
         require(selectedAtoms == null || (driftOnly && selectedAtoms.isNotEmpty()))
         val selection = selectedAtoms?.toSet()
         // 查数据库要一会儿，先标成进行中，免得这期间连点几下排上好几次整理
+        val reservation = MemoryLaneProgress(if (driftOnly) MemoryWorkLane.DRIFT else MemoryWorkLane.GENERAL,
+            "等候处理", requestedBy?.toString())
         synchronized(lock) {
             if (status.value[memoryId]?.running == true) return
-            updateStatus(memoryId) { it.copy(running = true) }
+            updateStatus(memoryId) { it.copy(requested = reservation) }
         }
         if (!driftOnly) cancelTimer(memoryId)
         scope.launch {
-            var started = false
             try {
                 // 进程重启后内存里的待整理列表可能是空的，把数据库里的也算上
                 if (!driftOnly) mergePending(memoryId, worker.findPending(memoryId))
-                started = true
                 run(memoryId, manual = true, driftOnly = driftOnly, selection = selection, owner = requestedBy)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -362,15 +411,15 @@ class MemoryConsolidationScheduler(
                 // Scanning the archive can fail before runOnce has a chance to publish an error.
                 synchronized(lock) { failed += memoryId }
                 updateStatus(memoryId) { current ->
-                    current.copy(running = false, lastRun = MemoryConsolidationRun(
+                    current.copy(lastRun = MemoryConsolidationRun(
                         memoryId, System.currentTimeMillis(), fullReview = true,
                         error = "读取待整理内容失败，请重试",
                     ))
                 }
                 diagnosticCenter?.report(failure, title = "记忆整理失败")
             } finally {
-                // run 自己会收尾，这里只管没走到它的情况
-                if (!started) updateStatus(memoryId) { it.copy(running = false) }
+                // Never clear another worker's active lane if scanning/waiting was cancelled.
+                updateStatus(memoryId) { if (it.requested === reservation) it.copy(requested = null) else it }
             }
         }
     }
@@ -402,14 +451,25 @@ class MemoryConsolidationScheduler(
         if (!manual && selection == null && synchronized(lock) { memoryId in failed }) return null
         if (!manual && selection == null && pendingOf(memoryId, manual).isEmpty()) return null
 
-        updateStatus(memoryId) { it.copy(running = true) }
+        val lane = when {
+            driftOnly -> MemoryWorkLane.DRIFT
+            !manual -> MemoryWorkLane.DREAM
+            else -> MemoryWorkLane.GENERAL
+        }
+        updateStatus(memoryId) { it.copy(active = MemoryLaneProgress(lane, "读取范围", owner?.toString()),
+            requested = if (manual) null else it.requested) }
         var run: MemoryConsolidationRun? = null
-        val hold = keepAlive.acquire()
+        var hold: AutoCloseable? = null
         var reviewed = false
         try {
+            hold = keepAlive.acquire()
             var fullReview = manual
             while (true) {
-                val pass = runOnce(memoryId, if (driftOnly || selection != null) emptySet() else pendingOf(memoryId, manual).keys, fullReview, driftOnly, selection, owner)
+                val pass = withContext(MemoryLaneReporter { progress ->
+                    // A stage may refine GENERAL into DREAM, but never reclassify explicit drift/review work.
+                    updateStatus(memoryId) { state -> state.copy(active = progress) }
+                }) { runOnce(memoryId, if (driftOnly || selection != null) emptySet() else pendingOf(memoryId, manual).keys,
+                    fullReview, driftOnly, selection, owner) }
                 reviewed = true
                 if (pass != null) run = run?.let { it + pass } ?: pass
                 if (selection != null || driftOnly || pass?.error != null) break
@@ -424,12 +484,13 @@ class MemoryConsolidationScheduler(
                 fullReview = false
             }
         } finally {
-            hold.close()
-            updateStatus(memoryId) {
-                it.copy(running = false, lastRun = run ?: it.lastRun?.takeUnless { previous ->
+            try { hold?.close() } finally { updateStatus(memoryId) {
+                val last = it.active?.takeIf { tick -> tick.lane == MemoryWorkLane.DRIFT }?.copy(
+                    phase = when { !reviewed -> "已中断"; run?.error != null -> "未完成，可重试"; run == null -> "没有待处理内容"; else -> "已结束" }, taskKey = null)
+                it.copy(active = null, lastDrift = last ?: it.lastDrift, lastRun = run ?: it.lastRun?.takeUnless { previous ->
                     manual && reviewed && previous.error != null
                 })
-            }
+            } }
         }
         run
     }

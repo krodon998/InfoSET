@@ -42,6 +42,16 @@ internal data class ReviewChange(
     val canUndo: Boolean get() = undo == null && undoAction != null
 }
 
+/** Observed completed preparation times only, never queue wait or an estimated provider charge. */
+@Serializable
+internal data class ReviewBatchTiming(val batches: Int = 0, val totalMillis: Long = 0, val lastMillis: Long = 0) {
+    fun record(millis: Long): ReviewBatchTiming {
+        require(millis >= 0)
+        return ReviewBatchTiming(batches + 1, totalMillis + millis, millis)
+    }
+    val averageMillis: Long get() = if (batches > 0) totalMillis / batches else 0
+}
+
 /** Stable ordered IDs plus a bounded carry in the encrypted resumable snapshot. */
 @Serializable
 internal data class ReviewProgress(
@@ -103,6 +113,8 @@ internal data class ReviewProgress(
     val stayedIndependent: Int = 0,
     // One local, bounded reason code per member; no raw model text, human quotes or new instructions.
     val retainedReasons: Map<String, String> = emptyMap(),
+    val pendingPreparationMillis: Long? = null,
+    val batchTiming: ReviewBatchTiming = ReviewBatchTiming(),
 ) {
     /** Explicit whole-library consent does not follow new atoms or a later membership change. */
     fun ownsReviewMember(id: String, live: Collection<String>): Boolean =
@@ -188,7 +200,9 @@ internal data class ReviewProgress(
         val touched = additions.flatMap { it.allIds }
         require(missed in 0..current.size && touched.all { it in current } && touched.distinct().size == touched.size)
         return copy(completed = completed + 1, processedCursor = processedStart + current.size,
-            prepared = null, notes = notes + additions, skipped = skipped + missed)
+            prepared = null, notes = notes + additions, skipped = skipped + missed,
+            pendingPreparationMillis = null,
+            batchTiming = pendingPreparationMillis?.let(batchTiming::record) ?: batchTiming)
     }
 }
 
@@ -227,17 +241,8 @@ internal fun memoryReferences(
     query: String, exclude: Set<String> = emptySet(),
 ): String {
     // A 5,000-star library should not allocate 800,000 substrings just to rank one request.
-    fun grams(input: String, emit: (Long) -> Unit) {
-        val text = input.lowercase()
-        for (i in 2 until text.length) {
-            val a = text[i - 2]; val b = text[i - 1]; val c = text[i]
-            if (a.isLetterOrDigit() && b.isLetterOrDigit() && c.isLetterOrDigit()) {
-                emit((a.code.toLong() shl 32) or (b.code.toLong() shl 16) or c.code.toLong())
-            }
-        }
-    }
     val words = hashSetOf<Long>()
-    grams(query.take(6000)) { words.add(it) }
+    memoryReferenceGrams(query.take(6000)) { words.add(it) }
     val guard = me.rerere.rikkahub.data.ai.RecallIntent("")
     val matched = hashSetOf<Long>()
     val eligible = atoms.asSequence().filter {
@@ -247,15 +252,29 @@ internal fun memoryReferences(
         val text = atom.statement.take(160).trim()
         if (text.isEmpty()) return@mapNotNull null
         matched.clear()
-        grams(text) { if (it in words) matched.add(it) }
+        memoryReferenceGrams(text) { if (it in words) matched.add(it) }
         val score = matched.size
         if ((!atom.pinned && score < 2) || !extractableMemory(atom.statement) || guard.personal(atom)) return@mapNotNull null
         Triple(atom, text, score)
     }.sortedWith(compareByDescending<Triple<MemoryAtom, String, Int>> { it.third }
         .thenByDescending { it.first.pinned }.thenBy { it.first.id }).toList()
+    return formatMemoryReferences(eligible)
+}
+
+internal fun formatMemoryReferences(eligible: List<Triple<MemoryAtom, String, Int>>): String {
     val pins = eligible.filter { it.first.pinned }
     val related = eligible.filter { !it.first.pinned }.take(4)
     return (pins.take(4) + related + pins.drop(4)).distinctBy { it.second }.take(8).joinToString("\n") { it.second }
+}
+
+internal inline fun memoryReferenceGrams(input: String, emit: (Long) -> Unit) {
+    val text = input.lowercase()
+    for (i in 2 until text.length) {
+        val a = text[i - 2]; val b = text[i - 1]; val c = text[i]
+        if (a.isLetterOrDigit() && b.isLetterOrDigit() && c.isLetterOrDigit()) {
+            emit((a.code.toLong() shl 32) or (b.code.toLong() shl 16) or c.code.toLong())
+        }
+    }
 }
 
 private val spaces = Regex("\\s+")

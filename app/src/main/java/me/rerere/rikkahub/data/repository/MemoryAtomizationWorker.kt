@@ -851,6 +851,32 @@ internal data class StarReview(
     val donors: List<me.rerere.rikkahub.data.model.MemoryAtom> = emptyList(),
 )
 
+/** Emit the stable, authorised destination catalogue ahead of per-page material.
+ * Prefix reuse is opportunistic; only provider usage can prove a billed cache hit. */
+internal fun galaxyAuditInput(source: MemoryGalaxy, editable: List<MemoryGalaxy>,
+    batch: List<me.rerere.rikkahub.data.model.MemoryAtom>, reference: String): JsonObject =
+    buildJsonObject {
+        put("source", source.name.take(80))
+        put("destinations", buildJsonArray {
+            editable.forEachIndexed { index, dest -> add(buildJsonObject {
+                put("i", index); put("name", dest.name.take(80))
+            }) }
+        })
+        put("stars", buildJsonArray {
+            batch.forEachIndexed { index, atom -> add(buildJsonObject {
+                put("n", index); put("text", atom.statement.take(800))
+                put("in_source", atom.id in source.atomIds)
+                put("quotes", atom.reviewEvidence())
+                put("topic", atom.topic?.take(60)); put("tags", atom.tags.joinToString().take(160))
+                put("occurred_at", atom.occurredAt)
+                put("event", atom.event?.take(80))
+                put("people", atom.people.joinToString("、").take(160))
+                put("place", atom.place?.take(80))
+            }) }
+        })
+        put("reference", reference)
+    }
+
 internal suspend fun auditGalaxy(
     runtime: RuntimeModelExecutor, store: SettingsStore, actorId: Uuid, source: MemoryGalaxy,
     galaxies: List<MemoryGalaxy>, atoms: List<me.rerere.rikkahub.data.model.MemoryAtom>,
@@ -876,27 +902,7 @@ internal suspend fun auditGalaxy(
         val settings = store.awaitLoaded()
         val actor = requireNotNull(settings.getAssistantById(actorId))
         check(actor.memoryId == source.memoryId && actor.enableMemory && actor.atomizationModelEnabled)
-        val input = buildJsonObject {
-            put("source", source.name.take(80))
-            put("reference", reference)
-            put("destinations", buildJsonArray {
-                editable.forEachIndexed { index, dest -> add(buildJsonObject {
-                    put("i", index); put("name", dest.name.take(80))
-                }) }
-            })
-            put("stars", buildJsonArray {
-                batch.forEachIndexed { index, atom -> add(buildJsonObject {
-                    put("n", index); put("text", atom.statement.take(800))
-                    put("in_source", atom.id in source.atomIds)
-                    put("quotes", atom.reviewEvidence())
-                    put("topic", atom.topic?.take(60)); put("tags", atom.tags.joinToString().take(160))
-                    put("occurred_at", atom.occurredAt)
-                    put("event", atom.event?.take(80))
-                    put("people", atom.people.joinToString("、").take(160))
-                    put("place", atom.place?.take(80))
-                }) }
-            })
-        }
+        val input = galaxyAuditInput(source, editable, batch, reference)
         val task = "galaxy-review/" + UUID.randomUUID()
         val answer = try {
             runtime.executeSingleStep(

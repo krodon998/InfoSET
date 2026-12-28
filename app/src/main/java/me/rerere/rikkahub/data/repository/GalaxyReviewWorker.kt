@@ -397,21 +397,64 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                 finishLedger(p)
                 return@withContext Result.success()
             }
-            if (p.prepared == null) {
-                activity(p, "正在复核")
-                prepare(p)
+            // Separate galaxies have separate durable work chains. Serialize only
+            // their actual batches through the same library lane as ledger and
+            // consolidation; a queued worker waits without making a model call.
+            activity(p, "等待同库任务")
+            // FULL only: prepare() writes a private checkpoint, never mutates atoms. Incremental
+            // prepare applies local pairs, so it MUST remain on the exclusive lane. Never
+            // overlap analyses for two galaxies whose frozen source memberships intersect.
+            if (p.fullReview && !p.wholeLibrary && p.prepared == null && p.frozenMembers.isNotEmpty()) {
+                dreams.withDisjointGalaxyAnalysis(library, owner, p.frozenMembers.keys) {
+                    val live = GalaxyReviews.lock.withLock {
+                        val active = current() ?: return@withLock null
+                        checkAccess()
+                        if (active.pauseRequested && active.prepared == null) {
+                            session.save(active.pauseWith())
+                            return@withLock null
+                        }
+                        active
+                    }
+                    if (live != null && live.prepared == null) {
+                        activity(live, "正在复核")
+                        prepare(live)
+                    }
+                }
             }
-            activity(p, "正在保存")
-            GalaxyReviews.lock.withLock {
-                val live = current() ?: return@withLock
-                if (live.prepared == null) return@withLock
-                checkAccess()
-                val next = applyPrepared(live)
-                checkpoint(next)
+            dreams.withGalaxyReviewLane(library) {
+                val batch = GalaxyReviews.lock.withLock {
+                    val live = current() ?: return@withLock null
+                    checkAccess()
+                    if (live.pauseRequested && live.prepared == null) {
+                        session.save(live.pauseWith())
+                        return@withLock null
+                    }
+                    live
+                } ?: return@withGalaxyReviewLane
+                if (batch.prepared == null) {
+                    activity(batch, "正在复核")
+                    prepare(batch)
+                }
+                activity(batch, "正在保存")
+                GalaxyReviews.lock.withLock {
+                    val live = current() ?: return@withLock
+                    if (live.prepared == null) return@withLock
+                    checkAccess()
+                    val next = applyPrepared(live)
+                    checkpoint(next)
+                }
             }
             Result.success()
         } catch (_: MemoryConsolidationScheduler.ReviewQueueBusy) {
-            if (current() != null) Result.retry() else Result.success()
+            GalaxyReviews.lock.withLock {
+                val live = current() ?: return@withLock Result.success()
+                // The queue timeout has not made a model call. Honor an
+                // intervening pause instead of waking this worker again.
+                if (live.pauseRequested) {
+                    session.save(live.pauseWith())
+                    Result.success()
+                } else Result.retry()
+            }
         } catch (stop: me.rerere.rikkahub.data.runtime.MemoryBudgetStop) {
             pauseAfterError(stop.message.orEmpty())
         } catch (_: ReviewExpired) {
@@ -627,6 +670,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
     }
 
     private suspend fun prepare(p: ReviewProgress) {
+        val started = android.os.SystemClock.elapsedRealtime()
         val rows = galaxies.observeAll(library).first()
         val row = rows.first { it.id == source && it.status == "ACTIVE" && it.lockLevel != "FIXED" }
         val fixed = rows.filter { it.lockLevel == "FIXED" }.flatMapTo(hashSetOf()) { it.atomIds }
@@ -702,6 +746,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
         GalaxyReviews.lock.withLock {
             val live = current() ?: return@withLock
             session.save(live.copy(prepared = if (p.fullReview) pairs.filter { n -> n.allIds.none(pendingBefore::contains) } + notes else notes, verified = live.verified + remaining.map { it.id }, skipped = live.skipped + p.batch.size - batch.size,
+                pendingPreparationMillis = (android.os.SystemClock.elapsedRealtime() - started).coerceAtLeast(0),
                 carryIds = (ledger.toList().ifEmpty { remaining.map { it.id } }).takeLast(6),
                 ledgerIds = (live.ledgerIds + ledger).distinct(),
                 retainedReasons = (live.retainedReasons - (pairs + notes).flatMap { it.allIds }.toSet()) + kept,

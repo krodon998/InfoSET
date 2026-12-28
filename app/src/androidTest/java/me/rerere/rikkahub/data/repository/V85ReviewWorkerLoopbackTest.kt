@@ -32,6 +32,8 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
+import me.rerere.rikkahub.data.runtime.MemoryMeter
+import me.rerere.rikkahub.data.runtime.reviewChargeKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -55,6 +57,7 @@ class V85ReviewWorkerLoopbackTest {
         val home = koin.get<DaddyHomeRepository>()
         val db = koin.get<AppDatabase>()
         val merge = koin.get<AtomMergeService>()
+        val meter = koin.get<MemoryMeter>()
         val conversations = koin.get<ConversationRepository>()
         val previous = settings.awaitLoaded()
         val actor = Assistant(name = "V85 synthetic reviewer", enableMemory = true,
@@ -62,6 +65,7 @@ class V85ReviewWorkerLoopbackTest {
         val library = actor.memoryId
         val server = ScriptedReviewProvider()
         var session: GalaxyReviews? = null
+        var queuedSession: GalaxyReviews? = null
         val time = 1_720_000_000_000L
         // A new assistant owns all fixture windows. Neither the owner's original
         // messages nor its archive permissions are touched.
@@ -138,6 +142,25 @@ class V85ReviewWorkerLoopbackTest {
             // Pause while actual inference is returning, not before dispatch. Its paid-equivalent
             // response must still commit, and the worker must durably stop at the checkpoint.
             waitFor { server.waiting.isNotEmpty() }
+            // A second galaxy can independently enroll while the first holds the
+            // library's inference lane. Establish that this is a distinct persisted
+            // run, not the first run's progress being displayed under a new name.
+            val other = catalog.single { it.id == secondGalaxy.id }
+            val otherMembers = all.filter { it.id in other.atomIds }
+            val queued = GalaxyReviews(context, actor.id, library, other.id)
+            queuedSession = queued
+            queued.start(other, otherMembers, 0, Int.MAX_VALUE, emptyList(), emptySet(), home,
+                catalog = catalog, evidence = atoms.ledgerSourceEdges(library))
+            val queuedInitial = requireNotNull(queued.read())
+            assertTrue(queued.name != reviews.name)
+            assertTrue(queuedInitial.run != initial.run)
+            assertEquals(other.id, queuedInitial.source)
+            assertEquals(otherMembers.map { it.id }.toSet(), queuedInitial.ids.toSet())
+            waitFor { GalaxyReviews.activity.value[queued.tag(queuedInitial)] == "等待同库任务" }
+            assertEquals(0, requireNotNull(queued.read()).completed)
+            assertEquals(1, server.requests.size)
+            queued.pause(queuedInitial.run, true, home)
+            assertTrue(requireNotNull(queued.read()).pauseRequested)
             // The first proposed multi-member group has already been sent to
             // the provider. Alter only the supplementary original of one
             // donor, preserving its ID, visibility and the exact quoted words.
@@ -167,7 +190,18 @@ class V85ReviewWorkerLoopbackTest {
             assertTrue(requireNotNull(reviews.read()).pauseRequested)
             server.waiting.remove().countDown()
             waitFor { reviews.read()?.let { it.paused && it.completed == 1 } == true }
+            waitFor { queued.read()?.paused == true }
+            val queuedStopped = requireNotNull(queued.read())
+            assertEquals(queuedInitial.run, queuedStopped.run)
+            assertEquals(0, queuedStopped.completed)
+            assertEquals(1, server.requests.size)
+            assertEquals(0, queuedStopped.batchTiming.batches)
+            val charges = meter.load().charges
+            assertTrue(charges.any { it.task == reviewChargeKey(initial.run) && it.stage == "星系复核" })
+            assertTrue(charges.none { it.task == reviewChargeKey(queuedInitial.run) })
             val stopped = requireNotNull(reviews.read())
+            assertEquals(1, stopped.batchTiming.batches)
+            assertTrue(stopped.batchTiming.lastMillis > 0)
             assertTrue(stopped.failure.isEmpty())
             assertTrue(stopped.merged >= 1)
             assertTrue(stopped.changes.any { it.contributors.size >= 3 })
@@ -212,6 +246,7 @@ class V85ReviewWorkerLoopbackTest {
             waitFor { reviews.read()?.let { it.paused && it.completed > stopped.completed } == true }
             val checkpoint = requireNotNull(reviews.read())
             assertTrue(checkpoint.failure.isEmpty())
+            assertTrue(checkpoint.batchTiming.batches > stopped.batchTiming.batches)
             assertTrue(checkpoint.merged > stopped.merged)
             assertEquals(initial.run, checkpoint.run)
             assertFalse(late.id in checkpoint.ids)
@@ -236,7 +271,7 @@ class V85ReviewWorkerLoopbackTest {
             // Restore the prior routing even if the worker or fixture cleanup fails.
             try {
                 server.close()
-                session?.let { reviews ->
+                for (reviews in listOfNotNull(session, queuedSession)) {
                     WorkManager.getInstance(context).cancelUniqueWork(reviews.name).await()
                     val current = reviews.read()
                     if (current != null) {
@@ -354,6 +389,12 @@ class V85ReviewWorkerLoopbackTest {
                     put("message", buildJsonObject { put("role", "assistant"); put("content", answer) })
                     put("finish_reason", "stop")
                 }) })
+                put("usage", buildJsonObject {
+                    put("prompt_tokens", 100)
+                    put("completion_tokens", 20)
+                    put("total_tokens", 120)
+                    put("prompt_tokens_details", buildJsonObject { put("cached_tokens", 20) })
+                })
             }.toString()
         }
         override fun close() {

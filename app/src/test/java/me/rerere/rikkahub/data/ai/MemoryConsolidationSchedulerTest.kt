@@ -46,6 +46,10 @@ class MemoryConsolidationSchedulerTest {
 
         override suspend fun organizeDrifters(memoryId: String, requestedBy: Uuid?): MemoryConsolidationRun {
             requesters += requestedBy
+            kotlin.coroutines.coroutineContext[MemoryLaneReporter]?.update?.invoke(
+                MemoryLaneProgress(MemoryWorkLane.DRIFT, "处理第 2 批", requestedBy?.toString(), "run-for-drift", 1, 3, 42))
+            gate?.await()
+            failure?.let { throw it }
             return MemoryConsolidationRun(memoryId, 1L, false, reviewedDrifters = 42, placedDrifters = 37)
         }
 
@@ -145,6 +149,36 @@ class MemoryConsolidationSchedulerTest {
         assertEquals(listOf("star"), worker.order)
         assertEquals(listOf(first, second, first, first, first), worker.requesters)
         assertEquals(listOf(true, false, false), worker.calls.map { it.fullReview })
+    }
+
+    @Test fun driftEntryKeepsItsOwnObserverAndProgressWithoutLightingDream() = runTest {
+        val scheduler = scheduler()
+        val owner = chat.assistantId
+        worker.gate = CompletableDeferred()
+        scheduler.organize(memoryId, driftOnly = true, requestedBy = owner)
+        val waiting = scheduler.statusOf(memoryId).first()
+        assertEquals(MemoryWorkLane.DRIFT, waiting.requested?.lane)
+        assertNull(waiting.progress(MemoryWorkLane.DREAM))
+        runCurrent()
+        val active = scheduler.statusOf(memoryId).first()
+        assertNull(active.progress(MemoryWorkLane.DREAM))
+        val drift = requireNotNull(active.progress(MemoryWorkLane.DRIFT))
+        assertEquals(owner.toString(), drift.owner)
+        assertEquals("run-for-drift", drift.taskKey)
+        assertEquals(1, drift.completed)
+        assertEquals(3, drift.total)
+        // A duplicate tap does not send a second paid request.
+        scheduler.organize(memoryId, driftOnly = true, requestedBy = owner)
+        worker.failure = IllegalStateException("fixture failure")
+        worker.gate!!.complete(Unit)
+        runCurrent()
+        val ended = scheduler.statusOf(memoryId).first()
+        assertFalse(ended.running)
+        assertNull(ended.progress(MemoryWorkLane.DREAM))
+        assertEquals("未完成，可重试", ended.lastDrift?.phase)
+        assertEquals(1, ended.lastDrift?.completed)
+        assertEquals("fixture failure", ended.lastRun?.error)
+        assertEquals(listOf(owner), worker.requesters)
     }
 
     @Test fun scopedLedgerCheckpointVerifiesWithoutGenericModelCall() = runTest {

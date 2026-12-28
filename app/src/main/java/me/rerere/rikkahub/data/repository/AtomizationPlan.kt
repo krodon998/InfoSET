@@ -26,10 +26,13 @@ internal data class AtomCandidate(
     val evidence: List<AtomQuote> get() = context.filterNot { it.after } +
         AtomQuote(source, statement, speaker, stamp = stamp) + context.filter { it.after }
     val sources: Set<String> get() = evidence.mapTo(linkedSetOf()) { it.source }
-    val sourceExcerpt: String? get() = if (context.isEmpty() && interpretation == null) null
-        else evidence.joinToString("\n") { it.rendered() }
+    // Persist the verified primary quote in the evidence layer even if no contextual
+    // spans or valid interpretation were returned. Older/custom models can safely
+    // fall back to the original wording without losing a reviewable source link.
+    val sourceExcerpt: String? get() = evidence.joinToString("\n") { it.rendered() }
     val fact: String get() {
-        val quote = interpretation ?: sourceExcerpt ?: if (speaker == null) statement.trim() else "$speaker 说「$statement」"
+        val quote = interpretation ?: (if (context.isNotEmpty()) sourceExcerpt else null)
+            ?: if (speaker == null) statement.trim() else "$speaker 说「$statement」"
         return when {
             "聊天上下文" in tags -> "聊天上下文（游戏或扮演）「$quote」"
             "创作设定" in tags -> "创作设定「$quote」"

@@ -38,6 +38,28 @@ class AtomEvidenceTest {
         assertTrue(AtomizationPlan(emptyList()).candidates("w#b", "喜欢", selected = true).isEmpty())
     }
 
+    @Test fun directQuoteIsSeparateEvidenceAndTheFactIsAStandaloneMeaning() {
+        val original = "嗯其实我平时更喜欢纸质书啦"
+        val lines = mapOf(0 to line("direct", original))
+        val candidate = parse("""{"summary":"","quotes":[{"n":0,"quote":"$original","interpretation":"隐更喜欢纸质书","topic":"偏好","confidence":0.98}]}""", lines).single()
+        assertEquals("隐更喜欢纸质书", candidate.fact)
+        assertEquals("隐：「$original」", candidate.sourceExcerpt)
+        assertEquals(candidate.sourceExcerpt, evidenceExcerpt(listOf(candidate)))
+        assertEquals(setOf("w#direct"), candidate.sources)
+        assertTrue(candidate.matchesEvidence { lines[0] })
+        // The default is a meaningful fact; older/custom responses and a phrase
+        // whose wording matters must still preserve their exact original evidence.
+        val exact = "我们约定每年一起看海"
+        val olderLines = mapOf(0 to line("older", exact))
+        val older = parse("""[{"n":0,"quote":"$exact","topic":"约定","confidence":1}]""", olderLines).single()
+        assertEquals(exact, older.fact)
+        assertEquals("隐：「$exact」", older.sourceExcerpt)
+        assertEquals(older.sourceExcerpt, evidenceExcerpt(listOf(older)))
+        assertTrue(older.matchesEvidence { olderLines[0] })
+        assertTrue(atomExtractionPrompt.contains("每条记录均给出 interpretation"))
+        assertTrue(atomExtractionPrompt.contains("不是记忆正文"))
+    }
+
     @Test fun partialExcerptCannotHideAnotherChoiceOrReverseADenial() {
         val options = turns + (-1 to line("a", "红色还是蓝色怎么样？", "Aire"))
         assertTrue(parse(response, options).isEmpty())

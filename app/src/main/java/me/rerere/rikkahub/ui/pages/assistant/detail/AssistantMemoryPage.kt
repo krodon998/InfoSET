@@ -12,6 +12,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.key
 import android.text.format.DateUtils
+import me.rerere.rikkahub.data.ai.MemoryWorkLane
 import android.util.Log
 import android.widget.Toast
 import androidx.annotation.StringRes
@@ -176,7 +177,7 @@ fun AssistantMemoryPage(
         vm.memoryAtoms.collectAsStateWithLifecycle().value else emptyList()
     val consolidation by vm.memoryConsolidation.collectAsStateWithLifecycle()
     val step by vm.step.collectAsStateWithLifecycle()
-    val stepBusy = step?.running == true
+    val stepBusy = step?.let { it.library == vm.memoryId && it.running } == true
     step?.takeIf { it.library == vm.memoryId && !it.running }?.let { result ->
         MemoryNotice(result.message) { vm.consumeStep(result) }
     }
@@ -489,19 +490,19 @@ fun AssistantMemoryPage(
                         else navController.navigate(Screen.AssistantMemory(id, true, next)) { launchSingleTop = true }
                     },
                     management = { group ->
-                        if (stepBusy) {
-                            if (group == "decisions") MemoryWorkStatusLabel(
+                        if (stepBusy && group == "decisions") {
+                            MemoryWorkStatusLabel(
                                 step?.message.orEmpty(), assistant.id.toString(), vm.memoryId,
                                 setOf("ledger/${assistant.id}/${me.rerere.rikkahub.data.ai.MEMORY_DECISION_PATH}",
                                     "ledger/${assistant.id}//memory-total.md"),
                                 active = true, style = MaterialTheme.typography.labelMedium,
-                            ) else Text(step?.message.orEmpty(), style = MaterialTheme.typography.labelMedium)
+                            )
                             androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
                         }
                         if (group == "organize") AtomWorkspace(
                             header, vm.memoryId, visibleMemoryAtoms, memoryGalaxies.filter { it.status == "ACTIVE" },
                             sourceWindow, fromGalaxy, assistant.enableMemory, consolidation.running || stepBusy,
-                            ownerId = assistant.id.toString(),
+                            ownerId = assistant.id.toString(), consolidation = consolidation,
                             classify = vm::organizeSelected, openAtom = { atom -> navController.navigate(Screen.AssistantMemory(id, true, "organize/atom/$atom")) }, onDecide = { navController.navigate(Screen.AssistantMemory(id, true, "decisions")) { launchSingleTop = true } })
                         if (group == "galaxies") GalaxyWorkspace(header, vm.memoryId, memoryGalaxies,
                             assistant, running = consolidation.running || stepBusy) { galaxy, tab ->
@@ -544,12 +545,21 @@ fun AssistantMemoryPage(
                         if (group == "base") SoftwareVisualHost { MemoryCostPanel(settings, assistant.id) }
                         if (group == "decision-settings") SoftwareVisualHost { LedgerControl(vm.memoryId, assistant.id) }
                         if (group == "dream") {
-                            MemoryWorkStatusLabel(
-                                if (consolidation.running) "做梦中" else if (consolidation.pendingTurns > 0) "等待空闲 · ${consolidation.pendingTurns} 轮" else "没有新的梦境任务",
-                                assistant.id.toString(), vm.memoryId, setOf("dream/${vm.memoryId}"),
-                                active = consolidation.running,
-                            )
-                            if (consolidation.running) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+                            val dream = consolidation.progress(MemoryWorkLane.DREAM)?.takeIf {
+                                it.owner == null || it.owner == assistant.id.toString()
+                            }
+                            val other = consolidation.active?.takeUnless { it.lane == MemoryWorkLane.DREAM }
+                            val title = dream?.label() ?: if (consolidation.pendingTurns > 0) {
+                                if (other != null) "做梦待处理 · 记忆库正在${other.lane.label}"
+                                else "等待空闲 · ${consolidation.pendingTurns} 轮"
+                            } else "没有新的梦境任务"
+                            MemoryWorkStatusLabel(title, assistant.id.toString(), vm.memoryId,
+                                setOfNotNull(dream?.taskKey), active = dream != null)
+                            if (dream != null) {
+                                if (dream.total > 0) androidx.compose.material3.LinearProgressIndicator(
+                                    progress = { dream.completed.toFloat() / dream.total }, modifier = Modifier.fillMaxWidth())
+                                else androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+                            }
                         }
                         if (group == "recall") me.rerere.rikkahub.ui.pages.memory.RecallHistoryPanel(vm.memoryId)
                         if (group == "galaxy-settings") DreamReceipts(vm.memoryId, assistant, visibleMemoryAtoms, showHistory = false)
@@ -1319,7 +1329,7 @@ private fun MemoryConsolidationSection(
 private fun memoryConsolidationSummary(status: MemoryConsolidationStatus): String {
     val lastRun = status.lastRun
     return when {
-        status.running -> "正在整理记忆"
+        status.running -> (status.active ?: status.requested)?.label().orEmpty()
         lastRun?.error != null -> lastRun.resultText()
         else -> listOfNotNull(
             status.pendingTurns.takeIf { it > 0 }?.let {

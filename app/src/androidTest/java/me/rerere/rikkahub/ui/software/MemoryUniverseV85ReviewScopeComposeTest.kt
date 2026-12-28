@@ -12,9 +12,20 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.runBlocking
+import me.rerere.ai.ui.UIMessage
+import me.rerere.rikkahub.data.ai.UsageSource
+import me.rerere.rikkahub.data.ai.UsageTag
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.db.entity.MemoryAtomEntity
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.MemoryGalaxy
+import me.rerere.rikkahub.data.repository.GalaxyReviews
+import me.rerere.rikkahub.data.repository.ReviewBatchTiming
+import me.rerere.rikkahub.data.repository.ReviewProgress
+import me.rerere.rikkahub.data.runtime.MemoryWorkObserver
 import me.rerere.rikkahub.ui.pages.assistant.detail.GalaxyReviewPage
 import me.rerere.rikkahub.data.repository.StarReview
 import me.rerere.rikkahub.ui.pages.assistant.detail.GalaxyReviewMode
@@ -27,7 +38,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.koin.core.context.GlobalContext
 import java.io.File
+import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class MemoryUniverseV85ReviewScopeComposeTest {
@@ -121,5 +134,120 @@ class MemoryUniverseV85ReviewScopeComposeTest {
             compose.onNodeWithTag("memory.review.group.atom/" + atom.id).assertIsDisplayed()
         }
         capture("InfoSET-V85-group-evidence")
+    }
+
+    @Test fun separateGalaxyPagesCanStartTheirOwnReviewWhileLibraryIsBusy() {
+        // Local-only UI fixture: no configured provider, approval, or actual review.
+        val assistant = Assistant(name = "V1252 queue fixture", enableMemory = true,
+            atomizationModelEnabled = true, useGlobalMemory = false)
+        val owner = assistant.id.toString()
+        val rows = listOf("甲", "乙").map { name ->
+            MemoryGalaxy(id = "v1252-$owner-$name", memoryId = owner, name = "测试星系$name",
+                description = null, colorKey = null, createdByActorId = "fixture",
+                createdAt = 1L, updatedAt = 1L, atomIds = setOf("v1252-atom-$owner-$name"), revision = 1)
+        }
+        val dao = GlobalContext.get().get<AppDatabase>().memoryAtomDao()
+        runBlocking {
+            for (row in rows) dao.upsertAtom(MemoryAtomEntity(row.atomIds.single(), owner,
+                "测试观星记录：喜欢清楚的星图与目录。", createdAt = 1L, updatedAt = 1L))
+        }
+        try {
+            var index by mutableIntStateOf(0)
+            var libraryBusy by mutableStateOf(false)
+            compose.setContent {
+                InfosetVisualTheme(night = true) {
+                    key(rows[index].id) {
+                        GalaxyReviewPage(rows[index], rows, assistant, "", libraryBusy, {}, {}, {})
+                    }
+                }
+            }
+            compose.waitUntil(8_000) {
+                compose.onAllNodes(hasText("更新") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            }
+            // Whole-library authorization cannot slip through a previously opened dialog.
+            compose.onNodeWithTag("memory.review.scope/FULL_LIBRARY").performClick()
+            compose.onNodeWithText("更新").performClick()
+            compose.onNodeWithTag("memory.review.scope.confirm").assertIsEnabled()
+            compose.runOnIdle { libraryBusy = true }
+            compose.onNodeWithTag("memory.review.scope.confirm").assertIsNotEnabled()
+            compose.onNodeWithText("取消").performClick()
+
+            for (i in rows.indices) {
+                compose.runOnIdle { index = i }
+                compose.waitUntil(8_000) {
+                    compose.onAllNodes(hasTestTag("memory.review.scope/FULL_GALAXY") and isEnabled())
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("memory.review.scope/FULL_LIBRARY").assertIsNotEnabled()
+                compose.onNodeWithTag("memory.review.scope/FULL_GALAXY").performClick().assertIsSelected()
+                compose.onNodeWithTag("memory.review.scope/INCREMENTAL").assertIsEnabled()
+                compose.waitUntil(8_000) {
+                    compose.onAllNodes(hasText("更新") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+                }
+                capture("InfoSET-V1252-independent-review-$i")
+            }
+        } finally {
+            runBlocking { for (row in rows) dao.deleteAtom(row.atomIds.single()) }
+        }
+    }
+
+    @Test fun productionGalaxyReviewDisplaysObservedTimingAndOpensScopedObserverWithoutModelCall() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val store = GlobalContext.get().get<SettingsStore>()
+        val previous = runBlocking { store.awaitLoaded() }
+        val assistant = Assistant(name = "V1252 observer fixture", enableMemory = true,
+            atomizationModelEnabled = true, useGlobalMemory = false)
+        val owner = assistant.id.toString()
+        val source = MemoryGalaxy(id = "v1252-observe-$owner", memoryId = owner,
+            name = "测试观星", description = null, colorKey = null, createdByActorId = "fixture",
+            createdAt = 1L, updatedAt = 1L, atomIds = emptySet(), revision = 1)
+        val session = GalaxyReviews(app, assistant.id, owner, source.id)
+        val progress = ReviewProgress(UUID.randomUUID().toString(), source.id, source.revision,
+            List(32) { "test-$it" }, 0, Int.MAX_VALUE, completed = 1, paused = true,
+            batchTiming = ReviewBatchTiming(1, 3_000L, 3_000L))
+        var lease: me.rerere.rikkahub.data.runtime.MemoryWorkLease? = null
+        try {
+            runBlocking {
+                store.update { it.copy(assistantId = assistant.id, assistants = it.assistants + assistant) }
+                val settings = store.awaitLoaded()
+                // Only synthetic bounded preview is injected into the real in-process
+                // observer, never Runtime, a provider, a tool, or actual user memory.
+                lease = requireNotNull(MemoryWorkObserver.begin(settings,
+                    UsageTag(UsageSource.MEMORY, assistant.id, memoryTask = "galaxy-review/" + source.id),
+                    "v1252-synthetic-attempt-$owner", "星系复核", "测试观测模型",
+                    listOf(UIMessage.user("合成测试输入：记录清楚的星图。")), streaming = false))
+                MemoryWorkObserver.finish(lease, settings, UIMessage.assistant("合成测试回复：已核对。"))
+                session.save(progress)
+            }
+            compose.setContent {
+                InfosetVisualTheme(night = true) {
+                    GalaxyReviewPage(source, listOf(source), assistant, "", true, {}, {}, {})
+                }
+            }
+            compose.waitUntil(8_000) {
+                compose.onAllNodes(hasTestTag("memory.review.observedTiming"))
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithTag("memory.review.observedTiming").assertTextEquals("已计时 1 批 · 最近准备 3 秒")
+            compose.onNodeWithTag("memory.review.workCount").assertTextEquals("本轮复核 · 16/32 项")
+            capture("InfoSET-V1252-observed-review-timing")
+            compose.onNodeWithTag("memory.workObserver.entry").performClick()
+            compose.onNodeWithTag("memory.workObserver.page").assertIsDisplayed()
+            compose.onNodeWithText("合成测试回复：已核对。").assertIsDisplayed()
+            compose.onNodeWithText("查看实际请求上下文").performClick()
+            compose.onNodeWithText("合成测试输入：记录清楚的星图。").assertIsDisplayed()
+            capture("InfoSET-V1252-galaxy-observer-preview", dialog = true)
+            compose.onNode(hasContentDescription("返回") and hasAnyAncestor(hasTestTag("memory.workObserver.page"))).performClick()
+            compose.onNodeWithTag("memory.workObserver.page").assertDoesNotExist()
+        } finally {
+            try {
+                if (session.read()?.run == progress.run) session.clear(progress.run)
+            } finally {
+                runBlocking {
+                    store.update { previous }
+                    MemoryWorkObserver.finish(lease, previous, failed = true)
+                }
+            }
+        }
     }
 }

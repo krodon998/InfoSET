@@ -235,3 +235,27 @@ internal fun List<MemoryAtom>.memoryPages(): List<List<MemoryAtom>> = buildList 
     }
     if (page.isNotEmpty()) add(page)
 }
+
+/** Only the drift assignment stage may use this planner. Extraction, review, ledger
+ * and dream pages retain their established material boundaries and semantics. */
+internal fun List<MemoryAtom>.driftBatchPlan(
+    models: List<me.rerere.ai.provider.Model>, fixedInputTokens: Int = 12_000,
+): DriftBatchPlan<MemoryAtom> = planDriftBatches(
+    this, DriftBatchLimits.fromModels(models.map { it.contextLength to it.maxOutputTokens }, fixedInputTokens),
+) { atom ->
+    // Match the bounded projection in MemoryConsolidator; add conservative space
+    // for membership, time provenance, delimiters, and IDs in assignment arguments.
+    val statement = atom.statement.take(900)
+    val quote = atom.reviewEvidence().orEmpty()
+    val metadata = listOf(atom.id, atom.sourceRef.orEmpty().take(128), atom.topic.orEmpty().take(64),
+        atom.tags.joinToString().take(160)).sumOf(ContextComposer::estimateTextTokens)
+    val ids = ContextComposer.estimateTextTokens(atom.id)
+    DriftAtomDemand(
+        inputTokens = 160 + metadata + ContextComposer.estimateTextTokens(statement) +
+            ContextComposer.estimateTextTokens(quote),
+        outputTokens = 112 + ids * 2,
+        receiptTokens = 96 + ids,
+        legacyMaterial = minOf(900, atom.statement.length) +
+            minOf(MAX_ATOM_EVIDENCE, atom.sourceExcerpt.orEmpty().length) + 640,
+    )
+}
