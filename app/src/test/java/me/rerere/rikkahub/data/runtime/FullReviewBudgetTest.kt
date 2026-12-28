@@ -44,4 +44,49 @@ class FullReviewBudgetTest {
         val zero = old.copy(charges = old.charges + row("more", today, 1_100_000, "手动核对"))
         assertFalse(fullReviewBudget(zero, today, prices.keys).canStart)
     }
+    @Test fun selectedSuccessfulHistoricalUnknownIsNotZeroAndStartsOnlyNewBudgetRound() {
+        val historical = row("old", "2026-12-27", null, "未定价").copy(input = 100, output = 20, price = null)
+        val current = row("paid", today, 900_000, "手动核对")
+        val prior = state().copy(charges = listOf(historical, current))
+        assertFalse(fullReviewBudget(prior,today,prices.keys).canStart)
+        assertThrows(MemoryBudgetStop::class.java) { prior.reserve(row("new",today,1,"请求中")) }
+        val next = prior.startRoundAcknowledgingUnknown(setOf("old"), "new-round")
+        assertEquals("new-round", next.limits.roundId)
+        assertEquals(historical, next.charges.first().copy(acknowledgedBeforeRound = null))
+        assertNull(next.charges.first().counted)
+        assertTrue(next.charges.first().unresolved)
+        assertTrue(fullReviewBudget(next,today,prices.keys).canStart)
+        assertEquals(2, next.charges.size) // no automatic reservation/replay
+        assertThrows(MemoryBudgetStop::class.java) { next.reserve(row("too-big",today,1_100_001,"请求中")) }
+        val accepted = next.reserve(row("new",today,1_100_000,"请求中"))
+        assertEquals(3, accepted.charges.size)
+        assertEquals("new-round", accepted.charges.last().roundId)
+        assertThrows(IllegalStateException::class.java) { accepted.startRoundAcknowledgingUnknown(setOf("old"),"reset") }
+        assertTrue(accepted.retainSince("2027-03-01").charges.any { it.id == "old" })
+    }
+
+    @Test fun ambiguousFailedAndSameDayUnknownCannotBypassExistingGuards() {
+        val fresh = row("live", today, null, "未定价").copy(input = 100, output = 20, responseCompleted = true)
+        val legacyRate = fresh.copy(id = "legacyRate", day = "2026-12-27", status = "费率待核", responseCompleted = null)
+        val failed = legacyRate.copy(id = "failed", responseCompleted = false)
+        val interrupted = fresh.copy(id = "interrupted", status = "中断待核")
+        val missing = fresh.copy(id = "missing", output = 0)
+        val pending = fresh.copy(id = "pending", status = "请求中")
+        val wrong = fresh.copy(id = "wrong", hits = 101)
+        assertTrue(fresh.eligibleHistoricalUnknown)
+        assertTrue(legacyRate.copy(responseCompleted = true).eligibleHistoricalUnknown)
+        assertTrue(listOf(legacyRate,failed,interrupted,missing,pending,wrong).none { it.eligibleHistoricalUnknown })
+        val initial = state().copy(charges = listOf(fresh, legacyRate, failed, interrupted, missing, pending, wrong))
+        assertThrows(IllegalStateException::class.java) {
+            initial.startRoundAcknowledgingUnknown(setOf("live","failed"),"new")
+        }
+        val next = initial.startRoundAcknowledgingUnknown(setOf("live"),"new")
+        assertFalse(fullReviewBudget(next,today,prices.keys).canStart)
+        assertEquals(7, next.dailyBudgetRows(today).size)
+        assertEquals(6, next.roundBudgetRows("new").size)
+        assertThrows(MemoryBudgetStop::class.java) { next.reserve(row("new",today,1,"请求中")) }
+        val dailyOnly = state().copy(charges = listOf(fresh)).startRoundAcknowledgingUnknown(setOf("live"),"round")
+        assertFalse(fullReviewBudget(dailyOnly,today,prices.keys).canStart)
+        assertTrue(fullReviewBudget(dailyOnly,"2026-12-29",prices.keys).canStart)
+    }
 }

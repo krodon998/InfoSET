@@ -475,7 +475,7 @@ internal fun reviewOrder(selected: List<MemoryAtom>): List<MemoryAtom> {
     collect({ reviewMatchKey(it.statement) }) { a, b -> canCoalesce(a, b) || repeatedLedgerPreference(a, b) }
     // The review model must see complementary material, not only near-identical strings.
     // This stays inside the already selected changed rows and their bounded neighbours.
-    collect({ it.topic?.trim()?.lowercase().orEmpty() }, ::themeEligible)
+    collect({ it.reviewTopic()?.trim()?.lowercase().orEmpty() }, ::themeEligible)
     selected.filterTo(result) { it.id !in paired }
     return result
 }
@@ -513,11 +513,23 @@ internal fun mergeText(a: MemoryAtom, b: MemoryAtom): String? {
  * Different mention dates are permitted only for explicitly stable, eventless preferences,
  * and the worker requires individual confirmation for those and any evolution.
  */
+internal fun MemoryAtom.reviewTopic(): String? {
+    topic?.takeIf { it.isNotBlank() }?.let { return it }
+    // Legacy extraction kept the exact primary quote but discarded the topic
+    // field. Recover only a narrow literal, source-backed stable preference;
+    // never infer from free-form tags or a stored interpretation alone.
+    if (sourceKind != AtomicMemoryRepository.CHAT_SOURCE || sourceRef.isNullOrBlank() ||
+        event != null || place != null) return null
+    val literal = Regex("""^隐：「([^\r\n「」]+)」$""").matchEntire(sourceExcerpt.orEmpty())?.groupValues?.get(1) ?: return null
+    if (statement.trim() != literal.trim()) return null
+    return "偏好".takeIf { Regex("""^我(?:喜欢|偏爱|偏好|习惯)[^，。！？；\r\n]{2,80}$""").matches(literal.trim()) }
+}
+
 internal fun themeEligible(a: MemoryAtom, b: MemoryAtom): Boolean {
     if (a.sourceKind != "CHAT" || b.sourceKind != "CHAT" ||
         a.sourceRef.isNullOrBlank() || b.sourceRef.isNullOrBlank() ||
         a.sourceExcerpt.isNullOrBlank() || b.sourceExcerpt.isNullOrBlank() ||
-        a.topic.isNullOrBlank() || a.topic != b.topic) return false
+        a.reviewTopic().isNullOrBlank() || a.reviewTopic() != b.reviewTopic()) return false
     if (canCoalesce(a, b)) return true
     val stable = listOf(a, b).all {
         it.event == null && it.place == null &&

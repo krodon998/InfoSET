@@ -21,6 +21,7 @@ run_test () {
     failures+=("$name")
   fi
 }
+run_test historical-unknown-budget me.rerere.rikkahub.data.runtime.MemoryHistoricalUnknownMeterTest 1
 run_test budget-stop-journey me.rerere.rikkahub.data.repository.V1252BudgetStopJourneyTest 2
 run_test database me.rerere.rikkahub.data.repository.V85GroupedAtomMergeRoomTest 1
 run_test ledger-disclosure me.rerere.rikkahub.data.repository.V1252LedgerDisclosureAndDispatchTest 2
@@ -30,8 +31,8 @@ run_test own-mutation me.rerere.rikkahub.data.repository.V85OwnMutationLedgerTes
 run_test disjoint me.rerere.rikkahub.data.repository.V85DisjointGalaxyLoopbackTest 4
 run_test worker me.rerere.rikkahub.data.repository.V85ReviewWorkerLoopbackTest 5
 run_test cross-plan me.rerere.rikkahub.data.repository.CrossGalaxyDecisionPlannerRoomTest 1
-run_test cross-apply me.rerere.rikkahub.data.repository.V85CrossGalaxyApplyRoomTest 1
-run_test cross-ui me.rerere.rikkahub.ui.software.CrossGalaxyDecisionComposeTest 1
+run_test cross-apply me.rerere.rikkahub.data.repository.V85CrossGalaxyApplyRoomTest 3
+run_test cross-ui me.rerere.rikkahub.ui.software.CrossGalaxyDecisionComposeTest 2
 run_test deferred-replay-safety me.rerere.rikkahub.data.repository.DeferredExtractionReplaySafetyRoomTest 1
 run_test disposition-reuse me.rerere.rikkahub.data.repository.ReviewDispositionReuseRoomTest 1
 run_test deferred-page me.rerere.rikkahub.data.repository.DeferredExtractionReplayRoomTest 2
@@ -70,7 +71,7 @@ run_test short-entity me.rerere.rikkahub.data.repository.ShortEntityRecallRoomTe
 run_test full-selection me.rerere.rikkahub.data.repository.V85ReviewStartExclusionRoomTest 1
 run_test disclosed-candidates me.rerere.rikkahub.data.repository.V85CandidateDisclosureRoomTest 1
 run_test large-galaxy me.rerere.rikkahub.data.repository.V1252LargeGalaxyJourneyTest 1
-for name in InfoSET-V1252-cross-day-budget-confirmation InfoSET-V85-review-scope InfoSET-V85-whole-library-confirmation InfoSET-V85-production-review-scope InfoSET-V85-production-whole-disclosure InfoSET-V85-group-evidence InfoSET-V1252-independent-review-0 InfoSET-V1252-independent-review-1 InfoSET-V1252-observed-review-timing InfoSET-V1252-galaxy-observer-preview; do
+for name in InfoSET-cross-theme-facts InfoSET-cross-galaxy-confirmation InfoSET-V1252-cross-day-budget-confirmation InfoSET-V85-review-scope InfoSET-V85-whole-library-confirmation InfoSET-V85-production-review-scope InfoSET-V85-production-whole-disclosure InfoSET-V85-group-evidence InfoSET-V1252-independent-review-0 InfoSET-V1252-independent-review-1 InfoSET-V1252-observed-review-timing InfoSET-V1252-galaxy-observer-preview; do
   adb exec-out run-as "$app" cat "cache/v85-review-frames/$name.png" > "$dir/$name.png" || failures+=("$name-pull")
   python3 -c 'import struct,sys; p=open(sys.argv[1],"rb").read(); assert p[:8]==bytes.fromhex("89504e470d0a1a0a") and min(struct.unpack(">II",p[16:24]))>=32 and len(p)>500' "$dir/$name.png" || failures+=("$name-png")
 done

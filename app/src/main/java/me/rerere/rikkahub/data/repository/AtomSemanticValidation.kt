@@ -45,6 +45,7 @@ internal fun semanticInterpretationSafe(
 ): String? {
     val value = semanticTextClean(raw) ?: return null
     if (unrefinedLiteralEcho(value, primary, author)) return null
+    if (!predicateObjectBoundarySafe(value, primary, author)) return null
     val source = (listOf(primary) + context).joinToString("\n")
     val numbers = Regex("""\d+(?:[.:/-]\d+)*""")
     if (numbers.findAll(value).any { n -> numbers.findAll(source).none { it.value == n.value } }) return null

@@ -1,21 +1,35 @@
 package me.rerere.rikkahub.data.repository
 
 /** Conservative clause grounding: lexical overlap is not evidence of who did what. */
-private val predicate = Regex("不喜欢|不偏爱|不爱吃|不爱|讨厌|偏爱|喜欢|爱吃|不想要|不想|不要|想要|希望|不愿|愿意|不会买|会买|不购买|购买|不买|买|不能|可以|决定|打算|计划|选择|约定|拒绝")
+private val predicate = Regex("不喜欢|不偏爱|不偏好|不爱吃|不爱|讨厌|偏爱|偏好|喜欢|爱吃|不想要|不想|不要|想要|希望|不愿|愿意|不会买|会买|不购买|购买|不买|买|不能|可以|决定|打算|计划|选择|约定|拒绝")
 private val padding = Regex("^(?:嗯|呃|啊|其实|平时|真的|就是|[\\s、])+")
 private val degree = Regex("(?:平时|其实|真的|一直|很|挺|特别|也|更|最|超)+$")
-private val ending = Regex("(?:啦|呀|啊|呢|哦|吧|嘛|了|[。！!?？\\s])+$")
+private val sentenceEnding = Regex("[。！!?？\\s]+$")
+// A particle separated from an object by whitespace is syntactically distinct.
+// Bare 吧/呢/了 can instead be the final character of a noun/name; deleting
+// them is not a harmless normalization (书吧, 网吧, 毛呢, etc.).
+private val separatedParticle = Regex("\\s+(?:啦|呀|啊|哦|嘛)$")
 private val referenceObject = Regex("^(?:这[个位件款种只项些样]|那[个位件款种只项些样]|这个|那个|它|这|那)$")
 private val reported = Regex("说|表示|认为|觉得|听说|据说|告诉|转述|[「」“”\"]")
 
-private fun clean(value: String): String = value.trim().replace(padding, "").replace(ending, "").trim()
-private fun compact(value: String): String = clean(value).filter { it.isLetterOrDigit() }.lowercase()
+private fun surface(value: String): String = value.trim().replace(sentenceEnding, "").trim()
+private fun clean(value: String): String = surface(value).replace(padding, "").trim()
+private fun compact(value: String): String = surface(value).filter { it.isLetterOrDigit() }.lowercase()
+
+private fun objectText(value: String): String {
+    val literal = surface(value)
+    // No unsegmented Chinese letter is discarded, even in a conversational
+    // sentence. A clearly separated affirmative interjection can be ignored;
+    // 吧/呢/了 are also modal, interrogative or aspect markers, so even when
+    // separated they are not erased automatically.
+    return literal.replace(separatedParticle, "").trim()
+}
 
 private data class Claim(val subject: String, val action: String, val target: String)
 
 private fun canonicalAction(word: String): String = when (word) {
-    "偏爱" -> "喜欢"
-    "不偏爱" -> "不喜欢"
+    "偏爱", "偏好" -> "喜欢"
+    "不偏爱", "不偏好" -> "不喜欢"
     else -> word
 }
 
@@ -28,12 +42,13 @@ private fun claims(text: String, author: String?): List<Claim>? {
     for (sentence in text.split(Regex("[。！？!?；;\\n]"))) {
         previous = null
         for (raw in sentence.split('，', ',')) {
-            val clause = clean(raw)
+            val clause = surface(raw)
             if (clause.isBlank()) continue
             val verbs = predicate.findAll(clause).toList()
             if (verbs.size != 1) return null
             val verb = verbs.single()
-            val rawPrefix = clean(clause.substring(0, verb.range.first))
+            val originalPrefix = clause.substring(0, verb.range.first)
+            val rawPrefix = clean(originalPrefix)
             val comparison = Regex("[更最]$").find(rawPrefix)?.value.orEmpty()
             val prefix = rawPrefix.replace(degree, "").trim()
             if (reported.containsMatchIn(prefix)) return null
@@ -42,7 +57,7 @@ private fun claims(text: String, author: String?): List<Claim>? {
                 "" -> previous ?: if (seenSentence) return null else author ?: "@first-person"
                 else -> compact(prefix).takeIf(String::isNotBlank) ?: return null
             }
-            val target = clean(clause.substring(verb.range.last + 1))
+            val target = objectText(clause.substring(verb.range.last + 1))
             result += Claim(subject, comparison + canonicalAction(verb.value), if (referenceObject.matches(target)) "@reference" else compact(target))
             previous = subject
         }
@@ -53,8 +68,44 @@ private fun claims(text: String, author: String?): List<Claim>? {
 
 private fun sameSubject(source: String, proposed: String): Boolean = source == proposed
 
+/** The independent semantic verifier may establish natural synonyms, but it
+ * cannot endorse a proposal that simply chops off part of a known lexical
+ * object. Only a conventional affirmative particle with an explicit speaking
+ * cue outside the object may proceed to the independent model for checking. */
+internal fun predicateObjectBoundarySafe(summary: String, primary: String, author: String): Boolean {
+    val who = compact(author)
+    // An unrelated second sentence does not erase the guard on a parseable
+    // first assertion. This partial parsing can only reject, never prove a fact.
+    fun recognized(value: String) = claims(value, who) ?: value.split(Regex("[。！？!?；;\\n]"))
+        .flatMap { claims(it, who).orEmpty() }
+    val source = recognized(primary)
+    val proposed = recognized(summary)
+    val prefix = predicate.find(primary)?.let { primary.substring(0, it.range.first).trim() }.orEmpty()
+    val conversational = padding.containsMatchIn(prefix) || degree.containsMatchIn(prefix)
+    val particles = setOf("啦", "呀", "啊", "哦", "嘛")
+    for (claim in proposed) {
+        if (claim.target.isBlank() || claim.target == "@reference") continue
+        fun family(action: String) = action.removePrefix("更").removePrefix("最")
+        val related = source.filter { sameSubject(it.subject, claim.subject) && family(it.action) == family(claim.action) &&
+            it.target.isNotBlank() && it.target != "@reference" }
+        if (related.any { it.target == claim.target }) continue
+        for (original in related) {
+            // Removing a purely grammatical 的 must not evade detection of a
+            // simultaneous lexical truncation. This comparison never grants
+            // synonym equivalence: it is only a rejection guard.
+            val reducedClaim = claim.target.replace("的", "")
+            val reducedOriginal = original.target.replace("的", "")
+            if (claim.target !in original.target && (reducedClaim.isBlank() || reducedClaim == reducedOriginal || reducedClaim !in reducedOriginal)) continue
+            if (original.target.startsWith(claim.target) && conversational &&
+                original.target.removePrefix(claim.target) in particles) continue
+            return false
+        }
+    }
+    return true
+}
+
 private fun supportedObject(target: String, context: List<String>): Boolean = context.any { turn ->
-    val question = clean(turn).removeSuffix("怎么样").removeSuffix("吗")
+    val question = surface(turn).removeSuffix("怎么样").removeSuffix("吗")
     val item = question.replace(Regex("^(?:换成|选|你(?:更)?喜欢|(?:更)?喜欢|你觉得|你看)"), "")
     compact(item) == target
 }
@@ -72,7 +123,7 @@ internal fun unrefinedLiteralEcho(summary: String, primary: String, author: Stri
     if (explicitWording.containsMatchIn(primary.trim())) return false
     val parsed = claims(primary, compact(author))
     val claim = parsed?.singleOrNull()
-    val noPadding = primary.trim().replace(ending, "").trim() == clean(primary)
+    val noPadding = surface(primary) == clean(primary)
     // A compact contrast between two objects of the same preference is already
     // a single useful comparison. Preserve both poles, rather than forcing the
     // model to remove one or to invent a paraphrase merely to pass a rule.

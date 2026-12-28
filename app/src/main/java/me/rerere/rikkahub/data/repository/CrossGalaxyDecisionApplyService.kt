@@ -101,7 +101,7 @@ internal class CrossGalaxyDecisionApplyService(
             val receipts = mutableListOf<String>()
             for (group in selection.groups) {
                 val receipt = tryGroup(library, actor, selection.basis, group.id,
-                    group.memberIds.sorted(), group.galaxyIds)
+                    group.memberIds.sorted(), group.galaxyIds, group.complementary)
                 if (receipt != null) receipts += receipt
             }
             CrossGalaxyApplyResult(receipts.size, selectedGroupIds.size - receipts.size, receipts)
@@ -135,7 +135,7 @@ internal class CrossGalaxyDecisionApplyService(
         UUID.nameUUIDFromBytes("cross-galaxy/$library/$actor/$basis/$group".toByteArray()).toString()
 
     private suspend fun tryGroup(
-        library: String, actor: Uuid, basis: String, groupId: String, ids: List<String>, allowedHomes: Set<String>,
+        library: String, actor: Uuid, basis: String, groupId: String, ids: List<String>, allowedHomes: Set<String>, complementary: Boolean,
     ): String? {
         if (ids.size !in 2..16 || ids.distinct().size != ids.size) return null
         val journal = journalId(library, actor, basis, groupId)
@@ -154,13 +154,15 @@ internal class CrossGalaxyDecisionApplyService(
         try { homes.values.forEach { validateHomes(library, it) } } catch (_: IllegalStateException) { return null }
         val claims = mutableMapOf<String, ReviewClaimAttribution>()
         val sourceProofs = proofs(library, actor, revisions, claims)
-        if (sourceProofs.keys != ids.toSet() || !sameVerifiedAuthor(rows, claims) ||
-            rows.indices.any { i -> (i + 1 until rows.size).any { j -> !verifiedCrossGalaxyFact(rows[i], rows[j], claims) } })
-            return null
+        if (sourceProofs.keys != ids.toSet() || !sameVerifiedAuthor(rows, claims) || rows.size != 2) return null
         val target = rows.minBy { it.id }
+        val text = if (complementary) crossThemeText(rows[0],rows[1],claims) ?: return null else {
+            if (!verifiedCrossGalaxyFact(rows[0],rows[1],claims)) return null
+            target.statement
+        }
         val donors = rows.filterNot { it.id == target.id }.map { it.id }.sorted()
         // Source proof and home checks happen in caller's Room transaction.
-        val operation = merge.merge(library, target.id, donors, target.statement)
+        val operation = merge.merge(library, target.id, donors, text)
         val detail = CrossGalaxyMergeJournal(basis, groupId, operation, target.id, sourceProofs, homeIds)
         audit.upsertAuditEvent(ActorAuditEventEntity(journal, actor.toString(), "cross_galaxy_merge",
             DaddyCapability.MEMORY_WRITE.name, "CROSS_GALAXY_REVIEW_UI", library, target.id, "SUCCEEDED",

@@ -5,6 +5,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.util.UUID
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.flow.first
+import kotlinx.serialization.json.*
 import kotlinx.coroutines.runBlocking
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
@@ -23,7 +24,13 @@ import org.koin.core.context.GlobalContext
 @RunWith(AndroidJUnit4::class)
 class V85CrossGalaxyApplyRoomTest {
     @Test(timeout = 90_000)
-    fun onlySelectedScopedDuplicatesAreMergedAndHistoryIsSourceVerified() = runBlocking {
+    fun onlySelectedScopedDuplicatesAreMergedAndHistoryIsSourceVerified() = runJourney(false)
+    @Test(timeout = 90_000)
+    fun complementaryOriginalsInTwoGalaxiesKeepBothFactsAndUndo() = runJourney(true)
+    @Test(timeout = 90_000)
+    fun keepingComplementaryOriginalsNeverMergesOrAsksAgain() = runJourney(true, true)
+
+    private fun runJourney(complementary: Boolean, keep: Boolean = false) = runBlocking {
         val koin = GlobalContext.get()
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val settings = koin.get<SettingsStore>()
@@ -34,23 +41,53 @@ class V85CrossGalaxyApplyRoomTest {
         val service = koin.get<MemoryGalaxyService>()
         val apply = koin.get<CrossGalaxyDecisionApplyService>()
         val prior = settings.awaitLoaded()
-        val owner = Assistant(name = "V85 cross galaxy synthetic", enableMemory = true,
+        val owner = Assistant(name = "V85 cross galaxy synthetic", useGlobalMemory = false, enableMemory = true,
             atomizationModelEnabled = true, atomizationEnabled = true)
         val library = owner.memoryId
-        val message = UIMessage.user("我喜欢阅读纸质书")
-        val window = Conversation.ofId(Uuid.random(), assistantId = owner.id).updateCurrentMessages(listOf(message))
+        val messages = if (complementary) listOf(UIMessage.user("我读纸书时会在页边写批注"), UIMessage.user("我读电子书时会导出批注"))
+            else listOf(UIMessage.user("我喜欢阅读纸质书"))
+        val message = messages.first()
+        val window = Conversation.ofId(Uuid.random(), assistantId = owner.id).updateCurrentMessages(messages)
         try {
             settings.update { it.copy(assistants = it.assistants + owner) }
             archive.insertConversation(window)
-            val ref = AtomicMemoryRepository.chatSourceRef(window.id.toString(), message.id.toString())
-            val ids = List(2) { UUID.randomUUID().toString() }
-            val parents = ids.map { id ->
-                MemoryAtom(id, library, message.toText(), sourceKind = "CHAT", sourceRef = ref,
+            val parents = if (complementary) {
+                // Native extraction-format response → parsed candidate → real batch writer.
+                // No test MemoryAtom ever supplies the persisted topic.
+                val evidence = messages.mapIndexed { i,m -> i to m.toText() }.toMap()
+                val response = buildJsonObject { put("quotes", buildJsonArray {
+                    messages.forEachIndexed { i,m -> add(buildJsonObject {
+                        put("n",i); put("quote",m.toText()); put("topic","偏好"); put("confidence",.99)
+                    }) }
+                }) }
+                val parsed = parseWindowDigest(response.toString(),evidence)
+                val extraction = AtomizationPlan(emptyList())
+                val proposals = messages.mapIndexed { i,m ->
+                    val ref = AtomicMemoryRepository.chatSourceRef(window.id.toString(),m.id.toString())
+                    val entry = parsed.evidenceEntries(i).single()
+                    extraction.candidates(ref, entry.quote, selected=true, label=entry.label).single()
+                }
+                assertTrue(proposals.all { it.action == "create" })
+                val expected = proposals.mapTo(hashSetOf()) { it.source }
+                koin.get<AtomMergeService>().commitCandidates(library,proposals,"cross-theme-from-chat",actorId=owner.id) {
+                    check(it.source in expected)
+                }
+                val created = atoms.getAtoms(library).filter { it.sourceRef in expected }
+                assertEquals(2,created.size)
+                assertTrue(created.all { it.topic == "偏好" })
+                created
+            } else List(2) {
+                val ref = AtomicMemoryRepository.chatSourceRef(window.id.toString(),message.id.toString())
+                MemoryAtom(UUID.randomUUID().toString(), library, message.toText(), sourceKind = "CHAT", sourceRef = ref,
                     sourceExcerpt = message.toText(), tags = listOf("偏好"), createdAt = 1, updatedAt = 1)
                     .also { atoms.insertRevision(AtomRevision(it, setOf("CHAT" to ref))) }
             }
+            val ids = parents.map { it.id }
             val homes = listOf(galaxies.create(library, "阅读", "test"), galaxies.create(library, "书目", "test"))
-            ids.zip(homes).forEach { (id, home) -> assertTrue(galaxies.addAtomToGalaxy(id, home.id, "test")) }
+            ids.zip(homes).forEach { (id, home) ->
+                galaxies.setAtomMemberships(id, setOf(home.id), "test")
+                assertEquals(setOf(home.id), galaxies.galaxyIdsForAtom(id))
+            }
             val catalog = galaxies.observeAll(library).first().associateBy { it.id }
             for ((atom, home) in parents.zip(homes)) {
                 val row = catalog.getValue(home.id)
@@ -69,6 +106,7 @@ class V85CrossGalaxyApplyRoomTest {
             val planner = CrossGalaxyDecisionPlanner(context, owner.id, library)
             val plan = planner.scan()
             val group = plan.groups.single { it.memberIds == ids.toSet() }
+            assertEquals(complementary, group.complementary)
             val before = ids.associateWith { atoms.revision(library, it) }
             val none = apply.apply(library, owner.id, plan, emptySet())
             assertEquals(0, none.applied)
@@ -76,12 +114,25 @@ class V85CrossGalaxyApplyRoomTest {
             val bad = apply.apply(library, owner.id, plan, setOf("not-selected"))
             assertEquals(0, bad.applied)
             assertTrue(apply.history(library, owner.id).isEmpty())
+            if (keep) {
+                assertEquals(1, apply.retain(library,owner.id,plan,setOf(group.id)))
+                assertTrue(planner.scan().groups.none { it.memberIds == ids.toSet() })
+                assertEquals(before, ids.associateWith { atoms.revision(library,it) })
+                assertTrue(apply.history(library,owner.id).isEmpty())
+                return@runBlocking
+            }
             val result = apply.apply(library, owner.id, plan, setOf(group.id))
             assertEquals(1, result.applied)
             assertEquals(0, result.skipped)
             assertEquals(1, result.historyIds.size)
             val target = ids.min()
             val donor = ids.single { it != target }
+            if (complementary) {
+                val surviving = atoms.revision(library,target)
+                assertEquals(parents.sortedBy { it.id }.joinToString("\n") { it.statement }, surviving.atom.statement)
+                assertEquals(before.values.flatMap { it.sources }.toSet(), surviving.sources)
+                assertEquals(2, surviving.sources.size)
+            }
             assertEquals(MemoryAtomState.TOMBSTONED, atoms.revision(library, donor).atom.state)
             assertEquals(homes.map { it.id }.toSet(), service.memberships(library, target).map { it.galaxyId }.toSet())
             val repeat = apply.apply(library, owner.id, plan, setOf(group.id))

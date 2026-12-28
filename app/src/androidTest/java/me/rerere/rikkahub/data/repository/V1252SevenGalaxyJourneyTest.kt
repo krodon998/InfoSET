@@ -194,21 +194,24 @@ class V1252SevenGalaxyJourneyTest {
             val catalogueRows = data.catalogueRows
             val allBefore = data.allBefore
             val before = data.before
-            for ((g, report) in finished) {
-                assertTrue("Group $g did not finish", report.done && report.failure.isEmpty())
-                assertTrue("Group $g lost source verification", report.verified.containsAll(firstReports.getValue(g).frozenMembers.keys))
-                assertTrue("Group $g left unresolved work", report.outputDeferredIds.isEmpty() && report.notes.isEmpty())
-                assertEquals(0, report.merged)
-                assertFalse(report.wholeLibrary)
-                assertTrue(report.bridgePlanned)
-                val ledger = records.getFile(library, galaxyLedgerPath(catalogueRows[g].id))
-                assertNotNull("Missing ledger for $g", ledger)
-                assertNotNull(parseLedger(ledger?.content))
+            suspend fun verifyScopedReports() {
+                for ((g, report) in finished) {
+                    assertTrue("Group $g did not finish", report.done && report.failure.isEmpty())
+                    assertTrue("Group $g lost source verification", report.verified.containsAll(firstReports.getValue(g).frozenMembers.keys))
+                    assertTrue("Group $g left unresolved work", report.outputDeferredIds.isEmpty() && report.notes.isEmpty())
+                    assertEquals(0, report.merged)
+                    assertFalse(report.wholeLibrary)
+                    assertTrue(report.bridgePlanned)
+                    val ledger = records.getFile(library, galaxyLedgerPath(catalogueRows[g].id))
+                    assertNotNull("Missing ledger for $g", ledger)
+                    assertNotNull(parseLedger(ledger?.content))
+                }
+                assertTrue("The relation chain must cross at least one original page",
+                    finished.getValue(0).bridgeExtraPages > 0)
+                assertFalse("Overlapping frozen selections dispatched concurrently", server.overlapObserved)
+                assertTrue(server.maxActiveReview.get() >= 2)
             }
-            assertTrue("The relation chain must cross at least one original page",
-                finished.getValue(0).bridgeExtraPages > 0)
-            assertFalse("Overlapping frozen selections dispatched concurrently", server.overlapObserved)
-            assertTrue(server.maxActiveReview.get() >= 2)
+            verifyScopedReports()
             val afterScopedCount = atoms.getAtoms(library).count { it.state != MemoryAtomState.TOMBSTONED }
             assertEquals(545, afterScopedCount)
             // Identical literal first-person words from different actual
@@ -272,53 +275,56 @@ class V1252SevenGalaxyJourneyTest {
             val survivingAnchor = mergedRows.single { it.atom.state != MemoryAtomState.TOMBSTONED }.atom.id
             assertTrue(listOf(4, 5).all { survivingAnchor in catalogueAfter.getValue(catalogueRows[it].id).atomIds })
             val charges = meter.load().charges
-            val report = buildJsonObject {
-                put("status", "completed")
-                put("membershipCount", groups.values.sumOf { it.size }); put("uniqueAtomsBefore", allBefore.size)
-                put("uniqueAtomsAfter", activeAfter.size)
-                put("activeMembershipsAfter", liveMemberships.values.sum())
-                put("uniqueAtomsAfterScopedReviewBeforeLocalMerge", afterScopedCount)
-                put("crossLocalApplied", applied.applied)
-                put("complementaryCrossFactsAutoMerged", false)
-                put("elapsedMillis", android.os.SystemClock.elapsedRealtime() - started)
-                put("maxParallelReviewPosts", server.maxActiveReview.get())
-                put("overlapObserved", server.overlapObserved)
-                put("totalPosts", server.requests.size)
-                put("decisionPosts", server.requests.count { it.kind == "decision" })
-                put("candidateGroups", plan.groups.size)
-                put("secondDecisionLabel", noChangeObservation.completedLabel("记忆决策", repeated))
-                put("decisionMaterialReads", buildJsonArray { readObservation.reads().forEach { (rows, edges) ->
-                    add(buildJsonObject { put("atomRows", rows); put("sourceEdges", edges) })
-                } })
-                put("groups", buildJsonArray {
-                    for ((g, p) in finished.toSortedMap()) add(buildJsonObject {
-                        put("name", names[g]); put("before", groups.getValue(g).size)
-                        put("after", catalogueAfter.getValue(catalogueRows[g].id).atomIds.count(activeAfter::contains))
-                        put("activeMemberships", liveMemberships.getValue(catalogueRows[g].id))
-                        put("verifiedIndependentActive", p.retainedReasons.count { (id, reason) ->
-                            id in activeAfter && reason in setOf("independent", "different_subject", "no_change")
+            fun writeMeasuredReport() {
+                val report = buildJsonObject {
+                    put("status", "completed")
+                    put("membershipCount", groups.values.sumOf { it.size }); put("uniqueAtomsBefore", allBefore.size)
+                    put("uniqueAtomsAfter", activeAfter.size)
+                    put("activeMembershipsAfter", liveMemberships.values.sum())
+                    put("uniqueAtomsAfterScopedReviewBeforeLocalMerge", afterScopedCount)
+                    put("crossLocalApplied", applied.applied)
+                    put("complementaryCrossFactsAutoMerged", false)
+                    put("elapsedMillis", android.os.SystemClock.elapsedRealtime() - started)
+                    put("maxParallelReviewPosts", server.maxActiveReview.get())
+                    put("overlapObserved", server.overlapObserved)
+                    put("totalPosts", server.requests.size)
+                    put("decisionPosts", server.requests.count { it.kind == "decision" })
+                    put("candidateGroups", plan.groups.size)
+                    put("secondDecisionLabel", noChangeObservation.completedLabel("记忆决策", repeated))
+                    put("decisionMaterialReads", buildJsonArray { readObservation.reads().forEach { (rows, edges) ->
+                        add(buildJsonObject { put("atomRows", rows); put("sourceEdges", edges) })
+                    } })
+                    put("groups", buildJsonArray {
+                        for ((g, p) in finished.toSortedMap()) add(buildJsonObject {
+                            put("name", names[g]); put("before", groups.getValue(g).size)
+                            put("after", catalogueAfter.getValue(catalogueRows[g].id).atomIds.count(activeAfter::contains))
+                            put("activeMemberships", liveMemberships.getValue(catalogueRows[g].id))
+                            put("verifiedIndependentActive", p.retainedReasons.count { (id, reason) ->
+                                id in activeAfter && reason in setOf("independent", "different_subject", "no_change")
+                            })
+                            put("pendingActiveAtoms", (p.notes.flatMap { it.allIds } + p.outputDeferredIds).toSet().count(activeAfter::contains))
+                            put("protectedAtStart", p.startBreakdown.protectedCount)
+                            put("verified", p.verified.size); put("pending", p.notes.size)
+                            put("unprocessed", p.ids.size - p.processedStart)
+                            put("originalPages", firstReports.getValue(g).total)
+                            put("bridgePages", p.bridgeExtraPages)
+                            put("reviewPosts", server.requests.count { it.kind == "review" && it.source == names[g] })
+                            put("receiptCalls", charges.count { it.task == reviewChargeKey(p.run) })
+                            put("observedPreparationMillis", p.batchTiming.totalMillis)
                         })
-                        put("pendingActiveAtoms", (p.notes.flatMap { it.allIds } + p.outputDeferredIds).toSet().count(activeAfter::contains))
-                        put("protectedAtStart", p.startBreakdown.protectedCount)
-                        put("verified", p.verified.size); put("pending", p.notes.size)
-                        put("unprocessed", p.ids.size - p.processedStart)
-                        put("originalPages", firstReports.getValue(g).total)
-                        put("bridgePages", p.bridgeExtraPages)
-                        put("reviewPosts", server.requests.count { it.kind == "review" && it.source == names[g] })
-                        put("receiptCalls", charges.count { it.task == reviewChargeKey(p.run) })
-                        put("observedPreparationMillis", p.batchTiming.totalMillis)
                     })
-                })
-                put("requestOrder", buildJsonArray {
-                    server.requests.forEachIndexed { index, request -> add(buildJsonObject {
-                        put("ordinal", index + 1); put("kind", request.kind); put("source", request.source)
-                        put("entries", request.entries); put("receivedAt", request.receivedAt)
-                    }) }
-                })
+                    put("requestOrder", buildJsonArray {
+                        server.requests.forEachIndexed { index, request -> add(buildJsonObject {
+                            put("ordinal", index + 1); put("kind", request.kind); put("source", request.source)
+                            put("entries", request.entries); put("receivedAt", request.receivedAt)
+                        }) }
+                    })
+                }
+                evidenceFile.writeText(Json { prettyPrint = true }.encodeToString(JsonObject.serializer(), report))
+                android.util.Log.i("V1252SevenGalaxy", report.toString())
+                println(report)
             }
-            evidenceFile.writeText(Json { prettyPrint = true }.encodeToString(JsonObject.serializer(), report))
-            android.util.Log.i("V1252SevenGalaxy", report.toString())
-            println(report)
+            writeMeasuredReport()
         }
         try {
             val data = prepareFixture()
@@ -371,6 +377,7 @@ class V1252SevenGalaxyJourneyTest {
     internal class JourneyServer(
         private val firstA: String, private val firstB: String,
         private val overlapA: String, private val overlapB: String,
+        private val reviewResponse: ((JsonArray) -> String)? = null,
     ) : AutoCloseable {
         data class Event(val kind: String, val source: String, val entries: Int, val receivedAt: Long)
         private val listener = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
@@ -427,7 +434,7 @@ class V1252SevenGalaxyJourneyTest {
                                             check(initialGate.await(60, TimeUnit.SECONDS))
                                         if (source == overlapA && overlapFirstArrived.compareAndSet(false, true))
                                             check(overlapGate.await(60, TimeUnit.SECONDS))
-                                        buildJsonObject {
+                                        reviewResponse?.invoke(stars) ?: buildJsonObject {
                                             put("changes", JsonArray(emptyList()))
                                             put("ledger", JsonArray(emptyList()))
                                             put("kept", buildJsonArray { stars.forEach { star ->

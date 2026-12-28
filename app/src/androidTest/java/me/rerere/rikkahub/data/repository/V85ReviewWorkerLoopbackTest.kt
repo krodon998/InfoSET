@@ -294,6 +294,7 @@ class V85ReviewWorkerLoopbackTest {
                 }
             }
             if (moveOnly) { moveOnlyScenario(); return@runBlocking }
+            suspend fun wholeLibraryScenario() {
             val features = listOf("淡色背景", "大号字体", "纸质书页", "轻柔翻页", "宽松行距", "清楚目录",
                 "进度显示", "舒适段距", "书签提示", "批注标记", "夜间模式", "章节标题", "清晰插图",
                 "封面索引", "词语注释", "目录导航", "双语对照", "字体切换", "边栏说明", "书页编号",
@@ -321,6 +322,7 @@ class V85ReviewWorkerLoopbackTest {
             assertTrue(initial.wholeLibrary)
             assertTrue(initial.frozenMembers.values.any { secondGalaxy.id in it })
 
+            suspend fun pauseFirstBatch(): Triple<ReviewProgress, List<MemoryAtom>, List<MemoryAtom>> {
             // Pause while actual inference is returning, not before dispatch. Its paid-equivalent
             // response must still commit, and the worker must durably stop at the checkpoint.
             waitFor { server.waiting.isNotEmpty() }
@@ -410,7 +412,10 @@ class V85ReviewWorkerLoopbackTest {
             assertTrue(stopped.changes.any { it.contributors.size >= 3 })
             assertEquals(initial.run, stopped.run)
             assertEquals(initial.processedStart + initial.batch.size, stopped.processedStart)
+            return Triple(stopped, staleGroup, inventedGroup)
+            }
 
+            suspend fun verifyFirstBatch(stopped: ReviewProgress, staleGroup: List<MemoryAtom>, inventedGroup: List<MemoryAtom>) {
             // The stale source invalidates the entire proposal, while other
             // unaffected groups still commit using the same model response.
             for (atom in staleGroup) {
@@ -438,6 +443,8 @@ class V85ReviewWorkerLoopbackTest {
                 val donorIds = change.contributors.keys - change.atomId
                 assertTrue(donorIds.all { atoms.getAtom(library, it)?.state == MemoryAtomState.TOMBSTONED })
             }
+            }
+            suspend fun resumeAndUndo(stopped: ReviewProgress) {
             // New arrivals must not silently join the already-authorized snapshot.
             val late = fixture("阅读时喜欢新添的桌灯")
             assertTrue(galaxies.addAtomToGalaxy(late.id, secondGalaxy.id, "v85-fixture"))
@@ -477,6 +484,12 @@ class V85ReviewWorkerLoopbackTest {
             }
             assertEquals(lateBefore, atoms.revision(library, late.id))
             assertTrue(server.requests.size >= 2)
+            }
+            val (stopped, stale, invented) = pauseFirstBatch()
+            verifyFirstBatch(stopped, stale, invented)
+            resumeAndUndo(stopped)
+            }
+            wholeLibraryScenario()
         } finally {
             // Restore the prior routing even if the worker or fixture cleanup fails.
             try {

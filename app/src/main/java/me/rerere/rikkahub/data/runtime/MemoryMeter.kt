@@ -51,6 +51,11 @@ class MemoryMeter(context: Context) {
         it.reconcile(id, micros)
     }
 
+    internal suspend fun startRoundAcknowledgingUnknown(ids: Set<String>) = change {
+        check(ids.none(active::contains)) { "请求仍在进行" }
+        it.startRoundAcknowledgingUnknown(ids, UUID.randomUUID().toString())
+    }
+
     internal suspend fun before(
         task: String, stage: String, model: String, prompt: Int, max: Int,
         pricing: MemoryCostPolicy = MemoryCostPolicy(),

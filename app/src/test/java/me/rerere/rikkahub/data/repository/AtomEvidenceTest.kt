@@ -132,7 +132,7 @@ class AtomEvidenceTest {
     }
 
     @Test fun directQuoteIsSeparateEvidenceAndTheFactIsAStandaloneMeaning() {
-        val original = "嗯其实我平时更喜欢纸质书啦"
+        val original = "嗯其实我平时更喜欢纸质书 啦"
         val lines = mapOf(0 to line("direct", original))
         val candidate = parse("""{"summary":"","quotes":[{"n":0,"quote":"$original","interpretation":"隐更喜欢纸质书","topic":"偏好","confidence":0.98}]}""", lines).single()
         assertEquals("隐更喜欢纸质书", candidate.fact)
@@ -151,6 +151,34 @@ class AtomEvidenceTest {
         assertTrue(older.matchesEvidence { olderLines[0] })
         assertTrue(atomExtractionPrompt.contains("每条记录均给出 interpretation"))
         assertTrue(atomExtractionPrompt.contains("不是记忆正文"))
+    }
+
+    @Test fun lexicalObjectEndingsAreNotDisposableDiscourseParticles() {
+        fun row(original: String, quote: String, summary: String): AtomCandidate = parse(
+            """{"summary":"","quotes":[{"n":0,"quote":"$quote","interpretation":"$summary","topic":"偏好","confidence":0.99}]}""",
+            mapOf(0 to line("lexical", original))).single()
+        val venue = "我喜欢校门口的书吧"
+        val text = "$venue。书的选品一般，我是冲着窗边能看河才去的。"
+        val bad = row(text, venue, "隐喜欢校门口的书")
+        assertTrue(bad.needsInterpretation)
+        assertNull(bad.interpretation)
+        assertEquals(venue, bad.statement)
+        assertNull(semanticInterpretationSafe("隐喜欢校门口的书", venue, emptyList(), "隐"))
+        assertNull(semanticInterpretationSafe("隐偏好校门口书", text, emptyList(), "隐"))
+        assertEquals("隐喜欢校门口的书吧", row(text, venue, "隐喜欢校门口的书吧").interpretation)
+        for ((source, shortened) in listOf("我喜欢附近网吧" to "隐喜欢附近网", "我喜欢深灰色毛呢" to "隐喜欢深灰色毛",
+            "我喜欢小哆啦" to "隐喜欢小哆", "我喜欢歌曲快乐了" to "隐喜欢歌曲快乐",
+            "我喜欢纸质书吧" to "隐喜欢纸质书", "我喜欢纸质书 了" to "隐喜欢纸质书")) {
+            assertNull(source, supportedInterpretation(shortened, source, emptyList(), "隐"))
+            assertTrue(source, row(source, source, shortened).needsInterpretation)
+            assertNull(source, semanticInterpretationSafe(shortened, source, emptyList(), "隐"))
+        }
+        val colloquial = "嗯其实我平时更喜欢纸质书啦"
+        assertTrue(row(colloquial, colloquial, "隐更喜欢纸质书").needsInterpretation)
+        assertEquals("隐更喜欢纸质书", semanticInterpretationSafe("隐更喜欢纸质书", colloquial, emptyList(), "隐"))
+        assertEquals("隐喜欢纸质书", semanticInterpretationSafe("隐喜欢纸质书", "我真的挺喜欢纸质书啦", emptyList(), "隐"))
+        assertNull(supportedInterpretation("隐把旧唱片送到了书", "我把旧唱片送到了书吧", emptyList(), "隐"))
+        assertEquals("隐喜欢深蓝色毛呢", supportedInterpretation("隐喜欢深蓝色毛呢", "我喜欢深蓝色毛呢", emptyList(), "隐"))
     }
 
     @Test fun completeEvidenceCannotReassignPredicatesObjectsOrPolarities() {

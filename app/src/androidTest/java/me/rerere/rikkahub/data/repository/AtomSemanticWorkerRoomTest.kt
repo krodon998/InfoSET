@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.repository
 
+import androidx.room.withTransaction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.work.WorkManager
@@ -13,8 +14,10 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.Model
@@ -25,6 +28,8 @@ import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.runtime.MemoryMeter
+import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -43,9 +48,11 @@ class AtomSemanticWorkerRoomTest {
         {"n":1,"quote":"$two","interpretation":"隐打算周五去青岛","topic":"计划","confidence":0.99},
         {"n":2,"quote":"$uncertain","interpretation":"隐把旧杯子送给朋友","topic":"共同经历","confidence":0.99},
         {"n":3,"quote":"$agreement","interpretation":"隐要求编译完成先报告结果，报错只贴第一条","topic":"约定","confidence":0.99},
-        {"n":4,"quote":"$long","interpretation":"只要隐准备晚归，就先提醒她带宿舍钥匙","topic":"约定","confidence":0.99}]}"""
+        {"n":4,"quote":"$long","interpretation":"只要隐准备晚归，就先提醒她带宿舍钥匙","topic":"约定","confidence":0.99},
+        {"n":5,"quote":"我喜欢长篇小说","interpretation":"隐喜欢长篇小说","topic":"偏好","confidence":0.99},
+        {"n":6,"quote":"我喜欢短篇小说","interpretation":"隐喜欢短篇小说","topic":"偏好","confidence":0.99}]}"""
 
-    @Test(timeout = 90_000) fun oneBoundedVerificationCallCreatesNaturalFactAndBothIndependentEvents() = runBlocking<Unit> {
+    @Test(timeout = 180_000) fun oneBoundedVerificationCallCreatesNaturalFactAndBothIndependentEvents() = runBlocking<Unit> {
         exercise(false)
     }
     @Test(timeout = 90_000) fun recoveredFirstResponseDoesNotDispatchPrimaryOrUncertainVerifierAgain() = runBlocking<Unit> {
@@ -62,8 +69,11 @@ class AtomSemanticWorkerRoomTest {
         val previousLimits = meter.load().limits
         val actor = Assistant(name = "Semantic synthetic", useGlobalMemory = false, enableMemory = true,
             atomizationEnabled = true, atomizationModelEnabled = true, autoConsolidateMemory = false)
+        val firstPreference = UIMessage.user("我喜欢长篇小说")
+        val secondPreference = UIMessage.user("我喜欢短篇小说").copy(createdAt = firstPreference.createdAt)
         val window = Conversation.ofId(Uuid.random(), assistantId = actor.id)
-            .updateCurrentMessages(listOf(natural, two, uncertain, agreement, long).map { UIMessage.user(it) })
+            .updateCurrentMessages(listOf(natural, two, uncertain, agreement, long).map { UIMessage.user(it) } +
+                listOf(firstPreference, secondPreference))
         val id = window.id.toString()
         val real = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
         val model = Model(modelId = "semantic-fixture-" + UUID.randomUUID())
@@ -131,7 +141,7 @@ class AtomSemanticWorkerRoomTest {
             AtomQueue.enqueueTracked(context, window.id, true, "", follow = false).await()
             withTimeout(55_000) { while (!AtomQueue.read(context, actor, id).paused) delay(50) }
             val state = AtomQueue.read(context, actor, id)
-            assertEquals(5, state.position)
+            assertEquals(7, state.position)
             assertNull(state.extractionDispatch); assertNull(state.semanticReceipt)
             val saved = atoms.getAtoms(actor.memoryId).map { it.statement }.toSet()
             assertTrue(saved.contains("隐喜欢山茶")); assertTrue(saved.contains("隐打算周五去青岛"))
@@ -146,6 +156,17 @@ class AtomSemanticWorkerRoomTest {
                 assertTrue(saved.contains("隐希望两人见面前先确认地点"))
                 assertTrue(saved.contains("隐要求编译完成先报告结果，报错只贴第一条"))
                 assertTrue(saved.contains("只要隐准备晚归，就先提醒她带宿舍钥匙"))
+                // These fields are produced by the real extraction Worker, not
+                // by fixture insertion or manual topic edits.
+                val persisted = atoms.getAtoms(actor.memoryId).associateBy { it.statement }
+                assertEquals("偏好", persisted.getValue("隐喜欢山茶").topic)
+                assertEquals("计划", persisted.getValue("隐打算周五去青岛").topic)
+                val agreements = listOf(persisted.getValue("隐希望两人见面前先确认地点"),
+                    persisted.getValue("隐要求编译完成先报告结果，报错只贴第一条"))
+                assertTrue(agreements.all { it.topic == "约定" })
+                val preferences = listOf(persisted.getValue("隐喜欢长篇小说"), persisted.getValue("隐喜欢短篇小说"))
+                assertTrue(preferences.all { it.topic == "偏好" })
+                reviewExtractedTopics(actor, preferences)
             }
         } finally {
             try {
@@ -154,6 +175,88 @@ class AtomSemanticWorkerRoomTest {
                 archive.getConversationById(window.id)?.let { archive.deleteConversation(it) }
                 atoms.deleteAll(actor.memoryId)
             } finally { real.close(); responder.join(1_000); meter.configure { previousLimits }; settings.update { previous } }
+        }
+    }
+
+    private suspend fun reviewExtractedTopics(actor: Assistant, rows: List<me.rerere.rikkahub.data.model.MemoryAtom>) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val koin = GlobalContext.get()
+        val settings = koin.get<SettingsStore>()
+        val atoms = koin.get<AtomicMemoryRepository>()
+        val galaxies = koin.get<MemoryGalaxyRepository>()
+        val records = koin.get<MemoryRepository>()
+        val home = koin.get<DaddyHomeRepository>()
+        val library = actor.memoryId
+        val endpoint = V1252SevenGalaxyJourneyTest.JourneyServer("none-a", "none-b", "none-c", "none-d") { stars ->
+            val anchor = stars.singleOrNull { it.jsonObject.getValue("text").jsonPrimitive.content == "隐喜欢长篇小说" }?.jsonObject
+            val donor = stars.singleOrNull { it.jsonObject.getValue("text").jsonPrimitive.content == "隐喜欢短篇小说" }?.jsonObject
+            buildJsonObject {
+                put("changes", buildJsonArray { if (anchor != null && donor != null) add(buildJsonObject {
+                    put("n", anchor.getValue("n"))
+                    put("synthesize", buildJsonObject {
+                        put("members", buildJsonArray { add(donor.getValue("n")) })
+                        put("text", "隐喜欢长篇小说、短篇小说")
+                        put("kind", "theme")
+                    })
+                }) })
+                put("kept", buildJsonArray {
+                    if (anchor == null || donor == null) stars.forEach { star -> add(buildJsonObject {
+                        put("n", star.jsonObject.getValue("n")); put("reason", "independent")
+                    }) }
+                })
+                put("ledger", JsonArray(emptyList()))
+            }.toString()
+        }
+        val galaxy = galaxies.create(library, "提取主题复核合成星系", "native-topic-fixture")
+        val session = GalaxyReviews(context, actor.id, library, galaxy.id)
+        try {
+            settings.update { it.copy(providers = listOf(endpoint.provider), chatModelId = endpoint.model.id,
+                fastModelId = endpoint.model.id, memoryModelId = endpoint.model.id) }
+            for (row in rows) assertTrue(galaxies.addAtomToGalaxy(row.id, galaxy.id, "native-topic-fixture"))
+            val catalogue = galaxies.observeAll(library).first()
+            assertTrue(themeEligible(rows[0], rows[1]))
+            assertEquals(rows[0].occurredAt, rows[1].occurredAt)
+            val before = rows.associate { it.id to atoms.revision(library, it.id) }
+            session.start(catalogue.single { it.id == galaxy.id }, rows, 0, Int.MAX_VALUE, emptyList(), emptySet(),
+                home, allowDelete = false, full = true, catalog = catalogue, evidence = atoms.ledgerSourceEdges(library))
+            withTimeout(65_000) {
+                while (session.read()?.done != true) {
+                    endpoint.failures.peek()?.let { throw AssertionError("Synthetic review failed", it) }
+                    session.read()?.takeIf { it.paused && it.failure.isNotBlank() }?.let { throw AssertionError(it.failure) }
+                    delay(50)
+                }
+            }
+            val report = requireNotNull(session.read())
+            assertTrue(endpoint.requests.any { it.kind == "review" && it.entries == rows.size })
+            assertEquals(1, report.merged)
+            val survivor = atoms.revision(library, rows[0].id)
+            assertEquals("隐喜欢长篇小说、短篇小说", survivor.atom.statement)
+            assertEquals("偏好", survivor.atom.topic)
+            assertEquals(before.values.flatMap { it.sources }.toSet(), survivor.sources)
+            assertEquals(2, survivor.sources.size)
+            assertEquals(me.rerere.rikkahub.data.model.MemoryAtomState.TOMBSTONED, atoms.revision(library, rows[1].id).atom.state)
+            assertEquals(setOf(rows[0].id), galaxies.observeAll(library).first().single { it.id == galaxy.id }.atomIds.toSet())
+            val item = report.changes.single { it.atomId == rows[0].id && it.canUndo }
+            val merge = koin.get<AtomMergeService>()
+            val service = koin.get<MemoryGalaxyService>()
+            val db = koin.get<AppDatabase>()
+            GalaxyReviews.lock.withLock {
+                assertEquals(report, session.read())
+                val restored = db.withTransaction {
+                    report.undoReviewedMergeOrMove(item, session, merge, atoms, service, db, library)
+                }
+                session.saveAfterEdit(restored, home)
+            }
+            for (row in rows) {
+                val restored = atoms.revision(library, row.id)
+                assertEquals(before.getValue(row.id).atom.statement, restored.atom.statement)
+                assertEquals(before.getValue(row.id).sources, restored.sources)
+            }
+            assertEquals(rows.map { it.id }.toSet(), galaxies.observeAll(library).first().single { it.id == galaxy.id }.atomIds.toSet())
+        } finally {
+            WorkManager.getInstance(context).cancelUniqueWork(session.name).await()
+            session.read()?.let { p -> session.clear(p.run); home.revoke(DaddyCapability.MEMORY_WRITE, "GALAXY_REVIEW", p.run) }
+            records.deleteFilesOfAssistant(library); galaxies.deleteAll(library); endpoint.close()
         }
     }
 }

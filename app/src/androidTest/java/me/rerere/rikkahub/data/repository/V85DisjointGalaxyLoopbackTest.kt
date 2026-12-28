@@ -95,15 +95,9 @@ class V85DisjointGalaxyLoopbackTest {
                 }
             }
         }
-        try {
-            // Only this isolated localhost provider can receive any model request.
-            settings.update { current -> current.copy(providers = listOf(server.provider),
-                chatModelId = server.model.id, fastModelId = server.model.id, memoryModelId = server.model.id,
-                memoryModelReasoningLevel = ReasoningLevel.OFF, modelRoutingPolicy = ModelRoutingPolicy(),
-                assistants = current.assistants + actor) }
-            val ga = galaxies.create(library, "并行甲", "v85-concurrent-fixture")
-            val gb = galaxies.create(library, "并行乙", "v85-concurrent-fixture")
-            if (unverified) {
+        // Keep each scenario's suspend state machine separate. Combining all
+        // four into one runBlocking coroutine can exceed JVM method limits.
+        suspend fun unverifiedCase(ga: MemoryGalaxy) {
                 val a = fixture("阅读时喜欢纸质书")
                 val b = fixture("阅读时喜欢柔和灯光")
                 val selected = listOf(a, b)
@@ -136,9 +130,8 @@ class V85DisjointGalaxyLoopbackTest {
                 assertTrue(authorizedUnverifiedReviewNotes(review, stopped, library, actor.id,
                     settings, db, atoms, conversations).isEmpty())
                 assertEquals(note, requireNotNull(review.read()).notes.single())
-                return@runBlocking
-            }
-            if (authors) {
+        }
+        suspend fun authorsCase(ga: MemoryGalaxy) {
                 // Two separate windows of the actual USER, plus one ASSISTANT
                 // literally repeating the same first-person text/metadata.
                 val text = "我喜欢薄荷茶"
@@ -166,8 +159,8 @@ class V85DisjointGalaxyLoopbackTest {
                 assertEquals(setOf(userA.id, userB.id), actual.contributors.keys)
                 assertEquals(otherBefore, atoms.revision(library, other.id))
                 assertTrue(meter.load().charges.any { it.task == reviewChargeKey(start.run) && it.stage == "星系复核" })
-                return@runBlocking
-            }
+        }
+        suspend fun concurrentCase(ga: MemoryGalaxy, gb: MemoryGalaxy) {
             val a = fixture("阅读时喜欢纸质书")
             val b = fixture("夜晚喜欢柔光照明")
             val shared = if (overlap) fixture("习惯阅读城市地图") else null
@@ -256,6 +249,20 @@ class V85DisjointGalaxyLoopbackTest {
             } else {
                 assertEquals(0, x.tagged); assertEquals(0, y.tagged)
                 for ((id, revision) in before) assertEquals(revision, atoms.revision(library, id))
+            }
+        }
+        try {
+            // Only this isolated localhost provider can receive any model request.
+            settings.update { current -> current.copy(providers = listOf(server.provider),
+                chatModelId = server.model.id, fastModelId = server.model.id, memoryModelId = server.model.id,
+                memoryModelReasoningLevel = ReasoningLevel.OFF, modelRoutingPolicy = ModelRoutingPolicy(),
+                assistants = current.assistants + actor) }
+            val ga = galaxies.create(library, "并行甲", "v85-concurrent-fixture")
+            val gb = galaxies.create(library, "并行乙", "v85-concurrent-fixture")
+            when {
+                unverified -> unverifiedCase(ga)
+                authors -> authorsCase(ga)
+                else -> concurrentCase(ga, gb)
             }
         } finally {
             try {

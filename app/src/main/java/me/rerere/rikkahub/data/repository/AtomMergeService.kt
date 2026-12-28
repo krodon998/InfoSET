@@ -435,6 +435,7 @@ internal class AtomMergeService(
                         id = id,
                         memoryId = library,
                         statement = row.fact,
+                        topic = row.topic?.takeIf { it in evidenceTopics },
                         tags = group.flatMap { it.tags }.distinct(),
                         occurredAt = group.mapNotNull { it.evidenceAt }.minOrNull(),
                         change = if (group.any { it.ledgerId != null }) "与长期账本对照后保留的聊天原话" else null,
@@ -452,6 +453,7 @@ internal class AtomMergeService(
                     val edited = if (row.action ==
                         "update") {
                         current.atom.copy(statement = row.fact, tags = (current.atom.tags + row.tags).distinct(),
+                            topic = row.topic?.takeIf { it in evidenceTopics } ?: current.atom.topic,
                             sourceKind = evidence.first, sourceRef = evidence.second, sourceExcerpt = evidenceExcerpt(group))
                     } else {
                         current.atom.copy(sourceExcerpt = evidenceExcerpt(group, current.atom.sourceExcerpt))

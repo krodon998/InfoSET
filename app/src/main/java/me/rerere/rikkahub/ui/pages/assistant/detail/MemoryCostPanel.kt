@@ -1,6 +1,9 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -47,7 +50,13 @@ internal fun MemoryCostPanel(settings: Settings, owner: Uuid) {
     if (state == null) return
     val policy = state.limits
     val today = LocalDate.now().toString()
-    val rows = state.charges.filter { it.day == today || it.unresolved }
+    val rows = state.dailyBudgetRows(today)
+    val historicalUnknown = state.charges.count { it.unresolved && it.acknowledgedBeforeRound != null }
+    val candidates = state.charges.filter { it.eligibleHistoricalUnknown }
+    val candidateIds = candidates.mapTo(linkedSetOf()) { it.id }
+    var reviewUnknown by remember { mutableStateOf(false) }
+    var selectedUnknown by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showUnknownCount by remember { mutableIntStateOf(30) }
     val carried = rows.count { it.day != today }
     val unpriced = rows.count { it.counted == null }
     val subtotal = rows.sumOf { it.counted ?: 0L }.yuan()
@@ -85,7 +94,7 @@ internal fun MemoryCostPanel(settings: Settings, owner: Uuid) {
             meter.configure { old -> old.copy(roundId = if (value) old.roundId ?: java.util.UUID.randomUUID().toString() else null) }
         } } }, headlineContent = { Text("本轮总额（跨日）") }, supportingContent = {
             val active = policy.roundId
-            val counted = if (active == null) emptyList() else state.charges.filter { it.roundId == active || it.unresolved }
+            val counted = if (active == null) emptyList() else state.roundBudgetRows(active)
             val available = if (active == null) "" else if (counted.any { it.counted == null }) "尚有未定价请求。" else
                 "本轮尚余 ¥" + counted.fold(policy.roundCeiling) { left,row -> left - minOf(left,requireNotNull(row.counted).coerceAtLeast(0)) }.yuan() + "。"
             Text(available + "从开启到关闭，所有记忆任务共用一个上限；午夜不重置。关闭结束本轮。")
@@ -115,6 +124,40 @@ internal fun MemoryCostPanel(settings: Settings, owner: Uuid) {
             }
         })
     }
+    if (historicalUnknown > 0)
+        IText("此前已核知 $historicalUnknown 笔 · 实际金额仍未知，不计作零元", t.bodySmall, color = p.ink2)
+    if (candidates.isNotEmpty() && policy.roundId == null) TextButton(onClick = {
+        selectedUnknown = emptySet(); showUnknownCount = 30; reviewUnknown = true
+    }) { Text("核对 ${candidates.size} 笔历史未定价，另起预算轮") }
+    if (reviewUnknown) SoftwareAlertDialog(
+        onDismissRequest = { reviewUnknown = false },
+        title = { Text("核知历史未定价") },
+        text = { Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+            Text("仅选择已成功返回且有有效用量的历史请求。仍不知道实收金额，原记录保留；另起总预算 ¥${policy.roundCeiling.yuan()}。今日上限与现有预留不变，任何在途、失败、中断或无用量请求均不移出护栏。不会自动发送或重派请求。")
+            TextButton(onClick = { selectedUnknown = candidateIds }) {
+                Text("选择全部 ${candidates.size} 笔符合条件的旧记录")
+            }
+            candidates.asReversed().take(showUnknownCount).forEach { row ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = row.id in selectedUnknown, onCheckedChange = { checked ->
+                        selectedUnknown = if (checked) selectedUnknown + row.id else selectedUnknown - row.id
+                    })
+                    Column(Modifier.weight(1f)) {
+                        Text("${row.day} · ${row.stage} · 金额未知")
+                        Text("输入 ${row.input} · 输出 ${row.output}", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+            if (candidates.size > showUnknownCount) TextButton(onClick = { showUnknownCount += 30 }) { Text("显示更多") }
+            val sameDay = candidates.count { it.id in selectedUnknown && it.day == today }
+            if (policy.enabled && sameDay > 0) Text("其中 $sameDay 笔属今日，今日上限仍会阻止未核实金额的请求。")
+        } },
+        confirmButton = { TextButton(enabled = selectedUnknown.isNotEmpty() && policy.roundId == null &&
+            candidateIds.containsAll(selectedUnknown), onClick = {
+            val ids = selectedUnknown.toSet(); reviewUnknown = false
+            scope.launch { applyEdit { meter.startRoundAcknowledgingUnknown(ids) } }
+        }) { Text("核知 ${selectedUnknown.size} 笔并开启新轮") } },
+        dismissButton = { TextButton(onClick = { reviewUnknown = false }) { Text("取消") } })
     if (policy.anyCeiling && models.keys.any { policy.prices[it]?.valid() != true }) {
         Text("未定价的模型会停发；在供应商模型高级设置填写人民币单价。",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -134,7 +177,8 @@ internal fun MemoryCostPanel(settings: Settings, owner: Uuid) {
         val time = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.ROOT).format(java.util.Date(item.created))
         val amount = item.counted?.let { "¥" + it.yuan() } ?: "未定价"
         Column(Modifier.fillMaxWidth().clickable { inspect = if (inspect == item.id) "" else item.id }.padding(vertical = 6.dp)) {
-            IText("$time · ${item.stage} · $amount · ${item.status}", t.bodySmall)
+            IText("$time · ${item.stage} · $amount · ${item.status}" +
+                (if (item.unresolved && item.acknowledgedBeforeRound != null) " · 新轮前已核知" else ""), t.bodySmall)
             if (inspect == item.id) {
                 IText(models[item.model] ?: item.model.substringAfter('/').substringAfter('/'), t.bodySmall)
                 IText("输入 ${item.input ?: "—"} · 输出 ${item.output ?: "—"} · 命中 ${item.hits ?: "—"} · 思考 ${item.reasoning ?: "—"}", t.bodySmall)

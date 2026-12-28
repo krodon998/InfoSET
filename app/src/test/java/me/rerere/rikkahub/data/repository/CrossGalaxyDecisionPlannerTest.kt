@@ -24,4 +24,24 @@ class CrossGalaxyDecisionPlannerTest {
         assertFalse(completed.copy(uncertainRoomIds = setOf("a")).isCompletedScopedDecisionInput())
         assertFalse(completed.copy(frozenMembers = emptyMap()).isCompletedScopedDecisionInput())
     }
+
+    @Test fun complementaryPairIsTwoCompleteStatementsNotEquivalenceOrASharedGenericLabel() {
+        fun row(id:String, text:String) = me.rerere.rikkahub.data.model.MemoryAtom(id,"fixture",text,
+            topic="偏好", tags=listOf("偏好"),sourceKind="CHAT",sourceRef="source-$id",sourceExcerpt=text,createdAt=1,updatedAt=1)
+        val a=row("a","我读纸书时会在页边写批注")
+        val b=row("b","我读电子书时会导出批注")
+        val unrelated=row("c","我喜欢低音提琴")
+        fun proofs(rows: List<me.rerere.rikkahub.data.model.MemoryAtom>) = rows.associate { r ->
+            r.id to ReviewClaimAttribution("USER",requireNotNull(r.sourceRef),true,atomDigest(r.statement)) }
+        val evidence=proofs(listOf(a,b,unrelated))
+        assertNull(crossThemeText(a,unrelated,evidence))
+        assertFalse(verifiedCrossGalaxyFact(a,b,evidence))
+        assertEquals(a.statement+"\n"+b.statement,crossThemeText(a,b,evidence))
+        val homes=mapOf("a" to setOf("paper"),"b" to setOf("digital"),"c" to setOf("music"))
+        assertEquals(listOf(setOf("a","b")),complementaryCrossPairs(listOf(a,b,unrelated),homes,evidence,emptySet(),8)
+            .map { it.map { r -> r.id }.toSet() })
+        assertTrue(complementaryCrossPairs(listOf(a,b),homes,evidence,setOf("a"),8).isEmpty())
+        assertNull(crossThemeText(a,b,evidence - a.id))
+        assertNull(crossThemeText(a,b,evidence+(b.id to evidence.getValue(b.id).copy(authorKey="ASSISTANT:other"))))
+    }
 }

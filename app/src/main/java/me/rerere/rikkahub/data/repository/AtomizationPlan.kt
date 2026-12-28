@@ -29,6 +29,9 @@ internal data class AtomCandidate(
     val modelInterpretationReview: Boolean = false,
     val semanticAuthority: String? = null,
     val semanticProof: String? = null,
+    // Existing encrypted queues deserialize without the new optional field.
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val topic: String? = null,
 ) {
     val evidence: List<AtomQuote> get() = context.filterNot { it.after } +
         AtomQuote(source, statement, speaker, stamp = stamp) + context.filter { it.after }
@@ -220,7 +223,8 @@ internal class AtomizationPlan(atoms: List<MemoryAtom>) {
             if (context.isEmpty() && (needsAntecedent(value) || shortPreference(value))) return@mapNotNull null
             val literal = supportedInterpretation(interpretation, value, context.map { it.quote }, speaker ?: "隐")
             val base = AtomCandidate("create", value, source, speaker = speaker, tags = tags, context = context,
-                interpretation = literal, stamp = stamp, suggestedInterpretation = suggestion.takeIf { literal == null && !semanticVerified })
+                interpretation = literal, stamp = stamp, suggestedInterpretation = suggestion.takeIf { literal == null && !semanticVerified },
+                topic = label?.topic?.takeIf { it in evidenceTopics })
             val proposed = if (semanticVerified && interpretation != null)
                 base.withLocalInterpretation(interpretation, "verified_model") else base
             if (shortPreference(value) && (!selected || proposed.interpretation == null)) return@mapNotNull null

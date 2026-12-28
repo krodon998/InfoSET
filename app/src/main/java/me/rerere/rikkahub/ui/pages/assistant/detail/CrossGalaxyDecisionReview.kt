@@ -288,12 +288,13 @@ internal fun CrossGalaxyCandidateDialog(plan: CrossGalaxyDecisionPlan?, checked:
                             onCheckedChange = { chosen -> choose(group.id, chosen) },
                             modifier = Modifier.testTag("memory.crossGalaxy.check/${group.id}"))
                         Column(Modifier.weight(1f)) {
-                            Text(group.label, style = MaterialTheme.typography.titleSmall)
+                            Text((if (group.complementary) "同主题并列 · " else "重复事实 · ") + group.label, style = MaterialTheme.typography.titleSmall)
                             Text("${group.memberCount} 颗 · ${group.galaxyIds.size} 个星系", style = MaterialTheme.typography.bodySmall)
                         }
                         TextButton(onClick = { inspect(group.id) }, enabled = !busy && enabled,
                             modifier = Modifier.testTag("memory.crossGalaxy.inspect/${group.id}")) { Text("核对") }
                     }
+                    if (group.complementary && group.id in checked) Text("确认后，两条完整事实并列保留；保留各自来源和原星系。", style = MaterialTheme.typography.bodySmall)
                     checked[group.id]?.forEachIndexed { n, atom ->
                         Column(Modifier.fillMaxWidth()) {
                             Text("${n + 1}. ${atom.statement}", style = MaterialTheme.typography.bodyMedium)

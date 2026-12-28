@@ -11,8 +11,8 @@ internal fun fullReviewBudget(spending: MemorySpending?, day: String, configured
     if (limits.paused) return FullReviewBudget("记忆模型请求已暂停，未发出请求。", false)
     if (!limits.anyCeiling) return FullReviewBudget("未设置每日或本轮跨日上限。本轮会使用模型，费用不会按金额自动停发。", true)
     val lanes = buildList {
-        if (limits.enabled) add(Triple("今日预算", limits.daily, state.charges.filter { it.day == day || it.unresolved }))
-        limits.roundId?.let { round -> add(Triple("本轮跨日总预算", limits.roundCeiling, state.charges.filter { it.roundId == round || it.unresolved })) }
+        if (limits.enabled) add(Triple("今日预算", limits.daily, state.dailyBudgetRows(day)))
+        limits.roundId?.let { round -> add(Triple("本轮跨日总预算", limits.roundCeiling, state.roundBudgetRows(round))) }
     }
     if (lanes.any { (_, _, rows) -> rows.any { it.counted == null } }) return FullReviewBudget(
         "有未定价的记忆请求，暂不能算剩余额度。请先在费用设置核账。", false)
