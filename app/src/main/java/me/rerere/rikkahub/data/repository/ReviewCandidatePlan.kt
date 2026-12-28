@@ -94,6 +94,21 @@ internal fun reviewCandidatePages(
     if (rows.isEmpty()) return emptyList()
     val retrieval = rows.map(::candidateRetrievalKeys)
     val positions = rows.withIndex().associate { it.value.id to it.index }
+    // Reverse a bounded number of incoming cached hints as well; the changed atom
+    // might occur after its earlier peer in selection order.
+    val semanticHints = Array(rows.size) { LinkedHashMap<Int, Int>() }
+    for ((index, row) in rows.withIndex()) {
+        semantic[row.id].orEmpty().take(32).distinct().forEachIndexed { rank, id ->
+            val peer = positions[id] ?: return@forEachIndexed
+            if (peer != index && row.memoryId == rows[peer].memoryId) {
+                val score = if (rank < 4) 6 else 4
+                semanticHints[index][peer] = maxOf(score, semanticHints[index][peer] ?: 0)
+                if (semanticHints[peer].size < POSTING_WINDOW || index in semanticHints[peer]) {
+                    semanticHints[peer][index] = maxOf(score, semanticHints[peer][index] ?: 0)
+                }
+            }
+        }
+    }
     // Each posting is naturally sorted by selection position. A bounded neighbourhood
     // of a long posting still reaches its late members; no all-pairs scan or head-only cap.
     val postings = HashMap<Pair<String, String>, MutableList<Int>>()
@@ -124,11 +139,8 @@ internal fun reviewCandidatePages(
         val scores = HashMap<Int, Int>()
         // Cached semantic neighbours, if supplied, are local hints only. Never
         // expand to an ID outside the authorized selection (or another library).
-        semantic[rows[index].id].orEmpty().take(32).distinct().forEachIndexed { rank, id ->
-            val candidate = positions[id] ?: return@forEachIndexed
-            if (candidate != index && !used[candidate] && rows[candidate].memoryId == rows[index].memoryId) {
-                scores[candidate] = if (rank < 4) 6 else 4
-            }
+        semanticHints[index].forEach { (candidate, score) ->
+            if (!used[candidate]) scores[candidate] = score
         }
         for (key in retrieval[index]) {
             val posting = postings[rows[index].memoryId to key] ?: continue
