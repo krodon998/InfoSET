@@ -384,7 +384,7 @@ internal fun AtomQueueSettings(
                                 ?.progress?.getString("reading")
                             return when {
                                 range != null && key in running -> range
-                                cursor.extractionDispatch != null && key !in running -> "上次请求结果未确认，需核对"
+                                cursor.extractionDispatch != null && key !in running -> if (cursor.semanticReceipt != null) "首次提取已保存，可继续" else "上次请求结果未确认，需核对"
                                 cursor.paused -> cursor.status
                                 key in running -> range ?: "进行中"
                                 key in queued && cursor.status.contains("重试") -> "等待自动重试"
@@ -606,16 +606,20 @@ internal fun AtomQueueSettings(
                                     resolveDispatch = false
                                     runAction {
                                         AtomQueue.resolveUncertainExtraction(context, actor, id, cursor, retry, archive)
-                                        if (retry) "已确认重发" else "本页待复核，其他内容继续"
+                                        if (cursor.semanticReceipt != null) "恢复已保存的提取结果" else if (retry) "已确认重发" else "本页待复核，其他内容继续"
                                     }
                                 }
                                 SoftwareAlertDialog(onDismissRequest = { resolveDispatch = false },
                                     title = { Text("核对上次中断") }, text = {
                                         Column {
-                                            Text(cursor.extractionDispatch.reason.ifBlank { "上次提取可能已发送或计费，但结果未保存。" } + "确认重发可能再次计费；也可保留本页待复核。")
-                                            TextButton(onClick = { resolve(false) }) { Text("本页待复核，继续其他内容") }
+                                            if (cursor.semanticReceipt != null) {
+                                                Text("首次提取结果已保存。恢复时不会重复发送；未确认的解释仍可逐条核对。")
+                                            } else {
+                                                Text(cursor.extractionDispatch.reason.ifBlank { "上次提取可能已发送或计费，但结果未保存。" } + "确认重发可能再次计费；也可保留本页待复核。")
+                                                TextButton(onClick = { resolve(false) }) { Text("本页待复核，继续其他内容") }
+                                            }
                                         }
-                                    }, confirmButton = { TextButton(onClick = { resolve(true) }) { Text("确认重发") } },
+                                    }, confirmButton = { TextButton(onClick = { resolve(true) }) { Text(if (cursor.semanticReceipt != null) "恢复已有结果" else "确认重发") } },
                                     dismissButton = { TextButton({ resolveDispatch = false }) { Text("取消") } })
                             }
                             if (cursor.writing.isEmpty() && "atomize/$id" !in queued) {
@@ -832,7 +836,7 @@ internal fun AtomQueueSettings(
                                                 var interpretation by remember(item) { mutableStateOf("") }
                                                 if (item.needsInterpretation) Row {
                                                     TextButton({
-                                                        candidateDrafts = candidateDrafts + (item to draft.copy(interpretation = null, needsInterpretation = false))
+                                                        candidateDrafts = candidateDrafts + (item to draft.copy(interpretation = null, needsInterpretation = false, semanticAuthority = null, semanticProof = null))
                                                         approved = approved + item
                                                     }, enabled = !busy) { Text("保留原话") }
                                                     TextButton({ change { current -> current.copy(pending = current.pending - item,
@@ -841,7 +845,8 @@ internal fun AtomQueueSettings(
                                                 TextButton({ interpretation = draft.interpretation ?: item.suggestedInterpretation.orEmpty(); interpretationOpen = true },
                                                     enabled = !busy) { Text("编辑候选总结") }
                                                 if (interpretationOpen) {
-                                                    val supported = supportedInterpretation(interpretation, item.statement, item.context.map { it.quote }, item.speaker ?: "隐")
+                                                    val supported = if (item.stamp != null) semanticTextClean(interpretation)
+                                                        else supportedInterpretation(interpretation, item.statement, item.context.map { it.quote }, item.speaker ?: "隐")
                                                     SoftwareAlertDialog(onDismissRequest = { interpretationOpen = false },
                                                         title = { Text("编辑候选总结") },
                                                         text = {
@@ -854,7 +859,11 @@ internal fun AtomQueueSettings(
                                                         },
                                                         confirmButton = {
                                                             TextButton(enabled = interpretation.isBlank() || supported != null, onClick = {
-                                                                candidateDrafts = candidateDrafts + (item to draft.copy(interpretation = supported, needsInterpretation = false))
+                                                                val corrected = if (supported != null && item.stamp != null)
+                                                                    draft.withLocalInterpretation(supported, "confirmed_user")
+                                                                else draft.copy(interpretation = supported, needsInterpretation = false,
+                                                                    semanticAuthority = null, semanticProof = null)
+                                                                candidateDrafts = candidateDrafts + (item to corrected)
                                                                 approved = approved + item
                                                                 interpretationOpen = false
                                                             }) { Text("保留编辑") }

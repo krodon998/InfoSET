@@ -9,13 +9,20 @@ internal fun fullReviewBudget(spending: MemorySpending?, day: String, configured
     val state = spending ?: return FullReviewBudget("正在读取本机记忆费用记录，尚未发出请求。", false)
     val limits = state.limits
     if (limits.paused) return FullReviewBudget("记忆模型请求已暂停，未发出请求。", false)
-    if (!limits.enabled) return FullReviewBudget("未开启每日费用上限。本轮会使用模型，费用不会按金额自动停发。", true)
-    val todayAndHolds = state.charges.filter { it.day == day || it.unresolved }
-    if (todayAndHolds.any { it.counted == null }) return FullReviewBudget("有未定价的记忆请求，暂不能算剩余额度。请先在费用设置核账。", false)
-    var remaining = limits.daily
-    for (charge in todayAndHolds) remaining -= minOf(remaining, charge.counted!!.coerceAtLeast(0))
+    if (!limits.anyCeiling) return FullReviewBudget("未设置每日或本轮跨日上限。本轮会使用模型，费用不会按金额自动停发。", true)
+    val lanes = buildList {
+        if (limits.enabled) add(Triple("今日预算", limits.daily, state.charges.filter { it.day == day || it.unresolved }))
+        limits.roundId?.let { round -> add(Triple("本轮跨日总预算", limits.roundCeiling, state.charges.filter { it.roundId == round || it.unresolved })) }
+    }
+    if (lanes.any { (_, _, rows) -> rows.any { it.counted == null } }) return FullReviewBudget(
+        "有未定价的记忆请求，暂不能算剩余额度。请先在费用设置核账。", false)
     fun yuan(value: Long) = BigDecimal.valueOf(value, 6).stripTrailingZeros().toPlainString()
-    val balance = "今日预算尚余 ¥" + yuan(remaining) + " / ¥" + yuan(limits.daily) + "（含未结预留）。"
+    var remaining = Long.MAX_VALUE
+    val balance = lanes.joinToString("；") { (label, ceiling, rows) ->
+        val net = rows.fold(ceiling) { left, row -> left - minOf(left, requireNotNull(row.counted).coerceAtLeast(0)) }
+        remaining = minOf(remaining, net)
+        label + "尚余 ¥" + yuan(net) + " / ¥" + yuan(ceiling)
+    } + "（含未结预留）。"
     return when {
         remaining <= 0 -> FullReviewBudget(balance + "额度已用完，不发送。", false)
         configuredRoutes.isEmpty() -> FullReviewBudget(balance + "未找到可用的星系整理模型。", false)

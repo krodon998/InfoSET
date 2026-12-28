@@ -75,6 +75,9 @@ interface MemoryGalaxyDAO {
     )
     suspend fun getMembershipsForAtom(atomId: String): List<MemoryGalaxyMembershipEntity>
 
+    @Query("SELECT * FROM memory_galaxy_membership WHERE atom_id IN (:ids) ORDER BY atom_id, galaxy_id")
+    suspend fun getMembershipsForAtoms(ids: List<String>): List<MemoryGalaxyMembershipEntity>
+
     @Insert
     suspend fun insertGalaxy(galaxy: MemoryGalaxyEntity)
 

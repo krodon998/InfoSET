@@ -19,6 +19,20 @@ class FullReviewBudgetTest {
         assertFalse(fullReviewBudget(null, today, prices.keys).canStart)
         assertFalse(fullReviewBudget(state().copy(limits = state().limits.copy(paused = true)), today, prices.keys).canStart)
     }
+    @Test fun explicitSingleRoundAcrossMidnightRestartAndDifferentTasksDoesNotResetAllowance() {
+        val limits = MemoryLimits(roundId="chosen-round", roundCeiling=1_000, prices=prices)
+        val day1 = "2026-01-01"; val day2 = "2026-02-12"
+        val charged = MemorySpending(limits).reserve(row("first",day1,600,"请求中")).reconcile("first",600)
+        val retained = charged.retainSince("2026-02-01")
+        val persisted = kotlinx.serialization.json.Json.decodeFromString(MemorySpending.serializer(),
+            kotlinx.serialization.json.Json.encodeToString(MemorySpending.serializer(),retained))
+        assertEquals(600L, persisted.charges.single().counted)
+        assertThrows(MemoryBudgetStop::class.java) { persisted.reserve(row("second",day2,401,"请求中").copy(task="second galaxy")) }
+        val pending = persisted.reserve(row("second",day2,400,"请求中").copy(task="second galaxy"))
+        assertFalse(fullReviewBudget(pending,day2,prices.keys).canStart)
+        assertTrue(fullReviewBudget(pending,day2,prices.keys).label.contains("本轮跨日"))
+        assertThrows(MemoryBudgetStop::class.java) { pending.reserve(row("third",day2,1,"请求中").copy(task="决策")) }
+    }
     @Test fun enabledBudgetIncludesCarriedHoldsAndStopsForUnknownRateOrExhaustion() {
         val old = state().copy(charges = listOf(row("this", today, 400_000, "手动核对"),
             row("previous", "2026-12-27", 500_000, "中断待核"), row("settled", "2026-12-27", 800_000, "手动核对")))

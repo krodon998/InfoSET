@@ -158,6 +158,10 @@ internal data class ReviewProgress(
     val bridgeCandidatePairs: Int = 0,
     val bridgeScheduledPairs: Int = 0,
     val bridgeExtraPages: Int = 0,
+    val startBreakdown: ReviewStartBreakdown = ReviewStartBreakdown(),
+    val noModelResult: Boolean = false,
+    // Prior-run undo changed part of this frozen review; no stale receipt grants reuse.
+    val historyInvalidatedIds: Set<String> = emptySet(),
 ) {
     /** Explicit whole-library consent does not follow new atoms or a later membership change. */
     fun allowsTransferTarget(id: String, currentName: String): Boolean =
@@ -188,6 +192,7 @@ internal data class ReviewProgress(
     // Snapshot queue entries may repeat a changed atom. This is work performed, not membership.
     val workCountLabel: String get() =
         (if (done) "上轮复核" else "本轮复核") + " · ${processedStart}/${ids.size} 项" +
+            (if (fullReview && startBreakdown.requested > 0) " · 原范围 ${startBreakdown.requested} 颗" else "") +
             (if (bridgePlanned && bridgeCandidatePairs > 0)
                 " · 跨页补审 $bridgeScheduledPairs 对（本机有界筛选 $bridgeCandidatePairs 对）" else "")
     val total: Int get() = if (fullReview) pageEnds.size else completed + (ids.size - processedStart + 15) / 16
@@ -218,9 +223,11 @@ internal data class ReviewProgress(
         (if (rewritten + retired == 0) "" else " · 改写 $rewritten · 移除 $retired") +
         " · 待确认 ${notes.size}" + (if (userRetained.isEmpty()) "" else " · 已选择保留 ${userRetained.size} 项") +
         (if (fullReview && unverifiableOriginals > 0) " · $unverifiableOriginals 颗缺少可核对的原话，保持原样" else "") +
+        (if (fullReview && startBreakdown.excluded > 0) " · 初始不进入模型 ${startBreakdown.excluded} 颗（范围外 ${startBreakdown.outsideScope}、无权 ${startBreakdown.unauthorized}、保护 ${startBreakdown.protectedCount}、其他 ${startBreakdown.ineligible}）" else "") +
         (if (fullReview && stayedIndependent > 0) " · 未提出可执行改动 ${stayedIndependent} 项次" else "") +
         (if (outputDeferredIds.isNotEmpty()) " · ${outputDeferredIds.size} 项待再次复核" else "") +
         (if (uncertainRoomIds.isNotEmpty()) " · ${uncertainRoomIds.size} 项可能已写入，回执待核对" else "") +
+        (if (historyInvalidatedIds.isNotEmpty()) " · 旧记录撤回后 ${historyInvalidatedIds.size} 项待核" else "") +
         (if (bridgePlanned && bridgeCandidatePairs > 0)
             " · 一次跨页补审 $bridgeScheduledPairs 对、$bridgeExtraPages 页（有界筛选 $bridgeCandidatePairs 对，非全量语义证明）" else "") +
         (if (ledgerIds.isNotEmpty()) if (affectedGalaxyIds != null) " · 已核验 $ledgerVerifiedCount 颗" else " · 账本更新 $ledgerWrites" else "") +
@@ -235,7 +242,7 @@ internal data class ReviewProgress(
      * finished scoped job may deliberately leave the global decision unissued. */
     val stageLabels: List<String> get() {
         val reviewUnresolved = notes.isNotEmpty() || outputDeferredIds.isNotEmpty() ||
-            uncertainRoomIds.isNotEmpty() || unverifiableOriginals > 0
+            uncertainRoomIds.isNotEmpty() || historyInvalidatedIds.isNotEmpty() || unverifiableOriginals > 0 || startBreakdown.excluded > 0 || noModelResult
         val first = when {
             stageIndex < 1 -> "1  整理原子"
             notes.isNotEmpty() -> "原子待确认"
@@ -244,7 +251,7 @@ internal data class ReviewProgress(
         }
         val second = when {
             stageIndex < 2 -> "2  核对账本"
-            outputDeferredIds.isNotEmpty() || uncertainRoomIds.isNotEmpty() -> "账本待核"
+            outputDeferredIds.isNotEmpty() || uncertainRoomIds.isNotEmpty() || historyInvalidatedIds.isNotEmpty() -> "账本待核"
             affectedGalaxyIds != null && ledgerVerifiedCount < ledgerIds.size -> "账本尚待核对"
             fullReview && !done -> "✓ 核对账本"
             fullReview && ledgerIds.isEmpty() -> "无账本待核"
@@ -260,6 +267,8 @@ internal data class ReviewProgress(
         return listOf(first, second, third)
     }
     val label: String get() = when {
+        historyInvalidatedIds.isNotEmpty() -> "旧记录已撤回 · ${historyInvalidatedIds.size} 项原子及结论待重新核对"
+        noModelResult -> "没有可核对的授权原子 · 未发送模型、未改动任何记忆"
         done && outputDeferredIds.isNotEmpty() -> "部分复核完成 · ${outputDeferredIds.size} 项待复核 · 账本/总决策保留"
         done -> if (globalDecisionDeferred) (if (fullReview) "复核已完成 · 部分账本或总决策留待完整授权" else "星系账本已更新 · 总决策待其他星系整理") else "复核完成 · $total 批"
         readyForDecision -> (if (paused) "已暂停 · " else "") + "汇总星系账本 · 已处理 $decisionSteps 批"

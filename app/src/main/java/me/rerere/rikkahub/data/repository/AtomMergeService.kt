@@ -375,6 +375,7 @@ internal class AtomMergeService(
         rows: List<AtomCandidate>,
         key: String,
         actorId: Uuid? = null,
+        acceptLocalSemanticProof: Boolean = false,
         validate: suspend (AtomCandidate) -> Unit,
     ): String = database.withTransaction {
         require(rows.size in 1..200 && key.length in 1..200)
@@ -395,7 +396,9 @@ internal class AtomMergeService(
             require(row.evidence.all { it.source.substringBefore('#') == row.source.substringBefore('#') &&
                 it.quote.isNotBlank() && extractableMemory(it.quote) })
             require(row.interpretation == null || row.interpretation ==
-                supportedInterpretation(row.interpretation, row.statement, row.context.map { it.quote }, row.speaker ?: "隐"))
+                supportedInterpretation(row.interpretation, row.statement, row.context.map { it.quote }, row.speaker ?: "隐") ||
+                (acceptLocalSemanticProof && row.validLocalInterpretation()))
+            require(acceptLocalSemanticProof || row.semanticAuthority == null && row.semanticProof == null)
             require(me.rerere.rikkahub.data.ai.tools.findForbiddenMemoryContent(row.statement) == null)
             require(row.action in setOf("create", "merge", "update"))
             require((row.action == "create") == (row.target == null))

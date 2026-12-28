@@ -12,6 +12,39 @@ class RecallIntentTest {
     private fun recall(query: String, rows: List<MemoryAtom>, budget: Int = 4000) =
         AtomicMemoryRecallEngine.recall(rows, query, budget, intent = RecallIntent(query, setOf("archived")))
 
+    @Test fun explicitShortEntityUsesExactLowBudgetLocalRecallWithoutUnlockingSensitiveOrArchivedRows() {
+        val rows = listOf(atom("match", "青岛海边看过日落"), atom("structured", "周末游玩").copy(place = "青岛"),
+            atom("archived", "青岛海边的旧记忆"), atom("private", "青岛私密日记"),
+            atom("emotion", "青岛让我很伤心"), atom("other", "海口看过日落").copy(pinned = true),
+            atom("quote-only", "其他记录").copy(sourceExcerpt = "青岛"))
+        for (q in listOf("青岛呢？", "青岛？", "青岛呢")) {
+            val intent = RecallIntent(q)
+            assertFalse(q, intent.quiet)
+            assertTrue(intent.short && !intent.archiveAllowed && intent.localEntityOnly)
+            assertEquals(1, intent.limit); assertEquals(192, intent.budget)
+            val selected = recall(q, rows)
+            assertEquals(listOf("match"), selected.candidates.filter { it.injected }.map { it.atom.id })
+            assertTrue(selected.tokens in 1..192)
+            assertEquals(setOf("match", "structured"), selected.candidates.map { it.atom.id }.toSet())
+            assertTrue(vectorCandidates(q, rows).isEmpty())
+        }
+        for (q in listOf("呜呜", "老公", "老公呢？", "抱抱呢？", "测试呢？")) {
+            assertTrue(q, RecallIntent(q).quiet)
+            assertEquals("", recall(q, rows).content)
+        }
+    }
+
+    @Test fun explicitSoftwareCrashDoesNotHideOrdinaryTechnicalHistoryOrRelaxPsychologicalProtection() {
+        val focus = RecallIntent("应用崩溃后草稿保存")
+        val technical = atom("technical", "应用崩溃后草稿本地保存")
+        assertFalse(focus.personal(technical)); assertTrue(focus.accepts(technical))
+        assertTrue(focus.relevance(technical) > 0.0)
+        for (text in listOf("我崩溃了", "应用崩溃后我也崩溃了", "应用崩溃让我很伤心", "我的情绪系统崩溃", "软件崩溃后私密日记"))
+            assertTrue(text, focus.personal(atom("bad", text)))
+        val result = recall("应用崩溃后草稿保存", listOf(technical, atom("sensitive", "应用崩溃让我很伤心，草稿保存")))
+        assertEquals(listOf("technical"), result.candidates.filter { it.injected }.map { it.atom.id })
+    }
+
     @Test fun conversationalCuesCannotSummonPinnedOrSensitiveHistory() {
         val rows = (0..60).map { atom("p$it", "这个家 老公 测试 呜呜呜 归档旁支 $it").copy(pinned = true) }
         for (msg in listOf("呜呜呜", "老公", "测试", "这个家还很差", "这个", "老公，呜呜呜…", "这个家还很差。")) {

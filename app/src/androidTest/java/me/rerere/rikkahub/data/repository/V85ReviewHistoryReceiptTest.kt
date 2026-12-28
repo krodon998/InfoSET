@@ -7,6 +7,8 @@ import java.util.UUID
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.withLock
+import androidx.work.WorkManager
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.datastore.SettingsStore
@@ -124,4 +126,119 @@ class V85ReviewHistoryReceiptTest {
             } finally { settings.update { previous } }
         }
     }
+    @Test(timeout = 90_000)
+    fun oldRewriteUndoConsumesOnlyOldReceiptAndInvalidatesOverlappingNewReport() = runBlocking {
+        val koin = GlobalContext.get()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val settings = koin.get<SettingsStore>()
+        val atoms = koin.get<AtomicMemoryRepository>()
+        val galaxies = koin.get<MemoryGalaxyRepository>()
+        val service = koin.get<MemoryGalaxyService>()
+        val db = koin.get<AppDatabase>()
+        val merge = koin.get<AtomMergeService>()
+        val editor = koin.get<MemoryAtomEditService>()
+        val conversations = koin.get<ConversationRepository>()
+        val previous = settings.awaitLoaded()
+        val owner = Assistant(name = "V85 past history synthetic", enableMemory = true,
+            atomizationModelEnabled = true, atomizationEnabled = true)
+        val library = owner.memoryId
+        val messages = listOf(UIMessage.user("我喜欢纸质书和清楚的目录"), UIMessage.user("我喜欢蓝色封面和圆角"))
+        val window = Conversation.ofId(Uuid.random(), assistantId = owner.id).updateCurrentMessages(messages)
+        try {
+            settings.update { it.copy(assistants = it.assistants + owner) }
+            conversations.insertConversation(window)
+            val ids = List(2) { UUID.randomUUID().toString() }
+            val oldTexts = listOf("隐偏好纸质书", "隐偏好蓝色封面")
+            val newTexts = listOf("隐偏好清楚的目录", "隐偏好圆角")
+            val home = galaxies.create(library, "阅读与封面", "synthetic")
+            for ((i, id) in ids.withIndex()) {
+                val ref = AtomicMemoryRepository.chatSourceRef(window.id.toString(), messages[i].id.toString())
+                val row = MemoryAtom(id, library, oldTexts[i], sourceKind = "CHAT", sourceRef = ref,
+                    sourceExcerpt = messages[i].toText(), createdAt = 1, updatedAt = 1)
+                atoms.insertRevision(AtomRevision(row, setOf("CHAT" to ref)))
+                assertTrue(galaxies.addAtomToGalaxy(id, home.id, "synthetic"))
+            }
+            val row = galaxies.observeAll(library).first().single { it.id == home.id }
+            val session = GalaxyReviews(context, owner.id, library, row.id)
+            val originals = ids.associateWith { atoms.revision(library, it) }
+            suspend fun report(selected: List<String>): ReviewProgress {
+                val revisions = selected.associateWith { atoms.revision(library, it) }
+                val proof = session.liveSources(revisions.values.map { it.atom }, revisions.mapValues { it.value.sources })
+                assertEquals(selected.toSet(), proof.keys)
+                return ReviewProgress(UUID.randomUUID().toString(), row.id, row.revision, selected, 0, selected.size,
+                    completed = 1, fullReview = true, pageEnds = listOf(selected.size), processedCursor = selected.size,
+                    verified = selected.toSet(), frozenMembers = selected.associateWith { setOf(row.id) },
+                    versions = revisions.mapValues { it.value.atom.updatedAt },
+                    stamps = revisions.mapValues { (_, rev) -> reviewIdentity(rev.atom, row.id, setOf(row.id), rev.sources).stamp },
+                    originalStamps = proof, ledgerIds = selected, ledgerCursor = selected.size,
+                    ledgerVerifiedCount = selected.size, decisionSteps = 1, retainedReasons = selected.associateWith { "no_change" })
+            }
+            var older = report(ids)
+            for ((i, id) in ids.withIndex()) {
+                val before = atoms.revision(library, id)
+                older = db.withTransaction {
+                    val proof = reviewAtomEditProof(session, older, before.atom, atoms, library)
+                    val receipt = merge.reviewAtomEdit(library, before.atom, editor, rewrite = newTexts[i])
+                    older.recordReviewAtomEdit(id, "已改写", receipt, proof)
+                        .afterOwnMutation(before.atom, before.sources, atoms, service, library, session)
+                }
+            }
+            older = older.copy(ledgerCursor = older.ledgerIds.size, ledgerVerifiedCount = older.ledgerIds.size)
+            assertTrue(older.done)
+            session.save(older)
+            // The second report genuinely reviewed only A; old B is unrelated.
+            val second = report(listOf(ids[0]))
+            session.storePast(older)
+            session.save(second)
+            assertTrue(second.isCompletedScopedDecisionInput())
+            val oldB = requireNotNull(session.readRun(older.run)).changes.single { it.atomId == ids[1] }
+            GalaxyReviews.lock.withLock {
+                session.undoPastRun(requireNotNull(session.readRun(older.run)), oldB, merge, atoms, service, db)
+            }
+            assertEquals(second, session.read())
+            assertEquals(oldTexts[1], atoms.revision(library, ids[1]).atom.statement)
+            assertFalse(requireNotNull(session.readRun(older.run)).changes.single { it.atomId == ids[1] }.canUndo)
+
+            // A running overlapping report may not be rewritten underneath its worker.
+            val running = second.copy(completed = 0, processedCursor = 0, pendingDecision = true)
+            session.save(running)
+            val oldA = requireNotNull(session.readRun(older.run)).changes.single { it.atomId == ids[0] }
+            try {
+                GalaxyReviews.lock.withLock {
+                    session.undoPastRun(requireNotNull(session.readRun(older.run)), oldA, merge, atoms, service, db)
+                }
+                fail("Running report must be paused before historical undo")
+            } catch (_: IllegalStateException) {
+                assertEquals(newTexts[0], atoms.revision(library, ids[0]).atom.statement)
+                assertTrue(requireNotNull(session.readRun(older.run)).changes.single { it.atomId == ids[0] }.canUndo)
+            }
+            session.save(second)
+            GalaxyReviews.lock.withLock {
+                session.undoPastRun(requireNotNull(session.readRun(older.run)), oldA, merge, atoms, service, db)
+            }
+            val after = requireNotNull(session.read())
+            val restored = atoms.revision(library, ids[0])
+            val original = originals.getValue(ids[0])
+            assertEquals(original, restored.copy(atom = restored.atom.copy(updatedAt = original.atom.updatedAt)))
+            assertEquals(setOf(ids[0]), after.historyInvalidatedIds)
+            assertTrue(after.done)
+            assertFalse(after.isCompletedScopedDecisionInput())
+            assertEquals("账本待核", after.stageLabels[1])
+            assertEquals("另行更新决策", after.stageLabels[2])
+            assertTrue(after.verified.isEmpty())
+            val historical = requireNotNull(session.readRun(older.run))
+            assertTrue(historical.changes.none { it.canUndo })
+            assertEquals(0, historical.rewritten)
+            assertNull(db.daddyHomeDao().findActiveGrant(DADDY_ACTOR_ID, DaddyCapability.MEMORY_WRITE.name,
+                "GALAXY_REVIEW", after.run, System.currentTimeMillis()))
+            assertTrue(WorkManager.getInstance(context).getWorkInfosByTagFlow(session.name).first().all { it.state.isFinished })
+        } finally {
+            try {
+                conversations.getConversationById(window.id)?.let { conversations.deleteConversation(it) }
+                atoms.deleteAll(library)
+                galaxies.deleteAll(library)
+            } finally { settings.update { previous } }
+        }
+    }
+
 }

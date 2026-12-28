@@ -106,9 +106,13 @@ internal data class MemoryLimits(
     // Serialization compatibility: former task field is now a soft daily goal.
     val task: Long = 1_000_000,
     val prices: Map<String, MemoryPrice> = emptyMap(),
+    // Explicit local campaign for ALL memory stages, spanning midnight and restarts.
+    val roundId: String? = null,
+    val roundCeiling: Long = 2_000_000,
 ) {
+    val anyCeiling get() = enabled || roundId != null
     val dailyGoal get() = task.coerceAtMost(daily)
-    fun validate() { require(task in 0..daily && daily in 0..1_000_000_000_000L) { "每日目标不得超过停发上限" } }
+    fun validate() { require(roundCeiling in 0..1_000_000_000_000L); require(task in 0..daily && daily in 0..1_000_000_000_000L) { "每日目标不得超过停发上限" } }
 }
 
 @Serializable
@@ -122,6 +126,7 @@ internal data class MemoryCharge(
     val serviceTier: String? = null, val cacheEvidenceComplete: Boolean? = null,
     // Distinguish known zero cached input from an omitted provider read receipt.
     val cacheReadReported: Boolean? = null,
+    val roundId: String? = null,
 ) {
     val counted get() = when {
         status == "费率待核" -> null
@@ -143,7 +148,7 @@ internal data class MemorySpending(
         check(charges.none { it.id == request.id })
         // Outstanding holds and unknown charges cannot disappear at a date rollover.
         val today = charges.filter { it.day == request.day || it.unresolved }
-        if (limits.enabled) {
+        if (limits.anyCeiling) {
             val amount = request.reserved ?: throw MemoryBudgetStop("请先填写当前记忆模型的人民币单价")
             fun fits(rows: List<MemoryCharge>, ceiling: Long): Boolean {
                 var left = ceiling
@@ -154,9 +159,13 @@ internal data class MemorySpending(
                 }
                 return amount <= left
             }
-            if (!fits(today, limits.daily)) throw MemoryBudgetStop("本次预留将超过今日记忆预算")
+            if (limits.enabled && !fits(today, limits.daily)) throw MemoryBudgetStop("本次预留将超过今日记忆预算")
+            limits.roundId?.let { round ->
+                if (!fits(charges.filter { it.roundId == round || it.unresolved }, limits.roundCeiling))
+                    throw MemoryBudgetStop("本次预留将超过这轮跨日总预算；进度保留，不发送。")
+            }
         }
-        return copy(charges = charges + request)
+        return copy(charges = charges + request.copy(roundId = limits.roundId))
     }
 
     /** Recover process-death reservations without releasing possibly billed work. */
@@ -168,7 +177,7 @@ internal data class MemorySpending(
     }
 
     fun retainSince(earliest: String): MemorySpending =
-        copy(charges = charges.filter { it.day >= earliest || it.unresolved })
+        copy(charges = charges.filter { it.day >= earliest || it.unresolved || (limits.roundId != null && it.roundId == limits.roundId) })
 
     fun finish(id: String, prompt: Int?, output: Int?, hits: Int?, reasoning: Int?, failed: Boolean,
         writeTotal: Int? = null, writes30m: Int? = null, writes12h: Int? = null,

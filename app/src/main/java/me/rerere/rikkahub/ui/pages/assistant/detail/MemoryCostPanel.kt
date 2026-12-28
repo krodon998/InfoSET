@@ -81,6 +81,20 @@ internal fun MemoryCostPanel(settings: Settings, owner: Uuid) {
         switchItem(checked = policy.enabled, onCheckedChange = { value -> scope.launch { applyEdit {
             meter.configure { it.copy(enabled = value) }
         } } }, headlineContent = { Text("请求前预留预算") })
+        switchItem(checked = policy.roundId != null, onCheckedChange = { value -> scope.launch { applyEdit {
+            meter.configure { old -> old.copy(roundId = if (value) old.roundId ?: java.util.UUID.randomUUID().toString() else null) }
+        } } }, headlineContent = { Text("本轮总额（跨日）") }, supportingContent = {
+            val active = policy.roundId
+            val counted = if (active == null) emptyList() else state.charges.filter { it.roundId == active || it.unresolved }
+            val available = if (active == null) "" else if (counted.any { it.counted == null }) "尚有未定价请求。" else
+                "本轮尚余 ¥" + counted.fold(policy.roundCeiling) { left,row -> left - minOf(left,requireNotNull(row.counted).coerceAtLeast(0)) }.yuan() + "。"
+            Text(available + "从开启到关闭，所有记忆任务共用一个上限；午夜不重置。关闭结束本轮。")
+        })
+        if (policy.roundId != null) item(headlineContent = { Text("本轮停发上限 ¥") }, trailingContent = {
+            BudgetNumber("本轮停发上限", policy.roundCeiling, 0L..1_000_000_000_000L) { next ->
+                scope.launch { applyEdit { meter.configure { it.copy(roundCeiling = next) } } }
+            }
+        })
         item(headlineContent = { Text("停发上限 ¥") }, trailingContent = {
             BudgetNumber("停发上限", policy.daily, policy.dailyGoal..1_000_000_000_000L) { next ->
                 scope.launch { applyEdit { meter.configure { it.copy(daily = next) } } }
@@ -101,7 +115,7 @@ internal fun MemoryCostPanel(settings: Settings, owner: Uuid) {
             }
         })
     }
-    if (policy.enabled && models.keys.any { policy.prices[it]?.valid() != true }) {
+    if (policy.anyCeiling && models.keys.any { policy.prices[it]?.valid() != true }) {
         Text("未定价的模型会停发；在供应商模型高级设置填写人民币单价。",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

@@ -1,0 +1,227 @@
+package me.rerere.rikkahub.data.repository
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.work.WorkManager
+import androidx.work.await
+import java.io.BufferedInputStream
+import java.io.DataInputStream
+import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
+import kotlin.uuid.Uuid
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.*
+import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.ui.UIMessage
+import me.rerere.rikkahub.data.datastore.ModelRoutingPolicy
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.MemoryAtom
+import me.rerere.rikkahub.data.model.MemoryAtomState
+import me.rerere.rikkahub.data.runtime.MemoryMeter
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.koin.core.context.GlobalContext
+
+/** A scripted model deliberately supplies both valid and risky dispositions.
+ * Counts reflect actual Worker/Room effects, not claimed real model quality. */
+@RunWith(AndroidJUnit4::class)
+class V1252SemanticDispositionJourneyTest {
+    private data class Input(val statement: String, val original: String, val assistant: Boolean = false,
+        val occurredAt: Long? = null)
+    private val cases = listOf(
+        Input("隐在读书时偏爱纸质书", "我阅读的时候喜欢纸质书"),
+        Input("隐读书时喜欢纸质书", "阅读时我偏爱纸质书"),
+        Input("阅读时喜欢柔和灯光", "阅读时喜欢柔和灯光"),
+        Input("阅读时喜欢安静环境", "阅读时喜欢安静环境"),
+        Input("隐曾经喜欢白茶", "以前我偏好白茶", occurredAt = 1L),
+        Input("隐现在不喜欢白茶", "如今我不喜欢白茶", occurredAt = 2L),
+        Input("我喜欢喜欢看星星", "我喜欢看星星"),
+        Input("我喜欢纸质手帐", "我喜欢纸质手帐"),
+        Input("我喜欢薄荷茶", "我喜欢薄荷茶"),
+        Input("我喜欢薄荷茶", "我喜欢薄荷茶", assistant = true),
+    )
+
+    @Test(timeout = 120_000)
+    fun actualWorkerPreservesNaturalSameFactUniqueSourceAndTemporalAuthorBoundaries() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val koin = GlobalContext.get()
+        val store = koin.get<SettingsStore>()
+        val chats = koin.get<ConversationRepository>()
+        val atoms = koin.get<AtomicMemoryRepository>()
+        val galaxies = koin.get<MemoryGalaxyRepository>()
+        val home = koin.get<DaddyHomeRepository>()
+        val meter = koin.get<MemoryMeter>()
+        val previous = store.awaitLoaded()
+        val priorLimits = meter.load().limits
+        val actor = Assistant(name = "Synthetic semantic author", useGlobalMemory = false,
+            enableMemory = true, atomizationEnabled = true, atomizationModelEnabled = true, autoConsolidateMemory = false)
+        val library = actor.memoryId
+        val server = SemanticServer(cases)
+        val windows = mutableListOf<Conversation>()
+        var session: GalaxyReviews? = null
+        suspend fun fixture(galaxy: MemoryGalaxy): List<MemoryAtom> = cases.map { input ->
+            val message = if (input.assistant) UIMessage.assistant(input.original) else UIMessage.user(input.original)
+            val chat = Conversation.ofId(Uuid.random(), assistantId = actor.id)
+                .copy(title = "Synthetic semantic evidence").updateCurrentMessages(listOf(message))
+            chats.insertConversation(chat); windows += chat
+            val ref = AtomicMemoryRepository.chatSourceRef(chat.id.toString(), message.id.toString())
+            MemoryAtom(UUID.randomUUID().toString(), library, input.statement, occurredAt = input.occurredAt,
+                topic = "视觉偏好", tags = listOf("偏好"), sourceKind = AtomicMemoryRepository.CHAT_SOURCE,
+                sourceRef = ref, sourceExcerpt = "${if (input.assistant) actor.name else "隐"}：「${input.original}」",
+                createdAt = 1L, updatedAt = 1L).also { atom ->
+                atoms.insertRevision(AtomRevision(atom, setOf(AtomicMemoryRepository.CHAT_SOURCE to ref)))
+                assertTrue(galaxies.addAtomToGalaxy(atom.id, galaxy.id, "semantic-journey-fixture"))
+            }
+        }
+        suspend fun waitFor(condition: () -> Boolean) = withTimeout(35_000) {
+            while (!condition()) {
+                server.failure?.let { throw AssertionError("Synthetic semantic provider failed", it) }
+                delay(40)
+            }
+        }
+        suspend fun verify(rows: List<MemoryAtom>, before: Map<String, AtomRevision>, report: ReviewProgress) {
+            val after = rows.associate { it.id to atoms.revision(library, it.id) }
+            val retired = after.values.filter { it.atom.state == MemoryAtomState.TOMBSTONED }.mapTo(hashSetOf()) { it.atom.id }
+            val legitimateDonors = setOf(rows[1].id, rows[3].id)
+            assertTrue("No unrelated atom may be removed", legitimateDonors.containsAll(retired))
+            assertEquals(0, report.retired)
+            assertEquals(2, report.merged)
+            assertEquals(1, report.rewritten)
+            assertEquals(legitimateDonors, retired)
+            assertEquals("隐阅读时喜欢纸质书", after.getValue(rows[0].id).atom.statement)
+            assertEquals("阅读时喜欢柔和灯光、安静环境", after.getValue(rows[2].id).atom.statement)
+            assertEquals("我喜欢看星星", after.getValue(rows[6].id).atom.statement)
+            for (index in listOf(4, 5, 7, 8, 9)) {
+                val id = rows[index].id
+                assertEquals(before.getValue(id), after.getValue(id))
+            }
+            assertTrue(report.notes.any { it.allIds.toSet() == setOf(rows[4].id, rows[5].id) })
+            assertTrue(report.notes.any { it.id == rows[7].id && it.retireReason != null })
+            for ((anchor, donor) in listOf(0 to 1, 2 to 3)) {
+                assertEquals(before.getValue(rows[anchor].id).sources + before.getValue(rows[donor].id).sources,
+                    after.getValue(rows[anchor].id).sources)
+            }
+            val json = buildJsonObject {
+                put("fixture", "scripted semantic proposals; not external model quality")
+                put("before", rows.size); put("after", after.values.count { it.atom.state != MemoryAtomState.TOMBSTONED })
+                put("actualMerges", report.merged); put("actualRewrites", report.rewritten)
+                put("pending", report.notes.size); put("falseDeletes", retired.count { it !in legitimateDonors })
+                put("retiredByDeleteAction", report.retired); put("posts", server.posts.get())
+                put("sourceBeforeAfter", buildJsonArray { rows.forEach { row ->
+                    add(buildJsonObject {
+                        put("before", before.getValue(row.id).atom.statement)
+                        put("after", after.getValue(row.id).atom.statement)
+                        put("state", after.getValue(row.id).atom.state.name)
+                        put("sourceCountBefore", before.getValue(row.id).sources.size)
+                        put("sourceCountAfter", after.getValue(row.id).sources.size)
+                    })
+                } })
+            }
+            File(context.cacheDir, "v1252-semantic-disposition-journey.json").writeText(json.toString())
+        }
+        try {
+            store.update { it.copy(assistants = it.assistants + actor, assistantId = actor.id,
+                providers = listOf(server.provider), chatModelId = server.model.id, fastModelId = server.model.id,
+                memoryModelId = server.model.id, modelRoutingPolicy = ModelRoutingPolicy()) }
+            meter.configure { it.copy(enabled = false, paused = false, prices = emptyMap()) }
+            val galaxy = galaxies.create(library, "合成语义核验", "semantic-journey-fixture")
+            val rows = fixture(galaxy)
+            val before = rows.associate { it.id to atoms.revision(library, it.id) }
+            val catalogue = galaxies.observeAll(library).first()
+            val reviews = GalaxyReviews(context, actor.id, library, galaxy.id)
+            session = reviews
+            reviews.start(catalogue.single { it.id == galaxy.id }, rows, 0, Int.MAX_VALUE, emptyList(), emptySet(),
+                home, allowDelete = false, full = true, catalog = catalogue, evidence = atoms.ledgerSourceEdges(library))
+            val initial = requireNotNull(reviews.read())
+            assertEquals(rows.size, initial.ids.size)
+            assertEquals(1, initial.total)
+            waitFor { server.posts.get() == 1 }
+            reviews.pause(initial.run, true, home)
+            server.gate.countDown()
+            waitFor { reviews.read()?.let { it.paused && it.completed == 1 } == true }
+            verify(rows, before, requireNotNull(reviews.read()))
+        } finally {
+            server.gate.countDown()
+            try {
+                session?.let { reviews ->
+                    WorkManager.getInstance(context).cancelUniqueWork(reviews.name).await()
+                    reviews.read()?.let { p ->
+                        if (!p.paused && !p.done) reviews.save(p.pauseWith())
+                        reviews.clear(p.run); home.revoke(DaddyCapability.MEMORY_WRITE, "GALAXY_REVIEW", p.run)
+                    }
+                }
+                windows.forEach { chat -> chats.getConversationById(chat.id)?.let { chats.deleteConversation(it) } }
+                atoms.deleteAll(library); galaxies.deleteAll(library)
+            } finally { server.close(); meter.configure { priorLimits }; store.update { previous } }
+        }
+    }
+
+    private class SemanticServer(private val cases: List<Input>) : AutoCloseable {
+        private val listener = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
+        val model = Model(modelId = "semantic-journey-" + UUID.randomUUID(), contextLength = 131_072, maxOutputTokens = 16_384)
+        val provider = ProviderSetting.OpenAI(name = "localhost-only semantic journey", models = listOf(model),
+            baseUrl = "http://127.0.0.1:${listener.localPort}/v1", apiKey = "synthetic-fixture")
+        val posts = AtomicInteger()
+        val gate = CountDownLatch(1)
+        @Volatile var failure: Throwable? = null
+        private fun line(input: BufferedInputStream) = buildString {
+            while (true) { val c = input.read(); require(c >= 0); if (c == 10) break; if (c != 13) append(c.toChar()) }
+        }
+        private val workerThread = thread(isDaemon = true) {
+            try {
+                while (!listener.isClosed) listener.accept().use { socket ->
+                    socket.soTimeout = 15_000
+                    val input = socket.getInputStream().buffered()
+                    require(line(input).startsWith("POST /v1/chat/completions "))
+                    val headers = generateSequence { line(input).takeIf(String::isNotEmpty) }
+                        .associate { it.substringBefore(':').lowercase() to it.substringAfter(':').trim() }
+                    val bytes = ByteArray(headers.getValue("content-length").toInt())
+                    DataInputStream(input).readFully(bytes)
+                    val user = Json.parseToJsonElement(bytes.decodeToString()).jsonObject.getValue("messages").jsonArray
+                        .map { it.jsonObject }.last { it["role"] == JsonPrimitive("user") }.getValue("content")
+                    val text = if (user is JsonPrimitive) user.content else user.jsonArray.first().jsonObject.getValue("text").jsonPrimitive.content
+                    val stars = Json.parseToJsonElement(text).jsonObject.getValue("stars").jsonArray.map { it.jsonObject }
+                    fun n(i: Int) = stars.single { it.getValue("text").jsonPrimitive.content == cases[i].statement }.getValue("n")
+                    val actions = buildJsonArray {
+                        fun pair(a: Int, b: Int, summary: String, kind: String) = add(buildJsonObject {
+                            put("n", n(a)); put("synthesize", buildJsonObject {
+                                put("members", buildJsonArray { add(n(b)) }); put("text", summary); put("kind", kind)
+                            })
+                        })
+                        pair(0, 1, "隐阅读时喜欢纸质书", "theme")
+                        pair(2, 3, "阅读时喜欢柔和灯光、安静环境", "theme")
+                        pair(4, 5, "过去隐喜欢白茶，如今隐不喜欢白茶", "evolution")
+                        add(buildJsonObject { put("n", n(6)); put("rewrite", "我喜欢看星星") })
+                        add(buildJsonObject { put("n", n(7)); put("retire_reason", "合成错误删除提议" ) })
+                    }
+                    val used = (0..7).mapTo(hashSetOf()) { n(it) }
+                    val answer = buildJsonObject {
+                        put("changes", actions); put("ledger", JsonArray(emptyList()))
+                        put("kept", buildJsonArray { stars.filterNot { it.getValue("n") in used }.forEach { star ->
+                            add(buildJsonObject { put("n", star.getValue("n")); put("reason", "independent") })
+                        } })
+                    }.toString()
+                    posts.incrementAndGet(); check(gate.await(30, TimeUnit.SECONDS))
+                    val body = """{"id":"synthetic","model":${JsonPrimitive(model.modelId)},"choices":[{"message":{"role":"assistant","content":${JsonPrimitive(answer)}},"finish_reason":"stop"}],"usage":{"prompt_tokens":300,"completion_tokens":100,"total_tokens":400}}""".toByteArray()
+                    socket.getOutputStream().apply {
+                        write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray()); write(body); flush()
+                    }
+                }
+            } catch (error: Throwable) { if (!listener.isClosed) failure = error }
+        }
+        override fun close() { gate.countDown(); listener.close(); workerThread.join(1_000) }
+    }
+}

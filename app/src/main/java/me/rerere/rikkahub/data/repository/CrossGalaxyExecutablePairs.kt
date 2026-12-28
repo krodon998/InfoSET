@@ -8,9 +8,9 @@ import me.rerere.rikkahub.data.model.MemoryAtom
 internal fun executableCrossPairs(rows: List<MemoryAtom>, reports: Map<String, Set<String>>,
     claims: Map<String, ReviewClaimAttribution>, limit: Int = 8): List<List<MemoryAtom>> {
     if (limit <= 0) return emptyList()
-    val buckets = rows.filter { claims[it.id]?.exactPrimary == true && it.relations.isEmpty() }
+    val buckets = rows.filter { claims[it.id]?.let { c -> c.exactPrimary || c.stableFacts != null } == true && it.relations.isEmpty() }
         .sortedBy { it.id }.groupBy { row ->
-            listOf(row.reviewText(), claims[row.id]?.authorKey, row.occurredAt, row.people.sorted(),
+            listOf(claims[row.id]?.stableFacts ?: "literal:"+row.reviewText(), claims[row.id]?.authorKey, row.occurredAt, row.people.sorted(),
                 row.place, row.event, row.topic, row.change, row.reflection,
                 storyMaterial.containsMatchIn(row.tags.joinToString()))
         }
@@ -30,7 +30,7 @@ internal fun executableCrossPairs(rows: List<MemoryAtom>, reports: Map<String, S
                 for (j in i + 1 until entries.size) {
                     val other = entries[j]
                     if (entry.key.any(other.key::contains)) continue
-                    match = other.value.firstOrNull { b -> b.id !in used && verifiedSameFact(a, b, claims) }
+                    match = other.value.firstOrNull { b -> b.id !in used && verifiedCrossGalaxyFact(a, b, claims) }
                     if (match != null) break
                 }
                 if (match == null) continue

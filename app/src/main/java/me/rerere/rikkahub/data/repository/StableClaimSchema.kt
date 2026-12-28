@@ -101,10 +101,16 @@ private fun grounded(atom: MemoryAtom, author: String, originals: List<String>):
 
 /** Called only from the real source resolver, after the source author and scope
  * were checked. This deliberately fails for clipped/unparsed auxiliary content. */
-internal fun schemaGroundedFromSources(atom: MemoryAtom, originals: List<EvidenceLine>): Boolean {
-    val author = originals.map { it.speaker ?: "隐" }.distinct().singleOrNull() ?: return false
-    return grounded(atom, author, originals.map { it.text }) != null
+internal fun stableFactProof(atom: MemoryAtom, originals: List<EvidenceLine>): String? {
+    val author = originals.map { it.speaker ?: "隐" }.distinct().singleOrNull() ?: return null
+    val claims = grounded(atom, author, originals.map { it.text }) ?: return null
+    if (claims.isEmpty()) return null
+    val parts = claims.map { dispositionStamp(it.phase,it.condition,it.predicate,it.target) }.sorted()
+    return dispositionStamp("v1-complete-live-facts", author, *parts.toTypedArray())
 }
+
+internal fun schemaGroundedFromSources(atom: MemoryAtom, originals: List<EvidenceLine>): Boolean =
+    stableFactProof(atom, originals) != null
 
 internal fun stableSchemaSynthesis(members: List<MemoryAtom>, summary: String, kind: String?): Boolean {
     if (members.size < 2 || kind !in setOf("theme", "evolution") || summary.length !in 1..1200 ||

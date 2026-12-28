@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.repository
 
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 
 internal val storyMaterial = Regex(
@@ -32,13 +33,19 @@ internal fun evidencePieces(text: String): Sequence<String> = sequence {
 
 // A digest guides interpretation only. Every candidate still needs a verbatim
 // occurrence in the current slice. Older array-only responses remain usable.
+@Serializable
 internal data class EvidenceLabel(val topic: String, val confidence: Double)
 internal class WindowDigest(
     val summary: String, val quotes: Map<Int, List<String>>,
     val labels: Map<Pair<Int, String>, EvidenceLabel> = emptyMap(),
     val localOnly: Boolean = false,
     val bundles: Map<Pair<Int, String>, EvidenceBundle> = emptyMap(),
-)
+    val entries: List<WindowEvidenceEntry> = emptyList(),
+    val verifiedSemanticKeys: Set<String> = emptySet(),
+) {
+    fun evidenceEntries(n: Int): List<WindowEvidenceEntry> = if (entries.isNotEmpty()) entries.filter { it.n == n }
+        else quotes[n].orEmpty().map { WindowEvidenceEntry(n, it, labels[n to it], bundles[n to it]) }
+}
 internal val evidenceTopics = setOf("偏好", "约定", "共同经历", "计划", "个人资料", "日常", "聊天上下文", "创作设定", "助手", "其他人事物")
 internal fun contextQuote(text: String, previous: String): Boolean =
     storyMaterial.containsMatchIn(text) || (storyMaterial.containsMatchIn(previous) &&
@@ -53,7 +60,7 @@ internal fun parseWindowDigest(answer: String, evidence: Map<Int, String>): Wind
     val rows = if (parsed is JsonArray) parsed else parsed.jsonObject.getValue("quotes").jsonArray
     val labels = mutableMapOf<Pair<Int, String>, EvidenceLabel>()
     val bundles = mutableMapOf<Pair<Int, String>, EvidenceBundle>()
-    val quotes = rows.asSequence().mapNotNull { element ->
+    val entries = rows.asSequence().mapNotNull { element ->
         val row = element as? JsonObject ?: return@mapNotNull null
         val i = (row["n"] as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
         if (i < 0) return@mapNotNull null // Prior turns can support this page, never become new anchors.
@@ -80,9 +87,11 @@ internal fun parseWindowDigest(answer: String, evidence: Map<Int, String>): Wind
         if (context.any { storyMaterial.containsMatchIn(it.quote) } && topic !in setOf("聊天上下文", "创作设定")) return@mapNotNull null
         if (topic != null) labels[i to quote] = EvidenceLabel(topic, score)
         if (context.isNotEmpty() || interpretation != null) bundles[i to quote] = EvidenceBundle(context, interpretation)
-        i to quote
-    }.distinct().groupBy({ it.first }, { it.second })
-    return WindowDigest(summary, quotes, labels, bundles = bundles)
+        WindowEvidenceEntry(i, quote, topic?.let { EvidenceLabel(it, score) },
+            if (context.isNotEmpty() || interpretation != null) EvidenceBundle(context, interpretation) else null)
+    }.distinctBy { it.key }.toList()
+    val quotes = entries.groupBy({ it.n }, { it.quote }).mapValues { (_, values) -> values.distinct() }
+    return WindowDigest(summary, quotes, labels, bundles = bundles, entries = entries)
 }
 
 // Local ordinals are the only identifiers the reviewer receives. Each star can be changed once.

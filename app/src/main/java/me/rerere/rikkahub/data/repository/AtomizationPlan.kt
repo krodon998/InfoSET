@@ -27,6 +27,8 @@ internal data class AtomCandidate(
     // Never use it as fact, evidence, ledger material, or an automatic edit.
     val suggestedInterpretation: String? = null,
     val modelInterpretationReview: Boolean = false,
+    val semanticAuthority: String? = null,
+    val semanticProof: String? = null,
 ) {
     val evidence: List<AtomQuote> get() = context.filterNot { it.after } +
         AtomQuote(source, statement, speaker, stamp = stamp) + context.filter { it.after }
@@ -91,6 +93,9 @@ private fun meaning(s: String) = s.lowercase().replace(spaces, "").removePrefix(
     .replace("我爱吃", "我喜欢吃").replace("我不爱吃", "我不喜欢吃")
 private val exclusive = listOf("我叫", "我来自", "我住在", "我的生日是", "我的专业是", "我的生日在", "ilivein", "mynameis")
 internal fun reviewMatchKey(statement: String): String = meaning(statement)
+/** One proposition per source; identical full quotes can support distinct facts. */
+internal fun AtomCandidate.proposalKey(): String =
+    atomDigest(source + "\u0000" + meaning(interpretation ?: suggestedInterpretation ?: fact))
 private fun polarity(s: String) = s.replace("不喜欢", "喜欢").replace("ihate", "ilike")
 
 internal fun identifyConflicts(rows: List<AtomCandidate>): List<AtomCandidate> {
@@ -105,13 +110,16 @@ internal fun identifyConflicts(rows: List<AtomCandidate>): List<AtomCandidate> {
 internal fun candidatesForReview(
     fresh: List<AtomCandidate>, auto: List<AtomCandidate>, room: Int,
 ): List<AtomCandidate> {
-    val explicit = fresh.filter { it !in auto && it.explicitInterpretationCandidate() }
-        .distinctBy { it.source to it.statement }
-    if (room <= 0) return explicit
-    // Give ledger differences first choice of the same review slots. Overflow stays in the chat.
-    val (ledger, ordinary) = fresh.filter { it !in auto && it !in explicit && !it.explicitInterpretationCandidate() }.partition { it.ledgerId != null }
-    if (ledger.size >= room) return explicit + ledger.take(room)
-    return explicit + ledger + ordinary.filter { it.confidence >= .4 }.sortedByDescending { it.conflict }.take(room - ledger.size)
+    val available = fresh.filter { it !in auto }.distinctBy { it.proposalKey() }
+    // Real conflicts/corrections, ledger differences and supported model proposals
+    // are never silently dropped by the presentation quota. Bounded UI pages
+    // are independent of this durable evidence queue.
+    val important = available.filter { it.conflict || it.action == "update" || it.ledgerId != null ||
+        it.explicitInterpretationCandidate() || it.confidence >= .95 && it.stamp != null && it.interpretation != null ||
+        it.needsInterpretation && it.modelInterpretationReview &&
+            it.suggestedInterpretation != null && it.confidence >= .4 }
+    return important + available.filter { it !in important && it.confidence >= .4 }
+        .sortedByDescending { it.confidence }.take(room.coerceAtLeast(0))
 }
 
 // UI presentation is bounded, never persistence of a verified paid response.
@@ -186,6 +194,7 @@ internal class AtomizationPlan(atoms: List<MemoryAtom>) {
     fun candidates(
         source: String, text: String, speaker: String? = null, selected: Boolean = false, label: EvidenceLabel? = null,
         context: List<AtomQuote> = emptyList(), interpretation: String? = null, stamp: String? = null,
+        semanticVerified: Boolean = false, suggestion: String? = null,
     ): List<AtomCandidate> {
         val tags = buildList {
             if (speaker != null) add("助手")
@@ -208,17 +217,26 @@ internal class AtomizationPlan(atoms: List<MemoryAtom>) {
                 return@mapNotNull null
             }
             if (context.isEmpty() && (needsAntecedent(value) || shortPreference(value))) return@mapNotNull null
-            val proposed = AtomCandidate("create", value, source, speaker = speaker, tags = tags, context = context,
-                interpretation = supportedInterpretation(interpretation, value, context.map { it.quote }, speaker ?: "隐"), stamp = stamp)
+            val literal = supportedInterpretation(interpretation, value, context.map { it.quote }, speaker ?: "隐")
+            val base = AtomCandidate("create", value, source, speaker = speaker, tags = tags, context = context,
+                interpretation = literal, stamp = stamp, suggestedInterpretation = suggestion.takeIf { literal == null && !semanticVerified })
+            val proposed = if (semanticVerified && interpretation != null)
+                base.withLocalInterpretation(interpretation, "verified_model") else base
             if (shortPreference(value) && (!selected || proposed.interpretation == null)) return@mapNotNull null
             if (proposed.fact.length > 2000 || proposed.sourceExcerpt?.let { !extractableMemory(it) } == true) return@mapNotNull null
-            // The same primary evidence can receive a different paraphrase after a reset or a page overlap.
-            if (proposed.sourceExcerpt != null && excerpts[source].orEmpty().any { existing ->
+            // A complete source may express multiple independent facts. Match
+            // the semantic proposition, never discard every item sharing its quote.
+            val proposal = proposed.interpretation ?: proposed.suggestedInterpretation ?: proposed.fact
+            val key = meaning(proposal)
+            if (excerpts[source].orEmpty().any { existing ->
+                    meaning(existing.statement) == key &&
                     existing.sourceExcerpt?.contains(AtomQuote(source, value, speaker).rendered()) == true
                 }) return@mapNotNull null
-            val key = meaning(proposed.fact)
             if (key.isBlank()) return@mapNotNull null
             if (key.length < 3 || !seen.add("$source\u0000$key")) return@mapNotNull AtomCandidate("skip", value, source)
+            if (proposed.interpretation == null && proposed.suggestedInterpretation != null)
+                return@mapNotNull proposed.copy(confidence = label?.confidence ?: .0, needsInterpretation = true,
+                    modelInterpretationReview = label != null)
             if (label?.topic in setOf("聊天上下文", "创作设定")) {
                 if (indexed.any { it.first == key && it.second.sourceRef == source }) return@mapNotNull null
                 return@mapNotNull proposed.copy(confidence = label?.confidence ?: 0.0)

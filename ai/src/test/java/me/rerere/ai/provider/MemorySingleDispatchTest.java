@@ -1,6 +1,12 @@
 package me.rerere.ai.provider;
 
-import com.sun.net.httpserver.HttpServer;
+import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
+import java.io.InputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import okhttp3.Call;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
@@ -9,7 +15,6 @@ import okhttp3.RequestBody;
 import okhttp3.Response;
 import org.junit.Test;
 import java.io.IOException;
-import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -29,19 +34,7 @@ public class MemorySingleDispatchTest {
     private void exercise(int status, String retryAfter) throws Exception {
         AtomicInteger count = new AtomicInteger();
         List<String> bodies = Collections.synchronizedList(new ArrayList<>());
-        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/v1/chat/completions", exchange -> {
-            try {
-                byte[] bytes = exchange.getRequestBody().readAllBytes();
-                bodies.add(exchange.getRequestMethod() + " " + new String(bytes, StandardCharsets.UTF_8));
-                int n = count.incrementAndGet(); // recorded only after entire request body was read
-                if (n == 1) {
-                    if (retryAfter != null) exchange.getResponseHeaders().set("Retry-After", retryAfter);
-                    if (status == 307) exchange.getResponseHeaders().set("Location", "/v1/chat/completions");
-                }
-                exchange.sendResponseHeaders(n == 1 ? status : 200, -1);
-            } finally { exchange.close(); }
-        });
+        Loopback server = new Loopback(status, retryAfter, count, bodies);
         OkHttpClient ordinary = new OkHttpClient.Builder()
                 .retryOnConnectionFailure(true).followRedirects(true)
                 .authenticator((route, response) -> response.request().newBuilder()
@@ -50,7 +43,7 @@ public class MemorySingleDispatchTest {
         server.start();
         try {
             Call.Factory paid = MemorySingleDispatch.create(ordinary);
-            Request request = new Request.Builder().url("http://127.0.0.1:" + server.getAddress().getPort() + "/v1/chat/completions")
+            Request request = new Request.Builder().url("http://127.0.0.1:" + server.port() + "/v1/chat/completions")
                     .post(RequestBody.create(BODY, MediaType.get("application/json"))).build();
             Call first = paid.newCall(request);
             try (Response rejected = first.execute()) { assertEquals(status, rejected.code()); }
@@ -64,27 +57,85 @@ public class MemorySingleDispatchTest {
             try (Response confirmed = paid.newCall(request).execute()) { assertEquals(200, confirmed.code()); }
             assertEquals(2, count.get());
             assertEquals("POST " + BODY, bodies.get(1));
-        } finally { server.stop(0); ordinary.connectionPool().evictAll(); ordinary.dispatcher().executorService().shutdownNow(); }
+        } finally { server.close(); ordinary.connectionPool().evictAll(); ordinary.dispatcher().executorService().shutdownNow(); }
     }
 
     @Test public void ordinaryGetStillFollowsExistingRetryPolicy() throws Exception {
         AtomicInteger count = new AtomicInteger();
-        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/models", exchange -> {
-            try {
-                assertEquals("GET", exchange.getRequestMethod());
-                int n = count.incrementAndGet();
-                if (n == 1) exchange.getResponseHeaders().set("Retry-After", "0");
-                exchange.sendResponseHeaders(n == 1 ? 503 : 200, -1);
-            } finally { exchange.close(); }
-        });
+        List<String> bodies = Collections.synchronizedList(new ArrayList<>());
+        Loopback server = new Loopback(503, "0", count, bodies);
         OkHttpClient ordinary = new OkHttpClient.Builder().retryOnConnectionFailure(true).build();
         server.start();
         try {
             MemorySingleDispatch.create(ordinary); // must not mutate the original client's behavior
-            Request request = new Request.Builder().url("http://127.0.0.1:" + server.getAddress().getPort() + "/models").get().build();
+            Request request = new Request.Builder().url("http://127.0.0.1:" + server.port() + "/models").get().build();
             try (Response result = ordinary.newCall(request).execute()) { assertEquals(200, result.code()); }
             assertEquals(2, count.get());
-        } finally { server.stop(0); ordinary.connectionPool().evictAll(); ordinary.dispatcher().executorService().shutdownNow(); }
+            assertEquals(java.util.Arrays.asList("GET ", "GET "), bodies);
+        } finally { server.close(); ordinary.connectionPool().evictAll(); ordinary.dispatcher().executorService().shutdownNow(); }
+    }
+    // java.net is present on the Android javac bootclasspath; jdk.httpserver is not.
+    // Record exchanges only after the socket has delivered the entire client body.
+    private static final class Loopback implements AutoCloseable {
+        final ServerSocket listener;
+        final int firstStatus; final String retryAfter;
+        final AtomicInteger count; final List<String> bodies;
+        final Thread thread;
+        volatile Throwable failure;
+
+        Loopback(int firstStatus, String retryAfter, AtomicInteger count, List<String> bodies) throws IOException {
+            this.firstStatus = firstStatus; this.retryAfter = retryAfter; this.count = count; this.bodies = bodies;
+            listener = new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"));
+            thread = new Thread(this::serve, "synthetic-memory-http");
+            thread.setDaemon(true);
+        }
+
+        void start() { thread.start(); }
+        int port() { return listener.getLocalPort(); }
+        @Override public void close() throws Exception {
+            listener.close(); thread.join(5000);
+            if (thread.isAlive()) throw new AssertionError("loopback did not close");
+            if (failure != null) throw new AssertionError("loopback failed", failure);
+        }
+        void serve() {
+            try {
+                while (!listener.isClosed()) {
+                    try (Socket client = listener.accept()) {
+                        client.setSoTimeout(4000);
+                        InputStream input = new BufferedInputStream(client.getInputStream());
+                        String request = line(input);
+                        if (request == null || request.isEmpty()) continue;
+                        String[] fields = request.split(" ", 3);
+                        if (fields.length != 3) throw new IOException("invalid request line");
+                        int length = 0;
+                        for (String h; (h = line(input)) != null && !h.isEmpty();) {
+                            int colon = h.indexOf(':');
+                            if (colon > 0 && h.substring(0, colon).equalsIgnoreCase("Content-Length"))
+                                length = Integer.parseInt(h.substring(colon + 1).trim());
+                        }
+                        if (length < 0 || length > 65536) throw new IOException("unexpected fixture size");
+                        byte[] body = new byte[length];
+                        int pos = 0;
+                        while (pos < length) { int n = input.read(body, pos, length-pos); if (n < 0) throw new EOFException(); pos += n; }
+                        bodies.add(fields[0] + " " + new String(body, StandardCharsets.UTF_8));
+                        int status = count.incrementAndGet() == 1 ? firstStatus : 200;
+                        String response = "HTTP/1.1 " + status + " fixture\r\nContent-Length: 0\r\nConnection: close\r\n"
+                            + (status != 200 && retryAfter != null ? "Retry-After: " + retryAfter + "\r\n" : "")
+                            + (status == 307 ? "Location: /v1/chat/completions\r\n" : "") + "\r\n";
+                        client.getOutputStream().write(response.getBytes(StandardCharsets.US_ASCII));
+                        client.getOutputStream().flush();
+                    }
+                }
+            } catch (Throwable t) { if (!listener.isClosed()) failure = t; }
+        }
+        static String line(InputStream input) throws IOException {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            for (int c; (c = input.read()) != -1;) {
+                if (c == '\n') return bytes.toString("US-ASCII");
+                if (c != '\r') bytes.write(c);
+                if (bytes.size() > 8192) throw new IOException("unexpected header length");
+            }
+            return bytes.size() == 0 ? null : bytes.toString("US-ASCII");
+        }
     }
 }

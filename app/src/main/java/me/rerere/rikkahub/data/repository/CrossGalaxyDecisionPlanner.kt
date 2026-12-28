@@ -54,7 +54,7 @@ internal data class CrossGalaxyDecisionSelection(
 
 internal fun ReviewProgress.isCompletedScopedDecisionInput(): Boolean =
     fullReview && !wholeLibrary && done && !paused && failure.isBlank() &&
-        uncertainWork == null && outputDeferredIds.isEmpty() && uncertainRoomIds.isEmpty() &&
+        uncertainWork == null && outputDeferredIds.isEmpty() && uncertainRoomIds.isEmpty() && historyInvalidatedIds.isEmpty() &&
         prepared == null && frozenMembers.isNotEmpty()
 
 /** Local-only discovery before an explicitly requested decision update. Each
@@ -164,7 +164,7 @@ internal class CrossGalaxyDecisionPlanner(context: Context, private val actor: U
             val currentClaims = mutableMapOf<String, ReviewClaimAttribution>()
             val originals = finished.session.liveSources(visible, edges, claimAuthors = currentClaims)
             val accepted = visible.filter { originals[it.id] == report.originalStamps[it.id] && it.id in originals &&
-                currentClaims[it.id]?.exactPrimary == true }
+                currentClaims[it.id]?.let { proof -> proof.exactPrimary || proof.stableFacts != null } == true }
             accepted.forEach { row -> claims[row.id] = currentClaims.getValue(row.id) }
             authorized[report.source] = accepted.mapTo(linkedSetOf()) { it.id }
             accepted.forEach { row ->

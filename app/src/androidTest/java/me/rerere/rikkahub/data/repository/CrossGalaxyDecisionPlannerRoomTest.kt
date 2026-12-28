@@ -64,7 +64,7 @@ class CrossGalaxyDecisionPlannerRoomTest {
             val ref = AtomicMemoryRepository.chatSourceRef(stored.id.toString(), stored.currentMessages.single().id.toString())
             val atom = MemoryAtom(UUID.randomUUID().toString(), library, statement,
                 sourceKind = AtomicMemoryRepository.CHAT_SOURCE, sourceRef = ref,
-                sourceExcerpt = "隐：「$statement」", createdAt = 1L, updatedAt = 1L)
+                sourceExcerpt = "隐：「$statement」", tags = listOf("偏好"), createdAt = 1L, updatedAt = 1L)
             atoms.insertRevision(AtomRevision(atom, setOf(AtomicMemoryRepository.CHAT_SOURCE to ref)))
             windows[atom.id] = stored
             return atom
@@ -73,8 +73,8 @@ class CrossGalaxyDecisionPlannerRoomTest {
             store.update { it.copy(assistants = it.assistants + owner, assistantId = owner.id,
                 providers = listOf(provider), chatModelId = model.id, fastModelId = model.id,
                 memoryModelId = model.id, modelRoutingPolicy = ModelRoutingPolicy()) }
-            val a = fixture("使用星图记录月相日期")
-            val b = fixture("查阅星图比较月相变化")
+            val a = fixture("我喜欢薄荷绿书签")
+            val b = fixture("我喜欢薄荷绿书签")
             val ga = galaxies.create(library, "观星甲", "cross-preview-fixture")
             val gb = galaxies.create(library, "观星乙", "cross-preview-fixture")
             assertTrue(galaxies.addAtomToGalaxy(a.id, ga.id, "cross-preview-fixture"))

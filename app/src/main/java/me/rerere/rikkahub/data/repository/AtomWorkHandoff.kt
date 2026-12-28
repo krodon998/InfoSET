@@ -59,8 +59,8 @@ internal fun buildAtomHandoff(actor: Assistant, window: String, state: AtomCurso
     for (i in result.quotes.keys.sortedDescending()) {
         val line = lines[i] ?: continue
         if (i < 0 || line.source.substringBefore('#') != window ||
-            result.quotes[i].orEmpty().none { q -> q.isNotBlank() && q in line.text &&
-                buildEvidence(i, q, lines, result.bundles[i to q]) != null }) continue
+            result.evidenceEntries(i).none { e -> e.quote.isNotBlank() && e.quote in line.text &&
+                buildEvidence(i, e.quote, lines, e.bundle) != null }) continue
         val text = rendered(line) ?: continue
         val next = size + text.length + if (refs.isEmpty()) 0 else 1
         if (next > LIMIT || next >= state.digest.length) continue

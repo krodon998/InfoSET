@@ -80,6 +80,7 @@ internal data class AtomCursor(
     val decisionAutoClock: AutoMemoryClock = AutoMemoryClock(),
     val decisionInputStamps: Map<String, String>? = null,
     val extractionDispatch: AtomDispatchFence? = null,
+    val semanticReceipt: AtomSemanticReceipt? = null,
     val deferredExtractionPages: Int = 0,
     val deferredPages: List<AtomDeferredPage> = emptyList(),
     val deferredReplay: AtomDeferredReplay? = null,
@@ -207,7 +208,7 @@ internal object AtomQueue {
                         (current.acceptedCount - current.writing.size).coerceAtLeast(0)
                     } else current.acceptedCount
                     val offered = if (previouslyReviewed) recovered else {
-                        recovered.take(reviewRoom(accepted, current.reviewCount))
+                        recovered
                     }
                     val valid = current.pending.filterNot(::obsolete) + offered
                     save(context, actor, window, current.copy(
@@ -270,10 +271,15 @@ internal object AtomQueue {
             val fenced = if (live.paused) live else live.pauseUncertainExtraction()
             val id = Uuid.parse(window)
             check(archive.atomHeader(id)?.assistantId == actor.id)
-            val next = if (!retry && fenced.deferredReplay != null) fenced.restoreDeferred(false)
+            val next = if (!retry && fenced.deferredReplay != null && fenced.semanticReceipt == null) fenced.restoreDeferred(false)
             else requireNotNull(archive.withAtomMessages(id) { header, keys, read ->
                 check(header.assistantId == actor.id)
                 val snapshot = readAtomBatch(keys, fenced) { read(it).atomTurn(window, actor) }
+                if (fenced.semanticReceipt != null && fenced.extractionDispatch?.basis != snapshot.dispatchBasis(fenced)) {
+                    return@withAtomMessages fenced.copy(paused = true, semanticReceipt = null,
+                        extractionDispatch = null, confirmedResendBasis = null,
+                        status = "原话已变化，旧结果未写入；可重新核对当前原话")
+                }
                 check(fenced.extractionDispatch?.basis == snapshot.dispatchBasis(fenced)) {
                     "所确认的原话或权限已变化，没有重发。"
                 }
@@ -330,7 +336,7 @@ internal object AtomQueue {
         val key = state.batchKey ?: return state
         var validate: Set<AtomCandidate>? = null
         service.prepareCategories(actor.memoryId)
-        val receipt = service.commitCandidates(actor.memoryId, state.writing, key, actorId = actor.id) { row ->
+        val receipt = service.commitCandidates(actor.memoryId, state.writing, key, actorId = actor.id, acceptLocalSemanticProof = true) { row ->
             check(!row.needsInterpretation) { "请先核对候选释义或明确保留原话" }
             val verified = validate ?: verifiedCandidateRows(store, archive, actor, window, state.writing).toSet().also { validate = it }
             if (row !in verified) throw AtomPreparedSourceRevoked()
@@ -408,7 +414,9 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
             val unchanged = me.rerere.rikkahub.data.ai.unchangedDisclosureRows(rows, live, library, blocked, nowGuard)
             return proofGate.filter(unchanged, atoms.ledgerSourceEdges(library)) { candidates, links ->
                 liveReviewSourceFingerprints(archive, prefs, current, candidates, links,
-                    scoped.filterValues { it !in permitted }, windows)
+                    scoped.filterValues { it !in permitted }, windows) +
+                    GalaxyReviews(applicationContext, current.id, library, "atomize-manual-proof")
+                        .liveSources(candidates.filter { it.sourceKind == "MANUAL" }, links)
             }
         }
         val verified = verifiedReferences(rankedReferences)
@@ -471,10 +479,48 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
             val rolling = digest.summary.safePrefix(600).takeIf {
                 it.isNotBlank() && extractableMemory(it) && !guard.maintenanceRestricted(it)
             } ?: previous
-            WindowDigest(rolling, digest.quotes, digest.labels, bundles = digest.bundles)
+            WindowDigest(rolling, digest.quotes, digest.labels, bundles = digest.bundles, entries = digest.entries)
         } catch (_: RuntimeException) {
             throw AtomExtractionIncomplete("模型返回的格式无法完整解析，本页未完成。")
         }
+    }
+
+    private suspend fun verifySemanticPage(
+        chat: Conversation, owner: Assistant, plan: AtomSemanticPlan,
+        beforeDispatch: suspend () -> Unit,
+    ): Set<String> {
+        if (plan.entries.isEmpty()) return emptySet()
+        val task = "atomize-verify/" + UUID.randomUUID()
+        val settings = store.awaitLoaded()
+        val input = plan.input()
+        val answer = try {
+            runtime.executeSingleStep(taskId = task, checkpointRef = task,
+                operation = ModelOperation.MEMORY_EXTRACT, allowFallbackAfterRequestFailure = false,
+                usageTag = UsageTag(UsageSource.MEMORY, chat.assistantId, chat.id,
+                    memoryTask = "atomize/" + chat.id, memoryStage = "原子语义核对"),
+                request = { prepared ->
+                    val model = prepared.model.copy(tools = emptySet())
+                    val params = memoryTextGenerationParams(model,
+                        memoryCacheSession(chat.assistantId, owner.memoryId, "atomize-verify", chat.id.toString(),
+                            model.id.toString()), settings.memoryModelReasoningLevel)
+                    val demand = 128 + plan.entries.size * 76
+                    if (params.maxTokens != null && params.maxTokens!! < demand) throw AtomExtractionIncomplete("核对输出额度不足，未发送")
+                    runtime.annotateAttempt(prepared.attempt.id, params)
+                    beforeDispatch()
+                    val reply = prepared.provider.generateText(prepared.providerSetting,
+                        listOf(UIMessage.system(atomSemanticVerifyPrompt), UIMessage.user(input.toString())),
+                        params)
+                    reply to params.maxTokens
+                })
+        } catch (failure: Throwable) {
+            withContext(NonCancellable) { runCatching { runtime.abandonTask(task, "atom_semantic_verification_interrupted") } }
+            throw failure
+        }
+        val (reply, cap) = answer
+        if (me.rerere.rikkahub.data.ai.compressionOutputInterrupted(reply.finishReason, reply.usage?.completionTokens, cap) ||
+            me.rerere.rikkahub.data.ai.compressionUnsuccessfulFinish(reply.finishReason))
+            throw AtomExtractionIncomplete("语义核对未完整返回")
+        return plan.accept(reply.message.toText())
     }
 
     private fun canStartNightStep(id: String): Boolean =
@@ -533,6 +579,17 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                     // An overlapping foreground/nightly chain must not pause
                     // or duplicate an actual live request. An orphan is paused.
                     if (fence.token in AtomQueue.activeDispatches) return@withContext Result.success()
+                    val receipt = saved.semanticReceipt?.takeIf { it.token == fence.token && it.basis == fence.basis }
+                    if (receipt != null && !saved.paused && !saved.pauseRequested) {
+                        // The first model response had already completed. On restart
+                        // never send it (or the possibly-paid verifier) again.
+                        ownedDispatch = fence.token
+                        AtomQueue.activeDispatches += fence.token
+                        return@withLock saved.copy(semanticReceipt = receipt.copy(checking = false,
+                            checkIncomplete = receipt.checkIncomplete || receipt.checking)).also {
+                            AtomQueue.save(applicationContext, owner, id, it)
+                        }
+                    }
                     return@withLock saved.pauseUncertainExtraction().also {
                         if (it != saved) AtomQueue.save(applicationContext, owner, id, it)
                     }
@@ -570,10 +627,11 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
         if (snapshot == null || oldState.confirmedResendBasis?.let { it != snapshot.dispatchBasis(oldState) } == true) {
             AtomQueue.lock.withLock {
                 val saved = AtomQueue.read(applicationContext, owner, id)
-                if (saved == oldState && (saved.deferredReplay != null || saved.confirmedResendBasis != null)) {
+                if (saved == oldState && (saved.deferredReplay != null || saved.confirmedResendBasis != null || saved.semanticReceipt != null)) {
                     val restored = if (saved.deferredReplay != null) saved.restoreDeferred(false) else saved
                     AtomQueue.save(applicationContext, owner, id, restored.copy(paused = true, confirmedResendBasis = null,
-                        status = "原话或权限已变化，未重发"))
+                        extractionDispatch = if (saved.semanticReceipt != null) null else restored.extractionDispatch,
+                        semanticReceipt = null, status = "原话或权限已变化，旧结果未写入、未重发"))
                 }
             }
             return@withContext Result.success()
@@ -596,7 +654,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
             val inspectOnly = count == 0 || (!gate.ready && oldState.offset == 0 && oldState.batchEnd == 0)
             oldState = AtomQueue.lock.withLock {
                 val saved = AtomQueue.read(applicationContext, owner, id)
-                if (saved.extractionDispatch != null || !oldState.sameExtractionInput(saved)) return@withContext Result.success()
+                if (saved.extractionDispatch != null && saved.extractionDispatch.token != ownedDispatch || !oldState.sameExtractionInput(saved)) return@withContext Result.success()
                 saved.copy(atomAutoClock = gate.clock,
                     idleBatch = if (inspectOnly) IdleReviewBatch(UUID.randomUUID().toString(), emptySet(),
                         deferExtraction = count > 0) else saved.idleBatch)
@@ -638,7 +696,11 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
         if (handoff != null && verifiedHandoff == null) {
             AtomQueue.lock.withLock {
                 val saved = AtomQueue.read(applicationContext, owner, id)
-                if (saved.extractionDispatch == null && oldState.sameExtractionInput(saved)) AtomQueue.save(applicationContext, owner, id,
+                if (saved.semanticReceipt != null && saved.extractionDispatch?.token == ownedDispatch) {
+                    AtomQueue.save(applicationContext, owner, id, saved.copy(paused = true, pauseRequested = false,
+                        semanticReceipt = null, extractionDispatch = null, confirmedResendBasis = null,
+                        status = "原有短交接已失效，已付费结果未写入；撤回交接后可重新核对"))
+                } else if (saved.extractionDispatch == null && oldState.sameExtractionInput(saved)) AtomQueue.save(applicationContext, owner, id,
                     saved.copy(paused = true, pauseRequested = false, status = "短交接已失效，撤回后可继续"))
             }
             return@withContext Result.success()
@@ -661,7 +723,17 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
             if (waitingForWake || !canStartNightStep(id)) return@withContext deferNight(id)
             NightOutcomeNotice.started(applicationContext, noticeKey(owner, id), evening)
         }
-        val digest = if (useModel && from < page.examined) {
+        val known = oldState.semanticReceipt?.takeIf { it.token == oldState.extractionDispatch?.token }
+        if (known != null && known.basis != snapshot.dispatchBasis(oldState)) {
+            AtomQueue.lock.withLock {
+                val saved = AtomQueue.read(applicationContext, owner, id)
+                if (saved.semanticReceipt == known) AtomQueue.save(applicationContext, owner, id,
+                    saved.copy(paused = true, pauseRequested = false, extractionDispatch = null, semanticReceipt = null,
+                        confirmedResendBasis = null, status = "本页原话已变化，旧核对结果未写入；可重新核对当前原话"))
+            }
+            return@withContext Result.success()
+        }
+        val initialDigest = if (known != null) known.digest() else if (useModel && from < page.examined) {
             try {
                 selectEvidence(initial, lines, prior, owner.memoryId, ::leaseValid) {
                     AtomQueue.lock.withLock {
@@ -720,6 +792,46 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 return@withContext Result.success()
             }
         } else WindowDigest(prior, emptyMap())
+        val digest = if (known != null || ownedDispatch == null) initialDigest else {
+            // Preserve the parsed first response before any optional second call.
+            // No ambiguous output can cause a restart to repay the extraction.
+            val token = requireNotNull(ownedDispatch)
+            val plan = initialDigest.semanticPlan(lines)
+            val receipt = AtomQueue.lock.withLock {
+                val live = AtomQueue.read(applicationContext, owner, id)
+                val fence = requireNotNull(live.extractionDispatch)
+                check(fence.token == token && oldState.sameExtractionInput(live))
+                val stored = AtomSemanticReceipt(token, fence.basis, initialDigest.summary, initialDigest.entries)
+                AtomQueue.save(applicationContext, owner, id, live.copy(semanticReceipt = stored))
+                stored
+            }
+            if (plan.entries.isEmpty()) receipt.digest() else {
+                val checks = try {
+                    verifySemanticPage(initial, owner, plan) {
+                        AtomQueue.lock.withLock {
+                            val saved = AtomQueue.read(applicationContext, owner, id)
+                            val current = requireNotNull(store.awaitLoaded().getAssistantById(owner.id))
+                            check(saved.semanticReceipt == receipt && saved.extractionDispatch?.token == token &&
+                                oldState.sameExtractionInput(saved) && !saved.pauseRequested &&
+                                current.allowed() && current.memoryId == owner.memoryId && !current.isSecretary)
+                            check(leaseValid() && archive.atomDispatchSourceUnchanged(initial.id, owner, snapshot, saved))
+                            AtomQueue.save(applicationContext, owner, id,
+                                saved.copy(semanticReceipt = receipt.copy(checking = true)))
+                        }
+                    } to false
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { emptySet<String>() to true }
+                AtomQueue.lock.withLock {
+                    val live = AtomQueue.read(applicationContext, owner, id)
+                    val saved = requireNotNull(live.semanticReceipt)
+                    check(saved.token == token && saved.basis == receipt.basis)
+                    val finished = saved.copy(verified = checks.first, checking = false,
+                        checkIncomplete = checks.second)
+                    AtomQueue.save(applicationContext, owner, id, live.copy(semanticReceipt = finished))
+                    finished.digest()
+                }
+            }
+        }
         var pendingIdleReview: IdleReviewBatch? = null
         val completed = AtomQueue.lock.withLock {
             val chat = archive.atomHeader(Uuid.parse(id)) ?: return@withLock Result.success()
@@ -764,12 +876,12 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 })
                 val rows = pageCandidates(index, lines, digest, useModel, prior)
                 val verified = archive.verifySources(id, actor, state.pending + rows)
-                val priorRows = state.pending.mapTo(hashSetOf()) { it.source to it.statement }
-                val combined = identifyConflicts((state.pending + rows).distinctBy { it.source to it.statement })
+                val priorRows = state.pending.mapTo(hashSetOf()) { it.proposalKey() }
+                val combined = identifyConflicts((state.pending + rows).distinctBy { it.proposalKey() })
                 val fresh = combined.filter {
                     it.action != "skip" && it.reviewLane() != AtomLane.QUIET &&
                         !guard.maintenanceRestricted(it.fact) &&
-                        (it.source to it.statement) !in priorRows &&
+                        it.proposalKey() !in priorRows &&
                         verified(it)
                 }
                 val auto = fresh.filter {
@@ -785,10 +897,10 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                             row.copy(evidenceAt = mark.millis)
                         }
                     }
-                val pending = (state.pending + review).distinctBy { it.source to it.statement }
+                val pending = (state.pending + review).distinctBy { it.proposalKey() }
                     .filter(verified)
                 val prepared = state.copy(
-                    extractionDispatch = null, confirmedResendBasis = null,
+                    extractionDispatch = null, semanticReceipt = null, confirmedResendBasis = null,
                     position = end, lastExtractionTrigger = trigger,
                     offset = page.offset,
                     partialStamp = page.partialStamp,
@@ -803,7 +915,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                     digest = digest.summary.takeIf { extractableMemory(it) }.orEmpty(),
                     anchor = anchor,
                     pending = pending,
-                    status = if (pending.isEmpty()) "已处理" else "待审阅",
+                    status = if (pending.isEmpty()) "已处理" else if (state.semanticReceipt?.checkIncomplete == true) "待审阅 · 语义核对未完成" else "待审阅",
                     acceptedCount = state.acceptedCount + auto.size,
                     reviewCount = state.reviewCount + review.size,
                     interpretationReviewCount = state.interpretationReviewCount + review.count { it.explicitInterpretationCandidate() },

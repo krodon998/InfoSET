@@ -155,7 +155,7 @@ internal class CrossGalaxyDecisionApplyService(
         val claims = mutableMapOf<String, ReviewClaimAttribution>()
         val sourceProofs = proofs(library, actor, revisions, claims)
         if (sourceProofs.keys != ids.toSet() || !sameVerifiedAuthor(rows, claims) ||
-            rows.indices.any { i -> (i + 1 until rows.size).any { j -> !verifiedSameFact(rows[i], rows[j], claims) } })
+            rows.indices.any { i -> (i + 1 until rows.size).any { j -> !verifiedCrossGalaxyFact(rows[i], rows[j], claims) } })
             return null
         val target = rows.minBy { it.id }
         val donors = rows.filterNot { it.id == target.id }.map { it.id }.sorted()

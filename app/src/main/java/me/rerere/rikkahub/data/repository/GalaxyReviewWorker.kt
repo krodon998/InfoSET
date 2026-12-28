@@ -211,17 +211,34 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
             .flatMap { archiveRepo.observeBranchMetadata(it.id).first().mapNotNull { b -> b.join?.archiveId?.toString() } }.toSet()
         val privacy = me.rerere.rikkahub.data.ai.RecallIntent("", archiveIds)
         val archived = atomRepo.excludedSources(library, privacy)
-        val candidates = page.distinctBy { it.id }.filter { atom -> atom.id !in scopes && atom.id !in archived &&
+        val fullStart = if (full) fullReviewStartSelection(page, library, row.id, wholeLibrary, members, open,
+            scopes + atomRepo.recallScopes(library).keys, archived, privacy) else null
+        val candidates = fullStart?.candidates ?: page.distinctBy { it.id }.filter { atom -> atom.id !in scopes && atom.id !in archived &&
             atom.memoryId == library && (wholeLibrary || atom.id in row.atomIds) &&
             members[atom.id].orEmpty().all { it in open } && atom.reviewable() &&
-            !privacy.maintenanceRestricted(atom) && (!full || (!privacy.personal(atom) && !atom.pinned &&
-                atom.state == MemoryAtomState.ACTIVE && atom.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE)) }
+            !privacy.maintenanceRestricted(atom) }
         // The UI may be showing a slightly older catalog; freeze actual local provenance
         // as well as member versions. Missing old/imported source material is never an automatic grant.
-        val actualEvidence = if (full) atomRepo.ledgerSourceEdges(library) else evidence
+        val actualEvidence = if (full) atomRepo.ledgerSourceEdges(library, candidates.mapTo(hashSetOf()) { it.id }) else evidence
         val original = if (full) liveSources(candidates, actualEvidence) else emptyMap()
         val eligible = if (full) candidates.filter { it.id in original } else candidates
-        if (full && eligible.isEmpty()) throw NoReviewableOriginals()
+        if (full && eligible.isEmpty()) {
+            // A no-model receipt is locally completed, not a successful paid
+            // review. It must not replace the old disposition index or grant
+            // any excluded source access. Preserve the previous run's history.
+            val breakdown = requireNotNull(fullStart).breakdown
+            require(breakdown.requested > 0) { "所选范围没有原子，未创建新一轮复核。" }
+            val local = ReviewProgress(UUID.randomUUID().toString(), source, row.revision, emptyList(), offset, portion,
+                skipped = breakdown.requested, fullReview = true,
+                wholeLibrary = wholeLibrary, unverifiableOriginals = candidates.size,
+                startBreakdown = breakdown, noModelResult = true, globalDecisionDeferred = true, bridgePlanned = true)
+            if (replaceCompleted != null) {
+                storePast(replaceCompleted)
+                index.write(id, completionIndex(replaceCompleted, priorLiveMembers))
+            }
+            save(local)
+            return@withLock
+        }
         require(eligible.isNotEmpty())
         val policy = me.rerere.rikkahub.data.ai.memoryStamp("v1/$allowDelete/$promptVersion/" +
             catalog.filter { it.memoryId == library }.sortedBy { it.id }.joinToString("\n") {
@@ -248,13 +265,15 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
         val ready = if (full) pages.flatten() else reviewOrder(input).map { it.id }
         val initial = ReviewProgress(UUID.randomUUID().toString(), source, row.revision,
             ready, offset, portion, versions = input.associate { it.id to it.updatedAt },
-            nextIds = remaining, skipped = page.size - eligible.size, pendingDecision = true, allowDelete = allowDelete,
+            nextIds = remaining, skipped = (fullStart?.breakdown?.requested ?: page.size) - eligible.size,
+            pendingDecision = true, allowDelete = allowDelete,
             reviewPolicy = policy, reused = eligible.size - ready.size - oversize.size,
             oversizedIds = oversize, outputDeferredIds = oversize,
             stamps = keys.filter { it.id in selected }.associate { it.id to it.stamp },
             fullReview = full, wholeLibrary = wholeLibrary, originalStamps = original,
             transferCatalog = if (full) destinations.associate { it.id to it.name } else null,
             unverifiableOriginals = if (full) candidates.size - eligible.size else 0,
+            startBreakdown = fullStart?.breakdown ?: ReviewStartBreakdown(),
             frozenMembers = if (full) input.associate { it.id to memberships[it.id].orEmpty().toSet() } else emptyMap(),
             pageEnds = pages.runningFold(0) { sum, pageIds -> sum + pageIds.size }.drop(1),
             followNewMembers = !full && portion == Int.MAX_VALUE && offset == 0 && remaining.isEmpty(),
@@ -363,9 +382,58 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
         enqueue(updated)
     }
 
+    /** Caller holds GalaxyReviews.lock; do not enqueue or grant any paid work
+     * after a historical local undo. Invalidate only reports whose frozen
+     * selection or existing ledger actually includes the restored atoms. */
+    internal suspend fun undoPastRun(shown: ReviewProgress, item: ReviewChange, merge: AtomMergeService,
+        atoms: AtomicMemoryRepository, service: MemoryGalaxyService, db: AppDatabase): ReviewProgress {
+        val current = requireNotNull(read())
+        check(current.run != shown.run && shown.done && readRun(shown.run) == shown &&
+            item in shown.changes && item.canUndo)
+        val currentOwner = requireNotNull(settingsStore.awaitLoaded().getAssistantById(actor))
+        check(currentOwner.memoryId == library && currentOwner.enableMemory && !currentOwner.isSecretary)
+        fun stable(session: GalaxyReviews, report: ReviewProgress) =
+            (report.done || report.paused) && !report.pauseRequested && report.uncertainWork == null &&
+                report.scopedLedgerHold == null && activity.value.keys.none { it.startsWith(session.name + "/") }
+        check(stable(this, current)) { "请先暂停当前复核并等待本批结束" }
+        val affected = item.historyAffectedAtomIds()
+        val sessions = db.memoryGalaxyDao().getGalaxies(library).map { g ->
+            if (g.id == source) this else GalaxyReviews(app, actor, library, g.id)
+        }.distinctBy { it.source }
+        val touched = sessions.mapNotNull { session ->
+            val report = session.read() ?: return@mapNotNull null
+            if (report.historyOverlap(affected).isEmpty()) null else session to report
+        }
+        check(touched.all { (session, report) -> stable(session, report) }) {
+            "关联星系仍在复核，请暂停并等待本批结束后撤回"
+        }
+        val restored = db.withTransaction {
+            val result = if (item.isAtomEdit) shown.undoReviewedAtomEdit(item, this, merge, atoms, service, db, library)
+                else shown.undoReviewedMergeOrMove(item, this, merge, atoms, service, db, library)
+            // Checkpoint stale related conclusions before the outer Room commit.
+            // A process interruption or snapshot failure can conservatively leave
+            // a related report awaiting recheck, never a restored atom with a
+            // still certified old report. The historical receipt is consumed
+            // only below, after actual Room commit.
+            for ((session, report) in touched) {
+                check(session.read() == report)
+                val invalidated = report.invalidateFromPastUndo(affected)
+                if (invalidated != report) session.save(invalidated)
+            }
+            result
+        }
+        // The origin store is shared across this actor/library. Never copy
+        // unrelated historical origin proofs over newer ones.
+        val oldOrigins = origins()
+        val restoredOrigins = restored.provenOrigins.filterKeys { it in affected }
+        originStore.write(originKey, ReviewOriginReceipts((oldOrigins.anchors - affected) + restoredOrigins))
+        storePast(restored)
+        return restored
+    }
+
     private fun completionIndex(old: ReviewProgress, liveMembers: Set<String>?): ReviewIndex {
         if (!old.done || old.reviewPolicy.isEmpty()) return previous()
-        val excluded = old.notes.flatMapTo(hashSetOf()) { it.allIds } + old.changes.map { it.atomId } + old.outputDeferredIds
+        val excluded = old.notes.flatMapTo(hashSetOf()) { it.allIds } + old.changes.map { it.atomId } + old.outputDeferredIds + old.historyInvalidatedIds
         val base = previous()
         return base.committed(old.reviewPolicy, liveMembers ?: (base.stamps.keys + old.ids), old.ids,
             old.stamps.filterKeys { it in old.verified }, excluded.toSet())
@@ -867,7 +935,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
         val privacy = me.rerere.rikkahub.data.ai.RecallIntent("", archived)
         excluded += atoms.excludedSources(library, privacy)
         val memberships = membershipIds(rows)
-        val proof = atoms.ledgerSourceEdges(library)
+        val proof = atoms.ledgerSourceEdges(library, ids.toSet())
         val ledgerAtoms = atoms.visibleAtomsById(library, ids.toSet()).associateBy { it.id }
         val originals = if (p.fullReview) session.liveSources(ledgerAtoms.values.toList(), proof) else emptyMap()
         return ids.filterTo(linkedSetOf()) { id ->
@@ -905,7 +973,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
         val guard = me.rerere.rikkahub.data.ai.RecallIntent("", windows)
         val hidden = atoms.excludedSources(library, guard)
         val live = atoms.visibleAtomsById(library, ids.toSet()).associateBy { it.id }
-        val evidence = atoms.ledgerSourceEdges(library)
+        val evidence = atoms.ledgerSourceEdges(library, ids.toSet())
         val originals = session.liveSources(live.values.toList(), evidence)
         val members = ids.map { id ->
             val atom = live[id] ?: return null

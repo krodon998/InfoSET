@@ -69,7 +69,8 @@ import me.rerere.rikkahub.data.repository.DaddyCapability
 import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.repository.groupSynthesisText
 import me.rerere.rikkahub.data.repository.extractiveSynthesisVerified
-import me.rerere.rikkahub.data.repository.authorizedUnverifiedReviewNotes
+import me.rerere.rikkahub.data.repository.AuthorizedReviewCandidates
+import me.rerere.rikkahub.data.repository.authorizedFullReviewCandidates
 import me.rerere.rikkahub.data.repository.ReviewClaimAttribution
 import me.rerere.rikkahub.data.repository.sameVerifiedAuthor
 import me.rerere.rikkahub.data.repository.reviewAtomEdit
@@ -152,7 +153,7 @@ internal data class ReviewReport(
 
 private fun GalaxyReviews.report(p: ReviewProgress) = ReviewReport(
     tag(p), p.label, p.summary, p.notes.size, p.done, p.paused, p.failure.isNotBlank(),
-    incomplete = p.outputDeferredIds.isNotEmpty(),
+    incomplete = p.outputDeferredIds.isNotEmpty() || p.historyInvalidatedIds.isNotEmpty(),
 )
 
 internal enum class ReviewQueue { CHECKING, MISSING, WAITING, RETRYING, RUNNING }
@@ -1005,13 +1006,32 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
     var offset by remember(session) { mutableIntStateOf(0) }
     var portion by remember(session) { mutableIntStateOf(Int.MAX_VALUE) }
     var remainder by remember(session) { mutableStateOf<List<String>?>(null) }
+    val fullCandidatePage = p?.fullReview == true && !history && !ledger
+    val authorizedPending by produceState<Pair<ReviewProgress, AuthorizedReviewCandidates>?>(null, session, p, fullCandidatePage) {
+        value = null
+        val progress = p?.takeIf { fullCandidatePage } ?: return@produceState
+        if (progress.notes.isEmpty()) {
+            value = progress to AuthorizedReviewCandidates()
+            return@produceState
+        }
+        db.invalidationTracker.createFlow("memory_atom", "object_reference_edge", "memory_galaxy", "memory_galaxy_membership",
+            "message_node", "ConversationEntity", "actor_capability_grant").combine(store.settingsFlow) { _, _ -> Unit }
+            .collectLatest {
+                value = null
+                try { value = progress to withContext(Dispatchers.IO) {
+                    authorizedFullReviewCandidates(session, progress, library, assistant.id, store, db, repository, archive)
+                } } catch (e: CancellationException) { throw e } catch (_: Exception) { value = null }
+            }
+    }
     val required = remember(source.atomIds, loaded, p, history, ledger) {
         // The ledger page renders its own files; it does not need atom bodies.
         if (ledger) emptySet() else reviewMemberIds(source.atomIds, loaded, p, history)
     }
     // Reset the result when switching dialogs. Never offer to dismiss "missing" notes
     // while the first scoped read is still in flight.
-    val result = if (required.isEmpty()) emptyList() else key(library, required) {
+    val result = if (fullCandidatePage)
+        authorizedPending?.takeIf { it.first == p }?.second?.rows
+    else if (required.isEmpty()) emptyList() else key(library, required) {
         remember(db, library, required) {
             db.invalidationTracker.createFlow("memory_atom").map {
                 withContext(Dispatchers.IO) {
@@ -1036,20 +1056,10 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
     var busy by remember(session) { mutableStateOf(false) }
     val enabled = assistant.enableMemory && assistant.atomizationModelEnabled && source.status == "ACTIVE" &&
         source.lockLevel != "FIXED"
-    val authorizedPending by produceState<Pair<ReviewProgress, Set<String>>?>(null, session, p) {
-        value = null
-        val progress = p?.takeIf { it.notes.any { note -> note.unverifiedSynthesis } } ?: return@produceState
-        db.invalidationTracker.createFlow("memory_atom", "object_reference_edge", "memory_galaxy", "memory_galaxy_membership",
-            "message_node", "ConversationEntity", "actor_capability_grant").combine(store.settingsFlow) { _, _ -> Unit }
-            .collectLatest {
-                value = null
-                try { value = progress to withContext(Dispatchers.IO) {
-                    authorizedUnverifiedReviewNotes(session, progress, library, assistant.id, store, db, repository, archive)
-                } } catch (e: CancellationException) { throw e } catch (_: Exception) { value = null }
-            }
-    }
     val changes = remember(p, byId, byGalaxy, authorizedPending) {
-        p?.notes.orEmpty().filter { !it.unverifiedSynthesis || authorizedPending?.let { proof -> proof.first == p && it.id in proof.second } == true }.mapNotNull { it.restore(byId, byGalaxy) }
+        p?.notes.orEmpty().filter { note -> p?.fullReview != true ||
+            authorizedPending?.let { proof -> proof.first == p && note.id in proof.second.noteIds } == true
+        }.mapNotNull { it.restore(byId, byGalaxy) }
     }
     val bulk = reviewBulkIds(changes)
     var drafts by remember(session) { mutableStateOf<Map<StarReview, ReviewCandidateDraft>>(emptyMap()) }
@@ -1123,7 +1133,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                 }) { Text("保留编辑") }
             }, dismissButton = { TextButton({ editingProposal = null }) { Text("取消") } })
     }
-    val stable = p != null && p.uncertainWork == null && (p.done || p.paused)
+    val stable = p != null && p.uncertainWork == null && p.scopedLedgerHold == null && (p.done || p.paused)
     val pause = signal?.active == true
     fun launchChange(block: suspend () -> Unit) {
         busy = true
@@ -1172,6 +1182,9 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                             currentCoroutineContext().ensureActive()
                             withContext(NonCancellable) {
                             val (updated, revisions) = db.withTransaction {
+                                if (live.fullReview) check(originalNote.id in authorizedFullReviewCandidates(
+                                    session, live, library, assistant.id, store, db, repository, archive,
+                                    setOf(originalNote.id)).noteIds) { "原话、归属或授权有变化，未提交旧候选" }
                                 if (strict && !live.done) check(db.daddyHomeDao().findActiveGrant(
                                     DADDY_ACTOR_ID, DaddyCapability.MEMORY_WRITE.name, "GALAXY_REVIEW", live.run,
                                     System.currentTimeMillis()) != null)
@@ -1386,14 +1399,18 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
             val archived = repository.excludedSources(library, guard)
             val fixed = catalog.filter { it.lockLevel == "FIXED" || mode.full && it.status != "ACTIVE" }
                 .flatMapTo(hashSetOf()) { it.atomIds }
-            val available = (if (mode.whole) repository.getAtoms(library)
-                else repository.visibleAtomsById(library, coordinator.atomIds)).filter {
+            val requested = if (mode.whole) repository.getAtoms(library).filter { it.state != MemoryAtomState.TOMBSTONED }
+                else repository.visibleAtomsById(library, coordinator.atomIds)
+            // FULL counts the original live scope before checking permission and
+            // protections. Only the worker's single admission gate may freeze
+            // model-visible candidates. Do not hide excluded rows from receipts.
+            val available = (if (mode.full) requested else requested.filter {
                 it.id !in fixed && it.id !in scopes && it.id !in archived && it.reviewable() &&
                     !guard.maintenanceRestricted(it) &&
                     (!mode.full || !guard.personal(it) && !it.pinned && it.state == MemoryAtomState.ACTIVE &&
                         it.negativeFeedbackCount <= it.positiveFeedbackCount &&
                         it.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE)
-            }.sortedWith(compareBy({ it.reviewText().lowercase() }, { it.occurredAt }, { it.id }))
+            }).sortedWith(compareBy({ it.reviewText().lowercase() }, { it.occurredAt }, { it.id }))
             val chosenPage = if (mode.full || p?.done == true) available
                 else available.drop(offset).take(portion)
             check(chosenPage.isNotEmpty())
@@ -1490,6 +1507,9 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
             if (running) LinearProgressIndicator(Modifier.fillMaxWidth())
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (p?.historyInvalidatedIds?.isNotEmpty() == true)
+                    Text("旧记录撤回后账本与总决策需要重新核对；以下仅显示仍可验证的原有记录。",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 MemoryResult("星系账本", observedVerifiedMemoryFile(library, galaxyLedgerPath(source.id)), "memory.galaxy.ledger", true)
                 MemoryResult("整库常驻决策", observedVerifiedMemoryFile(library,
                     me.rerere.rikkahub.data.ai.MEMORY_DECISION_PATH), "memory.review.decision")
@@ -1514,7 +1534,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
         GalaxyPageFrame("整理记录", ::close, modifier = travel) {
                 Column(Modifier.fillMaxSize()) {
                     if (previousRuns.isNotEmpty()) {
-                        val place = previousRuns.indexOf(selectedRun)
+                        val place = selectedRun?.let(previousRuns::indexOf) ?: -1
                         Row {
                             if (selectedRun != null) TextButton({ older = null; selectedRun = if (place <= 0) null else previousRuns[place - 1] }) { Text("较新一轮") }
                             if (place + 1 < previousRuns.size) TextButton({ older = null; selectedRun = previousRuns[place + 1] }) { Text("前一轮") }
@@ -1541,6 +1561,9 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                                                     val actor = requireNotNull(store.awaitLoaded().getAssistantById(assistant.id))
                                                     check(actor.enableMemory && actor.memoryId == library)
                                                     withContext(NonCancellable) {
+                                                        if (shown.run != p.run) {
+                                                            session.undoPastRun(shown, item, merge, repository, service, db)
+                                                        } else {
                                                         val restored = if (item.isAtomEdit) {
                                                             db.withTransaction {
                                                                 shown.undoReviewedAtomEdit(item, session, merge, repository, service, db, library)
@@ -1550,7 +1573,8 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                                                                 shown.undoReviewedMergeOrMove(item, session, merge, repository, service, db, library)
                                                             }
                                                         }
-                                                        if (shown.run == p.run) session.saveAfterEdit(restored, home) else session.storePast(restored)
+                                                        session.saveAfterEdit(restored, home)
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1779,7 +1803,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                 else -> "继续整理"
             }) }
             if (changes.isNotEmpty()) FilledTonalButton(
-                enabled = p != null && !(p.paused && p.uncertainWork != null) && loaded && result != null && enabled && !busy && picked.isNotEmpty() && submissionReady,
+                enabled = p != null && !(p.paused && (p.uncertainWork != null || p.scopedLedgerHold != null)) && loaded && result != null && enabled && !busy && picked.isNotEmpty() && submissionReady,
                 onClick = {
                     val selection = pickedOriginals.map { it to draftProposal(it) }
                     if (selection.any { it.second.splitPieces.isNotEmpty() || it.second.retireReason != null || it.second.donors.isNotEmpty() || p?.fullReview == true && it.second.merge != null }) confirmSelection = selection

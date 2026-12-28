@@ -44,7 +44,12 @@ import org.koin.core.context.GlobalContext
 @RunWith(AndroidJUnit4::class)
 class V1252BudgetStopJourneyTest {
     @Test(timeout = 120_000)
-    fun actualDailyCeilingStopsSecondPageAndResumeNeverReplaysFirstPaidPage() = runBlocking {
+    fun actualDailyCeilingStopsSecondPageAndResumeNeverReplaysFirstPaidPage() = exercise(false)
+
+    @Test(timeout = 120_000)
+    fun actualCrossDayRoundCeilingStopsSecondRequestWithDailyGuardOff() = exercise(true)
+
+    private fun exercise(round: Boolean) = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val koin = GlobalContext.get()
         val store = koin.get<SettingsStore>()
@@ -56,7 +61,7 @@ class V1252BudgetStopJourneyTest {
         val previous = store.awaitLoaded()
         val previousSpending = meter.load()
         val today = LocalDate.now().toString()
-        val existing = previousSpending.charges.filter { it.day == today || it.unresolved }
+        val existing = previousSpending.charges.filter { (!round && it.day == today) || it.unresolved }
         assertTrue("Run this budget fixture on a fresh/fully priced disposable meter",
             existing.all { it.counted != null })
         val baseline = existing.sumOf { requireNotNull(it.counted) }
@@ -121,7 +126,8 @@ class V1252BudgetStopJourneyTest {
                 modelRoutingPolicy = ModelRoutingPolicy()) }
             val priceKey = "${provider.id}/${model.id}/${model.modelId}"
             val ceiling = baseline + 1800L
-            meter.configure { it.copy(enabled = true, paused = false, daily = ceiling, task = ceiling,
+            val roundId = if (round) UUID.randomUUID().toString() else null
+            meter.configure { it.copy(enabled = !round, roundId = roundId, roundCeiling = ceiling, paused = false, daily = ceiling, task = ceiling,
                 prices = it.prices + (priceKey to MemoryPrice("0", "1", "0"))) }
             val galaxy = galaxies.create(library, "合成预算星系", "budget-journey-fixture")
             val members = listOf("晨跑后喝温水", "蓝色封面适合纸质笔记").map { text ->
@@ -145,16 +151,17 @@ class V1252BudgetStopJourneyTest {
             assertEquals(listOf(1, 2), initial.pageEnds)
             waitFor { reviews.read()?.paused == true }
             val stopped = requireNotNull(reviews.read())
-            assertTrue(stopped.failure.contains("今日记忆预算"))
+            assertTrue(stopped.failure.contains(if (round) "跨日总预算" else "今日记忆预算"))
             assertNull(stopped.uncertainWork)
             assertEquals(1, stopped.completed)
             assertEquals(1, requests.size)
             val firstCharge = meter.load().charges.single { it.task == reviewChargeKey(initial.run) }
             assertEquals(500L, firstCharge.counted)
+            assertEquals(roundId, firstCharge.roundId)
             delay(1_000)
             assertEquals(1, requests.size)
             assertEquals(stopped, reviews.read())
-            meter.configure { it.copy(daily = baseline + 6_000L, task = baseline + 6_000L) }
+            meter.configure { it.copy(daily = baseline + 6_000L, task = baseline + 6_000L, roundCeiling = baseline + 6_000L) }
             reviews.pause(initial.run, false, home)
             waitFor { requests.size == 2 }
             assertEquals(members.single { it.id == initial.ids[1] }.statement, requests.last().single())
@@ -166,7 +173,7 @@ class V1252BudgetStopJourneyTest {
             assertEquals(2, requests.size)
             assertEquals(2, finished.verified.size)
             assertEquals(2, meter.load().charges.count { it.task == reviewChargeKey(initial.run) })
-            File(context.cacheDir, "v1252-budget-stop-journey.json").writeText(buildJsonObject {
+            File(context.cacheDir, if (round) "v1252-round-budget-stop-journey.json" else "v1252-budget-stop-journey.json").writeText(buildJsonObject {
                 put("ceilingMicros", ceiling); put("baselineMicros", baseline)
                 put("postsWhenStopped", 1); put("postsAfterResume", requests.size)
                 put("completedWhenStopped", stopped.completed); put("completedAfterResume", finished.completed)

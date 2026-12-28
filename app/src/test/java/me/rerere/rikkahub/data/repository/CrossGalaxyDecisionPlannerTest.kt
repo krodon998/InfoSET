@@ -20,6 +20,7 @@ class CrossGalaxyDecisionPlannerTest {
         assertFalse(completed.copy(pendingDecision = true).isCompletedScopedDecisionInput())
         assertFalse(completed.copy(uncertainWork = ReviewUncertainWork.MODEL_DISPATCH).isCompletedScopedDecisionInput())
         assertFalse(completed.copy(outputDeferredIds = setOf("a")).isCompletedScopedDecisionInput())
+        assertFalse(completed.copy(historyInvalidatedIds = setOf("a")).isCompletedScopedDecisionInput())
         assertFalse(completed.copy(uncertainRoomIds = setOf("a")).isCompletedScopedDecisionInput())
         assertFalse(completed.copy(frozenMembers = emptyMap()).isCompletedScopedDecisionInput())
     }

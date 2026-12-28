@@ -14,7 +14,7 @@ import kotlin.uuid.Uuid
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.*
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
@@ -59,6 +59,7 @@ class AtomInterpretationReviewRoomTest {
         val provider = ProviderSetting.OpenAI(name = "localhost-only interpretation fixture", models = listOf(model),
             baseUrl = "http://127.0.0.1:${listener.localPort}/v1", apiKey = "synthetic-fixture")
         val calls = java.util.concurrent.atomic.AtomicInteger()
+        val semanticCalls = java.util.concurrent.atomic.AtomicInteger()
         fun reply(page: Int) = """{"summary":"","quotes":[${(0..8).joinToString(",") { n ->
             val i = page * 9 + n
             """{"n":$n,"quote":${JsonPrimitive(originals[i])},"interpretation":${JsonPrimitive(suggestions[i])},"topic":"共同经历","confidence":0.99}"""
@@ -74,10 +75,25 @@ class AtomInterpretationReviewRoomTest {
                     require(line(input).startsWith("POST /v1/chat/completions "))
                     val headers = generateSequence { line(input).takeIf(String::isNotEmpty) }
                         .associate { it.substringBefore(':').lowercase() to it.substringAfter(':').trim() }
-                    DataInputStream(input).readFully(ByteArray(headers.getValue("content-length").toInt()))
-                    val page = calls.getAndIncrement()
-                    check(page in 0..2)
-                    val body = """{"id":"synthetic","model":${JsonPrimitive(model.modelId)},"choices":[{"message":{"role":"assistant","content":${JsonPrimitive(reply(page))}},"finish_reason":"stop"}],"usage":{"prompt_tokens":500,"completion_tokens":200,"total_tokens":700}}""".toByteArray()
+                    val bytes = ByteArray(headers.getValue("content-length").toInt())
+                    DataInputStream(input).readFully(bytes)
+                    val request = bytes.toString(Charsets.UTF_8)
+                    val answer = if (request.contains("独立原话核查员")) {
+                        semanticCalls.incrementAndGet()
+                        val messages = Json.parseToJsonElement(request).jsonObject.getValue("messages").jsonArray
+                        val data = Json.parseToJsonElement(messages.last().jsonObject.getValue("content").jsonPrimitive.content).jsonObject
+                        buildJsonObject { put("checks", buildJsonArray {
+                            data.getValue("checks").jsonArray.forEach { item -> add(buildJsonObject {
+                                put("id", item.jsonObject.getValue("id")); put("supported", false)
+                                for (key in listOf("subject", "polarity", "time", "conditions", "independent")) put(key, true)
+                            }) }
+                        }) }.toString()
+                    } else {
+                        val page = calls.getAndIncrement()
+                        check(page in 0..2)
+                        reply(page)
+                    }
+                    val body = """{"id":"synthetic","model":${JsonPrimitive(model.modelId)},"choices":[{"message":{"role":"assistant","content":${JsonPrimitive(answer)}},"finish_reason":"stop"}],"usage":{"prompt_tokens":500,"completion_tokens":200,"total_tokens":700}}""".toByteArray()
                     socket.getOutputStream().apply {
                         write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray()); write(body); flush()
                     }
@@ -98,7 +114,7 @@ class AtomInterpretationReviewRoomTest {
             assertEquals(0, state.acceptedCount)
             assertEquals(27, state.interpretationReviewCount)
             assertEquals(27, state.pending.size)
-            assertEquals(3, calls.get())
+            assertEquals(3, calls.get()); assertEquals(3, semanticCalls.get())
             assertEquals(0, state.skipped)
             assertTrue(atoms.getAtoms(actor.memoryId).isEmpty())
             val pending = state.pending.first()
@@ -126,7 +142,7 @@ class AtomInterpretationReviewRoomTest {
             val accepted = AtomQueue.finish(context, actor, id, ready, archive, service, settings)
             assertEquals(26, accepted.pending.size)
             assertTrue(accepted.writing.isEmpty())
-            assertEquals(3, calls.get())
+            assertEquals(3, calls.get()); assertEquals(3, semanticCalls.get())
             assertEquals(1, accepted.receipts.size)
             val atom = atoms.getAtoms(actor.memoryId).single()
             assertEquals(original, atom.statement)

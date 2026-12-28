@@ -37,7 +37,7 @@ jobs:
           chmod +x gradlew
           bash scripts/verify-tool-recovery.sh :app:testGithubDebugUnitTest \
             --tests '*CrossGalaxyDecisionPlannerTest' --tests '*CrossGalaxyDecisionGateTest' --tests '*ReviewRetentionAuditTest' --tests '*MemoryReviewReadCohortTest' --tests '*ReviewUsageReceiptTest' --tests '*MemorySpendingTest' --tests '*AtomEvidenceTest' --tests '*DreamRulesTest' --tests '*V1252CompoundReviewTest' --tests '*VerifiedAtomSplitTest' --tests '*FullReviewBudgetTest' --tests '*UnverifiedSynthesisReviewTest' --tests '*GalaxyAuditCacheLayoutTest' --tests '*DriftBatchPlanningTest' --tests '*MemoryReferenceIndexTest' --tests '*MemoryConsolidationSchedulerTest' --tests '*MemoryWorkObserverTest' --tests '*DriftDisclosureTest' --tests '*ReviewDispositionReuseTest' --tests '*ReviewPagePlanningTest' --tests '*ReviewOutputRecoveryTest' --tests '*ReviewUncertaintyTest' --tests '*MemoryPromptCacheTest' --tests '*ReviewCandidatePlanTest' --tests '*GroupSynthesisTest' --tests '*ReviewSourceFingerprintsTest' \
-            --tests '*MemoryStepObservationTest' --tests '*DreamReadinessTest' --tests '*ReviewProgressTest' --tests '*IncrementalReviewTest' --tests '*ScopedLedgerCoverageTest' --tests '*ReviewLedgerTest' --tests '*GalaxyReviewStatusTest' --tests '*V85ReviewCheckpointTest' --tests '*AtomDispatchFenceTest' --tests '*ReviewBridgePlannerTest' \
+            --tests '*AtomSemanticValidationTest' --tests '*RecallIntentTest' --tests '*ReviewStartSelectionTest' --tests '*MemoryStepObservationTest' --tests '*DreamReadinessTest' --tests '*ReviewProgressTest' --tests '*IncrementalReviewTest' --tests '*ScopedLedgerCoverageTest' --tests '*ReviewLedgerTest' --tests '*GalaxyReviewStatusTest' --tests '*V85ReviewCheckpointTest' --tests '*AtomDispatchFenceTest' --tests '*ReviewBridgePlannerTest' \
             :ai:testDebugUnitTest --tests '*MemorySingleDispatchTest' :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
       - name: Enable emulator acceleration
         run: |
@@ -58,7 +58,7 @@ jobs:
         shell: bash
         run: |
           python3 - <<'PYTEST'
-          import os, pathlib, xml.etree.ElementTree as ET
+          import json, os, pathlib, xml.etree.ElementTree as ET
           root = pathlib.Path("app/build/test-results/testGithubDebugUnitTest")
           suites = [ET.parse(p).getroot() for p in sorted(root.glob("TEST-*.xml"))]
           lines = ["## Memory candidate evidence", "Synthetic local fixtures only. No DeepSeek call, bill, or APK release."]
@@ -71,6 +71,17 @@ jobs:
                           for line in (c.text or "").splitlines() if line.startswith("5k route planning only:")]
           lines += measurements or ["No 5k planning result recorded."]
           lines += ["These are local plan pages and CPU time, not model requests billed, processing speed on a phone, or a predicted merge rate."]
+          transport = [ET.parse(p).getroot() for p in pathlib.Path("ai/build/test-results/testDebugUnitTest").glob("TEST-*.xml")]
+          if transport:
+              lines.append("HTTP transport JVM: " + str(sum(int(x.get('tests', 0)) for x in transport)) + " recorded, " +
+                           str(sum(int(x.get('failures', 0)) + int(x.get('errors', 0)) for x in transport)) + " unsuccessful.")
+          for metric_file in sorted(pathlib.Path("build/v85-review").glob("v1252-*-journey.json")):
+              try:
+                  report = json.loads(metric_file.read_text())
+                  display = {k: v for k, v in report.items() if isinstance(v, (bool, int, float)) or k == "status"}
+                  lines.append(f"Android synthetic {metric_file.stem}: <code>{json.dumps(display, ensure_ascii=False)}</code>")
+              except (UnicodeError, ValueError):
+                  lines.append(f"{metric_file.name}: missing or incomplete; do not infer a pass.")
           print("\n".join(lines))
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
               print("\n\n".join(lines), file=f)
@@ -81,6 +92,7 @@ jobs:
           name: InfoSET-V1252-Changed-Screens-and-Tests
           path: |
             app/build/test-results/testGithubDebugUnitTest/TEST-*.xml
+            ai/build/test-results/testDebugUnitTest/TEST-*.xml
             build/v85-review
           retention-days: 7
           if-no-files-found: error

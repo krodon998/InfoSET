@@ -706,7 +706,7 @@ class AtomicMemoryRepository(
         }.toMap()
         val sources = ledgers?.sources(live.orEmpty(), scopes.keys, edges, semantic.keys).orEmpty()
         val traceId = traceKey?.let {
-            val policyStamp = if (intent == null) "" else digest("intent-v3|" + query + "|" + tokenBudget +
+            val policyStamp = if (intent == null) "" else digest("intent-v4|" + query + "|" + tokenBudget +
                 "|" + intent.excludedWindows.sorted().joinToString())
             val ledgerStamp = when {
                 ledgers != null -> digest("ledger-v1|$includeAtoms|$standingDecision|" +

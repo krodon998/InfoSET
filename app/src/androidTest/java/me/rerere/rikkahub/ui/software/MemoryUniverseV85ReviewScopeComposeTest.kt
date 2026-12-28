@@ -88,6 +88,24 @@ class MemoryUniverseV85ReviewScopeComposeTest {
         assertEquals(listOf(GalaxyReviewMode.FULL_GALAXY, GalaxyReviewMode.FULL_LIBRARY), started)
     }
 
+    @Test fun roundBudgetAndDeletePermissionAreDisclosedInExistingConfirmation() {
+        val routes = mapOf("test/model" to me.rerere.rikkahub.data.runtime.MemoryPrice("1", "2", "0.1"))
+        val state = me.rerere.rikkahub.data.runtime.MemorySpending(
+            me.rerere.rikkahub.data.runtime.MemoryLimits(roundId = "synthetic", roundCeiling = 2_000_000L, prices = routes))
+        val summary = me.rerere.rikkahub.data.runtime.fullReviewBudget(state, "2026-12-28", routes.keys)
+        val taps = mutableListOf<String>()
+        compose.setContent { InfosetVisualTheme(night = true) {
+            var allow by remember { mutableStateOf(false) }
+            WholeLibraryReviewConfirmation({}, { taps += "start" }, whole = false, budget = summary,
+                settings = { taps += "settings" }, allowDelete = allow, onDeleteChange = { allow = it })
+        } }
+        compose.onNodeWithText("本轮跨日总预算尚余 ¥2 / ¥2", substring = true).assertIsDisplayed()
+        compose.onNode(isToggleable()).assertIsOff()
+        capture("InfoSET-V1252-cross-day-budget-confirmation", dialog = true)
+        compose.onNodeWithTag("memory.review.budget.settings").performClick()
+        assertEquals(listOf("settings"), taps)
+    }
+
     @Test fun productionReviewPageDisclosesScopeBeforeAnyWholeLibraryWork() {
         // Use a unique synthetic local coordinator, so reading the real page cannot
         // load or start the person's review. Cancel before any model/tool request.

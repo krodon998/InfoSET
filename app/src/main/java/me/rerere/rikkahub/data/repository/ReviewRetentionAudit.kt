@@ -10,7 +10,7 @@ internal data class ReviewRetentionAudit(
     val pendingProposals: Int,
     val legacyAttempts: Int,
 ) {
-    val visible: Boolean get() = retainedAtoms > 0 || missingOriginals > 0 || pendingProposals > 0 || legacyAttempts > 0
+    val visible: Boolean get() = categories.isNotEmpty() || retainedAtoms > 0 || missingOriginals > 0 || pendingProposals > 0 || legacyAttempts > 0
 }
 
 /** The persisted map contains the latest reason per atom, unlike stayedIndependent (attempts).
@@ -32,6 +32,11 @@ internal fun ReviewProgress.retentionAudit(): ReviewRetentionAudit? {
         category("local_guard", "本机未执行（校验拦截或无实际变化）", true)
         val unknown = retainedReasons.size - sumOf { it.count }
         if (unknown > 0) add(ReviewRetentionCategory("未识别的保留原因", unknown, true))
+        fun startup(count: Int, label: String) { if (count > 0) add(ReviewRetentionCategory(label, count, true)) }
+        startup(startBreakdown.outsideScope, "初始范围外")
+        startup(startBreakdown.unauthorized, "初始无权或私密")
+        startup(startBreakdown.protectedCount, "初始受保护")
+        startup(startBreakdown.ineligible, "初始不适合复核")
     }
     return ReviewRetentionAudit(categories, retainedReasons.size, unverifiableOriginals, notes.size,
         stayedIndependent.takeIf { retainedReasons.isEmpty() } ?: 0)

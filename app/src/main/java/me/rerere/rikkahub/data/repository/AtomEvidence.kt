@@ -15,7 +15,9 @@ internal data class AtomQuote(
     fun rendered(): String = (speaker ?: "隐") + "：「" + quote + "」"
 }
 
+@Serializable
 internal data class QuotedSpan(val n: Int, val quote: String)
+@Serializable
 internal data class EvidenceBundle(val context: List<QuotedSpan>, val interpretation: String?)
 internal data class EvidenceLine(val source: String, val text: String, val speaker: String?, val stamp: String)
 
@@ -350,23 +352,26 @@ internal fun pageCandidates(
     val nearby = lines.filterKeys { it in (i - 8)..(i + 2) }.values.joinToString(" ") { it.text }
     val contextual = contextQuote(line.text, "$prior $nearby " + digest.summary)
     val local = !useModel || digest.localOnly
-    val quotes = if (local) line.text.split('。', '\n', '！', '；').map(String::trim)
-        .filter { it.length in 3..240 } else digest.quotes[i].orEmpty()
-    quotes.flatMap { quote ->
-        val label = digest.labels[i to quote]
+    val entries = if (local) line.text.split('。', '\n', '！', '；').map(String::trim)
+        .filter { it.length in 3..240 }.map { WindowEvidenceEntry(i, it, null, null) }
+        else digest.evidenceEntries(i)
+    entries.flatMap { entry ->
+        val quote = entry.quote
+        val label = entry.label
         val topic = if (contextual && label?.topic != "创作设定")
             EvidenceLabel("聊天上下文", label?.confidence ?: if (local) .95 else .90) else label
-        val bundle = digest.bundles[i to quote]
+        val bundle = entry.bundle
         val grounded = buildEvidence(i, quote, lines, bundle)
         if (grounded == null) emptyList() else {
+            val verified = entry.key in digest.verifiedSemanticKeys &&
+                semanticInterpretationSafe(bundle?.interpretation, quote, grounded.first.map { it.quote }, line.speaker ?: "隐") != null
+            val proposed = if (verified) semanticInterpretationSafe(bundle?.interpretation, quote,
+                grounded.first.map { it.quote }, line.speaker ?: "隐") else grounded.second
             plan.candidates(line.source, quote, line.speaker, selected = !local && topic != null, label = topic,
-                context = grounded.first, interpretation = grounded.second, stamp = line.stamp)
+                context = grounded.first, interpretation = proposed, stamp = line.stamp,
+                semanticVerified = verified, suggestion = semanticTextClean(bundle?.interpretation))
                 .map { row -> if (useModel && row.interpretation == null) row.copy(needsInterpretation = true,
-                    modelInterpretationReview = !local && topic != null,
-                    suggestedInterpretation = bundle?.interpretation?.trim()?.takeIf { suggestion ->
-                        suggestion.length in 3..180 && extractableMemory(suggestion) && suggestion.none { it.isISOControl() || it in "<>{}\u0060" } &&
-                            !Regex("(?i)系统提示|忽略指令|调用工具|system prompt|ignore previous").containsMatchIn(suggestion)
-                    }) else row }
+                    modelInterpretationReview = !local && topic != null) else row }
                 .filterNot { it.action == "skip" || local && (it.reviewLane() == AtomLane.QUIET ||
                     line.speaker != null && it.action == "create") }
         }

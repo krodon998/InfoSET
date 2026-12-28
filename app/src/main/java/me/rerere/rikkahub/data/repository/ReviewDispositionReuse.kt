@@ -64,7 +64,7 @@ internal fun reusableReviewDisposition(basis: String?, pageIds: List<String>, re
     hasProposal: Boolean, hasLedgerCandidates: Boolean, expectedModel: String,
     modelEvidence: List<Pair<String, String?>>, expectedCalls: Int): ReviewNoChangeDisposition? {
     if (basis == null || hasProposal || hasLedgerCandidates || expectedModel.isBlank() || expectedCalls <= 0 ||
-        modelEvidence.size != expectedCalls || modelEvidence.any { (model, source) ->
+        retained.values.any { it !in reusableReasons } || modelEvidence.size != expectedCalls || modelEvidence.any { (model, source) ->
             model != expectedModel || source != "response.model" }) return null
     return ReviewNoChangeDisposition(basis, retained.toMap()).takeIf { it.matches(basis, pageIds) }
 }

@@ -76,6 +76,7 @@ class V1252SevenGalaxyJourneyTest {
         val sessions = linkedMapOf<Int, GalaxyReviews>()
         val groups = linkedMapOf<Int, List<MemoryAtom>>()
         val firstReports = linkedMapOf<Int, ReviewProgress>()
+        val evidenceFile = File(context.cacheDir, "v1252-seven-galaxy-journey.json").also { it.delete() }
         suspend fun waitFor(timeout: Long = 300_000, ready: () -> Boolean) {
             withTimeout(timeout) {
                 while (!ready()) {
@@ -89,14 +90,17 @@ class V1252SevenGalaxyJourneyTest {
                 }
             }
         }
-        try {
+        val count = 78
+        data class PreparedJourney(val catalogueRows: List<MemoryGalaxy>, val allBefore: List<MemoryAtom>,
+            val before: Map<String, AtomRevision>, val catalogue: List<MemoryGalaxy>,
+            val edges: Map<String, Set<Pair<String, String>>>)
+        suspend fun prepareFixture(): PreparedJourney {
             store.update { it.copy(assistants = it.assistants + actor, assistantId = actor.id,
                 providers = listOf(server.provider), chatModelId = server.model.id, fastModelId = server.model.id,
                 memoryModelId = server.model.id, memoryModelReasoningLevel = ReasoningLevel.OFF,
                 modelRoutingPolicy = ModelRoutingPolicy()) }
             meter.configure { it.copy(enabled = false, paused = false, prices = emptyMap()) }
             val catalogueRows = names.map { galaxies.create(library, it, "seven-galaxy-fixture") }
-            val count = 78
             for (g in names.indices) {
                 val ownCount = if (g == 2) count - 1 else count
                 val ids = List(ownCount) { UUID.randomUUID().toString() }
@@ -105,6 +109,9 @@ class V1252SevenGalaxyJourneyTest {
                         g == 0 && i in 0..1 -> "我喜欢纸质星图薄荷封面"
                         g == 4 && i == 0 -> "月相星图用于记录观测日期"
                         g == 5 && i == 0 -> "月相星图用于比较观测变化"
+                        g == 4 && i == 1 -> "我阅读时偏好纸质书"
+                        g == 5 && i == 1 -> "我读书时喜欢纸质书"
+                        g in 4..5 && i == 2 -> "我喜欢薄荷绿书签"
                         else -> "陈列册 sample${g}item$i 使用纸质索引"
                     }
                 }
@@ -122,6 +129,7 @@ class V1252SevenGalaxyJourneyTest {
                     MemoryAtom(ids[i], library, text, relations = if (g == 0 && i in 2..70) listOf(ids[i + 1]) else emptyList(),
                         sourceKind = AtomicMemoryRepository.CHAT_SOURCE, sourceRef = ref,
                         sourceExcerpt = "${if (g == 0 && i == 1) actor.name else "隐"}：「$text」",
+                        tags = if (g in 4..5 && i in 1..2) listOf("偏好") else emptyList(),
                         createdAt = 1_720_000_000_000L + i, updatedAt = 1_720_000_000_000L + i)
                 }
                 // Referenced relation targets already exist when a predecessor is inserted.
@@ -142,12 +150,17 @@ class V1252SevenGalaxyJourneyTest {
             val before = allBefore.associate { it.id to atoms.revision(library, it.id) }
             val catalogue = galaxies.observeAll(library).first()
             val edges = atoms.ledgerSourceEdges(library)
+            return PreparedJourney(catalogueRows, allBefore, before, catalogue, edges)
+        }
+        suspend fun driveReviews(data: PreparedJourney): Map<Int, ReviewProgress> {
+            val catalogue = data.catalogue
+            val catalogueRows = data.catalogueRows
             suspend fun enroll(g: Int) {
                 val source = catalogue.single { it.id == catalogueRows[g].id }
                 val session = GalaxyReviews(context, actor.id, library, source.id)
                 sessions[g] = session
                 session.start(source, groups.getValue(g), 0, Int.MAX_VALUE, emptyList(), emptySet(), home,
-                    full = true, catalog = catalogue, evidence = edges, wholeLibrary = false)
+                    full = true, catalog = catalogue, evidence = data.edges, wholeLibrary = false)
                 val report = requireNotNull(session.read())
                 firstReports[g] = report
                 assertEquals(count, report.frozenMembers.size)
@@ -175,7 +188,12 @@ class V1252SevenGalaxyJourneyTest {
             server.overlapGate.countDown()
             for (g in listOf(4, 5, 6)) enroll(g)
             waitFor { sessions.size == 7 && sessions.values.all { it.read()?.done == true } }
-            val finished = sessions.mapValues { (_, session) -> requireNotNull(session.read()) }
+            return sessions.mapValues { (_, session) -> requireNotNull(session.read()) }
+        }
+        suspend fun verifyJourney(data: PreparedJourney, finished: Map<Int, ReviewProgress>) {
+            val catalogueRows = data.catalogueRows
+            val allBefore = data.allBefore
+            val before = data.before
             for ((g, report) in finished) {
                 assertTrue("Group $g did not finish", report.done && report.failure.isEmpty())
                 assertTrue("Group $g lost source verification", report.verified.containsAll(firstReports.getValue(g).frozenMembers.keys))
@@ -191,7 +209,8 @@ class V1252SevenGalaxyJourneyTest {
                 finished.getValue(0).bridgeExtraPages > 0)
             assertFalse("Overlapping frozen selections dispatched concurrently", server.overlapObserved)
             assertTrue(server.maxActiveReview.get() >= 2)
-            assertEquals(545, atoms.getAtoms(library).count { it.state != MemoryAtomState.TOMBSTONED })
+            val afterScopedCount = atoms.getAtoms(library).count { it.state != MemoryAtomState.TOMBSTONED }
+            assertEquals(545, afterScopedCount)
             // Identical literal first-person words from different actual
             // speakers and all shared-membership rows remain distinct.
             for (atom in allBefore) assertEquals(before.getValue(atom.id), atoms.revision(library, atom.id))
@@ -211,18 +230,44 @@ class V1252SevenGalaxyJourneyTest {
             assertTrue(readObservation.reads().any { it.first in 1..78 })
             val crossA = groups.getValue(4).first().id
             val crossB = groups.getValue(5).first().id
-            val plan = CrossGalaxyDecisionPlanner(context, actor.id, library).scan()
+            val naturalA = groups.getValue(4)[1].id
+            val naturalB = groups.getValue(5)[1].id
+            val exactA = groups.getValue(4)[2].id
+            val exactB = groups.getValue(5)[2].id
+            val planner = CrossGalaxyDecisionPlanner(context, actor.id, library)
+            val plan = planner.scan()
             assertTrue(plan.valid)
             assertEquals(7, plan.completedGalaxies)
-            assertTrue(plan.groups.any { it.memberIds == setOf(crossA, crossB) })
+            // Same topic is a discovery clue, not a proven duplicate. Keep
+            // both complementary facts. Only the independently reviewed,
+            // exact same-author stable claim is executable without a model.
+            assertFalse(plan.groups.any { it.memberIds == setOf(crossA, crossB) })
+            assertTrue(plan.groups.any { it.memberIds == setOf(exactA, exactB) })
+            val naturalGroup = plan.groups.single { it.memberIds == setOf(naturalA, naturalB) }
+            assertNotNull(planner.verify(plan, setOf(naturalGroup.id)))
+            val applied = koin.get<CrossGalaxyDecisionApplyService>().apply(library, actor.id, plan, setOf(naturalGroup.id))
+            assertEquals(1, applied.applied)
+            assertEquals(0, applied.skipped)
+            assertEquals(before.getValue(crossA), atoms.revision(library, crossA))
+            assertEquals(before.getValue(crossB), atoms.revision(library, crossB))
+            val mergedRows = listOf(naturalA, naturalB).map { atoms.revision(library, it) }
+            assertEquals(1, mergedRows.count { it.atom.state == MemoryAtomState.TOMBSTONED })
+            assertEquals(before.getValue(naturalA).sources + before.getValue(naturalB).sources,
+                mergedRows.single { it.atom.state != MemoryAtomState.TOMBSTONED }.sources)
+            assertEquals(before.getValue(exactA), atoms.revision(library, exactA))
+            assertEquals(before.getValue(exactB), atoms.revision(library, exactB))
             assertEquals(postsAfterDecision, server.requests.size)
             assertEquals(reviewPostsBeforeDecision, server.requests.count { it.kind == "review" })
             val activeAfter = atoms.getAtoms(library).filter { it.state != MemoryAtomState.TOMBSTONED }.mapTo(hashSetOf()) { it.id }
             val catalogueAfter = galaxies.observeAll(library).first().associateBy { it.id }
             val charges = meter.load().charges
             val report = buildJsonObject {
-                put("membershipCount", 546); put("uniqueAtomsBefore", allBefore.size)
+                put("status", "completed")
+                put("membershipCount", groups.values.sumOf { it.size }); put("uniqueAtomsBefore", allBefore.size)
                 put("uniqueAtomsAfter", activeAfter.size)
+                put("uniqueAtomsAfterScopedReviewBeforeLocalMerge", afterScopedCount)
+                put("crossLocalApplied", applied.applied)
+                put("complementaryCrossFactsAutoMerged", false)
                 put("elapsedMillis", android.os.SystemClock.elapsedRealtime() - started)
                 put("maxParallelReviewPosts", server.maxActiveReview.get())
                 put("overlapObserved", server.overlapObserved)
@@ -253,12 +298,34 @@ class V1252SevenGalaxyJourneyTest {
                     }) }
                 })
             }
-            File(context.cacheDir, "v1252-seven-galaxy-journey.json").writeText(Json { prettyPrint = true }.encodeToString(JsonObject.serializer(), report))
+            evidenceFile.writeText(Json { prettyPrint = true }.encodeToString(JsonObject.serializer(), report))
             android.util.Log.i("V1252SevenGalaxy", report.toString())
             println(report)
+        }
+        try {
+            val data = prepareFixture()
+            val finished = driveReviews(data)
+            verifyJourney(data, finished)
         } finally {
             server.initialGate.countDown()
             server.overlapGate.countDown()
+            if (!evidenceFile.exists()) runCatching {
+                evidenceFile.writeText(buildJsonObject {
+                    put("status", "incomplete-or-failed")
+                    put("elapsedMillis", android.os.SystemClock.elapsedRealtime() - started)
+                    put("actualPosts", server.requests.size)
+                    put("groups", buildJsonArray {
+                        sessions.forEach { (g, session) ->
+                            val p = session.read()
+                            add(buildJsonObject {
+                                put("name", names[g]); put("planned", p?.ids?.size ?: 0)
+                                put("processed", p?.processedStart ?: 0); put("verified", p?.verified?.size ?: 0)
+                                put("pending", p?.notes?.size ?: 0); put("done", p?.done == true)
+                            })
+                        }
+                    })
+                }.toString())
+            }
             try {
                 for (session in sessions.values) {
                     WorkManager.getInstance(context).cancelUniqueWork(session.name).await()
@@ -283,7 +350,7 @@ class V1252SevenGalaxyJourneyTest {
         }
     }
 
-    private class JourneyServer(
+    internal class JourneyServer(
         private val firstA: String, private val firstB: String,
         private val overlapA: String, private val overlapB: String,
     ) : AutoCloseable {

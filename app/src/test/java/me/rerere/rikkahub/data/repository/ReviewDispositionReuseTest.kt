@@ -4,6 +4,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReviewDispositionReuseTest {
+    @Test fun humanRetentionMeansTheseExactProposalsNotAnyFutureProposalForTheAtom() {
+        val a = ReviewNote("a", 4L, retireReason = "重复")
+        val b = ReviewNote("b", 7L, rewrite = "更清晰")
+        val page = ReviewHumanPage("authorized-input", listOf("a","b","c"),
+            mapOf(a.retentionKey() to setOf("a"), b.retentionKey() to setOf("b")),
+            mapOf("c" to "independent"), setOf("c"))
+        assertNull(page.retainedBy(setOf(a.retentionKey())))
+        assertNull(page.retainedBy(setOf(a.retentionKey(), b.copy(rewrite="不同建议").retentionKey())))
+        val proof = requireNotNull(page.retainedBy(setOf(a.retentionKey(), b.retentionKey())))
+        assertTrue(proof.matches("authorized-input", listOf("a","b","c")))
+        assertFalse(proof.matches("source-edited", listOf("a","b","c")))
+        assertEquals(setOf("c"), proof.ledger)
+        assertEquals("user_kept", proof.retained["a"])
+    }
+
     private val a = ReviewDispositionMember("a", 1, "row-a", "origin-a", setOf("g"))
     private val b = ReviewDispositionMember("b", 2, "row-b", "origin-b", setOf("g"))
     private val page = listOf("a", "b")
@@ -43,6 +58,7 @@ class ReviewDispositionReuseTest {
     }
 
     @Test fun onlyExplicitSuccessfulNoChangeWithVerifiedRouteIsCached() {
+        org.junit.Assert.assertNull(receipt(kept = reasons.mapValues { "user_kept" })) // model cannot mint a human retention receipt
         assertNull(receipt(kept = mapOf("a" to "independent")))
         assertNull(receipt(kept = reasons + ("b" to "local_guard")))
         assertNull(receipt(kept = reasons + ("b" to "conflict")))
