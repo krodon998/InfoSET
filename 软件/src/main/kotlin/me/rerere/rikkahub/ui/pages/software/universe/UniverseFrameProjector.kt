@@ -23,6 +23,8 @@ internal class UniverseFrameProjector(
         targetX: Float,
         targetY: Float,
         targetZ: Float,
+        shiftX: Float = 0f,
+        shiftY: Float = 0f,
     ): ProjectionBuffer {
         UniverseProjection.project(
             scene = scene,
@@ -35,6 +37,7 @@ internal class UniverseFrameProjector(
             targetY = targetY,
             targetZ = targetZ,
             out = projection,
+            shiftX = shiftX, shiftY = shiftY,
             galaxiesOnly = scene.mode == UniverseSceneMode.OVERVIEW && passage == null,
         )
         passage?.project(scene, width, height, projection)
@@ -43,6 +46,7 @@ internal class UniverseFrameProjector(
             height = height,
             cellSizePx = cellSizePx,
             projection = projection,
+            shiftX = shiftX, shiftY = shiftY,
             allowStars = scene.mode == UniverseSceneMode.FOCUSED,
             minimumStarRadius = if (scene.localDisc) cellSizePx * .5f else 18f,
         )

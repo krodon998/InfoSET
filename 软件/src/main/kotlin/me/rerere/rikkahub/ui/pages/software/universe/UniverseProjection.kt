@@ -117,6 +117,8 @@ object UniverseProjection {
         targetZ: Float,
         out: ProjectionBuffer,
         galaxiesOnly: Boolean = false,
+        shiftX: Float = 0f,
+        shiftY: Float = 0f,
     ) {
         out.ensure(scene)
         val minDimension = min(width, height)
@@ -149,7 +151,7 @@ object UniverseProjection {
                         0.72f
                     ).coerceAtLeast(34f)
             out.galaxyVisible[index] =
-                visible(scratch.x, scratch.y, out.galaxyHitRadius[index], width, height)
+                visible(scratch.x + shiftX, scratch.y + shiftY, out.galaxyHitRadius[index], width, height)
         }
 
         // The stationary catalogue has its own optical samples. Avoid projecting and
@@ -180,7 +182,7 @@ object UniverseProjection {
             out.starRadius[index] = radius
             out.starVisible[index] = if (scene.mode == UniverseSceneMode.OVERVIEW &&
                 scene.starFlags[index] and SceneStarFlags.DRIFTING != 0
-            ) 0 else visible(scratch.x, scratch.y, radius * 5f, width, height)
+            ) 0 else visible(scratch.x + shiftX, scratch.y + shiftY, radius * 5f, width, height)
             out.starOrder[index] = index
         }
         sortByDepth(out.starOrder, out.starDepth)
@@ -201,7 +203,7 @@ object UniverseProjection {
             out.dustX[index] = scratch.x
             out.dustY[index] = scratch.y
             out.dustBand[index] = dustDepthBand(scratch.depth).toByte()
-            out.dustVisible[index] = visible(scratch.x, scratch.y, 4f, width, height)
+            out.dustVisible[index] = visible(scratch.x + shiftX, scratch.y + shiftY, 4f, width, height)
         }
     }
 

@@ -55,10 +55,10 @@ class UniverseCameraTest {
     }
 
     @Test
-    fun horizontalDragMovesNearFacesWithTheFingerAndKeepsVerticalDragIndependent() {
+    fun overviewDragsTheViewAndFocusedOrbitDragsTheRecord() {
         val overview = UniverseCamera(initialYaw = 0f, initialPitch = 0f)
         overview.orbit(dragX = 180f, dragY = 210f, focused = false)
-        assertTrue(overview.yaw > 0f)
+        org.junit.Assert.assertEquals(-.5f, overview.yaw, .00001f)
         assertTrue(overview.pitch > 0f)
 
         val focused = UniverseCamera(initialYaw = 0f, initialPitch = 0f)
@@ -77,9 +77,9 @@ class UniverseCameraTest {
         }
         val start = near()
         camera.orbit(132f, 0f, false)
-        val atRight = near()
-        assertTrue(atRight.x > start.x + 25f && atRight.depth < start.depth)
-        org.junit.Assert.assertEquals(start.y, atRight.y, .001f)
+        val after = near()
+        assertTrue(after.x < start.x - 25f && after.depth < start.depth)
+        org.junit.Assert.assertEquals(start.y, after.y, .001f)
         org.junit.Assert.assertEquals(home.pitch, camera.pitch, 0f)
         camera.orbit(-132f, 0f, false)
         org.junit.Assert.assertEquals(start.x, near().x, .001f)

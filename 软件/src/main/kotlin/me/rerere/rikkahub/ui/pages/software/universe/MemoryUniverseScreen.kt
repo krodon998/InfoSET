@@ -9,8 +9,6 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -57,8 +55,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -929,7 +925,7 @@ fun MemoryUniverseScreen(
                 selectedId = atomId
             }
 
-            fun startGalaxyEntry(galaxyId: String, pinch: Boolean = false) {
+            fun startGalaxyEntry(galaxyId: String) {
                 if (focused != null) {
                     pendingGalaxyEntryId = galaxyId
                     returnToOverview()
@@ -943,7 +939,8 @@ fun MemoryUniverseScreen(
                 val index = current.galaxyIds.indexOf(galaxyId)
                 if (index < 0) return
                 pendingGalaxyEntryId = null
-                val lens = GalaxyLens.from(current, galaxyId, presentRecord = player && !pinch) ?: return
+                // Keep the bearing the user just chose, on both a tap and a pinch (1242).
+                val lens = GalaxyLens.from(current, galaxyId, presentRecord = false) ?: return
                 stopFlight()
                 interruptEventForCamera()
                 overviewReturnPose = camera.pose()
@@ -1111,7 +1108,7 @@ fun MemoryUniverseScreen(
             }
             val quickMode = animateFloatAsState(
                 if (sky) 1f else 0f,
-                if (env.reducedMotion || env.thermalSevere || !env.active) snap() else tween(170),
+                if (env.reducedMotion || env.thermalSevere || !env.active) snap() else tween(420),
                 label = "Atlas single layer transition"
             )
             val fallbackTransition = if (transfer != null || selected != null) {
@@ -1248,8 +1245,7 @@ fun MemoryUniverseScreen(
                             .atlasLayer(transfer, paper = false, active = sky)
                             .then(if (sky) capture else Modifier)
                             .then(fallbackTransition)
-                            // Shift the whole projected hit/semantic layer together, not only a painted bitmap.
-                            .graphicsLayer { translationY = sceneShiftY; translationX = sceneShiftX }
+                            // The optical centre moves; the sky raster and touch surface stay full-bleed.
                             .testTag("memory.galaxy.canvas")
                             .universePointerInput(
                                 camera = camera,
@@ -1264,8 +1260,9 @@ fun MemoryUniverseScreen(
                                 damped = env.atlasMotion && !jank.degraded && !searchOpen,
                                 viewportMinPx = min(width, height).toFloat(),
                                 onInstrument = { false },
-                                gestureTopPx = if (recordAperture) toolbarHeight.toFloat() - sceneShiftY else 0f,
-                                gestureBottomPx = if (recordAperture) (height - recordDetailFooterHeight).coerceAtLeast(toolbarHeight).toFloat() - sceneShiftY else height.toFloat(),
+                                opticalShift = Offset(sceneShiftX, sceneShiftY),
+                                gestureTopPx = if (recordAperture) toolbarHeight.toFloat() else 0f,
+                                gestureBottomPx = if (recordAperture) (height - recordDetailFooterHeight).coerceAtLeast(toolbarHeight).toFloat() else height.toFloat(),
                                 onGalaxyHit = { index ->
                                     currentScene.galaxyIds.getOrNull(index)?.let { startGalaxyEntry(it) }
                                 },
@@ -1276,7 +1273,7 @@ fun MemoryUniverseScreen(
                                     }
                                 },
                                 onZoomEnterGalaxy = { index ->
-                                    currentScene.galaxyIds.getOrNull(index)?.let { startGalaxyEntry(it, pinch = true) }
+                                    currentScene.galaxyIds.getOrNull(index)?.let { startGalaxyEntry(it) }
                                 },
                                 onStarPress = { index ->
                                     pressedStar.value = currentScene.starAtomIds.getOrNull(index)
@@ -1327,7 +1324,7 @@ fun MemoryUniverseScreen(
                                 carriedStar = specimen?.index ?: -1,
                                 frameTopPx = if (recordAperture) toolbarHeight else 0,
                                 frameBottomPx = if (recordAperture) recordDetailFooterHeight else dockEdge,
-                                backgroundCompensationY = -sceneShiftY, backgroundCompensationX = -sceneShiftX,
+                                opticalShift = Offset(sceneShiftX, sceneShiftY),
                                 recordAperture = recordAperture,
                                 instrument = if (recordAperture && specimen == null && transfer == null && outgoing == null)
                                     { view, front ->
@@ -1373,7 +1370,7 @@ fun MemoryUniverseScreen(
                                         budget = budget,
                                         frameTopPx = 0,
                                         frameBottomPx = dockEdge,
-                                        backgroundCompensationY = -sceneShiftY, backgroundCompensationX = -sceneShiftX,
+                                        opticalShift = Offset(sceneShiftX, sceneShiftY),
                                         night = night,
                                     ),
                             )
@@ -1407,7 +1404,9 @@ fun MemoryUniverseScreen(
                                         UniverseSemanticKind.ATOM -> if (focused != null) startAtomEntry(item.id)
                                     }
                                 },
-                                modifier = Modifier.align(Alignment.TopStart),
+                                modifier = Modifier.align(Alignment.TopStart).offset {
+                                    IntOffset(sceneShiftX.roundToInt(), sceneShiftY.roundToInt())
+                                },
                             )
                         }
                         if (selected == null && sky && !searchOpen) {
@@ -1438,13 +1437,7 @@ fun MemoryUniverseScreen(
                                     .then(if (sky) Modifier else capture)
                                     .then(fallbackTransition)
                                     .background(archivePaper(Infoset.palette).sheet)
-                                    .imePadding()
-                                    .pointerInput(Unit) {
-                                        awaitEachGesture {
-                                            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                                            crossing = null
-                                        }
-                                    },
+                                    .imePadding(),
                             ) {
                                 ArchiveScreen(
                                     state = archiveState,
@@ -1897,6 +1890,7 @@ fun MemoryUniverseScreen(
                                 GalaxyRecordSurface(
                                     record = record, snapshot = snapshot, actor = requireNotNull(playerActor),
                                     focused = focused, sky = sky, axisRoot = axisRoot,
+                                    archiveProgress = transfer?.progress?.value ?: (1f - quickMode.value),
                                     searching = !sky && (archiveSearching || archiveState.searchQuery.isNotEmpty()),
                                     bottom = bottomInset, chrome = overviewChrome, searchButton = searchButton,
                                     onSearch = { crossing = null; ambientEpoch += 1; searchOpen = true },

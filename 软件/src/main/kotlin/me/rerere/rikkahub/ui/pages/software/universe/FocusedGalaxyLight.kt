@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.pages.software.universe
 
 import android.graphics.Paint
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import kotlin.math.PI
@@ -103,7 +104,7 @@ internal class FocusedGalaxyLight(
         }
     }
 
-    fun draw(scope: DrawScope, camera: UniverseCamera, extent: Float, seconds: Float = 0f) {
+    fun draw(scope: DrawScope, camera: UniverseCamera, extent: Float, seconds: Float = 0f, opticalShift: Offset = Offset.Zero) {
         val cy = cos(camera.yaw)
         val sy = sin(camera.yaw)
         val cp = cos(camera.pitch)
@@ -149,7 +150,7 @@ internal class FocusedGalaxyLight(
                     val perspective = scale * 2.75f / distance
                     val px = width * .5f + (x * cy + z * sy) * perspective
                     val py = height * .5f + (y * cp - rotatedZ * sp) * perspective
-                    if (px < 0f || px > width || py < 0f || py > height) continue
+                    if (px + opticalShift.x !in 0f..width || py + opticalShift.y !in 0f..height) continue
                     val layer = dustDepthBand(depth)
                     val offset = layer * bandStride + usedByDepth[layer]
                     points[offset] = px

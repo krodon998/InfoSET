@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.software.universe
 
+import androidx.compose.ui.geometry.Offset
 import android.graphics.Paint
 import android.graphics.RuntimeShader
 import android.os.Build
@@ -38,7 +39,7 @@ internal class DiscFrame {
 }
 
 internal fun interface DiscAtmosphere {
-    fun draw(scope: DrawScope, camera: UniverseCamera, radius: Float, seconds: Float)
+    fun draw(scope: DrawScope, camera: UniverseCamera, radius: Float, seconds: Float, opticalShift: Offset)
 }
 
 internal fun discAtmosphere(plane: GalaxyPlane, color: Color, night: Boolean): DiscAtmosphere? =
@@ -58,7 +59,7 @@ private class DiscShader(private val plane: GalaxyPlane, color: Color, night: Bo
     }
     private val paint = Paint().apply { shader = gas }
 
-    override fun draw(scope: DrawScope, camera: UniverseCamera, radius: Float, seconds: Float) {
+    override fun draw(scope: DrawScope, camera: UniverseCamera, radius: Float, seconds: Float, opticalShift: Offset) {
         val scale = scope.size.minDimension * .43f * camera.zoom
         if (scale <= 0f || radius <= 0f) return
         frame.update(plane, camera.yaw, camera.pitch, camera.targetX, camera.targetY, camera.targetZ)
@@ -72,7 +73,9 @@ private class DiscShader(private val plane: GalaxyPlane, color: Color, night: Bo
             if (canvas.nativeCanvas.isHardwareAccelerated) {
                 // Reassign after the uniforms change to invalidate Paint's native instance.
                 paint.shader = gas
-                canvas.nativeCanvas.drawRect(0f, 0f, scope.size.width, scope.size.height, paint)
+                // In optical coordinates, the real screen starts at -shift, not at zero.
+                canvas.nativeCanvas.drawRect(-opticalShift.x, -opticalShift.y,
+                    scope.size.width - opticalShift.x, scope.size.height - opticalShift.y, paint)
             }
         }
     }

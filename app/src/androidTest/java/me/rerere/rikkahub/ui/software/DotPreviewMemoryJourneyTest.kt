@@ -5,6 +5,7 @@ import me.rerere.rikkahub.data.ai.galaxyLedgerPath
 import me.rerere.rikkahub.data.ai.ledgerDocument
 import me.rerere.rikkahub.data.ai.ledgerFact
 import me.rerere.rikkahub.data.repository.MemoryRepository
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.performTouchInput
@@ -438,6 +439,53 @@ class DotPreviewMemoryJourneyTest {
         open(hasTestTag("memory.record.face"))
         await(hasTestTag("memory.record.lyrics"))
         frame("v81-lyrics")
+    }
+
+    /** Both directions go through the player's actual mode control, not a mocked sky. */
+    @Test fun v1252OrbitAndArchive() = withMemory(recordDemo = true, isolate = true) { _, f ->
+        val canvas = compose.onNode(hasTestTag("memory.galaxy.canvas"))
+        compose.assertGalaxyOverview(f.galaxyCount)
+        compose.awaitUniverseFrame()
+        fun orbit(x: Float, y: Float) = canvas.performTouchInput {
+            val start = androidx.compose.ui.geometry.Offset(width * .50f, height * .30f)
+            swipe(start, start + androidx.compose.ui.geometry.Offset(width * x, height * y), 310L)
+        }
+        orbit(.18f, 0f)
+        orbit(0f, -.08f)
+        compose.assertGalaxyOverview(f.galaxyCount)
+        val galaxy = hasTestTag("memory.universe.semantic.galaxy/" + f.galaxy)
+        compose.onNode(galaxy).performSemanticsAction(SemanticsActions.OnClick)
+        val detail = hasTestTag("memory.galaxy.focused.name") and hasText(f.name)
+        await(detail)
+        settle()
+        // Even after the record moves left and up for the stylus, the view and drag
+        // surface must still reach the physical right edge.
+        val screen = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        val view = canvas.fetchSemanticsNode().boundsInRoot
+        check(kotlin.math.abs(view.right - screen.right) < 2f) { "clipped sky: view=$view root=$screen" }
+        val atom = hasTestTag("memory.universe.semantic.atom/" + f.atom)
+        await(atom)
+        fun star() = compose.onNode(atom).fetchSemanticsNode().boundsInRoot.center
+        val before = star()
+        orbit(-.18f, 0f)
+        compose.awaitUniverseFrame()
+        val yawed = star()
+        orbit(0f, .10f)
+        compose.awaitUniverseFrame()
+        val pitched = star()
+        check((yawed - before).getDistance() > 1f && (pitched - yawed).getDistance() > 1f) {
+            "Record did not respond to both axes: $before / $yawed / $pitched"
+        }
+        compose.onNode(detail).assertIsDisplayed()
+        frame("v1252-record-edge")
+        open(hasContentDescription("返回全部星系") and hasClickAction())
+        compose.assertGalaxyOverview(f.galaxyCount)
+        open(hasTestTag("memory.mode.archive") and hasClickAction())
+        await(hasTestTag("memory.archive.list"))
+        frame("v1252-archive")
+        open(hasTestTag("memory.mode.sky") and hasClickAction())
+        compose.assertGalaxyOverview(f.galaxyCount)
+        frame("v1252-return-sky")
     }
 
     private fun withMemory(recordDemo: Boolean = false, isolate: Boolean = false, longTitle: Boolean = false, body: (ActivityScenario<RouteActivity>, Fixture) -> Unit) {
