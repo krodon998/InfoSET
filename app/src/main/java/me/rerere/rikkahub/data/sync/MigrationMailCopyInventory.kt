@@ -61,6 +61,7 @@ internal data class MigrationMailCopyReport(
      * content-origin associations. It never promotes a raw DB or unclassified payload.
      */
     val ordinaryPayloadAuthorised: Boolean = false,
+    val snapshotFailureStage: MigrationMailSnapshotFailureStage? = null,
 )
 
 /**
