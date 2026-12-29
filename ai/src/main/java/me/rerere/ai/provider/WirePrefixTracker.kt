@@ -188,7 +188,9 @@ class WirePrefixTracker {
         }
         fun detect(text: String, fallback: String): String = when {
             text.startsWith("<runtime_state>") || text.startsWith("<time_reminder>") -> "RUNTIME_STATE"
-            text.startsWith("<retrieved_archive_evidence>") || text.startsWith("<user_profile>") -> "SYNTHETIC_CONTEXT"
+            text.startsWith("<retrieved_archive_evidence>") || text.startsWith("<user_profile>") ||
+                text.startsWith("<style_preferences>") || text.startsWith("<long_term_memory_summary>") ||
+                text.startsWith("<memory_listing>") -> "SYNTHETIC_CONTEXT"
             text.startsWith("<core_bond_state>") -> "SYSTEM"
             else -> fallback
         }

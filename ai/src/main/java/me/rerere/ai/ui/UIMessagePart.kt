@@ -212,6 +212,8 @@ sealed class UIMessagePart {
         val startedAt: Instant? = null,
         val finishedAt: Instant? = null,
         override val partId: Uuid? = null,
+        // Local-only provider response boundary. Null retains legacy history behaviour.
+        val dispatchBatchId: String? = null,
     ) : UIMessagePart() {
         /** Whether the tool has been executed (has output) */
         val isExecuted: Boolean get() = output.isNotEmpty()
@@ -238,6 +240,7 @@ sealed class UIMessagePart {
                 startedAt = startedAt,
                 finishedAt = finishedAt,
                 partId = partId,
+                dispatchBatchId = dispatchBatchId ?: other.dispatchBatchId,
             )
         }
     }

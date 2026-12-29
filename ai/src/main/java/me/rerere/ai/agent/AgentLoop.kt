@@ -381,6 +381,7 @@ internal class AgentLoop(
                 streamingFrom = if (result.finishReason.interruptedToolStream()) base.parts.size else Int.MAX_VALUE,
                 checkReceipts = true,
             )
+            .markToolDispatchBatch(base.getTools().mapTo(hashSetOf()) { it.toolCallId })
             .withModelCallEvidence(
                 params = params,
                 providerSetting = providerSetting,

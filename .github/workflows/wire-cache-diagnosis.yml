@@ -1,7 +1,7 @@
 name: InfoSET · isolated wire cache diagnosis
 on:
   push:
-    branches: [test/v1252-wire-cache-diagnosis, fix/tool-efficiency-reliability]
+    branches: [test/v1252-wire-cache-diagnosis, fix/tool-efficiency-reliability, fix/v1253-chat-cache-integrity]
     paths-ignore: ['.github/workflows/migration-recovery.yml']
 permissions:
   contents: read
@@ -36,7 +36,7 @@ jobs:
       - name: Exercise real serializers, prefix scope and app receipts
         run: |
           chmod +x gradlew
-          bash scripts/verify-tool-recovery.sh --continue :ai:testDebugUnitTest --tests '*WirePrefixTrackerTest' --tests '*ExplicitResponseCacheTest' --tests '*ChatGPTProviderTest' --tests '*ChatCompletionsUsageParsingTest' --tests '*ResponseApiStreamDecoderTest' :app:testGithubDebugUnitTest --tests '*UsageRecorderTest' --tests '*CacheUsageTest' --tests '*StableRequestPrefixTest'
+          bash scripts/verify-tool-recovery.sh --continue :ai:testDebugUnitTest --tests '*WirePrefixTrackerTest' --tests '*ExplicitResponseCacheTest' --tests '*ChatGPTProviderTest' --tests '*ChatCompletionsUsageParsingTest' --tests '*ResponseApiStreamDecoderTest' --tests '*AgentLoopTest' --tests '*ProviderMessageGroupingTest' --tests '*FinalHttpRequestPrefixTest' :app:testGithubDebugUnitTest --tests '*UsageRecorderTest' --tests '*CacheUsageTest' --tests '*StableRequestPrefixTest' --tests '*LegacyPinnedContextTest'
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -43,6 +43,24 @@ import org.junit.Test
 import java.io.IOException
 
 class AgentLoopTest {
+    @Test fun adjacentToolsRetainProviderDispatchBoundariesInBothPaths() = runTest {
+        val read = tool("read") { ok() }
+        provider.stream {
+            toolCall("parallel-a", read.name); toolCall("parallel-b", read.name); finish()
+        }
+        provider.stream { toolCall("serial-c", read.name); finish() }
+        provider.stream { text("done"); finish() }
+        val streamed = runToEnd(request(tools = listOf(read))).finished().message.getTools()
+        assertEquals(listOf("parallel-a", "parallel-a", "serial-c"), streamed.map { it.dispatchBatchId })
+        fun call(id: String) = UIMessagePart.Tool(id, read.name, "{}")
+        provider.result(UIMessage(role = MessageRole.ASSISTANT, parts = listOf(call("a"), call("b"))))
+        provider.result(UIMessage(role = MessageRole.ASSISTANT, parts = listOf(call("c"))))
+        provider.result(UIMessage.assistant("done"))
+        val nonStreamed = runToEnd(request(tools = listOf(read), stream = false)).finished().message.getTools()
+        assertEquals(listOf("a", "a", "c"), nonStreamed.map { it.dispatchBatchId })
+        assertTrue(nonStreamed.all { it.isExecuted })
+    }
+
     @Test fun directoryTimingCountsFirstResponseDiscoveryAndDispatchSeparately() = runTest {
         val timing = ToolTiming()
         val directory = tool("infoset_tool_directory") { args ->

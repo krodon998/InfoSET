@@ -341,14 +341,9 @@ class ChatRequestFactory(
             conversationSystemPrompt = conversation.customSystemPrompt,
             workspaceCwd = conversation.workspaceCwd,
             decision = decision,
-            memories = legacyMemories.filter { file ->
-                if (isMemoryProjection(file.path)) return@filter false
-                if (intent.quiet || intent.short || intent.sensitive(file.path) || intent.sensitive(file.content)) return@filter false
-                when (file.path) {
-                    MemoryFile.PREFERENCES_PATH, MemoryFile.PROFILE_PATH -> true
-                    else -> recallPrefs.includeSegments && intent.relevance(file.description) > 0.0
-                }
-            },
+            memories = selectLegacyChatFiles(
+                legacyMemories, recallPrefs, available, intent, configuration.minimalMode, ::isMemoryProjection,
+            ),
             atomicMemoryActive = atoms.isNotEmpty(),
             passiveSurface = passiveSurface,
             archiveRecall = archiveRecall,
@@ -918,7 +913,8 @@ class ChatRequestFactory(
                     turn.passiveSurface?.injectedContent?.isNotBlank() == true ||
                     turn.passiveSurface?.candidates?.any { it.injected } == true,
         )
-        val latest = settingsStore.awaitLoaded().contextFor(assistant.id)
+        val liveSettings = settingsStore.awaitLoaded()
+        val latest = liveSettings.contextFor(assistant.id)
         val configuration = turn.settings.contextFor(assistant.id).forRequest(latest)
         val effectiveSlots = configuration.effectiveSlots(slotEnvironment)
         consumeOneRequestSlots(turn, modelHistory, effectiveSlots)
@@ -985,23 +981,35 @@ class ChatRequestFactory(
             }.orEmpty(),
         ).configured("core_bond")
 
+        val liveRecall = liveSettings.assistants.firstOrNull { it.id == assistant.id }
+        val liveRecallBudget = liveRecall?.takeIf {
+            it.enableMemory && it.recallPolicy.current.includeSegments && !configuration.minimalMode
+        }
+            ?.let { it.recallPolicy.current.budget(it.contextRecallTokenBudget) } ?: 0
+        // When the user withdraws permission during a tool continuation, never retain
+        // old legacy evidence for caching. Core identity and explicit style remain independent.
         val profileFile = turn.memories.firstOrNull { it.path == MemoryFile.PROFILE_PATH }
+            ?.takeIf { activeSlot("user_profile") != null }
+        val profileExcerpt = profileFile?.pinnedChatExcerpt(liveRecallBudget,
+            activeSlot("user_profile")?.contentLimitTokens(), "user_profile")
         val userProfile = ContextLayer(
             kind = ContextLayerKind.USER_PROFILE,
             source = "memory/profile.md",
             selectionReason = "persisted user profile",
-            enabled = assistant.enableMemory && profileFile != null,
-            items = profileFile?.takeIf { assistant.enableMemory }?.let { file ->
-                val prompt = "<user_profile>\n${file.content}\n</user_profile>"
+            enabled = assistant.enableMemory && profileExcerpt != null,
+            items = profileFile?.takeIf { assistant.enableMemory && profileExcerpt != null }?.let { file ->
+                val excerpt = requireNotNull(profileExcerpt)
+                val prompt = "<user_profile>\n${excerpt.content}\n</user_profile>"
                 listOf(
                     ContextComposer.item(
                         id = "user-profile:${file.version}",
                         layer = ContextLayerKind.USER_PROFILE,
                         contentKind = ContextContentKind.SUMMARY,
                         source = "memory_file",
-                        content = file.content,
+                        content = excerpt.content,
+                        trimmedFromTokens = excerpt.trimmedFromTokens,
                         sourceTimestamp = file.updatedAt,
-                        selectionReason = "persisted user profile",
+                        selectionReason = "authorized bounded persisted user profile",
                         provenance = ContextProvenance(
                             sourceType = "memory_file",
                             sourceId = file.path,
@@ -1031,23 +1039,27 @@ class ChatRequestFactory(
                     ),
                 )
             )
-            preferencesFile?.takeIf { assistant.enableMemory }?.let { file ->
+            preferencesFile?.takeIf { assistant.enableMemory && activeSlot("style_profile") != null }?.let { file ->
+                val excerpt = file.pinnedChatExcerpt(liveRecallBudget,
+                    activeSlot("style_profile")?.contentLimitTokens(), "style_preferences")
+                    ?: return@let
                 add(
                     ContextComposer.item(
                         id = "style-preferences:${file.version}",
                         layer = ContextLayerKind.STYLE_PROFILE,
                         contentKind = ContextContentKind.SUMMARY,
                         source = "memory/preferences.md",
-                        content = file.content,
+                        content = excerpt.content,
+                        trimmedFromTokens = excerpt.trimmedFromTokens,
                         sourceTimestamp = file.updatedAt,
-                        selectionReason = "persisted expression preferences",
+                        selectionReason = "authorized bounded persisted expression preferences",
                         provenance = ContextProvenance(
                             sourceType = "memory_file",
                             sourceId = file.path,
                             fileRef = "${assistant.memoryId}|${file.path}",
                         ),
                         messages = listOf(
-                            UIMessage.system("<style_preferences>\n${file.content}\n</style_preferences>")
+                            UIMessage.system("<style_preferences>\n${excerpt.content}\n</style_preferences>")
                                 .copy(isSynthetic = true)
                         ),
                         insertionOrder = 1,
@@ -1076,7 +1088,7 @@ class ChatRequestFactory(
             selectionReason = "presentation only; never changes facts, permissions or memory",
             items = styleItems.map { item ->
                 // Presentation settings are stable native rules. Only the optional,
-                // query-filtered memory file is evidence and moves out of the prefix.
+                // authorized legacy memory file is evidence and moves out of the prefix.
                 if (item.provenance.sourceType == "memory_file") item.defaultDynamicEvidence(activeSlot("style_profile"))
                 else item
             },
@@ -1221,7 +1233,7 @@ class ChatRequestFactory(
         )
 
         val focus = RecallIntent(turn.recallQuery)
-        val overview = if (!focus.quiet && !focus.short && assistant.recallPolicy.current.includeSegments &&
+        val overview = if (!focus.quiet && !focus.short && liveRecallBudget > 0 && assistant.recallPolicy.current.includeSegments &&
             assistant.enableMemory && activeSlot("memory_summary") != null) {
             buildLongTermMemorySummary(
                 turn.memories, assistant.id.toString(), turn.conversationId.toString(),
@@ -1232,7 +1244,7 @@ class ChatRequestFactory(
             activeSlot("memory_summary")?.let { slot -> slot.contentLimitTokens() != 0 } == true && it.isNotBlank()
         }
         val wake = if (assistant.enableMemory && !focus.declinesMemory && !configuration.minimalMode &&
-            assistant.recallPolicy.current.includeSegments && assistant.contextRecallTokenBudget > 0 &&
+            assistant.recallPolicy.current.includeSegments && liveRecallBudget > 0 &&
             turn.projectContext == null && activeSlot("memory_summary")?.contentLimitTokens() != 0 &&
             activeSlot("memory_summary") != null) chatToolFactory.wakeNotes(assistant.id, turn.conversationId, liveMessages.lastOrNull { it.isContextCheckpoint }?.id?.toString() ?: turn.contextSegmentId) else ""
         val longTermSummary = memorySummaryForRequest(decision, overview, wake,
