@@ -50,7 +50,7 @@ class V1252CompoundReceiptTest {
             atoms.insertRevision(AtomRevision(initial, setOf("CHAT" to ref)))
             val source = galaxies.create(library, "旧归属", "compound synthetic")
             val dest = galaxies.create(library, "阅读", "compound synthetic")
-            assertTrue(galaxies.addAtomToGalaxy(id, source.id, "compound synthetic"))
+            assertTrue(assignReviewFixture(service, galaxies, library, owner.id.toString(), id, source.id, "compound synthetic"))
             val rows = galaxies.observeAll(library).first().associateBy { it.id }
             val from = rows.getValue(source.id)
             val to = rows.getValue(dest.id)
@@ -89,6 +89,35 @@ class V1252CompoundReceiptTest {
             assertEquals(before, restored.copy(atom = restored.atom.copy(updatedAt = before.atom.updatedAt)))
             assertEquals(homes, db.memoryGalaxyDao().getMembershipsForAtom(id))
             assertEquals(0, undone.rewritten + undone.tagged + undone.placed)
+
+            // A genuine human assignment is locked. A write which only changes
+            // the text and tags can be undone without changing that assignment.
+            service.assign(library, UniverseActor.User, listOf(id), source.id, reason = "synthetic human lock")
+            val lockedHomes = db.memoryGalaxyDao().getMembershipsForAtom(id)
+            assertTrue(lockedHomes.single().locked)
+            val lockedBase = atoms.revision(library, id)
+            val lockedProof = reviewHistoryProofs(session, atoms, library, listOf(lockedBase.atom))
+            assertTrue(id in lockedProof)
+            val editOnly = note.copy(version = lockedBase.atom.updatedAt, destination = null, destinationVersion = null, moveFromId = null, moveFromRevision = null)
+            val editReceipt = merge.reviewCompoundEdit(library, lockedBase.atom, editor, editOnly.rewrite, editOnly.tags, null)
+            assertEquals(lockedHomes, db.memoryGalaxyDao().getMembershipsForAtom(id))
+            val editHistory = p.recordReviewCompound(editOnly, editReceipt, lockedProof[id]).bindHistoryProofs(editReceipt, lockedProof)
+            session.save(editHistory)
+            editHistory.undoReviewedMergeOrMove(editHistory.changes.single(), session, merge, atoms, service, db, library)
+            val afterTextUndo = atoms.revision(library, id)
+            assertEquals(lockedBase, afterTextUndo.copy(atom = afterTextUndo.atom.copy(updatedAt = lockedBase.atom.updatedAt)))
+            assertEquals(lockedHomes, db.memoryGalaxyDao().getMembershipsForAtom(id))
+            val currentHomes = galaxies.observeAll(library).first().associateBy { it.id }
+            try {
+                merge.reviewCompoundEdit(library, afterTextUndo.atom, editor, note.rewrite, note.tags, {
+                    service.transferMemberships(library, UniverseActor.User, listOf(id), from.id, to.id,
+                        currentHomes.getValue(from.id).revision, currentHomes.getValue(to.id).revision, "synthetic locked move")
+                })
+                fail("Review cannot transfer an existing locked membership")
+            } catch (_: IllegalStateException) {
+                assertEquals(afterTextUndo, atoms.revision(library, id))
+                assertEquals(lockedHomes, db.memoryGalaxyDao().getMembershipsForAtom(id))
+            }
         } finally {
             try {
                 conversations.getConversationById(window.id)?.let { conversations.deleteConversation(it) }

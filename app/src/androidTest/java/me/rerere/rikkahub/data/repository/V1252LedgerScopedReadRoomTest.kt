@@ -39,7 +39,7 @@ import org.koin.core.context.GlobalContext
 @RunWith(AndroidJUnit4::class)
 class V1252LedgerScopedReadRoomTest {
     @Test(timeout = 75_000)
-    fun localLedgerLoadsOnlyExactCompleteMemberSetAndConcurrentTailRemovalRejectsPaidResult() = runBlocking {
+    fun localLedgerLoadsOnlyExactCompleteMemberSetAndConcurrentTailRemovalRejectsPaidResult() = runBlocking<Unit> {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val koin = GlobalContext.get()
         val store = koin.get<SettingsStore>()

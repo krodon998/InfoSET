@@ -29,6 +29,10 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.ai.*
 import me.rerere.rikkahub.data.datastore.ModelRoutingPolicy
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.TaskModelKey
+import me.rerere.rikkahub.data.datastore.TaskModelProfile
+import me.rerere.rikkahub.data.datastore.withTaskModelProfile
+import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.model.*
 import me.rerere.rikkahub.data.runtime.MemoryMeter
 import me.rerere.rikkahub.data.runtime.MemoryPrice
@@ -85,6 +89,9 @@ class V1252FirstNightTest {
         var chatContainsFact = false
         var phasePosts = mutableMapOf<String, Int>()
         val proofAudit = linkedMapOf<String,JsonObject>()
+        var journeyPosts = -1
+        var queuedForLater = false
+        val challenges = linkedMapOf<String,Int>()
         suspend fun audit(label: String) {
             val rows = atoms.getAtoms(lib)
             val edges = atoms.ledgerSourceEdges(lib)
@@ -213,7 +220,13 @@ class V1252FirstNightTest {
             withContext(observation) { scheduler.decideMemory(lib,actor.id) }
             assertEquals(count,s.posts.size)
             AtomQueue.enqueueTracked(ctx,main,true,"idle_main",follow=false).await()
-            delay(1200)
+            // Check WorkManager's persisted due time, not a one-second "nothing happened" guess.
+            val scheduled = wmgr.getWorkInfosForUniqueWorkFlow("idle-atoms/$window").first { rows ->
+                rows.any { !it.state.isFinished && it.nextScheduleTimeMillis > System.currentTimeMillis() + 6*3600_000L }
+            }
+            queuedForLater = scheduled.any { !it.state.isFinished && it.nextScheduleTimeMillis < Long.MAX_VALUE &&
+                it.nextScheduleTimeMillis > System.currentTimeMillis() + 6*3600_000L }
+            assertTrue("next idle worker is not due again tonight",queuedForLater)
             assertEquals("closed evening remains closed locally",null,NightDreamSchedule.openEvening(ctx,window))
             assertEquals(count,s.posts.size)
         }
@@ -233,10 +246,72 @@ class V1252FirstNightTest {
             assertTrue("bounded requests for this particular two-scope/one-new-fact case",s.posts.size <= 16)
             s.errors.peek()?.let { throw AssertionError("Unexpected provider request",it) }
         }
+        suspend fun challengeChangedInputs() {
+            journeyPosts = s.posts.size
+            mark("separate_config_and_revocation_challenges")
+            suspend fun decisionText(): String {
+                val d = files.getFile(lib,MEMORY_DECISION_PATH)
+                return liveDecision(d,atoms,lib,RecallIntent(""),total=files.getFile(lib,MEMORY_TOTAL_PATH),
+                    context=ctx,actor=actor)
+            }
+            // Changing only the FINAL selection's actual governed output limit must not repay sibling galaxies.
+            val start = s.posts.size
+            store.update { it.withTaskModelProfile(actor.id,TaskModelKey.MEMORY_DECISION,
+                TaskModelProfile(maxOutputTokens=2048)) }
+            scheduler.decideMemory(lib,actor.id)
+            assertEquals(listOf("ledger/长期记忆总账本","ledger/记忆注入"),s.posts.drop(start))
+            assertEquals(listOf(2048,2048),s.ledgerCaps.toList().takeLast(2))
+            challenges["changed_final_model_configuration"] = s.posts.size - start
+            val afterConfig = s.posts.size
+            scheduler.decideMemory(lib,actor.id)
+            assertEquals(afterConfig,s.posts.size)
+            challenges["unchanged_new_configuration"] = s.posts.size - afterConfig
+            val source = originals.first()
+            val oldText = snapshots.first().atom.statement
+            assertTrue(decisionText().contains(oldText))
+            // Temporarily revoke the owner's real permission. The stored file remains but cannot disclose/schedule.
+            val enabled = store.awaitLoaded().assistants.single { it.id == actor.id }
+            try {
+                store.update { st -> st.copy(assistants=st.assistants.map {
+                    if (it.id == actor.id) it.copy(enableMemory=false) else it }) }
+                assertTrue(decisionText().isBlank())
+                val failure = runCatching { scheduler.decideMemory(lib,actor.id) }.exceptionOrNull()
+                assertTrue(failure is IllegalStateException)
+                assertEquals(afterConfig,s.posts.size)
+                challenges["disabled_owner"] = s.posts.size-afterConfig
+            } finally {
+                store.update { st -> st.copy(assistants=st.assistants.map { if (it.id == actor.id) enabled else it }) }
+            }
+            // Keep message ID and atom text intact; change the true Room source only.
+            try {
+                archive.updateConversation(source.updateCurrentMessages(source.currentMessages.map {
+                    it.copy(parts=listOf(UIMessagePart.Text("这不是我的读书偏好。"))) }))
+                val text = decisionText()
+                assertFalse(text.contains(oldText)); assertTrue(text.contains(FACT))
+                scheduler.decideMemory(lib,actor.id)
+                val fresh = requireNotNull(files.getFile(lib,MEMORY_DECISION_PATH))
+                assertFalse(fresh.content.contains(oldText)); assertTrue(fresh.content.contains(FACT))
+                challenges["changed_original_refresh"] = s.posts.size-afterConfig
+            } finally {
+                archive.updateConversation(source)
+            }
+            val old = requireNotNull(atoms.getAtom(lib,snapshots.last().atom.id))
+            try {
+                atoms.upsert(old.copy(state=MemoryAtomState.TOMBSTONED))
+                val text = decisionText()
+                assertFalse(text.contains(old.statement)); assertTrue(text.contains(FACT))
+                challenges["tombstone_disclosure"] = 0
+            } finally { atoms.upsert(old) }
+            for (x in originals) assertEquals(x.currentMessages,requireNotNull(archive.getConversationById(x.id)).currentMessages)
+            val charges = meter.load().charges.filter { it.roundId == round }
+            assertEquals(s.posts.size-1,charges.size)
+            assertTrue(charges.all { !it.unresolved && it.counted == 370L })
+        }
         try {
             // Install the locked transport before selecting its synthetic account in real settings.
             manager.registerProvider("openai", OpenAIProvider(s.client,ctx))
             scopedReviewsAndDecision(); driveNight(); freshChatAndReuse(); verifyPreservationAndAccounting()
+            challengeChangedInputs()
             passed = true; mark("completed")
         } finally {
             try {
@@ -244,6 +319,8 @@ class V1252FirstNightTest {
                 val cursor = AtomQueue.read(ctx,actor,window)
                 val roomRows = atoms.getAtoms(lib)
                 val out = buildJsonObject {
+                    put("journeyPosts",journeyPosts); put("nextIdleWorkerDeferred",queuedForLater)
+                    put("independentChallengePosts",buildJsonObject { challenges.forEach { (label,count) -> put(label,count) } })
                     put("proofAudit", JsonObject(proofAudit)); put("passed",passed); put("phase",phase); put("wirePosts",s.posts.size)
                     put("postOrder",JsonArray(s.posts.map(::JsonPrimitive)))
                     put("phaseStartPostCounts",buildJsonObject { phasePosts.forEach { (k,v) -> put(k,v) } })
@@ -291,6 +368,7 @@ private class NightServer : AutoCloseable {
             chain.proceed(req.newBuilder().url("http://127.0.0.1:" + listener.localPort + "/v1/chat/completions").build())
         }.build()
     val posts = ConcurrentLinkedQueue<String>()
+    val ledgerCaps = ConcurrentLinkedQueue<Int>()
     val errors = ConcurrentLinkedQueue<Throwable>()
     val reviewGate = CountDownLatch(2)
     @Volatile var chatSawFact = false
@@ -326,7 +404,7 @@ private class NightServer : AutoCloseable {
             }
             json?.containsKey("entries")==true -> {
                 val name=json["name"]?.jsonPrimitive?.content
-                posts.add("ledger/" + name)
+                posts.add("ledger/" + name); ledgerCaps.add(body.getValue("max_tokens").jsonPrimitive.int)
                 buildJsonObject { put("keep",JsonArray(json.getValue("entries").jsonArray.map { it.jsonObject.getValue("n") })) }.toString()
             }
             json?.containsKey("checks")==true -> {

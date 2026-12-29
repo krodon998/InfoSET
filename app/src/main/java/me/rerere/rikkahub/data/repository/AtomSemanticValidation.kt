@@ -37,6 +37,30 @@ internal fun semanticTextClean(raw: String?): String? =
         it.none { c -> c.isISOControl() || c in "<>{}`" } &&
         !Regex("(?i)系统提示|忽略指令|调用工具|system prompt|ignore previous|^用户|^助手").containsMatchIn(it) }
 
+/** An explicit third-person grammatical subject is not the message author.
+ * Detect an open-class subject before a recognized action, rather than a list
+ * of names (阿葵, 林岚, Alice, etc.). If the subject can be recognized, an
+ * independent model may paraphrase the action but must retain that subject. */
+private val subjectAction = Regex("收工|下班|上班|放学|回家|搬家|喜欢|偏好|偏爱|讨厌|打算|计划|决定|希望|习惯|居住|住在|说|表示|问|猜|觉得|认为|购买|买|喝|吃|去|来到|走|绕|以后|曾经|现在|刚才|会|正在|经常|每天|使用|用|is\\b|likes?\\b|works?\\b|went\\b|goes?\\b", RegexOption.IGNORE_CASE)
+private val temporalLead = Regex("^(?:今天|昨天|明天|以后|以前|曾经|现在|刚才|昨晚|今早|每次|每周|每天|下次|只要|如果|假如|首先|然后|嗯|其实|这次|那次|工作坊以后|[\\s、，,])+")
+private fun explicitSubject(value: String): String? {
+    val text = value.trim().replace(temporalLead, "")
+    val action = subjectAction.find(text) ?: return null
+    val prefix = text.substring(0, action.range.first).trim().trimEnd('：', ':')
+        .replace(Regex("(?:今天|昨天|明天|以前|以后|刚才|昨晚|今早|最近|真的|确实|很|挺|更|最|平时)+$"), "")
+    return prefix.takeIf { it.length in 1..24 && it.all { ch -> ch.isLetterOrDigit() || ch == ' ' || ch == '·' } }
+}
+internal fun semanticSubjectSafe(value: String, primary: String, author: String): Boolean {
+    val source = explicitSubject(primary) ?: return true
+    if (source == author || source in setOf("我", "我们", "我们俩", "咱", "咱们", "咱俩")) return true
+    if (listOf("我把", "我将", "我在", "我和", "我与", "我对", "我跟").any(source::startsWith)) return true
+    if (source.startsWith("我") && source.length > 1 &&
+        value.startsWith(author + "的" + source.removePrefix("我").removePrefix("的"))) return true
+    // Preserve the same explicit subject, even if another person's action is
+    // described using entirely different natural wording.
+    return value.startsWith(source) || explicitSubject(value) == source
+}
+
 /** Deterministic guard applied even if an independent model endorses a summary.
  * Lexical overlap and a closed predicate list are not semantic validation;
  * current full evidence, role, time, uncertainty and actual quotation are. */
@@ -46,6 +70,7 @@ internal fun semanticInterpretationSafe(
     val value = semanticTextClean(raw) ?: return null
     if (unrefinedLiteralEcho(value, primary, author)) return null
     if (!predicateObjectBoundarySafe(value, primary, author)) return null
+    if (!semanticSubjectSafe(value, primary, author)) return null
     val source = (listOf(primary) + context).joinToString("\n")
     val numbers = Regex("""\d+(?:[.:/-]\d+)*""")
     if (numbers.findAll(value).any { n -> numbers.findAll(source).none { it.value == n.value } }) return null
@@ -155,6 +180,9 @@ internal fun WindowDigest.semanticPlan(lines: Map<Int, EvidenceLine>): AtomSeman
     val sourceIds = linkedSetOf<Int>()
     for (entry in entries) {
         val original = lines[entry.n] ?: continue
+        val previousActual = lines.filterKeys { it in (entry.n - 2) until entry.n }.toSortedMap().values.joinToString("\n") { it.text }
+        val scope = atomStoryScope(original.text, entry.quote, previousActual, entry.bundle?.context.orEmpty().mapNotNull { lines[it.n]?.text })
+        if (scope == AtomStoryScope.UNCERTAIN || scope == AtomStoryScope.FICTION && entry.label?.topic !in setOf("聊天上下文", "创作设定")) continue
         // Quoted fragments and withdrawn or ambiguous subjects never get a
         // semantic pass merely because the model says it is confident.
         if ((entry.label?.confidence ?: 0.0) < .95 || entry.label?.topic == null ||

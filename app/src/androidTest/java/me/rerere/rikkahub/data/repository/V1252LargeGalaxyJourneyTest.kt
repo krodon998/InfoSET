@@ -107,7 +107,10 @@ class V1252LargeGalaxyJourneyTest {
             assertTrue(rows.last().id in liveIds)
             assertEquals(0, report.ids.size - report.processedStart)
             assertTrue(report.notes.isEmpty() && report.outputDeferredIds.isEmpty())
-            assertNotNull(records.getFile(library, galaxyLedgerPath(galaxy.id)))
+            // A pinned row was intentionally excluded from the paid selection.
+            // Full-scope ledger publication must not invent coverage for it.
+            assertTrue(report.globalDecisionDeferred)
+            assertNull(records.getFile(library, galaxyLedgerPath(galaxy.id)))
             evidenceFile.writeText(buildJsonObject {
                 put("status", "completed")
                 put("before", rows.size); put("after", active); put("actualMerges", report.merged)
@@ -115,6 +118,7 @@ class V1252LargeGalaxyJourneyTest {
                 put("independentOriginalActive", rows.drop(16).count { it.id in liveIds && !it.pinned })
                 put("protectedPinnedActive", after.values.count { it.atom.state == MemoryAtomState.ACTIVE && it.atom.pinned })
                 put("pendingActiveAtoms", (report.notes.flatMap { it.allIds } + report.outputDeferredIds).toSet().count(liveIds::contains))
+                put("globalDecisionDeferred", report.globalDecisionDeferred)
                 put("falseDeletes", removed.count { it !in legitimate }); put("verified", report.verified.size)
                 put("pending", report.notes.size); put("unprocessed", report.ids.size - report.processedStart)
                 put("reviewPosts", server.requests.count { it.kind == "review" })

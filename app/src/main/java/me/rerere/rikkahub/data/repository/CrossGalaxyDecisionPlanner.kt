@@ -26,6 +26,7 @@ internal data class CrossGalaxyDecisionGroup(
     val memberIds: Set<String>,
     val retentionKeys: Set<String> = emptySet(),
     val complementary: Boolean = false,
+    val hintOnly: Boolean = false,
 ) {
     val memberCount: Int get() = memberIds.size
 }
@@ -42,6 +43,7 @@ internal data class CrossGalaxyDecisionPlan(
     val memberProofs: Map<String, String> = emptyMap(),
     val excludedAtoms: Int = 0,
     val retainedAtoms: Int = 0,
+    val retainedPairs: Int = 0,
     val incompleteGalaxies: Int = 0,
 )
 
@@ -153,6 +155,7 @@ internal class CrossGalaxyDecisionPlanner(context: Context, private val actor: U
         val authorized = linkedMapOf<String, Set<String>>()
         val proofs = linkedMapOf<String, String>()
         val claims = linkedMapOf<String, ReviewClaimAttribution>()
+        val keepProofs = linkedMapOf<String,String>()
         for ((finished, candidates) in candidatesByReport) {
             val report = finished.report
             val visible = candidates.mapNotNull { id ->
@@ -173,12 +176,13 @@ internal class CrossGalaxyDecisionPlanner(context: Context, private val actor: U
             val currentClaims = mutableMapOf<String, ReviewClaimAttribution>()
             val originals = finished.session.liveSources(visible, edges, claimAuthors = currentClaims)
             val accepted = visible.filter { originals[it.id] == report.originalStamps[it.id] && it.id in originals &&
-                currentClaims[it.id]?.let { proof -> proof.exactPrimary || proof.stableFacts != null } == true }
+                it.id in currentClaims }
             accepted.forEach { row -> claims[row.id] = currentClaims.getValue(row.id) }
             authorized[report.source] = accepted.mapTo(linkedSetOf()) { it.id }
             accepted.forEach { row ->
                 rowsById[row.id] = row
                 proofs["${report.source}/${row.id}"] = memberProof(report, row.id, originals.getValue(row.id))
+                keepProofs["${report.source}/${row.id}"] = keepProof(report,row.id,originals.getValue(row.id))
             }
         }
         // Require every current membership to be represented by a verified
@@ -195,18 +199,42 @@ internal class CrossGalaxyDecisionPlanner(context: Context, private val actor: U
             val material = sourcesFor.getValue(row.id).sorted().map { proofs.getValue("$it/${row.id}") }
             row.id to atomDigest("retain/$actor/$library/${row.id}/" + material.joinToString("/"))
         }
-        val remaining = eligible.filter { memberKeys.getValue(it.id) !in retained }
-        val duplicates = executableCrossPairs(remaining, sourcesFor, claims)
+        val remaining = eligible
+        val retainedSeen = mutableSetOf<String>()
+        val retainedMembers = mutableSetOf<String>()
+        fun keepKey(pair: List<MemoryAtom>): String = crossPairKeepKey(pair.map { it.id }) { id ->
+            sourcesFor.getValue(id).sorted().map { keepProofs.getValue("$it/$id") }
+        }
+        val legacy = db.daddyHomeDao().crossGalaxyLegacyRetainedGroups(library,actor.toString()).toSet()
+        fun allowed(a: MemoryAtom, b: MemoryAtom): Boolean {
+            val pair = listOf(a,b)
+            val key = keepKey(pair)
+            val ids = pair.map { it.id }.sorted()
+            val oldMemberKeys = ids.map { memberKeys.getValue(it) }
+            val legacyMatch = oldMemberKeys.all(retained::contains) && legacy.isNotEmpty() && run {
+                val sources = ids.flatMap { sourcesFor.getValue(it) }.distinct()
+                val material = sources.flatMap { src -> ids.mapNotNull { proofs["$src/$it"] } }.sorted()
+                listOf(actor.toString(), "theme/$actor").any {
+                    atomDigest(listOf(it,library,ids.joinToString(","),material.joinToString(",")).joinToString("/")) in legacy
+                }
+            }
+            if (key in retained || legacyMatch) { retainedSeen += key; retainedMembers += ids; return false }
+            return true
+        }
+        val duplicates = executableCrossPairs(remaining, sourcesFor, claims, allowPair = ::allowed)
         val complementary = complementaryCrossPairs(remaining, sourcesFor, claims,
-            duplicates.flatten().mapTo(hashSetOf()) { it.id }, 8 - duplicates.size)
-        val groups = (duplicates.map { it to false } + complementary.map { it to true }).map { (pair, thematic) ->
+            duplicates.flatten().mapTo(hashSetOf()) { it.id }, 8 - duplicates.size, ::allowed)
+        val hints = complementaryCrossPairs(remaining,sourcesFor,claims,(duplicates + complementary).flatten().mapTo(hashSetOf()) { it.id },
+            8 - duplicates.size - complementary.size,::allowed,hintsOnly=true)
+        val groups = (duplicates.map { Triple(it,false,false) } + complementary.map { Triple(it,true,false) } +
+            hints.map { Triple(it,false,true) }).map { (pair, thematic, hint) ->
             val members = pair.mapTo(linkedSetOf()) { it.id }
             val sources = members.flatMap { sourcesFor.getValue(it) }.toSortedSet()
             val material = sources.flatMap { source -> members.mapNotNull { proofs["$source/$it"] } }.sorted()
-            CrossGalaxyDecisionGroup(atomDigest(listOf(if (thematic) "theme/$actor" else actor.toString(), library,
+            CrossGalaxyDecisionGroup(atomDigest(listOf(if (hint) "hint/$actor" else if (thematic) "theme/$actor" else actor.toString(), library,
                 members.sorted().joinToString(","), material.joinToString(",")).joinToString("/")),
                 sources, sources.map { id -> open.first { it.id == id }.name }.joinToString(" × "), members,
-                members.mapTo(linkedSetOf()) { memberKeys.getValue(it) }, complementary = thematic)
+                setOf(keepKey(pair)), complementary = thematic, hintOnly = hint)
         }
         // Never display a shell built from reports or owner permissions that
         // changed during the scan. No model or persistent write can occur here.
@@ -226,9 +254,14 @@ internal class CrossGalaxyDecisionPlanner(context: Context, private val actor: U
         })
         CrossGalaxyDecisionPlan(groups, reports.size, remaining.size, groups.size, groups.size,
             basis, unavailableReports = unavailable, memberProofs = proofs,
-            excludedAtoms = ids.size - eligible.size, retainedAtoms = eligible.size - remaining.size,
+            excludedAtoms = ids.size - eligible.size, retainedAtoms = retainedMembers.size, retainedPairs = retainedSeen.size,
             incompleteGalaxies = incomplete)
     }
+
+    // A new review run alone is not new evidence. Refuse only this *pair* while
+    // its actual originals, permissions, contents and memberships remain unchanged.
+    private fun keepProof(p: ReviewProgress, id: String, original: String) =
+        atomDigest(listOf(p.source,id,p.versions[id],p.stamps[id],original).joinToString("/"))
 
     private fun memberProof(report: ReviewProgress, id: String, original: String) =
         atomDigest(report.run + "/" + report.generation + "/" + report.versions[id] + "/" +
@@ -283,6 +316,7 @@ internal class CrossGalaxyDecisionPlanner(context: Context, private val actor: U
         }.associateBy { it.id }
         val sources = requested.flatMapTo(linkedSetOf()) { it.galaxyIds }
         val proofs = mutableMapOf<String, String>()
+        val keepProofs = mutableMapOf<String,String>()
         val claims = mutableMapOf<String, ReviewClaimAttribution>()
         val currentEvidence = mutableMapOf<String,String>()
         for (source in sources) {
@@ -305,11 +339,11 @@ internal class CrossGalaxyDecisionPlanner(context: Context, private val actor: U
             rows.forEach { row ->
                 val original = originals[row.id] ?: return@forEach
                 val claim = authors[row.id] ?: return@forEach
-                if (original != report.originalStamps[row.id] || !(claim.exactPrimary || claim.stableFacts != null)) return@forEach
+                if (original != report.originalStamps[row.id]) return@forEach
                 val key = "$source/${row.id}"
                 val proof = memberProof(report, row.id, original)
                 if (proof == plan.memberProofs[key]) {
-                    proofs[key] = proof; claims[row.id] = claim
+                    proofs[key] = proof; claims[row.id] = claim; keepProofs[key] = keepProof(report,row.id,original)
                 }
             }
         }
@@ -317,19 +351,21 @@ internal class CrossGalaxyDecisionPlanner(context: Context, private val actor: U
         val accepted = requested.filter { group ->
             val rows = group.memberIds.mapNotNull(live::get)
             if (rows.size != 2) return@filter false
-            if (group.complementary) {
+            if (group.hintOnly) {
+                if (group.complementary || !relatedCrossHint(rows[0],rows[1],claims)) return@filter false
+            } else if (group.complementary) {
                 if (crossThemeText(rows[0], rows[1], claims) == null) return@filter false
             } else if (!verifiedCrossGalaxyFact(rows[0], rows[1], claims)) return@filter false
             val memberHomes = rows.associate { it.id to members[it.id].orEmpty().map { m -> m.galaxyId }.toSet() }
             if (memberHomes.values.flatten().toSet() != group.galaxyIds ||
                 memberHomes.getValue(rows[0].id).any(memberHomes.getValue(rows[1].id)::contains)) return@filter false
-            val keys = rows.map { row ->
-                val material = memberHomes.getValue(row.id).sorted().map { proofs["$it/${row.id}"] ?: return@filter false }
-                atomDigest("retain/$actor/$library/${row.id}/" + material.joinToString("/"))
-            }.toSet()
+            if (rows.any { row -> memberHomes.getValue(row.id).any { "$it/${row.id}" !in keepProofs } }) return@filter false
+            val keys = setOf(crossPairKeepKey(rows.map { it.id }) { id ->
+                memberHomes.getValue(id).sorted().map { keepProofs.getValue("$it/$id") }
+            })
             val material = group.galaxyIds.flatMap { source -> rows.mapNotNull { proofs["$source/${it.id}"] } }.sorted()
             keys == group.retentionKeys && keys.none(retained::contains) &&
-                group.id == atomDigest(listOf(if (group.complementary) "theme/$actor" else actor.toString(), library,
+                group.id == atomDigest(listOf(if (group.hintOnly) "hint/$actor" else if (group.complementary) "theme/$actor" else actor.toString(), library,
                     group.memberIds.sorted().joinToString(","), material.joinToString(",")).joinToString("/"))
         }
         if (accepted.isEmpty() || store.awaitLoaded() != prefs) return null
@@ -340,3 +376,6 @@ internal class CrossGalaxyDecisionPlanner(context: Context, private val actor: U
             live.filterKeys(acceptedIds::contains).mapValues { (id,row) -> currentEvidence[id]?.let { row.copy(sourceExcerpt = it) } ?: row })
     }
 }
+
+private fun crossPairKeepKey(ids: Collection<String>, sourceProofs: (String) -> List<String>): String =
+    "pair-v2/" + atomDigest(ids.sorted().joinToString("|") { id -> id + "/" + sourceProofs(id).joinToString(",") })

@@ -3,6 +3,7 @@ package me.rerere.rikkahub.data.repository
 import me.rerere.rikkahub.data.ai.prompts.galaxyAuditText
 
 import me.rerere.rikkahub.data.ai.prompts.TaskPrompt
+import me.rerere.rikkahub.data.archive.sourceClock
 
 import android.content.Context
 import kotlinx.serialization.json.*
@@ -117,7 +118,7 @@ internal fun UIMessage.evidenceLine(window: String, actor: Assistant): EvidenceL
 
 private fun UIMessage.atomTurn(window: String, actor: Assistant) = AtomTurn(
     id.toString(), role.name, createdAt.toInstant(TimeZone.currentSystemDefault()).toEpochMilliseconds(),
-    evidenceLine(window, actor),
+    evidenceLine(window, actor), sourceClock().takeIf { it.precision == "exact" }?.epochMillis,
 )
 
 internal suspend fun ConversationRepository.readAtomExtractionBatch(window: Uuid, actor: Assistant,
@@ -360,6 +361,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
     private val service by inject<AtomMergeService>()
 
     private val runtime by inject<RuntimeModelExecutor>()
+    private val extractionMeter by inject<me.rerere.rikkahub.data.runtime.MemoryMeter>()
     private val records by inject<MemoryRepository>()
     private val dreams by inject<MemoryConsolidationScheduler>()
     private val galaxies by inject<MemoryGalaxyRepository>()
@@ -439,6 +441,14 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 usageTag = UsageTag(UsageSource.MEMORY, chat.assistantId, chat.id, memoryTask = "atomize/${chat.id}", memoryStage = "原子提取"),
                 request = { prepared ->
                     val model = prepared.model.copy(tools = emptySet())
+                    // A missing RMB price is a definite local admission refusal,
+                    // before constructing a dispatch fence or transport cap.
+                    // The runtime still independently reserves the actual call.
+                    val limits = extractionMeter.load().limits
+                    val priceKey = "${prepared.providerSetting.id}/${model.id}/${model.modelId}"
+                    if (limits.paused) throw me.rerere.rikkahub.data.runtime.MemoryBudgetStop("记忆模型请求已暂停")
+                    if (limits.anyCeiling && limits.prices[priceKey]?.valid() != true)
+                        throw me.rerere.rikkahub.data.runtime.MemoryBudgetStop("请先填写当前记忆模型的人民币单价")
                     val params = memoryTextGenerationParams(model,
                         memoryCacheSession(chat.assistantId, library, "atomize", chat.id.toString(), model.id.toString()),
                         if (level == ReasoningLevel.OFF && model.modelId.contains("gpt-6.3-astra", true)) ReasoningLevel.LOW else level)
@@ -874,7 +884,10 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 val index = AtomizationPlan(atoms.getAtoms(actor.memoryId).filterNot {
                     it.id in excluded || it.id in archived || guard.maintenanceRestricted(it)
                 })
-                val rows = pageCandidates(index, lines, digest, useModel, prior)
+                val marksById = snapshot.marks.values.associateBy { it.id }
+                val rows = pageCandidates(index, lines, digest, useModel, prior).map { row ->
+                    row.copy(evidenceAt = marksById[row.source.substringAfter('#')]?.evidenceAt)
+                }
                 val verified = archive.verifySources(id, actor, state.pending + rows)
                 val priorRows = state.pending.mapTo(hashSetOf()) { it.proposalKey() }
                 val combined = identifyConflicts((state.pending + rows).distinctBy { it.proposalKey() })
@@ -891,12 +904,6 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 }.take(200)
                 val review = candidatesForReview(fresh, auto,
                     reviewRoom(state.acceptedCount + auto.size, (state.reviewCount - state.interpretationReviewCount).coerceAtLeast(0)))
-                    .map { row ->
-                        if (row.ledgerId == null) row else {
-                            val mark = snapshot.marks.values.first { it.id == row.source.substringAfter('#') }
-                            row.copy(evidenceAt = mark.millis)
-                        }
-                    }
                 val pending = (state.pending + review).distinctBy { it.proposalKey() }
                     .filter(verified)
                 val prepared = state.copy(
@@ -1207,7 +1214,7 @@ internal data class StarReview(
  * Prefix reuse is opportunistic; only provider usage can prove a billed cache hit. */
 internal fun galaxyAuditInput(source: MemoryGalaxy, editable: List<MemoryGalaxy>,
     batch: List<me.rerere.rikkahub.data.model.MemoryAtom>, reference: String,
-    recoveredEvidence: Map<String, String> = emptyMap()): JsonObject =
+    recoveredEvidence: Map<String, String> = emptyMap(), evidenceClocks: Map<String, JsonArray> = emptyMap()): JsonObject =
     buildJsonObject {
         put("source", source.name.take(80))
         put("destinations", buildJsonArray {
@@ -1229,6 +1236,7 @@ internal fun galaxyAuditInput(source: MemoryGalaxy, editable: List<MemoryGalaxy>
                 put("quotes", recoveredEvidence[atom.id] ?: atom.reviewEvidence())
                 put("topic", atom.topic?.take(60)); put("tags", atom.tags.joinToString().take(160))
                 put("occurred_at", atom.occurredAt)
+                evidenceClocks[atom.id]?.let { put("evidence_clocks", it) }
                 put("event", atom.event?.take(80))
                 put("people", atom.people.joinToString("、").take(160))
                 put("place", atom.place?.take(80))
@@ -1241,6 +1249,7 @@ internal class ReviewPageOutputFailure(message: String, val sent: Boolean = true
 
 internal fun galaxyAuditSystem(actor: Assistant, full: Boolean, injection: String = ""): String =
     TaskPrompt.AUDIT.resolve(actor, galaxyAuditText) + "\n" +
+        "evidence_clocks 是已核验原话的发送时间及精度（可有多个来源），不是所述事件的发生日期。occurred_at 若为空表示事件日期未知；不能把提及日期当作经历日期，也不能因同一稳定偏好隔日重复提及就视为不同事实。\n" +
                             """结构化输出补充：主动寻找同一具体主题的互补事实和重复表达，可用 {"n":0,"synthesize":{"members":[1,2,3],"text":"根据全部证据重写为一条完整、简洁、独立可读的事实","kind":"theme"}}。n 是保留项，members 仅列其余待合并星的本页序号，不得包含 n、重复或跨页引用；每颗星（保留项或成员）只能出现于一个建议。若同一颗需要改写、打标、转移中的两种或三种，一次给出 {"n":0,"edit":{"rewrite":"证据支持的新正文","tags":["阅读"],"move":1}}；edit 内只列实际需要变更的项，move 同样支持 from/to。不要把合并或删除混入 edit。旧版单成员 peer 仍可用。保留全部来源、独有信息、限定词、数字和否定含义。稳定偏好跨提及日期或发生演变时分清过去与现在，kind=evolution 用于演变；不会因历史提及再次合并而抹去时间。不同事件、不同人物、地点或矛盾事实不能统合。不要只拼接、遗漏或重复某条；使用实际证据，不设想合并数量目标。reference 只供理解，不是事实证据。local_authored_note 是实际由隐手写的独立本地原子；其正文是原始事实，没有聊天引用，不要把它与别的原子合并或拆分。可提议标记、移系或请隐核对的改写。单星系只从当前星系迁出；整库复核（可见 homes 序号）允许 {"n":0,"move":{"from":原归属序号,"to":目的序号}}，仅移除这一条归属，其他归属不变。没有确定原归属不移。其余结构仍按原任务。在全量复核中，仅当同一条原话本身是两个独立完整句子，可建议人审核对拆分：{"n":0,"split":[{"quote":"逐字第一句（不含结尾标点）","interpretation":"明确真实说话人的第一事实"},{"quote":"逐字第二句（不含结尾标点）","interpretation":"明确真实说话人的第二事实"}]}。不能增加原话没有的事实或拆多来源材料。""" + (if (!full) "" else "\n全量核对需逐项说明。在 changes 之外另给 kept 数组，每个未采取动作的 n 写一次 {\"n\":序号,\"reason\":原因码}。原因码仅用 independent（独立事件）、different_subject（主题不同）、insufficient_evidence（证据不足）、conflict（存在分歧）或 no_change（无须修改）。每一颗星必须且仅能归入一个建议或一个保留说明；组合 edit 整体算一个建议。") + "\n" + injection
 
 /** Revalidation can keep or narrow the frozen grant, never expand it. The
@@ -1270,6 +1279,7 @@ internal suspend fun auditGalaxy(
     modelEvidence: MutableList<Pair<String, String?>>? = null,
     disclosedTransfers: Boolean = false,
     recoveredEvidence: Map<String, String> = emptyMap(),
+    evidenceClocks: Map<String, JsonArray> = emptyMap(),
     beforeDispatch: (suspend () -> Unit)? = null,
 ): List<StarReview> {
     require(source.status == "ACTIVE" && source.lockLevel != "FIXED")
@@ -1288,7 +1298,7 @@ internal suspend fun auditGalaxy(
         val settings = store.awaitLoaded()
         val actor = requireNotNull(settings.getAssistantById(actorId))
         check(actor.memoryId == source.memoryId && actor.enableMemory && actor.atomizationModelEnabled)
-        val input = galaxyAuditInput(source, editable, batch, reference, recoveredEvidence)
+        val input = galaxyAuditInput(source, editable, batch, reference, recoveredEvidence, evidenceClocks)
         val task = "galaxy-review/" + UUID.randomUUID()
         val answer = try {
             runtime.executeSingleStep(
@@ -1308,7 +1318,7 @@ internal suspend fun auditGalaxy(
                     if (actual != null) {
                         try {
                             actual.requireOutboundFits(me.rerere.rikkahub.data.ai.ContextComposer.estimateTokens(outbound) +
-                                reviewExtraInstructionTokens(settings, actorId), reviewPageDemand(batch, recoveredEvidence))
+                                reviewExtraInstructionTokens(settings, actorId), reviewPageDemand(batch, recoveredEvidence, evidenceClocks))
                         } catch (_: ReviewPagePlanningException) {
                             throw ReviewPageOutputFailure("复核页超出当前模型容量，尚未发出请求", sent = false)
                         }

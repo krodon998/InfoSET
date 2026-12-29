@@ -40,6 +40,11 @@ interface DaddyHomeDAO {
     suspend fun dreamReceiptById(library: String, actor: String, id: String): ActorAuditEventEntity?
 
 
+    @Query("""SELECT DISTINCT detail FROM actor_audit_event WHERE actor_id = :actor AND source_ref = :library
+        AND execution_source = 'CROSS_GALAXY_REVIEW_UI' AND action = 'cross_galaxy_retain'
+        AND result = 'SUCCEEDED' AND target_ref NOT LIKE 'pair-v2/%' AND detail IS NOT NULL""")
+    suspend fun crossGalaxyLegacyRetainedGroups(library: String, actor: String): List<String>
+
     @Query("""SELECT target_ref FROM actor_audit_event WHERE actor_id = :actor AND source_ref = :library
         AND execution_source = 'CROSS_GALAXY_REVIEW_UI' AND action = 'cross_galaxy_retain'
         AND result = 'SUCCEEDED' AND target_ref IS NOT NULL""")

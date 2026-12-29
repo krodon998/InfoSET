@@ -57,7 +57,7 @@ class V85CandidateDisclosureRoomTest {
                 val atom = MemoryAtom(ids[i], library, msg.toText(), sourceKind = "CHAT", sourceRef = ref,
                     sourceExcerpt = msg.toText(), createdAt = 1, updatedAt = 1)
                 atoms.insertRevision(AtomRevision(atom, setOf("CHAT" to ref)))
-                assertTrue(galaxies.addAtomToGalaxy(atom.id, home.id, "synthetic"))
+                assertTrue(assignReviewFixture(koin.get(), galaxies, library, owner.id.toString(), atom.id, home.id, "synthetic"))
             }
             val source = galaxies.observeAll(library).first().single { it.id == home.id }
             val dest = galaxies.observeAll(library).first().single { it.id == destination.id }

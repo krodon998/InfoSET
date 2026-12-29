@@ -17,7 +17,7 @@ internal suspend fun AtomMergeService.reviewAtomEdit(
     reviewActor: String? = null,
 ): String {
     require(listOf(rewrite != null, tags != null, retire).count { it } == 1)
-    return editSelection(library, listOf(before.id)) {
+    return editReviewSelection(library, listOf(before.id)) {
         val result = if (retire) editor.delete(library, before.id, before.updatedAt) else
             editor.update(library, before.id, before.updatedAt, MemoryAtomEditDraft.from(before).copy(
                 statement = rewrite ?: before.statement, tags = tags ?: before.tags), reviewActor = reviewActor)
@@ -36,7 +36,7 @@ internal suspend fun AtomMergeService.reviewCompoundEdit(
     require(listOf(rewrite != null, tags != null, transfer != null).count { it } >= 2)
     require(rewrite == null || rewrite.isNotBlank() && rewrite != before.statement)
     require(tags == null || tags.size in 1..12 && tags != before.tags)
-    return editSelection(library, listOf(before.id)) {
+    return editReviewSelection(library, listOf(before.id)) {
         if (rewrite != null || tags != null) {
             val result = editor.update(library, before.id, before.updatedAt,
                 MemoryAtomEditDraft.from(before).copy(statement = rewrite ?: before.statement,

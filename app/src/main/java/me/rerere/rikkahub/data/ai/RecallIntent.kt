@@ -44,20 +44,32 @@ class RecallIntent internal constructor(query: String, val excludedWindows: Set<
 
     fun sensitive(text: String) = sensitivity(text) != 0 || restricted(text)
 
+    // A native CHAT source is exactly two opaque UUIDs. Some valid UUIDs
+    // happen to contain a Luhn-valid digit run; the locator is not a card
+    // quoted in the conversation. Free-form/imported references remain text.
+    // Actual archived-window and source permissions are separate checks.
+    private fun sourceText(atom: MemoryAtom): String? {
+        val ref = atom.sourceRef ?: return null
+        return if (atom.sourceKind == "CHAT" && nativeChatLocator.matches(ref)) null else ref
+    }
+
+    private fun blockedWindow(atom: MemoryAtom): Boolean =
+        atom.sourceRef?.substringBefore('#')?.lowercase() in excludedWindows
+
     fun accepts(atom: MemoryAtom): Boolean {
-        if (quiet || atom.sourceRef?.substringBefore('#') in excludedWindows) return false
-        val meta = listOfNotNull(atom.sourceKind, atom.sourceRef, atom.topic, atom.event, atom.reflection,
+        if (quiet || blockedWindow(atom)) return false
+        val meta = listOfNotNull(atom.sourceKind, sourceText(atom), atom.topic, atom.event, atom.reflection,
             atom.change, atom.tags.joinToString(" "), atom.sourceExcerpt, atom.place, atom.people.joinToString(" ")).joinToString(" ")
         return visible(atom.statement, meta) && (explicit || atom.negativeFeedbackCount <= atom.positiveFeedbackCount)
     }
 
     fun maintenanceRestricted(text: String) = restricted(text)
-    fun maintenanceRestricted(atom: MemoryAtom) = atom.sourceRef?.substringBefore('#') in excludedWindows ||
-        listOfNotNull(atom.statement, atom.sourceKind, atom.sourceRef, atom.place, atom.people.joinToString(" "),
+    fun maintenanceRestricted(atom: MemoryAtom) = blockedWindow(atom) ||
+        listOfNotNull(atom.statement, atom.sourceKind, sourceText(atom), atom.place, atom.people.joinToString(" "),
             atom.sourceExcerpt, atom.topic, atom.reflection, atom.change, atom.event, atom.tags.joinToString(" ")).any(::restricted)
 
-    fun personal(atom: MemoryAtom) = atom.sourceRef?.substringBefore('#') in excludedWindows ||
-        listOfNotNull(atom.statement, atom.sourceKind, atom.sourceRef, atom.place, atom.people.joinToString(" "),
+    fun personal(atom: MemoryAtom) = blockedWindow(atom) ||
+        listOfNotNull(atom.statement, atom.sourceKind, sourceText(atom), atom.place, atom.people.joinToString(" "),
         atom.sourceExcerpt, atom.topic, atom.reflection, atom.change, atom.event, atom.tags.joinToString(" ")).any(::sensitive)
 
     fun relevance(text: String): Double {
@@ -128,6 +140,7 @@ class RecallIntent internal constructor(query: String, val excludedWindows: Set<
         private val refusal = Regex("不要.{0,4}(回忆|提起|召回|引用)|别.{0,3}(提起|回忆|召回)|只看(这条|当前)|不引用")
         private val archivedSummary = Regex("""(?i)已归档旁支|归档旁支摘要|旁支归档摘要|<archived_branch|<branch_join|archived_branch_summary""")
         private val windowId = Regex("""(?i)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}""")
+        private val nativeChatLocator = Regex("""(?i)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}#[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}""")
         private val secret = Regex("""(?i)private|vault|secret|password|api[_ -]?key|sk-[\w-]{10,}|私密|隐私|私藏|密钥|密码|身份证|验证码|仅自己|私有日记|隐藏日记""")
         private val intimate = Regex("(?i)成人|性欲|性行为|性事|做爱|性交|色情|性爱|亲热|调教|情趣|高潮|亲密行为|口交|自慰|阴茎|阴道|乳房|插入身体|操你|操我|湿了|裸照|床事|情欲|情色|色情|口交|做了爱|性癖|性幻想|性器官|私处|情趣玩具|调情记录|\\bsex\\b|nsfw|erotic|18\\+|r18")
         private val fragile = Regex("(?i)脆弱|崩溃|情绪低落|伤心|难过|痛苦|不安|绝望|抑郁|哭|委屈|自卑|自残|伤害自己|自杀|创伤|焦虑|吃醋|嫉妒|被抛弃|害怕失去|不爱我|反复确认爱|自我厌恶|嫌弃我|失去你|受伤经历|噩梦|失恋|想离开|安全感|呜呜|trauma|depress|grief")

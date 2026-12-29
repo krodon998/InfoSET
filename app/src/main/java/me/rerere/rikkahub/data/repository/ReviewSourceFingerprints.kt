@@ -8,14 +8,18 @@ import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.memory.MemoryAtomEditService
+import me.rerere.rikkahub.data.archive.ChatMessageTime
+import me.rerere.rikkahub.data.archive.sourceClock
+import kotlinx.serialization.json.JsonArray
 
 /** Material stays local. Only the opaque hash is persisted in the review snapshot. */
 internal data class ReviewSourceProof(val line: EvidenceLine, val permissionStamp: String, val clock: String,
-    val authorKey: String? = null)
+    val authorKey: String? = null, val sourceClock: ChatMessageTime? = null)
 
 /** Ephemeral actual-source attribution, never model input or persisted as proof of a future write. */
 internal data class ReviewClaimAttribution(val authorKey: String, val primarySource: String, val exactPrimary: Boolean,
-    val claimStamp: String, val schemaGrounded: Boolean = false, val stableFacts: String? = null)
+    val claimStamp: String, val schemaGrounded: Boolean = false, val stableFacts: String? = null,
+    val timelessFacts: Boolean = false)
 
 internal fun reviewClaimAttribution(atom: MemoryAtom, edges: Set<Pair<String, String>>,
     proofs: Map<String, ReviewSourceProof>): ReviewClaimAttribution? {
@@ -28,9 +32,10 @@ internal fun reviewClaimAttribution(atom: MemoryAtom, edges: Set<Pair<String, St
     if (edges.isEmpty() || (AtomicMemoryRepository.CHAT_SOURCE to primary) !in edges ||
         edges.any { (kind, ref) -> kind != AtomicMemoryRepository.CHAT_SOURCE ||
             proofs[ref]?.let { it.authorKey == author && it.line.source == ref && it.permissionStamp.isNotBlank() } != true }) return null
-    val facts = stableFactProof(atom, edges.sortedBy { it.second }.map { proofs.getValue(it.second).line })
+    val originals = edges.sortedBy { it.second }.map { proofs.getValue(it.second).line }
+    val facts = stableFactProof(atom, originals)
     return ReviewClaimAttribution(author, primary, atom.statement.trim() == actual.line.text.trim(), atomDigest(atom.statement),
-        facts != null, facts)
+        facts != null, facts, facts != null && timelessStableFact(atom, originals))
 }
 
 private val stableDuplicateCue = Regex("喜欢|偏好|习惯|长期约定|长期计划|prefer|likes?|habit|always", RegexOption.IGNORE_CASE)
@@ -45,6 +50,13 @@ internal fun sameVerifiedAuthor(rows: List<MemoryAtom>, claims: Map<String, Revi
         it.primarySource == atom.sourceRef && it.claimStamp == atomDigest(atom.statement)
     }?.authorKey ?: return false }.distinct().size == 1
 
+internal fun verifiedTimelessDuplicate(a: MemoryAtom, b: MemoryAtom, claims: Map<String, ReviewClaimAttribution>): Boolean {
+    if (!sameVerifiedAuthor(listOf(a,b), claims) || !stableDuplicate(a) || !stableDuplicate(b) ||
+        !canCoalesce(a, b.copy(occurredAt = a.occurredAt))) return false
+    val x = claims.getValue(a.id); val y = claims.getValue(b.id)
+    return x.timelessFacts && y.timelessFacts && x.stableFacts != null && x.stableFacts == y.stableFacts
+}
+
 /** Identical spelling is just a candidate. Across distinct sources only stable,
  * eventless claims with actual matching speakers may be deduplicated automatically. */
 internal fun verifiedCrossGalaxyFact(a: MemoryAtom, b: MemoryAtom, claims: Map<String,ReviewClaimAttribution>): Boolean {
@@ -57,6 +69,7 @@ internal fun verifiedCrossGalaxyFact(a: MemoryAtom, b: MemoryAtom, claims: Map<S
 }
 
 internal fun verifiedSameFact(a: MemoryAtom, b: MemoryAtom, claims: Map<String, ReviewClaimAttribution>): Boolean {
+    if (verifiedTimelessDuplicate(a, b, claims)) return true
     if (!sameFact(a, b) || !sameVerifiedAuthor(listOf(a, b), claims)) return false
     val x = claims.getValue(a.id); val y = claims.getValue(b.id)
     return x.exactPrimary && y.exactPrimary && x.primarySource == a.sourceRef && y.primarySource == b.sourceRef &&
@@ -257,6 +270,7 @@ internal suspend fun liveReviewSourceFingerprints(
     // Optional local diagnostic only; never enters the returned authorization map.
     legacyLocators: MutableMap<String, String>? = null,
     recoveredEvidence: MutableMap<String, String>? = null,
+    evidenceClocks: MutableMap<String, JsonArray>? = null,
 ): Map<String,String> {
     val library = owner.memoryId
     val liveOwner = settings.getAssistantById(owner.id)
@@ -300,7 +314,7 @@ internal suspend fun liveReviewSourceFingerprints(
                         val ref = "$window#$key"
                         if (line.source != ref) continue
                         put(ref, ReviewSourceProof(line, permission, message.createdAt.toString(),
-                            if (line.speaker == null) "USER" else "ASSISTANT:${sourceOwner.id}"))
+                            if (line.speaker == null) "USER" else "ASSISTANT:${sourceOwner.id}", message.sourceClock()))
                     }
                 }
             }
@@ -317,6 +331,8 @@ internal suspend fun liveReviewSourceFingerprints(
             reviewSourceLocatorFingerprint(atom, sourceEdges, proof)?.let { legacyLocators[atom.id] = it }
         strict?.let { stamp ->
             if (claimAuthors != null) reviewClaimAttribution(atom, sourceEdges, proof)?.let { claimAuthors[atom.id] = it }
+            if (evidenceClocks != null) evidenceClocks[atom.id] = JsonArray(sourceEdges.sortedBy { it.second }
+                .mapNotNull { proof[it.second]?.sourceClock?.evidence() })
             atom.id to stamp
         }
     }.toMap()

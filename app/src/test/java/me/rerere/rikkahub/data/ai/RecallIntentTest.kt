@@ -12,6 +12,22 @@ class RecallIntentTest {
     private fun recall(query: String, rows: List<MemoryAtom>, budget: Int = 4000) =
         AtomicMemoryRecallEngine.recall(rows, query, budget, intent = RecallIntent(query, setOf("archived")))
 
+    @Test fun canonicalChatLocatorIsNotConversationTextButRealContentAndArchiveStillBlock() {
+        // Deterministically generated synthetic UUID with a Luhn-matching substring.
+        val w="1528d430-ac70-4484-9497-84339f6d3a8a"
+        val m="3265149e-9096-4e83-a7dd-0b0483d48a91"
+        val i=RecallIntent("记得青岛的周末安排吗")
+        assertTrue(i.maintenanceRestricted(w))
+        val safe=atom("a","周末去青岛看海").copy(sourceRef="$w#$m")
+        assertFalse(i.personal(safe)); assertFalse(i.maintenanceRestricted(safe)); assertTrue(i.accepts(safe))
+        assertTrue(RecallIntent("",setOf(w)).maintenanceRestricted(safe))
+        assertTrue(i.maintenanceRestricted(safe.copy(statement="原话中出现 "+w)))
+        assertTrue(i.maintenanceRestricted(safe.copy(sourceExcerpt=w)))
+        assertTrue(i.maintenanceRestricted(safe.copy(tags=listOf(w))))
+        assertTrue(i.maintenanceRestricted(safe.copy(sourceRef="外部备注:"+w)))
+        assertTrue(i.maintenanceRestricted(safe.copy(sourceKind="IMPORT")))
+    }
+
     @Test fun explicitShortEntityUsesExactLowBudgetLocalRecallWithoutUnlockingSensitiveOrArchivedRows() {
         val rows = listOf(atom("match", "青岛海边看过日落"), atom("structured", "周末游玩").copy(place = "青岛"),
             atom("archived", "青岛海边的旧记忆"), atom("private", "青岛私密日记"),

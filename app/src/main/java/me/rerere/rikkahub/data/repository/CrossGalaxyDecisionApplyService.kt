@@ -100,6 +100,7 @@ internal class CrossGalaxyDecisionApplyService(
             check(allIds.size == allIds.distinct().size && allIds.toSet() == selection.memberIds)
             val receipts = mutableListOf<String>()
             for (group in selection.groups) {
+                if (group.hintOnly) continue // inspection is never write authority, even on direct invocation
                 val receipt = tryGroup(library, actor, selection.basis, group.id,
                     group.memberIds.sorted(), group.galaxyIds, group.complementary)
                 if (receipt != null) receipts += receipt
@@ -118,7 +119,7 @@ internal class CrossGalaxyDecisionApplyService(
                 ?: return@withTransaction 0
             check(selection.groups.all { it.id in selectedGroupIds })
             for (group in selection.groups) {
-                check(group.retentionKeys.size == group.memberIds.size)
+                check(group.retentionKeys.size == 1 && group.retentionKeys.single().startsWith("pair-v2/"))
                 for (key in group.retentionKeys) {
                     val id = UUID.nameUUIDFromBytes("cross-keep/$library/$actor/$key".toByteArray()).toString()
                     audit.upsertAuditEvent(ActorAuditEventEntity(id, actor.toString(), "cross_galaxy_retain",

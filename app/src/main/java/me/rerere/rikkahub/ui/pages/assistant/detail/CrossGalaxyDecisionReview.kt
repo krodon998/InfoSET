@@ -201,13 +201,13 @@ internal fun rememberCrossGalaxyDecisionAction(actor: Uuid, library: String, ena
     if (shown) CrossGalaxyCandidateDialog(plan, checked, selected, busy, canProceed, status,
         inspect = ::inspect, choose = { groupId, chosen ->
             selected = if (chosen) selected + groupId else selected - groupId
-        }, openAtom = ::openCheckedAtom, rescan = { scan(false) }, apply = { confirmation = selected.toSet() },
+        }, openAtom = ::openCheckedAtom, rescan = { scan(false) }, apply = { confirmation = plan?.groups.orEmpty().filter { !it.hintOnly && it.id in selected }.mapTo(linkedSetOf()) { it.id } },
         proceed = { if (stillSameScope() && canProceed) { shown = false; checked = emptyMap(); selected = emptySet(); decide() } },
         dismiss = { shown = false; checked = emptyMap(); selected = emptySet() }, retain = ::retainSelected,
         inspectPage = { inspectGroups(plan?.groups.orEmpty().mapTo(linkedSetOf()) { it.id }) })
     confirmation?.let { groups ->
         SoftwareAlertDialog(onDismissRequest = { confirmation = null }, title = { Text("确认跨系统合 ${groups.size} 组？") },
-            text = { Text("仅核验你勾选的组，本机再次判断原话、说话人、授权和归属；严格同事实才统合，不调用模型。原星系归属保留，全家唯一原子数减少，不代表每个星系都减少；独立、待核与受保护的记忆不会为凑数量而删减。") },
+            text = { Text("仅核验你勾选的组，本机再次判断原话、说话人、授权和归属；重复事实会合为一条；同主题并列保留两条完整正文与来源。仅相关的线索不写入，不调用模型。原星系归属保留，全家唯一原子数减少，不代表每个星系都减少；独立、待核与受保护的记忆不会为凑数量而删减。") },
             confirmButton = { TextButton(onClick = {
                 val current = plan ?: return@TextButton
                 confirmation = null; busy = true
@@ -275,8 +275,8 @@ internal fun CrossGalaxyCandidateDialog(plan: CrossGalaxyDecisionPlan?, checked:
             plan?.let { report ->
                 Text("${report.completedGalaxies} 个已完成星系 · ${report.eligibleAtoms} 颗可核对原子 · ${report.groups.size} 组候选")
                 if (report.incompleteGalaxies > 0) Text("${report.incompleteGalaxies} 个未完成全量复核；可等待，不会自动发起总决策。")
-                if (report.excludedAtoms > 0 || report.retainedAtoms > 0)
-                    Text("保留原条：${report.excludedAtoms} 颗不满足严格处置条件 · ${report.retainedAtoms} 颗已选择保留",
+                if (report.excludedAtoms > 0 || report.retainedPairs > 0)
+                    Text("保留原条：${report.excludedAtoms} 颗不满足严格处置条件 · ${report.retainedPairs} 组已选择分别保留",
                         style = MaterialTheme.typography.bodySmall)
                 if (report.groups.isEmpty()) Text(if (report.candidatePairs > 0) "线索不足以形成安全候选组，保留原条。" else "没有可单独确认的跨系组，保留原条。")
                 if (report.groups.size > 1 && inspectPage != null)
@@ -288,12 +288,13 @@ internal fun CrossGalaxyCandidateDialog(plan: CrossGalaxyDecisionPlan?, checked:
                             onCheckedChange = { chosen -> choose(group.id, chosen) },
                             modifier = Modifier.testTag("memory.crossGalaxy.check/${group.id}"))
                         Column(Modifier.weight(1f)) {
-                            Text((if (group.complementary) "同主题并列 · " else "重复事实 · ") + group.label, style = MaterialTheme.typography.titleSmall)
+                            Text((if (group.hintOnly) "相关线索 · " else if (group.complementary) "同主题并列 · " else "重复事实 · ") + group.label, style = MaterialTheme.typography.titleSmall)
                             Text("${group.memberCount} 颗 · ${group.galaxyIds.size} 个星系", style = MaterialTheme.typography.bodySmall)
                         }
                         TextButton(onClick = { inspect(group.id) }, enabled = !busy && enabled,
                             modifier = Modifier.testTag("memory.crossGalaxy.inspect/${group.id}")) { Text("核对") }
                     }
+                    if (group.hintOnly && group.id in checked) Text("两条释义可能相关；可看原话或保留这组，不会自动统合。", style = MaterialTheme.typography.bodySmall)
                     if (group.complementary && group.id in checked) Text("确认后，两条完整事实并列保留；保留各自来源和原星系。", style = MaterialTheme.typography.bodySmall)
                     checked[group.id]?.forEachIndexed { n, atom ->
                         Column(Modifier.fillMaxWidth()) {
@@ -308,9 +309,10 @@ internal fun CrossGalaxyCandidateDialog(plan: CrossGalaxyDecisionPlan?, checked:
             }
             if (status.isNotBlank()) Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             TextButton(onClick = rescan, enabled = !busy && enabled) { Text("重新扫描") }
-            if (selected.isNotEmpty()) TextButton(onClick = apply,
-                enabled = !busy && enabled && selected.all(checked::containsKey), modifier = Modifier.testTag("memory.crossGalaxy.apply")) {
-                Text("仅统合已核对的 ${selected.size} 组 · 本机不调用模型")
+            val writable = plan?.groups.orEmpty().filter { !it.hintOnly && it.id in selected }
+            if (writable.isNotEmpty()) TextButton(onClick = apply,
+                enabled = !busy && enabled && writable.all { it.id in checked }, modifier = Modifier.testTag("memory.crossGalaxy.apply")) {
+                Text("仅统合已核对的 ${writable.size} 组 · 本机不调用模型")
             }
             if (selected.isNotEmpty()) TextButton(onClick = retain,
                 enabled = !busy && enabled && selected.all(checked::containsKey)) { Text("保留所选，扫描下一组") }

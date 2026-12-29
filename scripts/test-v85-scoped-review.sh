@@ -31,7 +31,8 @@ run_test own-mutation me.rerere.rikkahub.data.repository.V85OwnMutationLedgerTes
 run_test disjoint me.rerere.rikkahub.data.repository.V85DisjointGalaxyLoopbackTest 4
 run_test worker me.rerere.rikkahub.data.repository.V85ReviewWorkerLoopbackTest 5
 run_test cross-plan me.rerere.rikkahub.data.repository.CrossGalaxyDecisionPlannerRoomTest 1
-run_test cross-apply me.rerere.rikkahub.data.repository.V85CrossGalaxyApplyRoomTest 3
+run_test cross-apply me.rerere.rikkahub.data.repository.V85CrossGalaxyApplyRoomTest 4
+run_test observed-date me.rerere.rikkahub.data.repository.V1252ObservedDateWorkerTest 1
 run_test cross-ui me.rerere.rikkahub.ui.software.CrossGalaxyDecisionComposeTest 2
 run_test deferred-replay-safety me.rerere.rikkahub.data.repository.DeferredExtractionReplaySafetyRoomTest 1
 run_test disposition-reuse me.rerere.rikkahub.data.repository.ReviewDispositionReuseRoomTest 1

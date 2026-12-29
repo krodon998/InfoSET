@@ -37,6 +37,13 @@ class AtomicMemoryRepository(
     private val objectReferenceDao: ObjectReferenceDAO,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
+    private var recallClocks: (suspend (String,List<String>) -> Map<String,me.rerere.rikkahub.data.archive.ChatMessageTime>)? = null
+
+    internal constructor(dao: MemoryAtomDAO, references: ObjectReferenceDAO,
+        mentionClocks: suspend (String,List<String>) -> Map<String,me.rerere.rikkahub.data.archive.ChatMessageTime>,
+        clock: () -> Long
+    ) : this(dao, references, clock) { recallClocks = mentionClocks }
+
     fun observeAtoms(memoryId: String): Flow<List<MemoryAtom>> =
         dao.observeAtoms(memoryId).map { atoms -> atoms.map(MemoryAtomEntity::toModel) }
 
@@ -717,7 +724,7 @@ class AtomicMemoryRepository(
         }.toMap()
         val sources = ledgers?.sources(live.orEmpty(), scopes.keys, edges, semantic.keys).orEmpty()
         val traceId = traceKey?.let {
-            val policyStamp = if (intent == null) "" else digest("intent-v4|" + query + "|" + tokenBudget +
+            val policyStamp = if (intent == null) "" else digest((if (me.rerere.rikkahub.data.ai.RecallStateQuestion.parse(query) == null) "intent-v4|" else "state-intent-v1|") + query + "|" + tokenBudget +
                 "|" + intent.excludedWindows.sorted().joinToString())
             val ledgerStamp = when {
                 ledgers != null -> digest("ledger-v1|$includeAtoms|$standingDecision|" +
@@ -733,7 +740,18 @@ class AtomicMemoryRepository(
         val pool = if (ledgers == null) eligible else eligible.filter { atom ->
             if (atom.id in sources) !atom.repeatsDecision(standingDecision) else includeAtoms
         }
+        // Metadata only: no full conversations, no vectors, no clock access for ordinary queries.
+        // Do not bias an oversized candidate set towards arbitrary first-read windows.
+        val stateQuestion = intent?.takeUnless { it.quiet || it.localEntityOnly || it.sensitive(query) }
+            ?.let { me.rerere.rikkahub.data.ai.RecallStateQuestion.parse(query) }
+        val clockRefs = if (stateQuestion != null) pool.asSequence().filter { a ->
+            a.sourceKind == CHAT_SOURCE && a.state != MemoryAtomState.TOMBSTONED &&
+                intent != null && intent.accepts(a) && stateQuestion.match(a.statement).grounded
+        }.mapNotNull { it.sourceRef }.distinct().take(25).toList() else emptyList()
+        val clocks = if (clockRefs.size in 2..24 && clockRefs.distinctBy { it.substringBefore('#') }.size <= 8)
+            recallClocks?.invoke(memoryId, clockRefs).orEmpty() else emptyMap()
         val ranked = AtomicMemoryRecallEngine.recall(
+            mentionClocks = clocks,
             intent = intent,
             semanticScores = semantic, semanticThreshold = semanticThreshold,
             atoms = pool,

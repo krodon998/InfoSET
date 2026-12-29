@@ -259,11 +259,11 @@ internal fun atomPage(
 
 /** Only identifiers, stamps and bounded excerpts leave the Room read. Never retain the message
  * object or its model snapshots, tool calls and attachments across suspension. */
-internal data class AtomTurn(val id: String, val role: String, val millis: Long, val line: EvidenceLine?) {
-    fun mark() = AtomMark(id, role, millis, line?.stamp)
+internal data class AtomTurn(val id: String, val role: String, val millis: Long, val line: EvidenceLine?, val evidenceAt: Long? = millis) {
+    fun mark() = AtomMark(id, role, millis, line?.stamp, evidenceAt)
 }
 
-internal data class AtomMark(val id: String, val role: String, val millis: Long, val stamp: String?)
+internal data class AtomMark(val id: String, val role: String, val millis: Long, val stamp: String?, val evidenceAt: Long? = millis)
 
 internal data class AtomRead(
     val from: Int,
@@ -349,8 +349,7 @@ internal fun pageCandidates(
     plan: AtomizationPlan, lines: Map<Int, EvidenceLine>, digest: WindowDigest, useModel: Boolean, prior: String,
 ): List<AtomCandidate> = lines.flatMap { (i, line) ->
     if (i < 0) return@flatMap emptyList()
-    val nearby = lines.filterKeys { it in (i - 8)..(i + 2) }.values.joinToString(" ") { it.text }
-    val contextual = contextQuote(line.text, "$prior $nearby " + digest.summary)
+    val previousActual = lines.filterKeys { it in (i - 2) until i }.toSortedMap().values.joinToString("\n") { it.text }
     val local = !useModel || digest.localOnly
     val entries = if (local) line.text.split('。', '\n', '！', '；').map(String::trim)
         .filter { it.length in 3..240 }.map { WindowEvidenceEntry(i, it, null, null) }
@@ -358,19 +357,20 @@ internal fun pageCandidates(
     entries.flatMap { entry ->
         val quote = entry.quote
         val label = entry.label
-        val topic = if (contextual && label?.topic != "创作设定")
-            EvidenceLabel("聊天上下文", label?.confidence ?: if (local) .95 else .90) else label
         val bundle = entry.bundle
+        val scope = atomStoryScope(line.text, quote, previousActual, bundle?.context.orEmpty().mapNotNull { lines[it.n]?.text })
+        val topic = if (scope == AtomStoryScope.FICTION && label?.topic != "创作设定")
+            EvidenceLabel("聊天上下文", label?.confidence ?: if (local) .95 else .90) else label
         val grounded = buildEvidence(i, quote, lines, bundle)
         if (grounded == null) emptyList() else {
-            val verified = entry.key in digest.verifiedSemanticKeys &&
+            val verified = scope != AtomStoryScope.UNCERTAIN && entry.key in digest.verifiedSemanticKeys &&
                 semanticInterpretationSafe(bundle?.interpretation, quote, grounded.first.map { it.quote }, line.speaker ?: "隐") != null
             val proposed = if (verified) semanticInterpretationSafe(bundle?.interpretation, quote,
-                grounded.first.map { it.quote }, line.speaker ?: "隐") else grounded.second
+                grounded.first.map { it.quote }, line.speaker ?: "隐") else grounded.second.takeUnless { scope == AtomStoryScope.UNCERTAIN }
             plan.candidates(line.source, quote, line.speaker, selected = !local && topic != null, label = topic,
                 context = grounded.first, interpretation = proposed, stamp = line.stamp,
                 semanticVerified = verified, suggestion = semanticTextClean(bundle?.interpretation))
-                .map { row -> if (useModel && row.interpretation == null) row.copy(needsInterpretation = true,
+                .map { row -> if (scope == AtomStoryScope.UNCERTAIN || useModel && row.interpretation == null) row.copy(needsInterpretation = true,
                     modelInterpretationReview = !local && topic != null) else row }
                 .filterNot { it.action == "skip" || local && (it.reviewLane() == AtomLane.QUIET ||
                     line.speaker != null && it.action == "create") }

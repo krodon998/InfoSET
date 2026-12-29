@@ -131,7 +131,7 @@ class MemoryUniverseV85ReviewScopeComposeTest {
         compose.onNodeWithTag("memory.review.scope.confirm").assertIsDisplayed()
         compose.waitUntil(8_000) {
             compose.onAllNodes(hasTestTag("memory.review.budget.summary") and
-                androidx.compose.ui.test.hasText("未开启每日费用上限", substring = true)).fetchSemanticsNodes().isNotEmpty()
+                androidx.compose.ui.test.hasText("未设置每日或本轮跨日上限", substring = true)).fetchSemanticsNodes().isNotEmpty()
         }
         capture("InfoSET-V85-production-whole-disclosure", dialog = true)
         compose.onNodeWithText("取消").performClick()

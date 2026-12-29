@@ -82,18 +82,18 @@ internal data class ReviewPageBudget private constructor(
     }
 }
 
-internal fun reviewPageDemand(atom: MemoryAtom, recoveredEvidence: String? = null): ReviewPageDemand {
+internal fun reviewPageDemand(atom: MemoryAtom, recoveredEvidence: String? = null, evidenceClock: kotlinx.serialization.json.JsonArray? = null): ReviewPageDemand {
     // Match galaxyAuditInput's complete statement and other bounded fields. Count JSON escaping rather than
     // relying on the plain-text length; fixed skeleton accounts for field names/ordinals.
     val tokens = listOf(atom.statement, recoveredEvidence ?: atom.reviewEvidence().orEmpty(), atom.topic.orEmpty().take(60),
         atom.tags.joinToString().take(160), atom.event.orEmpty().take(80), atom.people.joinToString("、").take(160),
-        atom.place.orEmpty().take(80)).sumOf { ContextComposer.estimateTextTokens(JsonPrimitive(it).toString()).toLong() }
+        atom.place.orEmpty().take(80), evidenceClock?.toString().orEmpty()).sumOf { ContextComposer.estimateTextTokens(JsonPrimitive(it).toString()).toLong() }
     return ReviewPageDemand(tokens + 128L, REVIEW_ROW_OUTPUT,
-        atom.statement.length.toLong() + (recoveredEvidence?.length ?: minOf(MAX_ATOM_EVIDENCE, atom.sourceExcerpt.orEmpty().length)) + 640L, 1)
+        atom.statement.length.toLong() + (recoveredEvidence?.length ?: minOf(MAX_ATOM_EVIDENCE, atom.sourceExcerpt.orEmpty().length)) + (evidenceClock?.toString()?.length ?: 0) + 640L, 1)
 }
 
-internal fun reviewPageDemand(rows: Iterable<MemoryAtom>, recoveredEvidence: Map<String, String> = emptyMap()): ReviewPageDemand =
-    rows.fold(ReviewPageDemand()) { total, atom -> total + reviewPageDemand(atom, recoveredEvidence[atom.id]) }
+internal fun reviewPageDemand(rows: Iterable<MemoryAtom>, recoveredEvidence: Map<String, String> = emptyMap(), evidenceClocks: Map<String, kotlinx.serialization.json.JsonArray> = emptyMap()): ReviewPageDemand =
+    rows.fold(ReviewPageDemand()) { total, atom -> total + reviewPageDemand(atom, recoveredEvidence[atom.id], evidenceClocks[atom.id]) }
 
 /** Consecutive page validation preserves order and eligible neighbour pairs, within
  * the same shared per-row demand and per-route budget. No source splitting or silent skip.
