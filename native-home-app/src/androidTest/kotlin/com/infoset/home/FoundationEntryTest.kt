@@ -37,6 +37,7 @@ class FoundationEntryTest {
             var passed = false
             while (SystemClock.elapsedRealtime() < deadline) {
                 instrument.runOnMainSync {
+                    if (activity.isDestroyed) fail("Actual launched Activity destroyed during proof: ${activity.proofWatchdog()}")
                     val diagnostic = activity.proofFailureDiagnostic ?: "diagnostic unavailable"
                     assertNull("Proof failed: $diagnostic",
                         findText(activity.window.decorView, "验证失败 · 未确认结果"))
@@ -45,7 +46,16 @@ class FoundationEntryTest {
                 if (passed) break
                 SystemClock.sleep(100)
             }
-            assertTrue("Actual native A/B/C generation round trip did not finish", passed)
+            if (!passed) {
+                // Preserve the actual failure screen and worker evidence before finish.
+                val failedScreen = instrument.uiAutomation.takeScreenshot()
+                failedScreen?.let {
+                    try { File(context.cacheDir, "native-home-foundation-timeout.png").outputStream().use { out ->
+                        it.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    } } finally { it.recycle() }
+                }
+            }
+            assertTrue("Actual native A/B/C generation round trip did not finish: ${activity.proofWatchdog()}", passed)
             instrument.waitForIdleSync()
             val screenshot = instrument.uiAutomation.takeScreenshot()
                 ?: error("Actual emulator screenshot unavailable")

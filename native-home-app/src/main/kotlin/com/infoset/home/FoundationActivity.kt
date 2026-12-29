@@ -28,6 +28,22 @@ class FoundationActivity : Activity() {
     // Debug-only synthetic proof: only fixed phase, exception classes and code locations.
     @Volatile var proofFailureDiagnostic: String? = null
         private set
+    @Volatile private var proofPhase = "NOT_STARTED"
+    @Volatile private var proofWorker: Thread? = null
+
+    // Synthetic/debug-only evidence: fixed stage names and code locations, never
+    // exception messages, filesystem paths, keys, identifiers or record bodies.
+    fun proofWatchdog(): String {
+        val worker = proofWorker
+        val frames = worker?.stackTrace?.take(16)?.joinToString(" <- ") {
+            "${it.className}.${it.methodName}:${it.lineNumber}"
+        } ?: "no worker"
+        return "phase=$proofPhase worker=${worker?.state} stack=$frames"
+    }
+    private fun markPhase(label:String) {
+        proofPhase = label
+        android.util.Log.i("NativeHomeProof", label)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -79,9 +95,12 @@ class FoundationActivity : Activity() {
         if (!run.isEnabled) return
         run.isEnabled = false
         proofFailureDiagnostic = null
+        markPhase("QUEUED")
         status.text = "正在验证"
         details.text = "创建独立空白实例…"
         executor.execute {
+            proofWorker = Thread.currentThread()
+            markPhase("CREATE_PRIVATE_ROOT")
             val runRoot = File(noBackupFilesDir, "synthetic-foundation/" + UUID.randomUUID().toString())
             var passed = false
             var phase = "create-private-root"
@@ -89,6 +108,7 @@ class FoundationActivity : Activity() {
                 check(runRoot.mkdirs())
                 FoundationJourney.run(runRoot) { label ->
                     phase = label // fixed synthetic progress labels only
+                    markPhase(label)
                     runOnUiThread { if (!isFinishing && !isDestroyed) details.text = label }
                 }
                 passed = true
@@ -102,12 +122,15 @@ class FoundationActivity : Activity() {
                 }.joinToString("; caused by ")
                 proofFailureDiagnostic = "$phase: $failures"
             } finally {
+                markPhase("CLEANUP")
                 // Synthetic proof files are not a future restore fixture. Delete only this freshly created root.
                 if (runRoot.exists() && !runRoot.deleteRecursively()) {
                     passed = false
                     if (proofFailureDiagnostic == null) proofFailureDiagnostic = "SYNTHETIC_CLEANUP_FAILED"
                 }
                 val outcome = passed
+                proofWorker = null
+                markPhase(if (outcome) "WORKER_COMPLETE" else "WORKER_FAILED")
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed) {
                         status.text = if (outcome) "验证通过 · 2 次恢复" else "验证失败 · 未确认结果"
@@ -115,7 +138,8 @@ class FoundationActivity : Activity() {
                             "原生写入 → 原生备份 → 恢复\n第三修订 → 原生再备份 → 恢复\n精确旧批注、密信权限、删证据、模型身份、未知费用均已核对。"
                         } else "未达成全部断言。不报告成功，也不会激活任何真实资料。"
                         run.isEnabled = true
-                    }
+                        markPhase(if (outcome) "UI_PROOF_COMPLETE" else "UI_PROOF_FAILED")
+                    } else markPhase("ACTIVITY_DESTROYED_BEFORE_UI_OUTCOME")
                 }
             }
         }
