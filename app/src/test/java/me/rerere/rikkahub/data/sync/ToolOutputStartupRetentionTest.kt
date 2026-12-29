@@ -30,4 +30,24 @@ class ToolOutputStartupRetentionTest {
             assertFalse(BackupManager.ATTACHMENT_FOLDERS.contains(ToolOutputStartupRetention.RETAINED))
         } finally { root.deleteRecursively() }
     }
+    @Test fun failedRenameSelectsDifferentNamespaceAndKeepsOldResultsUntouched() {
+        val root = Files.createTempDirectory("output-withdraw-fail").toFile()
+        try {
+            val files = File(root,"files").apply { mkdirs() }
+            val privateRoot = File(root,"no_backup").apply { mkdirs() }
+            val live = File(files,"tool_outputs").apply { mkdirs() }
+            val old = File(live,"old.txt").apply { writeText("never remount") }
+            val first = ToolOutputStartupRetention.select(files, privateRoot) { _, _ -> throw java.io.IOException("fixture failure") }
+            assertTrue(first.withdrawalFailed)
+            assertNotEquals(live, first.live)
+            assertTrue(first.live.toPath().startsWith(privateRoot.toPath()))
+            assertFalse(first.live.exists())
+            first.live.mkdirs(); File(first.live,"new.txt").writeText("new session")
+            val later = ToolOutputStartupRetention.select(files, privateRoot) { _, _ -> throw java.io.IOException("fixture failure") }
+            assertNotEquals(first.live, later.live)
+            assertFalse(File(later.live,"new.txt").exists())
+            assertEquals("never remount", old.readText())
+            assertEquals("new session", File(first.live,"new.txt").readText())
+        } finally { root.deleteRecursively() }
+    }
 }

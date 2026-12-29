@@ -96,7 +96,9 @@ internal object MigrationWorkspaceDraft {
             if (!contained(path)) { fail("ALIAS_OR_MOUNT", relative); return }
             if (relative.isNotEmpty() && !validRelative(relative)) { fail("UNREPRESENTABLE_PATH", relative); return }
             val info = try { identify(file) } catch (_: Exception) { fail("FILE_IDENTITY_UNAVAILABLE", relative); return }
-            if (info.device != baseline.device || !seen.add(info.device to info.inode)) { fail("ALIAS_OR_MOUNT", relative); return }
+            if (info.device != baseline.device) { fail("ALIAS_OR_MOUNT", relative); return }
+            if (Files.isRegularFile(path, NOFOLLOW_LINKS) && info.links != 1L) { fail("SPECIAL_OR_HARDLINK", relative); return }
+            if (!seen.add(info.device to info.inode)) { fail("ALIAS_OR_MOUNT", relative); return }
             if (Files.isDirectory(path, NOFOLLOW_LINKS)) {
                 if (relative.isNotEmpty()) output += TreeEntry(relative, file, true, info)
                 val children = file.listFiles() ?: run { fail("DIRECTORY_UNREADABLE", relative); return }
@@ -289,6 +291,25 @@ internal object MigrationWorkspaceDraft {
                     problems += Problem("UNKNOWN_RETAINED_OUTPUT_PATH", e.path); continue
                 }
                 outputCandidates += Domain.TOOL_OUTPUTS_RETAINED to e
+            }
+        }
+        // A failed atomic withdrawal leaves the original directory untouched,
+        // and both live writer and local bind point at a new private namespace.
+        // Prior fallback sessions are never mounted again; preserve bytes with
+        // the same no-grant reference reconciliation as retained batches.
+        privateBase.listFiles()?.filter { it.name.startsWith(ToolOutputStartupRetention.FALLBACK_PREFIX) }?.sortedBy { it.name }?.forEach { fallback ->
+            scope.checkpoint()
+            val id = fallback.name.removePrefix(ToolOutputStartupRetention.FALLBACK_PREFIX)
+            if (!runCatching { UUID.fromString(id).toString() == id }.getOrDefault(false)) {
+                problems += Problem("UNKNOWN_OUTPUT_FALLBACK_ROOT", fallback.name)
+            } else {
+                problems += Problem("OUTPUT_STARTUP_CUSTODY_FALLBACK", id)
+                val tree = inventory(fallback, privateBase, mountSet, ::stamp)
+                problems += tree.blockers
+                for (entry in tree.entries) {
+                    if (entry.directory || !validOutput(entry.path)) { problems += Problem("UNKNOWN_OUTPUT_PATH", "fallback/$id/${entry.path}"); continue }
+                    outputCandidates += Domain.TOOL_OUTPUTS_RETAINED to entry.copy(path = "fallback/$id/${entry.path}")
+                }
             }
         }
         val multiplicity = outputCandidates.groupingBy { it.second.source.name }.eachCount()

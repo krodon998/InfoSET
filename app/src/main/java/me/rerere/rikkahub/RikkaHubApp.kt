@@ -88,12 +88,10 @@ class RikkaHubApp : Application() {
         }
         // Withdraw stale globally mounted output access before any tools/workers
         // can read it. Retain only in private, unmounted migration quarantine.
-        try {
-            ToolOutputStartupRetention.withdrawLiveMount(filesDir, noBackupFilesDir)
-        } catch (failure: Exception) {
-            Log.e(TAG, "Migration output custody unavailable; stale tool mount not enabled", failure)
-            Toast.makeText(this, "旧工具结果保全失败，未启动工具。请保留原应用数据并检查存储。", Toast.LENGTH_LONG).show()
-            throw IllegalStateException("TOOL_OUTPUT_RETENTION_FAILED", failure)
+        val toolOutputStartup = ToolOutputStartupRetention.initialize(filesDir, noBackupFilesDir)
+        if (toolOutputStartup.withdrawalFailed) {
+            Log.w(TAG, "TOOL_OUTPUT_RETENTION_FAILED: isolated new tool output mount selected")
+            Toast.makeText(this, "旧工具结果未能归档，原件已保留。本次使用独立工具目录，请检查存储。", Toast.LENGTH_LONG).show()
         }
         startKoin {
             androidLogger()

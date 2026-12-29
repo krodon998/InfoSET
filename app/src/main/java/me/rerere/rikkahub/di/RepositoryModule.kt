@@ -4,6 +4,7 @@ import android.content.Context
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.files.FileFolders
+import me.rerere.rikkahub.data.sync.ToolOutputStartupRetention
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.memory.MemoryAtomEditService
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
@@ -387,7 +388,7 @@ val repositoryModule = module {
                     target = "/builtin_skills",
                 ),
                 WorkspaceBindMount(
-                    source = File(context.filesDir, FileFolders.TOOL_OUTPUTS).apply { mkdirs() },
+                    source = ToolOutputStartupRetention.liveDirectory().apply { mkdirs() },
                     target = "/tool_outputs",
                 ),
                 WorkspaceBindMount(
