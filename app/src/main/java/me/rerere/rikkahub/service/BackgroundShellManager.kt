@@ -146,8 +146,8 @@ class BackgroundShellManager(
         require(running < MAX_RUNNING_PER_CONVERSATION) {
             "$running background commands are already running. Wait for one to finish or stop one with workspace_shell_kill."
         }
-        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.enter()
         val id = newId()
+        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.enter()
         val backgroundCommand = try {
             workspaceRepository.startBackgroundCommand(workspaceId, command, cwd, id)
         } catch (failure: Throwable) {

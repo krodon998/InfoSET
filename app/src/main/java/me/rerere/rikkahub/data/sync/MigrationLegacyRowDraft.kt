@@ -158,18 +158,30 @@ internal object MigrationLegacyRowDraft {
     internal fun sealDraft(context: Context, snapshot: File, out: File,
         recipient: VerifiedMigrationMailRecipient, generation: String,
         attachments: List<MigrationLegacyFileDraft.CapturedFile> = emptyList(),
-        checkpoint: () -> Unit = {}): MigrationMailSealCodec.Receipt = try {
-        // One-use challenge covers the entire draft. No second envelope can
-        // replay the same pairing or reuse an origin signing key implicitly.
-        MigrationLegacyFileDraft.verifyStaging(attachments)
-        withGroups(context, snapshot, generation, checkpoint) { groups, _ ->
-            val binding = recipient.claim(context)
-            MigrationMailSealCodec.write(out, binding, recipient.key, recipient.originSigning,
-                groups + MigrationLegacyFileDraft.groups(attachments, generation, checkpoint))
-                .also { recipient.checkTrusted(context) }
-        }.also { MigrationLegacyFileDraft.verifyStaging(attachments) }
-    } catch (failure: Throwable) {
-        out.delete()
-        throw failure
+        checkpoint: () -> Unit = {}): MigrationMailSealCodec.Receipt {
+        val cache = context.cacheDir.canonicalFile.toPath()
+        require(!out.exists() && out.parentFile?.isDirectory == true &&
+            out.canonicalFile.toPath().startsWith(cache) && !Files.isSymbolicLink(out.toPath()))
+        require(attachments.all { file ->
+            file.sourceRoot in BackupManager.ATTACHMENT_FOLDERS &&
+                file.staged.canonicalFile.toPath().startsWith(cache) && !Files.isSymbolicLink(file.staged.toPath()) &&
+                file.relativePath.isNotBlank() && '\\' !in file.relativePath &&
+                file.relativePath.split('/').none { it.isBlank() || it == "." || it == ".." } &&
+                file.bytes >= 0 && file.sha256.matches(Regex("[a-f0-9]{64}"))
+        })
+        return try {
+            // One-use challenge covers the entire draft. No second envelope can
+            // replay the same pairing or reuse an origin signing key implicitly.
+            MigrationLegacyFileDraft.verifyStaging(attachments)
+            withGroups(context, snapshot, generation, checkpoint) { groups, _ ->
+                val binding = recipient.claim(context)
+                MigrationMailSealCodec.write(out, binding, recipient.key, recipient.originSigning,
+                    groups + MigrationLegacyFileDraft.groups(attachments, generation, checkpoint))
+                    .also { recipient.checkTrusted(context) }
+            }.also { MigrationLegacyFileDraft.verifyStaging(attachments) }
+        } catch (failure: Throwable) {
+            out.delete()
+            throw failure
+        }
     }
 }

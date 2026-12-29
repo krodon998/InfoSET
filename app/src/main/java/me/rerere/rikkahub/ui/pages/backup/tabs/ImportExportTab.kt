@@ -27,8 +27,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineStart
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.FileExport
+import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.FileImport
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.sync.BackupCategory
@@ -70,7 +73,11 @@ fun ImportExportTab(
     var migrationPass by remember { mutableStateOf("") }
     var migrationRepeat by remember { mutableStateOf("") }
     var migrationExporting by remember { mutableStateOf(false) }
+    var migrationLaunchPending by remember { mutableStateOf(false) }
+    var migrationCancelRequested by remember { mutableStateOf(false) }
+    var migrationJob by remember { mutableStateOf<Job?>(null) }
     val migrationProgress by vm.migrationPreparationProgress.collectAsStateWithLifecycle()
+    val ordinaryProgress by vm.ordinaryBackupProgress.collectAsStateWithLifecycle()
     var showImportConfirmDialog by remember { mutableStateOf(false) }
     var deepSeekImportResult by remember { mutableStateOf<DeepSeekImportResult?>(null) }
     var deepSeekImportPreview by remember { mutableStateOf<DeepSeekImportScan?>(null) }
@@ -117,25 +124,40 @@ fun ImportExportTab(
     val migrationSave = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip")
     ) { uri ->
+        migrationLaunchPending = false
         val pass = migrationPass.toCharArray()
         migrationPass = ""
         migrationRepeat = ""
         showMigrationDialog = false
-        if (uri == null) pass.fill('\u0000') else scope.launch {
+        if (uri == null) pass.fill('\u0000') else {
             migrationExporting = true
-            try {
-                val blockers = vm.exportMigrationPreparation(context.contentResolver, uri, pass)
-                toaster.show("加密准备包已保存并校验；仍有 $blockers 类整家迁入阻断项，不能替代普通备份。",
-                    type = ToastType.Success)
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: Exception) {
-                toaster.show("搬家准备包未完成，请保留旧家、核对恢复码、独立口令或剩余空间。",
-                    type = ToastType.Error)
-            } finally {
-                pass.fill('\u0000')
-                migrationExporting = false
+            migrationCancelRequested = false
+            migrationJob = scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    val blockers = vm.exportMigrationPreparation(context.contentResolver, uri, pass)
+                    toaster.show("加密准备包已保存并校验；仍有 $blockers 类整家迁入阻断项，不能替代普通备份。",
+                        type = ToastType.Success)
+                } catch (cancel: CancellationException) {
+                    if (migrationCancelRequested) toaster.show("已停止准备。若保存位置留下未完成的文件，请不要使用；旧家未迁动。")
+                    throw cancel
+                } catch (error: Exception) {
+                    val detail = when ((error as? me.rerere.rikkahub.data.sync.MigrationFenceException)?.reason) {
+                        "MIGRATION_WORK_STILL_ACTIVE" -> "家中仍有任务正在进行，待完成后重试。"
+                        "MIGRATION_UNFLUSHED_EDITOR_DATA" -> "有未保存的编辑，请先保存。"
+                        "MIGRATION_SOURCE_CHANGED" -> "清点期间资料发生变化，请重试。"
+                        "MIGRATION_ARCHIVE_SPACE_INSUFFICIENT", "MIGRATION_DISK_SPACE_INSUFFICIENT", "MIGRATION_STAGING_DISK_BUDGET" -> "可用空间不足，请先腾出空间。"
+                        "MIGRATION_SOURCE_ALIAS", "MIGRATION_WATCH_LIMIT" -> "发现尚未覆盖的本地资料形态，准备未完成。"
+                        else -> "请核对恢复码、独立口令或剩余空间。"
+                    }
+                    toaster.show("搬家准备包未完成，旧家仍保留。$detail", type = ToastType.Error)
+                } finally {
+                    pass.fill('\u0000')
+                    migrationExporting = false
+                    migrationCancelRequested = false
+                    migrationJob = null
+                }
             }
+            migrationJob?.start()
         }
     }
 
@@ -147,7 +169,7 @@ fun ImportExportTab(
         }
         SoftwareAlertDialog(
             properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
-            onDismissRequest = { dismissMigration() },
+            onDismissRequest = { if (!migrationLaunchPending) dismissMigration() },
             title = { Text("独立搬家准备包") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -163,12 +185,19 @@ fun ImportExportTab(
                 }
             },
             confirmButton = {
-                TextButton(enabled = migrationPass.length >= 12 && migrationPass == migrationRepeat,
+                TextButton(enabled = !migrationLaunchPending && migrationPass.length >= 12 && migrationPass == migrationRepeat,
                     onClick = {
-                        migrationSave.launch("infoset_migration_preparation_" + java.util.UUID.randomUUID() + ".zip")
+                        migrationLaunchPending = true
+                        try {
+                            migrationSave.launch("infoset_migration_preparation_" + java.util.UUID.randomUUID() + ".zip")
+                        } catch (_: Exception) {
+                            migrationLaunchPending = false
+                            dismissMigration()
+                            toaster.show("无法打开保存位置，请重试。", type = ToastType.Error)
+                        }
                     }) { Text("生成准备包") }
             },
-            dismissButton = { TextButton(onClick = { dismissMigration() }) { Text("取消") } },
+            dismissButton = { TextButton(enabled = !migrationLaunchPending, onClick = { dismissMigration() }) { Text("取消") } },
         )
     }
 
@@ -317,7 +346,7 @@ fun ImportExportTab(
                 supportingContent = {
                     Text(
                         if (isExporting) {
-                            stringResource(R.string.backup_page_exporting)
+                            if (ordinaryProgress.isNotBlank()) ordinaryProgress else stringResource(R.string.backup_page_exporting)
                         } else {
                             stringResource(R.string.backup_page_export_desc)
                         }
@@ -359,6 +388,14 @@ fun ImportExportTab(
                 supportingContent = { Text(if (migrationExporting) migrationProgress.ifBlank { "正在核验保存…" }
                     else "独立于普通备份；清点阻断，含已支持的资料和密封分区") },
                 leadingContent = { BackupActionIcon(HugeIcons.FileExport, loading = migrationExporting) },
+            )
+            if (migrationExporting) item(
+                onClick = if (!migrationCancelRequested) {
+                    { migrationCancelRequested = true; migrationJob?.cancel() }
+                } else null,
+                headlineContent = { Text(if (migrationCancelRequested) "正在停止" else "取消准备") },
+                supportingContent = { Text("当前数据库操作可能需要短暂时间结束") },
+                leadingContent = { BackupActionIcon(HugeIcons.Cancel01, loading = migrationCancelRequested) },
             )
         }
 

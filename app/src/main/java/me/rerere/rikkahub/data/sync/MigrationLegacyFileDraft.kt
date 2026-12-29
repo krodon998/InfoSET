@@ -6,6 +6,7 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.security.MessageDigest
 
 /** Old-source draft for known content attachments only. No provider secrets,
  * runtime grants, app-private keys, unknown directories or incomplete downloads.
@@ -70,11 +71,14 @@ internal object MigrationLegacyFileDraft {
             for (file in files) {
                 val segmentCount = if (file.bytes == 0L) 1L else (file.bytes - 1) / CHUNK_BYTES + 1
                 require(segmentCount <= MigrationMailSealCodec.MAX_GROUPS - size)
+                val digest = MessageDigest.getInstance("SHA-256")
+                var nextOffset = 0L
                 for (part in 0 until segmentCount.toInt()) {
                     val start = part * CHUNK_BYTES
                     val sizeBytes = minOf(CHUNK_BYTES, file.bytes - start)
                     add { output ->
                         checkpoint()
+                        check(start == nextOffset) { "Draft file chunks must be emitted once in order" }
                         require(file.staged.isFile && file.staged.length() == file.bytes)
                         output.writeUTF(FORMAT)
                         output.writeUTF(generation)
@@ -97,9 +101,16 @@ internal object MigrationLegacyFileDraft {
                                     val n = minOf(remaining, buffer.size.toLong()).toInt()
                                     input.readFully(buffer, 0, n)
                                     output.write(buffer, 0, n)
+                                    digest.update(buffer, 0, n)
                                     remaining -= n
                                 }
                             } finally { buffer.fill(0) }
+                        }
+                        nextOffset = Math.addExact(nextOffset, sizeBytes)
+                        if (part == segmentCount.toInt() - 1) {
+                            check(nextOffset == file.bytes && digest.digest().joinToString("") { "%02x".format(it) } == file.sha256) {
+                                "Draft file changed during emission"
+                            }
                         }
                     }
                 }

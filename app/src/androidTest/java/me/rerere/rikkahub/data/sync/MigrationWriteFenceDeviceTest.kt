@@ -70,13 +70,18 @@ class MigrationWriteFenceDeviceTest {
         fixture { context, database, settings, source ->
             val dbSnapshot = File(context.cacheDir, "snapshot.db")
             val staged = File(context.cacheDir, "copy")
-            val captured = MigrationWriteFence.withFrozenSnapshot(context, database, settings) { scope ->
+            val progress = java.util.Collections.synchronizedList(mutableListOf<MigrationFenceProgress>())
+            val captured = MigrationWriteFence.withFrozenSnapshot(context, database, settings,
+                onProgress = { progress += it }) { scope ->
                 scope.stageFile(source, staged)
                 scope.stageDatabaseSnapshot(dbSnapshot)
                 scope.checkpoint()
                 "done"
             }
             assertEquals("done", captured.value)
+            assertTrue(progress.map { it.phase }.containsAll(
+                listOf("ESTIMATE", "HASH_BEFORE", "STAGE_RAW", "STAGE_DATABASE", "HASH_AFTER", "VERIFY_STAGED", "VALIDATED_LOCAL")))
+            assertTrue(progress.any { it.estimatedSourceBytes != null && it.captureTimeoutMs != null })
             assertEquals(1, captured.proof.stagedFiles)
             assertTrue(captured.proof.localInputs.scopeComplete)
             assertTrue(captured.proof.localInputs.databaseSnapshotStaged)

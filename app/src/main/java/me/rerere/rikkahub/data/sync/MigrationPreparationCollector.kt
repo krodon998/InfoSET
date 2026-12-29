@@ -54,7 +54,9 @@ internal class MigrationPreparationCollector(
             val cancellation = currentCoroutineContext()
             try {
                 progress("检查家中正在运行的任务")
-                val captured = MigrationWriteFence.withFrozenSnapshot(context, database, settingsStore) { scope ->
+                val captured = MigrationWriteFence.withFrozenSnapshot(context, database, settingsStore,
+                    onProgress = { frame -> progress(progressText(frame)) }
+                ) { scope ->
                     val captureCancellation = currentCoroutineContext()
                     val snapshot = File(staging, "inventory.db")
                     progress("盘点数据库")
@@ -192,8 +194,15 @@ internal class MigrationPreparationCollector(
                 // Fence has safely released. Only immutable cache fragments are
                 // read in the potentially long archive compression and save path.
                 progress("核对准备包内容")
+                // Outer archive and already staged immutable files coexist.
+                // Reserve space conservatively before writing; later provider
+                // errors still fail read-back validation rather than claim success.
+                val expectedArchive = stage.parts.fold(0L) { total, part -> Math.addExact(total, part.file.length()) }
+                val reserve = Math.addExact(expectedArchive, expectedArchive / 20 + 32L * 1024 * 1024)
+                if (context.cacheDir.usableSpace < reserve) throw MigrationFenceException("MIGRATION_ARCHIVE_SPACE_INSUFFICIENT")
                 MigrationPartWriter(ProtectedBackupArchive.output(archive, recoveryCode)).use { writer ->
-                    for (part in stage.parts) {
+                    for ((index, part) in stage.parts.withIndex()) {
+                        progress("封装已核对资料 ${index + 1}/${stage.parts.size}")
                         val receipt = writer.part(part.domain, part.file.inputStream(), part.opaque) {
                             cancellation.ensureActive()
                         }
@@ -225,6 +234,22 @@ internal class MigrationPreparationCollector(
                 staging.deleteRecursively()
             }
         }
+
+    private fun progressText(frame: MigrationFenceProgress): String {
+        fun mib(bytes: Long) = (bytes / (1024L * 1024)).toString() + " MiB"
+        val description = when (frame.phase) {
+            "ESTIMATE" -> "估算本地资料"
+            "HASH_BEFORE" -> "核对迁出前的资料"
+            "STAGE_DATABASE" -> "拍摄数据库快照"
+            "STAGE_RAW" -> "暂存资料"
+            "HASH_AFTER" -> "确认期间资料未变"
+            "VERIFY_STAGED" -> "复核已暂存资料"
+            "VALIDATED_LOCAL" -> "本地切点已核对"
+            else -> "核对本地资料"
+        }
+        val size = frame.estimatedSourceBytes?.let { "，预计 ${mib(it)}" }.orEmpty()
+        return "$description · ${mib(frame.bytesProcessed)}$size · 剩余 ${mib(frame.stagingFreeBytes)}"
+    }
 
     private fun databaseInventory(snapshot: File): Pair<Int, List<MigrationSourceInventory>> {
         val configuration = SQLiteConfiguration.configure(context,

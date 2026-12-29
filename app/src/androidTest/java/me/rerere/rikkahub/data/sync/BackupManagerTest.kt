@@ -133,6 +133,9 @@ class BackupManagerTest {
             }
             val localSettings = SettingsStore(disk, scope)
             val backup = BackupManager(context, liveDatabase, localSettings, JsonInstant)
+            val attachment = File(context.filesDir, "upload/synthetic-unexported.txt")
+            attachment.parentFile!!.mkdirs()
+            attachment.writeText("retained-but-not-yet-captured")
             val pass = "synthetic-private-pass".toCharArray()
             val phases = mutableListOf<String>()
             val start = android.os.SystemClock.elapsedRealtime()
@@ -150,6 +153,15 @@ class BackupManagerTest {
                         MigrationPreparationCollector.expectedTables.map { "room/$it" }))
                     assertNull(zip.getEntry(DatabaseBackup.ARCHIVE_DATABASE))
                     assertTrue(manifest.parts.isNotEmpty())
+                    val proofPart = manifest.parts.first { it.domain == "cutoff/count-only" }
+                    val proof = JsonInstant.decodeFromString<MigrationCutoffReceipt>(
+                        zip.getInputStream(zip.getEntry(proofPart.entry)).bufferedReader().use { it.readText() })
+                    assertEquals(manifest.generation, proof.generation)
+                    assertFalse(proof.allWritersProven)
+                    assertTrue(proof.localInputs.databaseSnapshotStaged)
+                    assertTrue(proof.localInputs.declaredRawInputs > 0)
+                    assertTrue(proof.localInputs.missingRequiredRawInputs > 0)
+                    assertFalse(proof.localInputs.scopeComplete)
                     for (receipt in manifest.parts) {
                         val bytes = zip.getInputStream(zip.getEntry(receipt.entry)).use { it.readBytes() }
                         assertEquals(receipt.bytes, bytes.size.toLong())
@@ -166,6 +178,38 @@ class BackupManagerTest {
             } finally {
                 result.archive.delete()
             }
+        } finally { scope.cancel() }
+    }
+
+    @Test fun preparationNeverPublishesUnclassifiedOrdinaryMaterialWhenMailExists() = runBlocking {
+        val scope = AppScope()
+        val marker = "SYNTHETIC_UNOPENED_PRIVATE_MAIL_BODY"
+        liveDatabase.mailboxLetterDao().insert(mailboxLetter("fixture-sealed", marker).copy(
+            unlockAt = System.currentTimeMillis() + 24 * 60 * 60 * 1000L,
+        ))
+        try {
+            val disk = androidx.datastore.preferences.core.PreferenceDataStoreFactory.create(scope = scope) {
+                File(directory, "sealed-preparation.preferences_pb")
+            }
+            val localSettings = SettingsStore(disk, scope)
+            val backup = BackupManager(context, liveDatabase, localSettings, JsonInstant)
+            val result = backup.createMigrationPreparation("distinct-synthetic-pass".toCharArray()) {}
+            try {
+                ProtectedBackupArchive.read(result.archive, context.cacheDir,
+                    { BackupRecoveryKeyStore(context).read() }, requireProtected = true) { zip ->
+                    val manifest = JsonInstant.decodeFromString<MigrationPreparationManifest>(
+                        zip.getInputStream(zip.getEntry(MigrationPreparationManifest.ENTRY)).bufferedReader().use { it.readText() })
+                    assertFalse(manifest.migrationReady)
+                    assertTrue("SEALED_MAIL_AND_SOURCE_PARTITION_NOT_VERIFIED" in manifest.blockers)
+                    assertFalse(manifest.parts.any { it.domain in setOf("settings/portable", "preferences/historical-only") })
+                    for (entry in zip.entries().toList()) {
+                        assertFalse(zip.getInputStream(entry).use { it.readBytes() }.decodeToString().contains(marker))
+                    }
+                }
+                assertTrue(liveDatabase.openHelper.readableDatabase.query("SELECT body FROM mailbox_letters WHERE id='fixture-sealed'").use {
+                    it.moveToFirst() && it.getString(0) == marker
+                })
+            } finally { result.archive.delete() }
         } finally { scope.cancel() }
     }
 

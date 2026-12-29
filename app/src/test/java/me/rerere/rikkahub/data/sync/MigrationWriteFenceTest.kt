@@ -160,6 +160,13 @@ class MigrationWriteFenceTest {
                 MigrationFileStamp(source.length(), hash, source.lastModified(), null)),
                 privateStage, changed, MigrationActivityGate.editorEpoch())
             assertEquals(hash, scope.expectFile(source))
+            // Reject impossible staging allocation before any partial bytes are written.
+            val tooLarge = MigrationWriteFence.Scope("synthetic", mapOf(source.canonicalPath to
+                MigrationFileStamp(Long.MAX_VALUE, hash, source.lastModified(), null)), privateStage,
+                changed, MigrationActivityGate.editorEpoch())
+            assertEquals("MIGRATION_STAGING_DISK_BUDGET",
+                runCatching { tooLarge.stageFile(source, target) }.exceptionOrNull()?.message)
+            assertFalse(target.exists())
             scope.declareRawInput(source)
             val missing = scope.finishLocalCoverage()
             assertEquals(1, missing.missingRequiredRawInputs)

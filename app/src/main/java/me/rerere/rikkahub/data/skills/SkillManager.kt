@@ -37,9 +37,9 @@ class SkillManager(
      * 确保内置技能已从 assets 解压到 [getBuiltinSkillsDir]，每个进程只检查一次。
      */
     fun ensureBuiltinSkillsExtracted() {
+        if (builtinExtracted) return
         val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.beginLocalMutation()
         try {
-        if (builtinExtracted) return
         synchronized(builtinLock) {
             if (builtinExtracted) return
             builtinExtracted = runCatching {

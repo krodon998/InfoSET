@@ -23,3 +23,5 @@ adb shell am instrument -w -r -e class me.rerere.rikkahub.data.sync.MigrationWri
 grep -Eq '^OK \([1-9][0-9]* tests?\)' "$dir/fence-device.txt"
 adb shell am instrument -w -r -e class me.rerere.rikkahub.data.sync.MigrationMailSealInspectionTest "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$dir/mail-device.txt"
 grep -Eq '^OK \([1-9][0-9]* tests?\)' "$dir/mail-device.txt"
+adb shell am instrument -w -r -e class 'me.rerere.rikkahub.data.sync.BackupManagerTest#preparationNeverPublishesUnclassifiedOrdinaryMaterialWhenMailExists' "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$dir/sealed-preparation.txt"
+grep -Eq '^OK \(1 test\)' "$dir/sealed-preparation.txt"

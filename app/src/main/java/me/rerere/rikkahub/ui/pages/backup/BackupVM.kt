@@ -130,25 +130,33 @@ class BackupVM(
         webDavSync.deleteBackupFile(settings.value.webDavConfig, item)
     }
 
+    val ordinaryBackupProgress = MutableStateFlow("")
+
     suspend fun exportToFile(): File = diagnose("本地备份导出失败") {
         val file = webDavSync.prepareBackupFile(
             BackupSelection(
                 categories = localBackupCategories.value,
                 appIds = localBackupApps.value.map(InfoSetBackupApp::appId),
             )
-        )
+        ) { ordinaryBackupProgress.value = it }
         file
     }
 
     /** Commit the reminder only after the selected external document is verified. */
     suspend fun exportToDocument(resolver: android.content.ContentResolver, destination: Uri) =
         diagnose("本地备份保存校验失败") {
-            val file = exportToFile()
+            var file: File? = null
             try {
-                me.rerere.rikkahub.data.sync.BackupDocumentWriter.writeVerified(file, resolver, destination)
+                val exported = exportToFile()
+                file = exported
+                me.rerere.rikkahub.data.sync.BackupDocumentWriter.writeVerified(exported, resolver, destination) {
+                    phase, bytes, total ->
+                    ordinaryBackupProgress.value = "$phase · ${bytes / 1024}/${total / 1024} KiB"
+                }
                 recordBackupTime()
             } finally {
-                file.delete()
+                file?.delete()
+                ordinaryBackupProgress.value = ""
             }
         }
 
@@ -161,7 +169,10 @@ class BackupVM(
             val result = webDavSync.prepareMigration(privatePass) { migrationPreparationProgress.value = it }
             try {
                 migrationPreparationProgress.value = "校验保存位置"
-                me.rerere.rikkahub.data.sync.BackupDocumentWriter.writeVerified(result.archive, resolver, destination)
+                me.rerere.rikkahub.data.sync.BackupDocumentWriter.writeVerified(result.archive, resolver, destination) {
+                    phase, bytes, total ->
+                    migrationPreparationProgress.value = "$phase · ${bytes / (1024 * 1024)}/${total / (1024 * 1024)} MiB"
+                }
                 // Never advance the ordinary backup success reminder for a preparation package.
                 return result.blockers
             } finally {

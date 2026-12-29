@@ -52,8 +52,9 @@ class BackupManager(
     suspend fun createBackup(includeDatabase: Boolean, includeFiles: Boolean): File =
         createBackup(BackupSelection.legacy(includeDatabase, includeFiles))
 
-    suspend fun createBackup(selection: BackupSelection): File = withContext(Dispatchers.IO) {
+    suspend fun createBackup(selection: BackupSelection, progress: (String) -> Unit = {}): File = withContext(Dispatchers.IO) {
         val safeSelection = selection.validated()
+        progress("检查备份范围")
         val recoveryCode = backupKeys.read()
         val timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))
         val archive = File.createTempFile("backup_${timestamp}_", ".zip", context.cacheDir)
@@ -69,8 +70,10 @@ class BackupManager(
                     zip.closeEntry()
                 }
                 if (BackupCategory.APP_DATA in safeSelection.categories) {
+                    progress("拍摄数据库快照")
                     val snapshot = File(staging, SQLiteConfiguration.DATABASE_NAME)
                     createDatabaseSnapshot(snapshot)
+                    progress("整理与校验备份数据")
                     val export = if (safeSelection.isAllApps) {
                         File(staging, "full-export.db").also {
                             schemaVersion = SelectiveDatabaseRestore.exportWholeDatabase(context, snapshot, it)
@@ -81,9 +84,12 @@ class BackupManager(
                             SelectiveDatabaseRestore.exportSelectedApps(context, snapshot, it, safeSelection.appIds)
                         }
                     }
+                    progress("封装数据库")
                     addFile(zip, export, DatabaseBackup.ARCHIVE_DATABASE)
                 }
                 if (BackupCategory.FILES in safeSelection.categories) {
+                    var copied = 0
+                    progress("保存本地附件")
                     for (folder in ATTACHMENT_FOLDERS) {
                         val directory = File(context.filesDir, folder)
                         val files = if (folder in NESTED_ATTACHMENT_FOLDERS) {
@@ -102,9 +108,12 @@ class BackupManager(
                             val relative = file.relativeTo(directory).invariantSeparatorsPath
                             PendingRestore.resolveInside(directory, relative)
                             addFile(zip, file, "$folder/$relative")
+                            copied++
+                            if (copied % 16 == 0) progress("已封装 $copied 个附件")
                         }
                     }
                 }
+                progress("写入备份清单")
                 zip.putNextEntry(ZipEntry(InfoSetBackupManifest.ARCHIVE_PATH))
                 zip.write(
                     json.encodeToString(
