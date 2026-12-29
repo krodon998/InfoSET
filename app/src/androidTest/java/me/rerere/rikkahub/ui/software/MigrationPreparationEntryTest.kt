@@ -22,7 +22,7 @@ import java.io.File
 class MigrationPreparationEntryTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun actualLocalBackupTabShowsDistinctPreparationAndBlocksWithoutConfirmedPassphrase() {
+    @Test fun actualLocalBackupTabShowsDistinctInventoryOnlyPreparation() {
         compose.setContent {
             CompositionLocalProvider(LocalToaster provides rememberToasterState()) {
                 InfosetVisualTheme(night = true) {
@@ -41,7 +41,8 @@ class MigrationPreparationEntryTest {
         }
         entry.performClick()
         compose.onNodeWithText("独立搬家准备包").assertExists()
-        compose.onNodeWithText("生成准备包").assertIsNotEnabled()
+        compose.onNodeWithText("此操作不打开或导出任何主体的私密日记或密封信件", substring = true).assertExists()
+        compose.onNodeWithText("生成准备包").assertIsEnabled()
         compose.onNodeWithText("取消").performClick()
         compose.onNodeWithText("独立搬家准备包").assertDoesNotExist()
     }

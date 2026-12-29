@@ -80,6 +80,11 @@ class JournalMoveTest {
         fun restore(content: ByteArray, restoreActor: String, restoreGeneration: String) =
             JournalPack.restore(target, pass, content.inputStream(), expectedActor = restoreActor,
                 expectedGeneration = restoreGeneration, requireBound = true)
+        assertTrue(runCatching { JournalPack.restore(target, pass, bytes.inputStream()) }.isFailure)
+        assertTrue(runCatching { JournalPack.restore(target, pass, bytes.inputStream(),
+            expectedActor = actor, requireBound = true) }.isFailure)
+        assertTrue(runCatching { JournalPack.restore(target, pass, bytes.inputStream(),
+            expectedActor = actor, expectedGeneration = generation) }.isFailure)
         assertTrue(runCatching { restore(bytes, UUID.randomUUID().toString(), generation) }.isFailure)
         assertTrue(runCatching { restore(bytes, actor, UUID.randomUUID().toString()) }.isFailure)
         assertTrue(runCatching { restore(bytes.copyOf(bytes.size - 1), actor, generation) }.isFailure)

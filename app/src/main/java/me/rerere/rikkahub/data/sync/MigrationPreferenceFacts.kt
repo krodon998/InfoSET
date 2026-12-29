@@ -17,67 +17,122 @@ internal object MigrationPreferenceFacts {
 
     data class Capture(val facts: JsonObject, val inventory: List<MigrationSourceInventory>)
 
-    private fun keyAllowed(store: String, key: String): Boolean = when (store) {
-        "rikkahub.preferences" -> key.startsWith("infoset.primaryConversationIdV2.") ||
-            key.startsWith("infoset.primaryConversationId.") ||
-            key in setOf("infoset.primaryConversationId", "lastConversationId", "colorMode", "amoledDark",
-                "settings.recentSearchEntries", "search_page_sort_order", "create_new_conversation_on_start") ||
-            key.startsWith("reading.")
-        "mail_local_trash" -> key in setOf("ids", "purged")
-        // This store's keys are stable letter ids, values are favorite timestamps.
-        "mail_local_favorites" -> key.isNotBlank()
-        "ordinary-diary" -> key in setOf("dense", "tilt")
-        "habitat_object_links" -> key == "private_vault"
-        // The device-local approval pin cannot be enabled in the destination;
-        // preserve only explicit deny vs prior selection existed, never the pin.
-        "intent-model-v1", "paired-tool-access-v1", "narration-wake" -> key.isNotBlank()
-        // Scope-limited, typed historical receipts. Do not reactivate them.
-        in known -> key.isNotBlank()
-        else -> false
+    /** Stable old business identifiers, not arbitrary serialized objects or
+     * credentials. Unknown shapes are blocked, never silently normalized away. */
+    private fun actor(value: String): Boolean = runCatching {
+        java.util.UUID.fromString(value).toString() == value
+    }.getOrDefault(false)
+    private fun library(value: String): Boolean = value == "__global__" || actor(value)
+    private fun safeRef(value: String): Boolean =
+        value.isNotBlank() && value.length <= 2048 && value.none { it.isISOControl() }
+    private fun date(value: String): Boolean = runCatching {
+        java.time.LocalDate.parse(value).toString() == value
+    }.getOrDefault(false)
+    private fun text(value: Any?, limit: Int = 256): Boolean =
+        value is String && value.length <= limit && value.none { it.isISOControl() }
+
+    private val dreamOperations = setOf("rewrite", "merge", "move", "retag", "retire", "provenance", "assign")
+    private val wakeCounters = setOf("steps", "calls", "completed", "failures")
+    private val interruptionCodes = setOf("interrupted", "interrupted_before_dispatch", "submitted",
+        "cancel_requested", "cancelled", "failed")
+
+    private fun valid(store: String, key: String, value: Any?): Boolean {
+        if (!safeRef(key) || value == null) return false
+        val pieces = key.split('/')
+        return when (store) {
+            "rikkahub.preferences" -> when {
+                key == "infoset.primaryConversationId" || key == "lastConversationId" ->
+                    value is String && (value.isEmpty() || actor(value))
+                key.startsWith("infoset.primaryConversationIdV2.") || key.startsWith("infoset.primaryConversationId.") ->
+                    actor(key.substringAfterLast('.')) && value is String && (value.isEmpty() || actor(value))
+                key in setOf("amoledDark", "create_new_conversation_on_start") -> value is Boolean
+                key == "colorMode" -> value is String && value in setOf("SYSTEM", "LIGHT", "DARK")
+                key == "search_page_sort_order" -> value is String && value in setOf("NEWEST_FIRST", "OLDEST_FIRST", "RELEVANCE")
+                key == "settings.recentSearchEntries" -> value is String && value.length <= 64 * 1024 &&
+                    value.split('|').all { it.isEmpty() || safeRef(it) }
+                key in setOf("reading.typeface", "reading.transition", "reading.meter") -> text(value)
+                key.startsWith("reading.effect.") -> safeRef(key.removePrefix("reading.effect.")) &&
+                    value is String && value.toIntOrNull()?.let { it in 0..11 } == true
+                else -> false
+            }
+            "mail_local_trash" -> key in setOf("ids", "purged") && value is Set<*> &&
+                value.all { it is String && safeRef(it) }
+            "mail_local_favorites" -> value is Long && value >= 0
+            "ordinary-diary" -> key in setOf("dense", "tilt") && value is Boolean
+            "habitat_object_links" -> key == "private_vault" && value is String && actor(value)
+            "intent-model-v1" -> actor(key) && value is String &&
+                (value == "off" || (actor(value.substringBefore(':')) && value.substringAfter(':', "").isNotBlank()))
+            "paired-tool-access-v1" -> if (key == "initialPartner") value is String && actor(value)
+                else actor(key) && value is Boolean
+            "narration-wake" -> actor(key) && value is Boolean
+            "narration-wake-progress-v1" -> pieces.size == 3 && actor(pieces[0]) && safeRef(pieces[1]) &&
+                pieces[2] in wakeCounters && value is Int && value >= 0
+            "autonomous-wake-opportunities-v1" -> pieces.size in 2..3 && actor(pieces[0]) && when {
+                pieces.size == 2 && pieces[1] == "day" -> value is String && date(value)
+                pieces[1] == "count" -> value is Int && value >= 0 &&
+                    (pieces.size == 2 || date(pieces[2]))
+                pieces.size == 3 && pieces[1] == "night" -> date(pieces[2]) && value is String && value in setOf("NEW", "SHARED")
+                else -> false
+            }
+            "memory-dream-choices" -> when {
+                pieces.size == 3 && pieces[0] == "op" && library(pieces[1]) && pieces[2] in dreamOperations -> value is Boolean
+                pieces.size == 3 && pieces[0] == "until" && library(pieces[1]) && pieces[2] in dreamOperations -> value is Long
+                pieces.size == 2 && pieces[0] == "delete" && library(pieces[1]) -> value is Boolean
+                else -> library(key) && value is Boolean
+            }
+            "night-dream-schedule-v1" -> safeRef(key.substringBeforeLast('/', "")) && when (pieces.last()) {
+                "start" -> value is Int && value in 20..23
+                "start-minute", "end-minute" -> value is Int && value in 0..1439
+                "finished" -> value is String && date(value)
+                else -> false
+            }
+            "night-work-notice-v1" -> safeRef(key.substringBeforeLast('/', "")) && when (pieces.last()) {
+                "work" -> value is String && date(value)
+                "sent" -> value is String && date(value.substringBefore('/')) &&
+                    value.substringAfter('/', "") in setOf("COMPLETED", "FAILED")
+                else -> false
+            }
+            "github_memory_sync_checkpoints" -> !key.startsWith("status/") &&
+                value is String && value.matches(Regex("[A-Fa-f0-9]{40,64}"))
+            "life-zip-receipts" -> actor(key) && value is String && value.length <= 64 * 1024 &&
+                value.split(',').all { it.isEmpty() || safeRef(it) }
+            "chat_interruption_notices" -> actor(key) && value is String && value.length <= 128 * 1024 &&
+                value.lineSequence().filter { it.isNotEmpty() }.all { line ->
+                    val parts = line.split('/')
+                    parts.size == 3 && actor(parts[0]) && (parts[1] == "null" || safeRef(parts[1])) &&
+                        parts[2] in interruptionCodes
+                }
+            else -> false
+        }
     }
 
     private fun encode(store: String, key: String, value: Any?): JsonElement? {
-        if (!keyAllowed(store, key) || value == null) return null
-        // These two stores grant authority. Preserve deny/previous intent as
-        // historical metadata, never as an active grant or replayable ticket.
-        if (store == "intent-model-v1") {
-            if (value !is String) return null
-            return JsonPrimitive(if (value == "off") "DENIED" else "REAUTHORISE")
+        if (!valid(store, key, value)) return null
+        // Persist explicit deny, not device approval pins or live capabilities.
+        if (store == "intent-model-v1") return JsonPrimitive(if (value == "off") "DENIED" else "REAUTHORISE")
+        if ((store == "paired-tool-access-v1" && key != "initialPartner") || store == "narration-wake") {
+            return JsonPrimitive(if (value == true) "REAUTHORISE" else "DENIED")
         }
-        if (store == "paired-tool-access-v1" && key != "initialPartner" ||
-            store == "narration-wake") {
-            if (value !is Boolean) return null
-            return JsonPrimitive(if (value) "REAUTHORISE" else "DENIED")
-        }
-        if (store == "mail_local_favorites" && value !is Long) return null
-        // Worker status may embed arbitrary exception or network response text.
-        // Only deterministic checkpoint hashes/typed counters are portable.
-        if (store == "github_memory_sync_checkpoints" && value is String &&
-            (!value.matches(Regex("[A-Fa-f0-9]{40,64}")) || key.startsWith("status/"))) return null
-        // Keep explicit types so a converter cannot confuse Long, Int, Boolean
-        // or StringSet. Strings from stores besides known UI/ref/receipt paths
-        // are not copied unless a source-specific parser can prove their meaning.
-        if (value is String && store !in setOf("rikkahub.preferences", "habitat_object_links",
-                "paired-tool-access-v1", "github_memory_sync_checkpoints", "life-zip-receipts",
-                "night-dream-schedule-v1", "night-work-notice-v1", "chat_interruption_notices",
-                "ordinary-diary", "autonomous-wake-opportunities-v1", "narration-wake-progress-v1")) return null
-        // Reject secret-shaped arbitrary names, even in a historically allowed store.
-        val folded = key.lowercase().replace(Regex("[^a-z0-9]"), "")
-        if (listOf("apikey", "password", "token", "secret", "credential", "authorization", "privatekey")
-                .any(folded::contains)) return null
         val (kind, payload) = when (value) {
             is Boolean -> "boolean" to JsonPrimitive(value)
             is Int -> "int" to JsonPrimitive(value)
             is Long -> "long" to JsonPrimitive(value.toString())
-            is Float -> "float" to JsonPrimitive(value.toString())
             is String -> "string" to JsonPrimitive(value)
-            is Set<*> -> {
-                if (value.any { it !is String }) return null
-                "string-set" to JsonArray(value.filterIsInstance<String>().sorted().map(::JsonPrimitive))
-            }
+            is Set<*> -> "string-set" to JsonArray(value.filterIsInstance<String>().sorted().map(::JsonPrimitive))
             else -> return null
         }
-        return buildJsonObject { put("kind", kind); put("value", payload) }
+        return buildJsonObject {
+            put("kind", kind); put("value", payload)
+            // Old memory dream library key is inverted (true means disabled);
+            // operation/delete keys use positive enable. Record the old raw fact
+            // plus explicit deny/reauthorisation, never activate a new scheduler.
+            if (store == "memory-dream-choices" && value is Boolean) {
+                val enabled = if (library(key)) !value else value
+                put("activation", if (enabled) "REAUTHORISE" else "DENIED")
+            }
+            if (store == "paired-tool-access-v1" && key == "initialPartner")
+                put("activation", "HISTORICAL_ONLY_NO_DEFAULT_GRANT")
+        }
     }
 
     internal fun project(store: String, all: Map<String, *>): Pair<JsonObject, Int> {

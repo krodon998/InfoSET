@@ -10,8 +10,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.compose.runtime.Composable
@@ -70,8 +68,6 @@ fun ImportExportTab(
     var isExporting by remember { mutableStateOf(false) }
     var isRestoring by remember { mutableStateOf(false) }
     var showMigrationDialog by remember { mutableStateOf(false) }
-    var migrationPass by remember { mutableStateOf("") }
-    var migrationRepeat by remember { mutableStateOf("") }
     var migrationExporting by remember { mutableStateOf(false) }
     var migrationLaunchPending by remember { mutableStateOf(false) }
     var migrationCancelRequested by remember { mutableStateOf(false) }
@@ -125,16 +121,13 @@ fun ImportExportTab(
         contract = ActivityResultContracts.CreateDocument("application/zip")
     ) { uri ->
         migrationLaunchPending = false
-        val pass = migrationPass.toCharArray()
-        migrationPass = ""
-        migrationRepeat = ""
         showMigrationDialog = false
-        if (uri == null) pass.fill('\u0000') else {
+        if (uri != null) {
             migrationExporting = true
             migrationCancelRequested = false
             migrationJob = scope.launch(start = CoroutineStart.LAZY) {
                 try {
-                    val blockers = vm.exportMigrationPreparation(context.contentResolver, uri, pass)
+                    val blockers = vm.exportMigrationPreparation(context.contentResolver, uri)
                     toaster.show("加密准备包已保存并校验；仍有 $blockers 类整家迁入阻断项，不能替代普通备份。",
                         type = ToastType.Success)
                 } catch (cancel: CancellationException) {
@@ -147,18 +140,16 @@ fun ImportExportTab(
                         "MIGRATION_SOURCE_CHANGED" -> "清点期间资料发生变化，请重试。"
                         "MIGRATION_ARCHIVE_SPACE_INSUFFICIENT", "MIGRATION_DISK_SPACE_INSUFFICIENT", "MIGRATION_STAGING_DISK_BUDGET" -> "可用空间不足，请先腾出空间。"
                         "MIGRATION_SOURCE_ALIAS", "MIGRATION_WATCH_LIMIT" -> "发现尚未覆盖的本地资料形态，准备未完成。"
-                        else -> "请核对恢复码、独立口令或剩余空间。"
+                        else -> "请核对恢复码或剩余空间。"
                     }
                     toaster.show("搬家准备包未完成，旧家仍保留。$detail", type = ToastType.Error)
                 } finally {
-                    pass.fill('\u0000')
                     migrationExporting = false
                     migrationCancelRequested = false
                     migrationJob = null
                 }
             }
             if (migrationJob?.start() != true) {
-                pass.fill('\u0000')
                 migrationExporting = false
                 migrationJob = null
             }
@@ -168,8 +159,6 @@ fun ImportExportTab(
     if (showMigrationDialog) {
         fun dismissMigration() {
             showMigrationDialog = false
-            migrationPass = ""
-            migrationRepeat = ""
         }
         SoftwareAlertDialog(
             properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
@@ -177,19 +166,12 @@ fun ImportExportTab(
             title = { Text("独立搬家准备包") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("使用已保存的备份恢复码加密外包；逐主体私密日记、交接和意图另用独立口令封装。" +
-                        "独立口令仅在新家受权恢复时使用，不交给转换器。")
-                    Text("目前是准备清点包，未解决的密封信件、外部唯一原件、历史记录与一致性会列为阻断。不能直接恢复、不能卸载旧家。")
-                    OutlinedTextField(migrationPass, { migrationPass = it },
-                        label = { Text("独立私密口令（至少 12 位）") }, singleLine = true,
-                        visualTransformation = PasswordVisualTransformation())
-                    OutlinedTextField(migrationRepeat, { migrationRepeat = it },
-                        label = { Text("再次输入口令") }, singleLine = true,
-                        visualTransformation = PasswordVisualTransformation())
+                    Text("使用现有备份恢复码加密清点结果。此操作不打开或导出任何主体的私密日记或密封信件。")
+                    Text("各主体授权与可信新家尚待完成；外部唯一原件、历史记录与一致性也会列为阻断。不能直接恢复、不能卸载旧家。")
                 }
             },
             confirmButton = {
-                TextButton(enabled = !migrationLaunchPending && migrationPass.length >= 12 && migrationPass == migrationRepeat,
+                TextButton(enabled = !migrationLaunchPending,
                     onClick = {
                         migrationLaunchPending = true
                         try {
@@ -390,7 +372,7 @@ fun ImportExportTab(
                 } else null,
                 headlineContent = { Text("加密搬家准备包") },
                 supportingContent = { Text(if (migrationExporting) migrationProgress.ifBlank { "正在核验保存…" }
-                    else "独立于普通备份；清点阻断，含已支持的资料和密封分区") },
+                    else "独立于普通备份；清点资料和阻断，不打开私密内容") },
                 leadingContent = { BackupActionIcon(HugeIcons.FileExport, loading = migrationExporting) },
             )
             if (migrationExporting) item(

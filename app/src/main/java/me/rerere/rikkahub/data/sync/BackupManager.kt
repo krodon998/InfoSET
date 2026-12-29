@@ -141,10 +141,10 @@ class BackupManager(
         }
     }
 
-    internal suspend fun createMigrationPreparation(privatePass: CharArray, progress: (String) -> Unit):
+    internal suspend fun createMigrationPreparation(progress: (String) -> Unit):
         MigrationPreparationResult =
         MigrationPreparationCollector(context, database, settingsStore, json, backupKeys.read())
-            .create(privatePass, progress)
+            .create(progress)
 
     internal suspend fun fingerprintCurrentApp(appId: String): BackupContentFingerprint =
         withContext(Dispatchers.IO) {

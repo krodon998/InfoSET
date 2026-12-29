@@ -39,7 +39,7 @@ internal data class MigrationPreparationManifest(
     val format: String = FORMAT,
     val major: Int = 1,
     val minor: Int = 0,
-    val requiredFeatures: List<String> = listOf("old-preparation", "no-activation", "sealed-opaque-parts"),
+    val requiredFeatures: List<String> = listOf("old-preparation", "no-activation", "count-only-protected-domains", "verified-local-input-receipt"),
     val generation: String,
     val capturedAt: Long,
     val databaseSchema: Int,

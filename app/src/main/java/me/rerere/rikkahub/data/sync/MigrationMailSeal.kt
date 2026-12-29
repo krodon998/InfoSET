@@ -37,6 +37,12 @@ internal enum class MigrationMailSealBlocker {
     CROSS_DOMAIN_COPY_REVIEW_REQUIRED,
 }
 
+/** Sanitized diagnostic only: no exception message, SQL, path, row ID, payload or cause. */
+internal enum class MigrationMailSnapshotFailureStage {
+    PRIVATE_STAGE_PATH, SQLITE_SIDECAR, SQLITE_OPEN, SCHEMA_VERSION,
+    LETTER_ROWS, REGISTRY_ROWS, VERSION_ROWS, STATE_ROWS, EDGE_ROWS, PLAN_OR_CONTENT_READ,
+}
+
 internal data class MigrationMailSealInspection(
     val sealedLetters: Int,
     val protectedLetters: Int,
@@ -48,6 +54,7 @@ internal data class MigrationMailSealInspection(
     /** No ordinary converter-readable DB should leave the old app unless this is true.
      * A paired partition does not by itself prove all non-mail copies have been removed. */
     val safeForOrdinarySnapshot: Boolean,
+    val snapshotFailureStage: MigrationMailSnapshotFailureStage? = null,
 )
 
 internal data class MigrationMailSealReceipt(
@@ -138,14 +145,26 @@ internal object MigrationMailSeal {
         }
     }
 
+    private class SnapshotFailure(val stage: MigrationMailSnapshotFailureStage) : IllegalStateException(stage.name)
+    private inline fun <T> stage(reason: MigrationMailSnapshotFailureStage, block: () -> T): T = try {
+        block()
+    } catch (failure: SnapshotFailure) {
+        throw failure
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        throw SnapshotFailure(reason)
+    }
+
     fun analyze(context: Context, snapshot: File): MigrationMailSealInspection = try {
         withSnapshot(context, snapshot) { plan(it, System.currentTimeMillis()).inspection() }
-    } catch (_: Exception) {
+    } catch (failure: Exception) {
         // Do not propagate SQLite errors/queries containing protected identifiers to UI/logs.
         MigrationMailSealInspection(
             0, 0, 0, 0, 0, setOf(MigrationMailSealBlocker.SNAPSHOT_UNVERIFIABLE),
             requiresDestinationPairing = false,
             safeForOrdinarySnapshot = false,
+            snapshotFailureStage = (failure as? SnapshotFailure)?.stage ?: MigrationMailSnapshotFailureStage.PLAN_OR_CONTENT_READ,
         )
     }
 
@@ -175,12 +194,13 @@ internal object MigrationMailSeal {
             MigrationMailCopyInventory.inspect(db, plan.letters.mapTo(linkedSetOf()) { it.id },
                 plan.sourceIds, files, plan.blockers.isEmpty())
         }
-    } catch (_: Exception) {
+    } catch (failure: Exception) {
         MigrationMailCopyReport(
             0, 0, 0, emptyList(),
             setOf(MigrationMailCopyLimit.SNAPSHOT_UNVERIFIABLE,
                 MigrationMailCopyLimit.FILE_INVENTORY_NOT_PROVEN_COMPLETE,
                 MigrationMailCopyLimit.CROSS_DOMAIN_AUTHORITY_NOT_PROVEN),
+            snapshotFailureStage = (failure as? SnapshotFailure)?.stage ?: MigrationMailSnapshotFailureStage.PRIVATE_STAGE_PATH,
         )
     }
 
@@ -271,27 +291,30 @@ internal object MigrationMailSeal {
     }
 
     private fun <T> withSnapshot(context: Context, file: File, action: (SQLiteDatabase) -> T): T {
-        requireCacheFile(context, file, mustExist = true)
-        require(listOf("-wal", "-shm", "-journal").none { File(file.path + it).exists() }) {
-            "Mailbox migration requires a detached standalone snapshot"
+        stage(MigrationMailSnapshotFailureStage.PRIVATE_STAGE_PATH) {
+            requireCacheFile(context, file, mustExist = true)
         }
-        val configuration = SQLiteConfiguration.configure(context,
-            SQLiteDatabaseConfiguration(file.absolutePath, SQLiteDatabase.OPEN_READONLY))
-        return SQLiteDatabase.openDatabase(configuration, null) {
-            error("Mailbox migration snapshot corrupt")
-        }.use { db ->
-            db.query("PRAGMA user_version").use { cursor ->
-                check(cursor.moveToFirst() && cursor.getInt(0) == SOURCE_SCHEMA && !cursor.moveToNext()) {
-                    "Mailbox migration snapshot schema is unsupported"
+        stage(MigrationMailSnapshotFailureStage.SQLITE_SIDECAR) {
+            require(listOf("-wal", "-shm", "-journal").none { File(file.path + it).exists() })
+        }
+        val db = stage(MigrationMailSnapshotFailureStage.SQLITE_OPEN) {
+            val configuration = SQLiteConfiguration.configure(context,
+                SQLiteDatabaseConfiguration(file.absolutePath, SQLiteDatabase.OPEN_READONLY))
+            SQLiteDatabase.openDatabase(configuration, null) { error("Mailbox migration snapshot corrupt") }
+        }
+        return db.use {
+            stage(MigrationMailSnapshotFailureStage.SCHEMA_VERSION) {
+                db.query("PRAGMA user_version").use { cursor ->
+                    check(cursor.moveToFirst() && cursor.getInt(0) == SOURCE_SCHEMA && !cursor.moveToNext())
                 }
             }
-            action(db)
+            stage(MigrationMailSnapshotFailureStage.PLAN_OR_CONTENT_READ) { action(db) }
         }
     }
 
     private fun plan(db: SQLiteDatabase, now: Long): Plan {
         val blockers = linkedSetOf<MigrationMailSealBlocker>()
-        val letters = db.query("SELECT id,source,source_ref,unlock_at,opened_at,written_at FROM mailbox_letters").use { cursor ->
+        val letters = stage(MigrationMailSnapshotFailureStage.LETTER_ROWS) { db.query("SELECT id,source,source_ref,unlock_at,opened_at,written_at FROM mailbox_letters").use { cursor ->
             buildList {
                 while (cursor.moveToNext()) {
                     val source = cursor.getString(1)
@@ -337,33 +360,38 @@ internal object MigrationMailSeal {
                 }
             }
         }
+        }
         val letterById = letters.associateBy { it.id }
         check(letterById.size == letters.size)
-        val allSources = db.query("""SELECT object_id,target_kind,target_ref,document_version,content_sha256,state,conflict_state
+        val allSources = stage(MigrationMailSnapshotFailureStage.REGISTRY_ROWS) { db.query("""SELECT object_id,target_kind,target_ref,document_version,content_sha256,state,conflict_state
             FROM source_object_registry""".trimIndent()).use { cursor ->
             buildList {
                 while (cursor.moveToNext()) add(Source(cursor.getString(0), cursor.getString(1), cursor.stringOrNull(2),
                     cursor.getInt(3), cursor.getString(4), cursor.getString(5), cursor.stringOrNull(6)))
             }
         }
-        val allVersions = db.query("""SELECT object_id,document_version,content_sha256,target_kind,byte_count,length(bytes)
+        }
+        val allVersions = stage(MigrationMailSnapshotFailureStage.VERSION_ROWS) { db.query("""SELECT object_id,document_version,content_sha256,target_kind,byte_count,length(bytes)
             FROM source_document_version""".trimIndent()).use { cursor ->
             buildList {
                 while (cursor.moveToNext()) add(Version(cursor.getString(0), cursor.getInt(1), cursor.getString(2),
                     cursor.getString(3), cursor.getLong(4), if (cursor.isNull(5)) -1 else cursor.getLong(5)))
             }
         }
-        val allStates = db.query("SELECT source_app_id,source_object_type,source_object_id,state FROM object_source_state").use { cursor ->
+        }
+        val allStates = stage(MigrationMailSnapshotFailureStage.STATE_ROWS) { db.query("SELECT source_app_id,source_object_type,source_object_id,state FROM object_source_state").use { cursor ->
             buildList {
                 while (cursor.moveToNext()) add(State(cursor.getString(0), cursor.getString(1), cursor.getString(2), cursor.getString(3)))
             }
         }
-        val allEdges = db.query("""SELECT id,owner_app_id,owner_object_type,owner_object_id,
+        }
+        val allEdges = stage(MigrationMailSnapshotFailureStage.EDGE_ROWS) { db.query("""SELECT id,owner_app_id,owner_object_type,owner_object_id,
             source_app_id,source_object_type,source_object_id FROM object_reference_edge""".trimIndent()).use { cursor ->
             buildList {
                 while (cursor.moveToNext()) add(Edge(cursor.getString(0), cursor.getString(1), cursor.getString(2),
                     cursor.getString(3), cursor.getString(4), cursor.getString(5), cursor.getString(6)))
             }
+        }
         }
         val sourcesById = allSources.associateBy { it.id }
         check(sourcesById.size == allSources.size)

@@ -163,10 +163,10 @@ class BackupVM(
     val migrationPreparationProgress = MutableStateFlow("")
 
     internal suspend fun exportMigrationPreparation(
-        resolver: android.content.ContentResolver, destination: Uri, privatePass: CharArray,
+        resolver: android.content.ContentResolver, destination: Uri,
     ): Int {
         try {
-            val result = webDavSync.prepareMigration(privatePass) { migrationPreparationProgress.value = it }
+            val result = webDavSync.prepareMigration { migrationPreparationProgress.value = it }
             try {
                 migrationPreparationProgress.value = "校验保存位置"
                 me.rerere.rikkahub.data.sync.BackupDocumentWriter.writeVerified(result.archive, resolver, destination) {
@@ -179,7 +179,6 @@ class BackupVM(
                 result.archive.delete()
             }
         } finally {
-            privatePass.fill('\u0000')
             migrationPreparationProgress.value = ""
         }
     }

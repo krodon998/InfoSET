@@ -40,6 +40,7 @@ jobs:
             --tests '*MigrationPreparationProtocolTest' --tests '*BackupDocumentWriterTest' \
             --tests '*JournalMoveTest' --tests '*LocalJournalTest' --tests '*MigrationLegacyFileDraftTest' \
             --tests '*MigrationWriteFenceTest' --tests '*MigrationMailSealCodecTest' \
+            --tests '*MigrationHistoricalSnapshotDraftTest' --tests '*MigrationWorkspaceDraftTest' --tests '*ToolOutputStartupRetentionTest' \
             :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
       - name: Enable emulator acceleration
         run: |

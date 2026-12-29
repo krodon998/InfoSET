@@ -41,6 +41,7 @@ class MigrationWriteFenceDeviceTest {
     }
 
     private suspend fun <T> fixture(block: suspend (Context, AppDatabase, SettingsStore, File) -> T): T {
+        android.util.Log.i("MigrationFenceTest", "fixture start")
         val root = Files.createTempDirectory(base.cacheDir.toPath(), "migration-fence-device-").toFile()
         val context = IsolatedContext(base, root)
         val settingsDir = context.filesDir
@@ -54,12 +55,16 @@ class MigrationWriteFenceDeviceTest {
             .openHelperFactory(SQLiteConfiguration.openHelperFactory(base))
             .build()
         try {
+            android.util.Log.i("MigrationFenceTest", "fixture database open")
             database.openHelper.writableDatabase.execSQL("CREATE TABLE synthetic_migration (id INTEGER PRIMARY KEY, value TEXT)")
             database.openHelper.writableDatabase.execSQL("INSERT INTO synthetic_migration(value) VALUES ('before')")
+            android.util.Log.i("MigrationFenceTest", "fixture settings loading")
             settings.awaitLoaded()
+            android.util.Log.i("MigrationFenceTest", "fixture settings ready")
             val source = File(context.filesDir, "synthetic-attachment").apply { writeText("before") }
             return block(context, database, settings, source)
         } finally {
+            android.util.Log.i("MigrationFenceTest", "fixture closing")
             settingsScope.cancel()
             database.close()
             root.deleteRecursively()
@@ -71,6 +76,7 @@ class MigrationWriteFenceDeviceTest {
             val dbSnapshot = File(context.cacheDir, "snapshot.db")
             val staged = File(context.cacheDir, "copy")
             val progress = java.util.Collections.synchronizedList(mutableListOf<MigrationFenceProgress>())
+            android.util.Log.i("MigrationFenceTest", "actual generation capture start")
             val captured = MigrationWriteFence.withFrozenSnapshot(context, database, settings,
                 onProgress = { progress += it }) { scope ->
                 scope.stageFile(source, staged)
@@ -102,6 +108,7 @@ class MigrationWriteFenceDeviceTest {
 
     @Test fun independentWriterRaceAndCancellationDoNotProduceProofAndPermitNextCapture() = runBlocking(Dispatchers.IO) {
         fixture { context, database, settings, source ->
+            android.util.Log.i("MigrationFenceTest", "race and cancellation capture start")
             val marker = MigrationGenerationMarker(File(context.noBackupFilesDir, "migration-write-fence"))
             // A marker alone after process death is never authorization. Simulate stale durable
             // capture metadata and confirm a later independently validated generation replaces it.

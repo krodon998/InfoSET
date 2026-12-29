@@ -137,10 +137,9 @@ class BackupManagerTest {
             val attachment = File(context.filesDir, "upload/synthetic-unexported.txt")
             attachment.parentFile!!.mkdirs()
             attachment.writeText("retained-but-not-yet-captured")
-            val pass = "synthetic-private-pass".toCharArray()
             val phases = mutableListOf<String>()
             val start = android.os.SystemClock.elapsedRealtime()
-            val result = backup.createMigrationPreparation(pass) { phases.add(it) }
+            val result = afterSyntheticStartupIdle { backup.createMigrationPreparation { phases.add(it) } }
             try {
                 assertTrue(result.archive.isFile && result.archive.length() > 0)
                 assertTrue(result.blockers > 0)
@@ -153,7 +152,7 @@ class BackupManagerTest {
                     assertTrue(manifest.inventory.map { it.domain }.containsAll(
                         MigrationPreparationCollector.expectedTables.map { "room/$it" }))
                     assertNull(zip.getEntry(DatabaseBackup.ARCHIVE_DATABASE))
-                    assertTrue(manifest.parts.isNotEmpty())
+                    assertEquals(setOf("mailbox/copy-inventory", "cutoff/count-only"), manifest.parts.map { it.domain }.toSet())
                     val proofPart = manifest.parts.first { it.domain == "cutoff/count-only" }
                     val proof = JsonInstant.decodeFromString<MigrationCutoffReceipt>(
                         zip.getInputStream(zip.getEntry(proofPart.entry)).bufferedReader().use { it.readText() })
@@ -188,13 +187,17 @@ class BackupManagerTest {
         liveDatabase.mailboxLetterDao().insert(mailboxLetter("fixture-sealed", marker).copy(
             unlockAt = System.currentTimeMillis() + 24 * 60 * 60 * 1000L,
         ))
+        val fakePrivate = File(context.noBackupFilesDir,
+            "private-journal-v1/${java.util.UUID.randomUUID()}/${java.util.UUID.randomUUID()}.a1")
+        fakePrivate.parentFile!!.mkdirs()
+        fakePrivate.writeText("SYNTHETIC_PRIVATE_JOURNAL_MARKER_DO_NOT_READ")
         try {
             val disk = androidx.datastore.preferences.core.PreferenceDataStoreFactory.create(scope = scope) {
                 File(directory, "sealed-preparation.preferences_pb")
             }
             val localSettings = SettingsStore(disk, scope)
             val backup = BackupManager(context, liveDatabase, localSettings, JsonInstant)
-            val result = backup.createMigrationPreparation("distinct-synthetic-pass".toCharArray()) {}
+            val result = afterSyntheticStartupIdle { backup.createMigrationPreparation {} }
             try {
                 ProtectedBackupArchive.read(result.archive, context.cacheDir,
                     { BackupRecoveryKeyStore(context).read() }, requireProtected = true) { zip ->
@@ -202,9 +205,12 @@ class BackupManagerTest {
                         zip.getInputStream(zip.getEntry(MigrationPreparationManifest.ENTRY)).bufferedReader().use { it.readText() })
                     assertFalse(manifest.migrationReady)
                     assertTrue("SEALED_MAIL_AND_SOURCE_PARTITION_NOT_VERIFIED" in manifest.blockers)
-                    assertFalse(manifest.parts.any { it.domain in setOf("settings/portable", "settings/origin-metadata", "preferences/historical-only") })
+                    assertTrue("PRIVATE_JOURNAL_ACTOR_CONSENT_AND_DESTINATION_REQUIRED" in manifest.blockers)
+                    assertFalse(manifest.parts.any { it.domain.startsWith("journals/") || it.domain in setOf("settings/portable", "settings/origin-metadata", "preferences/historical-only") })
                     for (entry in zip.entries().toList()) {
-                        assertFalse(zip.getInputStream(entry).use { it.readBytes() }.decodeToString().contains(marker))
+                        val bytes = zip.getInputStream(entry).use { it.readBytes() }.decodeToString()
+                        assertFalse(bytes.contains(marker))
+                        assertFalse(bytes.contains("SYNTHETIC_PRIVATE_JOURNAL_MARKER_DO_NOT_READ"))
                     }
                 }
                 assertTrue(liveDatabase.openHelper.readableDatabase.query("SELECT body FROM mailbox_letters WHERE id='fixture-sealed'").use {
@@ -254,8 +260,11 @@ class BackupManagerTest {
             val verifyStart = android.os.SystemClock.elapsedRealtime()
             val target = File(directory, "verified-perf.zip")
             BackupDocumentWriter.writeVerified(file, { target.outputStream() }, { target.inputStream() })
-            println("MIGRATION_PERF_SYNTHETIC_20000_NODES_8MIB archiveMs=$archiveMs verifyMs=" +
-                (android.os.SystemClock.elapsedRealtime() - verifyStart) + " bytes=" + file.length())
+            val verifyMs = android.os.SystemClock.elapsedRealtime() - verifyStart
+            File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir,
+                "v1253-backup-performance.json").writeText(
+                """{"nodes":20000,"fixtureMediaBytes":${fixture.size},"archiveMs":$archiveMs,"verifiedSaveMs":$verifyMs,"archiveBytes":${file.length()}}""")
+            println("MIGRATION_PERF_SYNTHETIC_20000_NODES_8MIB archiveMs=$archiveMs verifyMs=$verifyMs bytes=${file.length()}")
         } finally { file.delete() }
     }
 
@@ -290,6 +299,7 @@ class BackupManagerTest {
                     assertEquals(generation, input.readUTF())
                     assertEquals(64, input.readInt())
                     val table = input.readUTF()
+                    assertTrue(input.readUTF() in setOf("HISTORICAL_NO_REPLAY", "SOURCE_FACT_NOT_ACTIVATABLE"))
                     val columns = List(input.readInt()) { input.readUTF() }
                     val rows = input.readInt()
                     if (table != "memory_atom" && table != "source_document_version") return@use

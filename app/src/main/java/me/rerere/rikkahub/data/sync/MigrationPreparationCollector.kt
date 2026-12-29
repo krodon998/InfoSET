@@ -11,20 +11,16 @@ import kotlinx.serialization.json.*
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.SQLiteConfiguration
-import me.rerere.rikkahub.data.vault.DeviceJournal
-import me.rerere.rikkahub.data.vault.JournalPack
-import me.rerere.rikkahub.data.vault.VaultBrainBinding
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
 import java.util.UUID
-import kotlin.uuid.Uuid
 
 internal data class MigrationPreparationResult(val archive: File, val blockers: Int)
 
 /** No model/network calls; no settings, DB, journal or disposition writes. A
- * preparation package carries safe logical fragments and opaque private packs,
- * never a silently incomplete whole-home backup. Unknown roots are accounted
+ * preparation package carries only safe logical fragments and counts when
+ * protected sources are present, never a silently incomplete whole-home backup. Unknown roots are accounted
  * for but not treated as transferable content. */
 internal class MigrationPreparationCollector(
     private val context: Context,
@@ -41,14 +37,8 @@ internal class MigrationPreparationCollector(
         val parts: MutableList<StagedPart>,
     )
 
-    suspend fun create(privatePass: CharArray, progress: (String) -> Unit = {}): MigrationPreparationResult =
+    suspend fun create(progress: (String) -> Unit = {}): MigrationPreparationResult =
         withContext(Dispatchers.IO) {
-            val recoveryChars = recoveryCode.toCharArray()
-            try {
-                require(privatePass.size >= 12 && !privatePass.contentEquals(recoveryChars)) {
-                    "私密分区必须使用不同于全家备份恢复码的独立口令"
-                }
-            } finally { recoveryChars.fill('\u0000') }
             val staging = Files.createTempDirectory(context.cacheDir.toPath(), "migration-preflight-").toFile()
             val archive = File.createTempFile("migration-preparation-", ".zip", context.cacheDir)
             val cancellation = currentCoroutineContext()
@@ -57,7 +47,6 @@ internal class MigrationPreparationCollector(
                 val captured = MigrationWriteFence.withFrozenSnapshot(context, database, settingsStore,
                     onProgress = { frame -> progress(progressText(frame)) }
                 ) { scope ->
-                    val captureCancellation = currentCoroutineContext()
                     val snapshot = File(staging, "inventory.db")
                     progress("盘点数据库")
                     // Reserved SQLite writer lives on the dedicated fence thread. Read
@@ -65,10 +54,16 @@ internal class MigrationPreparationCollector(
                     scope.stageDatabaseSnapshot(snapshot)
                     val (version, tableInventory) = databaseInventory(snapshot)
                     val inspection = MigrationMailSeal.analyze(context, snapshot)
+                    val privateRoot = File(context.noBackupFilesDir, "private-journal-v1")
+                    require(!Files.isSymbolicLink(privateRoot.toPath()))
+                    // Unpaired preparation NEVER reads private journal contents
+                    // or gives the file owner a shared secret across actors.
+                    val hasPrivateStorage = privateRoot.exists() && checkNotNull(privateRoot.listFiles()).isNotEmpty()
                     val copyReport = MigrationMailSeal.inspectCopies(context, snapshot)
                     scope.checkpoint()
                     val inventory = tableInventory.toMutableList()
                     val blockers = mutableListOf(
+                        "TRUSTED_DESTINATION_NATIVE_PROJECTION_REQUIRED",
                         "NATIVE_RESTORE_CONTRACT_NOT_VERIFIED",
                         "GLOBAL_CUTOFF_NOT_VERIFIED",
                         "EXTERNAL_SOURCE_CUTOFF_NOT_VERIFIED",
@@ -88,10 +83,9 @@ internal class MigrationPreparationCollector(
                         blockers += "TRUSTED_DESTINATION_NATIVE_PROJECTION_REQUIRED"
                     }
                     val settings = settingsStore.awaitLoaded()
-                    val (oldLaunchCount, oldDataVersion) = settingsStore.migrationOriginMetadata()
                     val prefs = MigrationPreferenceFacts.capture(context)
                     inventory += prefs.inventory.map { source ->
-                        if (!inspection.safeForOrdinarySnapshot && source.state == MigrationCaptureState.CAPTURED)
+                        if (source.state == MigrationCaptureState.CAPTURED)
                             source.copy(state = MigrationCaptureState.INVENTORIED_ONLY,
                                 reason = "DESTINATION_ONLY_PROJECTION_REQUIRED")
                         else source
@@ -136,58 +130,25 @@ internal class MigrationPreparationCollector(
                     progress("保存配置与墓碑")
                     val completeSettingsJson = Json(json) { encodeDefaults = true }
                     val projected = migrationSettings(completeSettingsJson.encodeToJsonElement(settings).jsonObject)
-                    if (inspection.safeForOrdinarySnapshot) {
-                        stageJson("settings/portable", projected)
-                        stageJson("settings/origin-metadata", buildJsonObject {
-                            put("launchCount", oldLaunchCount)
-                            put("sourceDataVersion", oldDataVersion?.let(::JsonPrimitive) ?: JsonNull)
-                            put("historicalWebServerEnabled", settings.webServerEnabled)
-                            put("activeAuthority", false)
-                        })
-                        stageJson("preferences/historical-only", prefs.facts)
-                    }
+                    // Even if mailbox and diary are physically absent, arbitrary
+                    // chat/config/other protected provenance cannot be inferred absent.
+                    // The unpaired preparation output therefore contains counts only.
                     inventory += MigrationSourceInventory("settings/portable",
-                        if (inspection.safeForOrdinarySnapshot) MigrationCaptureState.CAPTURED else MigrationCaptureState.INVENTORIED_ONLY,
-                        projected.size.toLong(),
-                        reason = if (inspection.safeForOrdinarySnapshot) null else "DESTINATION_ONLY_PROJECTION_REQUIRED")
+                        MigrationCaptureState.INVENTORIED_ONLY, projected.size.toLong(),
+                        reason = "DESTINATION_ONLY_PROJECTION_REQUIRED")
                     inventory += MigrationSourceInventory("settings/origin-metadata",
-                        if (inspection.safeForOrdinarySnapshot) MigrationCaptureState.CAPTURED else MigrationCaptureState.INVENTORIED_ONLY,
-                        3, reason = if (inspection.safeForOrdinarySnapshot) null else "DESTINATION_ONLY_PROJECTION_REQUIRED")
-                    progress("封装各主体私密日记")
-                    val privateRoot = File(context.noBackupFilesDir, "private-journal-v1")
-                    val configured = settings.assistants.map { it.id.toString() }.toSet()
-                    require(!Files.isSymbolicLink(privateRoot.toPath()))
+                        MigrationCaptureState.INVENTORIED_ONLY, 3,
+                        reason = "DESTINATION_ONLY_PROJECTION_REQUIRED")
+                    progress("清点私密资料范围")
                     val actorDirs = if (privateRoot.exists()) checkNotNull(privateRoot.listFiles()) else emptyArray()
-                    var privateCount = 0L
-                    var privateBytes = 0L
-                    var privateBlocked = false
-                    for ((index, actorDir) in actorDirs.filter { it.isDirectory && !Files.isSymbolicLink(it.toPath()) }
-                        .sortedBy { it.name }.withIndex()) {
-                        scope.checkpoint()
-                        val actor = actorDir.name
-                        if (actor !in configured) {
-                            privateBlocked = true
-                            continue
-                        }
-                        val packet = File(staging, "journal-$index.airevault")
-                        val count = FileOutputStream(packet).use { output ->
-                            JournalPack.write(
-                                DeviceJournal.open(context, VaultBrainBinding(Uuid.parse(actor), Uuid.random(), "local", "device")),
-                                privatePass, output, diaryOnly = false, actor = actor, generation = scope.generation,
-                                checkpoint = { captureCancellation.ensureActive() },
-                            ).also { output.fd.sync() }
-                        }
-                        parts += StagedPart("journals/actor-$index", packet, MigrationMailSealCodec.fileDigest(packet), true)
-                        privateCount += count
-                        privateBytes += packet.length()
-                    }
-                    if (actorDirs.any { Files.isSymbolicLink(it.toPath()) || !it.isDirectory }) privateBlocked = true
-                    inventory += MigrationSourceInventory("private-journal/portable", when {
-                        privateBlocked -> MigrationCaptureState.BLOCKED
-                        privateCount == 0L -> MigrationCaptureState.ABSENT
-                        else -> MigrationCaptureState.OPAQUE
-                    }, privateCount, privateBytes, reason = if (privateBlocked) "UNKNOWN_ACTOR_OR_ENTRY" else null)
-                    if (privateBlocked) blockers += "PRIVATE_JOURNAL_UNKNOWN_ACTOR_OR_ENTRY"
+                    // Count physical actor directories and known/unknown source
+                    // bytes in independent/private-journal-v1. No decrypt, key
+                    // creation, body access or v3 pack is allowed in this path.
+                    inventory += MigrationSourceInventory("private-journal/portable",
+                        if (hasPrivateStorage) MigrationCaptureState.BLOCKED else MigrationCaptureState.ABSENT,
+                        actorDirs.count { it.isDirectory && !Files.isSymbolicLink(it.toPath()) }.toLong(),
+                        reason = if (hasPrivateStorage) "ACTOR_SPECIFIC_AUTHORISED_DESTINATION_REQUIRED" else null)
+                    if (hasPrivateStorage) blockers += "PRIVATE_JOURNAL_ACTOR_CONSENT_AND_DESTINATION_REQUIRED"
                     if (prefs.inventory.any { it.state == MigrationCaptureState.BLOCKED }) blockers += "UNCLASSIFIED_PREFERENCES"
                     if (inventory.any { it.state == MigrationCaptureState.INVENTORIED_ONLY ||
                         it.state == MigrationCaptureState.BLOCKED }) blockers += "SOURCE_CONTENT_NEEDS_DOMAIN_SPECIFIC_CAPTURE"

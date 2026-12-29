@@ -4,6 +4,9 @@ import android.content.Context
 import io.requery.android.database.sqlite.SQLiteDatabase
 import io.requery.android.database.sqlite.SQLiteDatabaseConfiguration
 import me.rerere.rikkahub.data.db.SQLiteConfiguration
+import kotlinx.serialization.json.*
+import me.rerere.rikkahub.data.model.SshWorkspaceSettings
+import me.rerere.rikkahub.utils.JsonInstant
 import java.io.DataOutputStream
 import java.io.File
 import java.nio.file.Files
@@ -110,6 +113,7 @@ internal object MigrationLegacyRowDraft {
         out.writeUTF(generation)
         out.writeInt(schema)
         out.writeUTF(page.table)
+        out.writeUTF(if (page.table in historicalOnlyTables) "HISTORICAL_NO_REPLAY" else "SOURCE_FACT_NOT_ACTIVATABLE")
         out.writeInt(page.columns.size)
         page.columns.forEach(out::writeUTF)
         out.writeInt(page.count)
@@ -129,6 +133,21 @@ internal object MigrationLegacyRowDraft {
                 for (index in page.columns.indices) {
                     val type = cursor.getString(index * 2 + 1)
                     val cell = index * 2 + 2
+                    // The device-encrypted SSH settings are not portable input.
+                    // Keep explicit non-secret connection intent, never the old
+                    // encrypted password/key/passphrase or active host trust.
+                    if (page.table == "workspaces" && page.columns[index] == "ssh_config" && type != "null") {
+                        require(type == "text") { "Unexpected SSH source storage class" }
+                        val bytes = cursor.getBlob(cell)
+                        try {
+                            val projected = sshConnectionFacts(bytes.decodeToString()).toByteArray(Charsets.UTF_8)
+                            try {
+                                out.writeByte(5) // explicitly projected, never a byte-for-byte source cell
+                                out.writeInt(projected.size); out.write(projected)
+                            } finally { projected.fill(0) }
+                        } finally { bytes.fill(0) }
+                        continue
+                    }
                     when (type) {
                         "null" -> out.writeByte(0)
                         "integer" -> { out.writeByte(1); out.writeLong(cursor.getLong(cell)) }
@@ -149,6 +168,37 @@ internal object MigrationLegacyRowDraft {
             }
         }
         check(count == page.count)
+    }
+
+    private val historicalOnlyTables = setOf("actor_capability_grant", "actor_audit_event",
+        "cross_app_operation", "cross_app_operation_attempt", "cross_app_confirmation", "cross_app_operation_result",
+        "scheduler_checkpoint", "scheduler_dependency", "reminder_schedule", "reminder_delivery_event",
+        "usage_record", "memory_galaxy_proposal", "memory_consolidation")
+
+    private fun sshConnectionFacts(raw: String): String {
+        val source = JsonInstant.parseToJsonElement(raw).jsonObject
+        val recognised = setOf("host", "port", "username", "authType", "hostKey",
+            "encryptedPassword", "encryptedPrivateKey", "encryptedPassphrase")
+        require(source.keys.all { it in recognised || it == "remoteDir" || it == "jumpHost" }) {
+            "Unrecognised SSH connection fields"
+        }
+        val jump = source["jumpHost"]
+        require(jump == null || jump == JsonNull || jump.jsonObject.keys.all { it in recognised }) {
+            "Unrecognised SSH jump connection fields"
+        }
+        val value = JsonInstant.decodeFromString<SshWorkspaceSettings>(raw)
+        return buildJsonObject {
+            put("host", value.host); put("port", value.port); put("username", value.username)
+            put("authType", value.authType.name); put("remoteDir", value.remoteDir)
+            put("oldHostKeyRecorded", value.hostKey != null); put("activation", "REAUTH_REQUIRED")
+            value.jumpHost?.let { jump ->
+                put("jumpHost", buildJsonObject {
+                    put("host", jump.host); put("port", jump.port); put("username", jump.username)
+                    put("authType", jump.authType.name); put("oldHostKeyRecorded", jump.hostKey != null)
+                    put("activation", "REAUTH_REQUIRED")
+                })
+            }
+        }.toString()
     }
 
     private fun requireNotEmpty(value: Long?): Long = requireNotNull(value)

@@ -99,10 +99,15 @@ internal object JournalPack {
         require(manifest.field("schema") == (if (isBound) "3" else "2") &&
             manifest.field("scope") in setOf("diary", "all"))
         if (isBound) {
-            require(expectedActor != null && manifest.field("actor") == expectedActor) { "Journal belongs to a different actor" }
+            // ISETD003 is the migration-only protocol, not a legacy disaster
+            // recovery input. Caller must explicitly bind both dimensions.
+            require(requireBound && expectedActor != null && expectedGeneration != null) {
+                "Portable journal requires an authenticated actor and generation"
+            }
+            require(manifest.field("actor") == expectedActor) { "Journal belongs to a different actor" }
             val generation = manifest.field("generation")
             require(runCatching { java.util.UUID.fromString(generation).toString() == generation }.getOrDefault(false))
-            require(expectedGeneration == null || generation == expectedGeneration) { "Journal generation mismatch" }
+            require(generation == expectedGeneration) { "Journal generation mismatch" }
             if (requireBound && !diaryOnly) require(manifest.field("scope") == "all")
         }
         val count = manifest.field("count").toInt()

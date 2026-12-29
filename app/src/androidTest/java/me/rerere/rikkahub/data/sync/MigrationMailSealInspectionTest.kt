@@ -21,11 +21,13 @@ class MigrationMailSealInspectionTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private lateinit var dir: File
     private lateinit var snapshot: File
+    private lateinit var fixture: File
     private val now = System.currentTimeMillis()
 
     @Before fun setUp() {
         dir = Files.createTempDirectory(context.cacheDir.toPath(), "mail-seal-inspection-").toFile()
         snapshot = File(dir, "detached-fixture.sqlite")
+        fixture = File(dir, "fixture-source.sqlite")
         open().use {
             it.execSQL("PRAGMA user_version = 64")
             it.execSQL("""CREATE TABLE mailbox_letters(id TEXT PRIMARY KEY,title TEXT,summary TEXT,salutation TEXT,
@@ -40,7 +42,6 @@ class MigrationMailSealInspectionTest {
             it.execSQL("""CREATE TABLE object_reference_edge(id TEXT PRIMARY KEY,owner_app_id TEXT,owner_object_type TEXT,
                 owner_object_id TEXT,source_app_id TEXT,source_object_type TEXT,source_object_id TEXT)""")
         }
-        DatabaseBackup.removeSidecars(snapshot)
     }
 
     @After fun tearDown() {
@@ -49,7 +50,7 @@ class MigrationMailSealInspectionTest {
 
     private fun open() = SQLiteDatabase.openDatabase(
         SQLiteConfiguration.configure(context,
-            SQLiteDatabaseConfiguration(snapshot.path, SQLiteDatabase.CREATE_IF_NECESSARY)),
+            SQLiteDatabaseConfiguration(fixture.path, SQLiteDatabase.CREATE_IF_NECESSARY)),
         null, null,
     )
 
@@ -69,10 +70,31 @@ class MigrationMailSealInspectionTest {
         }
     }
 
-    private fun inspect(): MigrationMailSealInspection {
-        DatabaseBackup.removeSidecars(snapshot)
+    private fun stageFixture() {
+        check(!snapshot.exists())
+        // Real old migration creates a detached VACUUM INTO snapshot, not a regular
+        // open/close DB whose journal header/sidecar may differ on Android.
+        DatabaseBackup.createFileSnapshot(context, fixture, snapshot)
+        assertTrue("Detached fixture missing", snapshot.isFile)
+        assertTrue("Fixture path must be in app-private cache", snapshot.canonicalPath.startsWith(context.cacheDir.canonicalPath + File.separator))
+        assertTrue("Fixture has a SQLite sidecar", listOf("-wal", "-shm", "-journal").none { File(snapshot.path + it).exists() })
+        val config = SQLiteConfiguration.configure(context,
+            SQLiteDatabaseConfiguration(snapshot.absolutePath, SQLiteDatabase.OPEN_READONLY))
+        SQLiteDatabase.openDatabase(config, null, null).use { db ->
+            assertTrue("Read-only quick check failed", db.query("PRAGMA quick_check").use { it.moveToFirst() && it.getString(0) == "ok" })
+            assertTrue("Read-only schema query failed", db.query("PRAGMA user_version").use { it.moveToFirst() })
+            assertTrue("Read-only fixture table query failed",
+                db.query("SELECT count(*) FROM mailbox_letters").use { it.moveToFirst() })
+        }
+    }
+
+    private fun inspect(expectUnsupportedSchema: Boolean = false): MigrationMailSealInspection {
+        stageFixture()
         val before = MigrationMailSealCodec.fileDigest(snapshot)
         val status = MigrationMailSeal.analyze(context, snapshot)
+        if (!expectUnsupportedSchema) {
+            assertFalse("Detached fixture readiness gate rejected: $status", MigrationMailSealBlocker.SNAPSHOT_UNVERIFIABLE in status.blockedReasons)
+        }
         // No plaintext row changed, no SQLite sidecar exported.
         assertEquals(before, MigrationMailSealCodec.fileDigest(snapshot))
         return status
@@ -208,13 +230,13 @@ class MigrationMailSealInspectionTest {
             db.execSQL("CREATE TABLE unknown_payload(id TEXT, value BLOB)")
             db.execSQL("INSERT INTO unknown_payload VALUES('unknown',?)", arrayOf(byteArrayOf(0, 7, 9)))
         }
-        DatabaseBackup.removeSidecars(snapshot)
+        stageFixture()
         val detached = File(dir, "synthetic-file.txt").apply { writeText(protected) }
         val before = MigrationMailSealCodec.fileDigest(snapshot)
         val report = MigrationMailSeal.inspectCopies(context, snapshot, listOf(detached))
         assertEquals(before, MigrationMailSealCodec.fileDigest(snapshot))
         assertFalse(report.ordinaryPayloadAuthorised)
-        assertTrue(report.protectedPayloadSignatures > 0)
+        assertTrue("Copy inventory failed: $report", report.protectedPayloadSignatures > 0)
         assertTrue(report.derivedTablesToOmitAndRebuild >= 1)
         val chat = report.surfaces.single { it.surface == MigrationMailCopySurface.CHAT }
         assertTrue(chat.containingProtectedTextMatches > 0)
@@ -232,10 +254,10 @@ class MigrationMailSealInspectionTest {
 
     @Test fun oversizedFileAndOutsideStageNeverBecomeEvidenceOfAbsence() {
         open().use { db -> mail(db, "synthetic", "assistant_sent", """{"senderId":"A"}""", now + 1000, null) }
-        DatabaseBackup.removeSidecars(snapshot)
+        stageFixture()
         val oversized = File(dir, "large-file").apply { writeBytes(ByteArray(256 * 1024 + 1)) }
         val large = MigrationMailSeal.inspectCopies(context, snapshot, listOf(oversized))
-        assertTrue(MigrationMailCopyLimit.CELL_TOO_LARGE in large.limits)
+        assertTrue("Copy inventory failed: $large", MigrationMailCopyLimit.CELL_TOO_LARGE in large.limits)
         assertFalse(large.ordinaryPayloadAuthorised)
         val other = File.createTempFile("outside-mail-fixture-", ".txt", context.cacheDir)
         try {
@@ -247,11 +269,14 @@ class MigrationMailSealInspectionTest {
 
     @Test fun unknownSnapshotSchemaOrSidecarCannotBeApproved() {
         open().use { it.execSQL("PRAGMA user_version=65") }
-        val wrong = inspect()
+        val wrong = inspect(expectUnsupportedSchema = true)
         assertFalse(wrong.safeForOrdinarySnapshot)
         assertEquals(setOf(MigrationMailSealBlocker.SNAPSHOT_UNVERIFIABLE), wrong.blockedReasons)
+        assertEquals(MigrationMailSnapshotFailureStage.SCHEMA_VERSION, wrong.snapshotFailureStage)
         val sidecar = File(snapshot.path + "-wal")
         sidecar.writeText("synthetic unexpected bytes")
-        assertFalse(MigrationMailSeal.analyze(context, snapshot).safeForOrdinarySnapshot)
+        val sidecarStatus = MigrationMailSeal.analyze(context, snapshot)
+        assertFalse(sidecarStatus.safeForOrdinarySnapshot)
+        assertEquals(MigrationMailSnapshotFailureStage.SQLITE_SIDECAR, sidecarStatus.snapshotFailureStage)
     }
 }
