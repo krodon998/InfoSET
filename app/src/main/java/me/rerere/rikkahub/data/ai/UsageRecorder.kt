@@ -11,6 +11,9 @@ import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.core.merge
 import me.rerere.ai.provider.Provider
 import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.provider.WirePrefixTracker
+import me.rerere.ai.provider.WirePrefixEvidence
+import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.TextGenerationResult
 import me.rerere.ai.provider.effectivePricing
@@ -76,15 +79,21 @@ class UsageRecorder(
     private val scope: CoroutineScope,
     private val runtimeFacts: RuntimeUsageLink,
 ) {
-    private val prefixTracker = RequestPrefixTracker()
+    private val wire = WirePrefixTracker()
+    private fun capture(tag: UsageTag, setting: ProviderSetting, params: TextGenerationParams,
+        messages: List<UIMessage>): WirePrefixTracker.Capture? {
+        if (tag.source != UsageSource.CHAT ||
+            setting !is ProviderSetting.ChatGPT && setting !is ProviderSetting.OpenAI) return null
+        val conversation = tag.conversationId?.toString() ?: return null
+        val turn = messages.lastOrNull {
+            it.role == MessageRole.USER && !it.isSynthetic && !it.developerInstruction
+        }?.id?.toString()
+        return wire.begin(conversation, setting.id.toString(),
+            setting is ProviderSetting.ChatGPT, params.contextSegmentId, turn)
+    }
 
-    private suspend fun prefix(tag: UsageTag, setting: ProviderSetting, params: TextGenerationParams,
-        messages: List<UIMessage>): RequestPrefixEvidence? =
-        if (tag.source != UsageSource.CHAT) null else tag.conversationId?.let { conversation ->
-            withContext(Dispatchers.Default) {
-                runCatching { prefixTracker.observe(conversation.toString(), setting, params, messages) }.getOrNull()
-            }
-        }
+    private fun WirePrefixTracker.Capture?.finish(actual: ProviderReportedModel?): WirePrefixEvidence? =
+        runCatching { this?.complete(actual?.name) }.getOrNull()
 
     fun <T : ProviderSetting> wrap(provider: Provider<T>, tag: UsageTag): Provider<T> =
         UsageRecordingProvider(provider, tag)
@@ -104,7 +113,7 @@ class UsageRecorder(
         params: TextGenerationParams,
         usage: TokenUsage,
         durationMs: Long,
-        prefix: RequestPrefixEvidence?,
+        prefix: WirePrefixEvidence?,
         actual: ProviderReportedModel? = null,
         contradictoryModelEvidence: Boolean = false,
     ) {
@@ -147,13 +156,15 @@ class UsageRecorder(
             cacheWrite30mTokens = split?.ttl30mTokens,
             cacheWrite12hTokens = split?.ttl12hTokens,
             estimatedCostKnown = estimatedCost != null,
-            prefixRelation = prefix?.relation,
+            // Versioned fixed codes in the existing diagnostic TEXT column (no schema migration).
+            // Older rows retain their original projection-only relation codes.
+            prefixRelation = prefix?.let { "WIRE/" + it.relation + "/" + it.route + "/" + it.cacheMode },
             prefixSameSegment = prefix?.sameSegment,
             prefixCommonChars = prefix?.commonTextChars,
             prefixPreviousChars = prefix?.previousTextChars,
             prefixCurrentChars = prefix?.currentTextChars,
             prefixChangeKind = prefix?.changeKind,
-            prefixSameTools = prefix?.sameToolSchema,
+            prefixSameTools = prefix?.sameTools,
             prefixLimited = prefix?.limited,
         )
         scope.launch {
@@ -196,15 +207,19 @@ class UsageRecorder(
             messages: List<UIMessage>,
             params: TextGenerationParams,
         ): TextGenerationResult {
-            val evidence = prefix(tag, providerSetting, params, messages)
+            val capture = capture(tag, providerSetting, params, messages)
             val started = TimeSource.Monotonic.markNow()
-            return delegate.generateText(providerSetting, messages, params).also { result ->
-                result.usage?.let {
-                    record(tag, providerSetting, params, it, started.elapsedNow().inWholeMilliseconds, evidence,
-                        providerReportedModel(result.model, result.modelEvidenceSource),
-                        invalidReportedModel(result.model, result.modelEvidenceSource))
+            try {
+                return delegate.generateText(providerSetting, messages, params.copy(wirePrefixCapture = capture)).also { result ->
+                    val actual = providerReportedModel(result.model, result.modelEvidenceSource)
+                    val contradictory = invalidReportedModel(result.model, result.modelEvidenceSource)
+                    val evidence = capture.finish(actual.takeUnless { contradictory })
+                    result.usage?.let {
+                        record(tag, providerSetting, params, it, started.elapsedNow().inWholeMilliseconds, evidence,
+                            actual, contradictory)
+                    }
                 }
-            }
+            } finally { capture.finish(null) }
         }
 
         override suspend fun streamText(
@@ -212,16 +227,15 @@ class UsageRecorder(
             messages: List<UIMessage>,
             params: TextGenerationParams,
         ): Flow<StreamChunk> {
-            val upstream = delegate.streamText(providerSetting, messages, params)
             return flow {
                 // 同一次请求里的 usage 是逐步更新的快照，按 merge 合并；中途取消或出错时已经产生的用量也要记下
                 var usage: TokenUsage? = null
                 var actual: ProviderReportedModel? = null
                 var contradictory = false
-                val evidence = prefix(tag, providerSetting, params, messages)
+                val capture = capture(tag, providerSetting, params, messages)
                 val started = TimeSource.Monotonic.markNow()
                 try {
-                    upstream.collect { chunk ->
+                    delegate.streamText(providerSetting, messages, params.copy(wirePrefixCapture = capture)).collect { chunk ->
                         if (chunk is StreamChunk.Usage) usage = usage.merge(chunk.usage)
                         if (chunk is StreamChunk.Finish) {
                             if (invalidReportedModel(chunk.model, chunk.modelEvidenceSource)) contradictory = true
@@ -233,6 +247,7 @@ class UsageRecorder(
                         emit(chunk)
                     }
                 } finally {
+                    val evidence = capture.finish(actual.takeUnless { contradictory })
                     usage?.let { record(tag, providerSetting, params, it, started.elapsedNow().inWholeMilliseconds, evidence,
                         actual, contradictory) }
                 }

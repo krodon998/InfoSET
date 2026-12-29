@@ -157,6 +157,7 @@ class ResponseAPI(
                 throw Exception("Failed to get response: ${response.code} ${response.body.string()}")
             }
 
+            runCatching { params.wirePrefixCapture?.observe(requestBody, request, response.request) }
             val bodyStr = response.body.string()
             if (!suppressLogging) Log.i(TAG, "generateText: $bodyStr")
             val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
@@ -212,6 +213,10 @@ class ResponseAPI(
         }
 
         val listener = object : EventSourceListener() {
+            override fun onOpen(eventSource: EventSource, response: Response) {
+                runCatching { params.wirePrefixCapture?.observe(requestBody, request, response.request) }
+            }
+
             override fun onEvent(
                 eventSource: EventSource,
                 id: String?,

@@ -89,6 +89,7 @@ data class TextGenerationParams(
     @kotlinx.serialization.Transient val promptCacheAuthorizationVersion: String? = null,
     /** The owner has a durable charge fence: one logical call may dispatch only one paid POST. */
     @kotlinx.serialization.Transient val singleDispatch: Boolean = false,
+    @kotlinx.serialization.Transient val wirePrefixCapture: WirePrefixTracker.Capture? = null,
 )
 
 @Serializable

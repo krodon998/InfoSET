@@ -1,0 +1,47 @@
+name: InfoSET · isolated wire cache diagnosis
+on:
+  push:
+    branches: [test/v1252-wire-cache-diagnosis]
+permissions:
+  contents: read
+concurrency:
+  group: infoset-wire-cache-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  INFOSET_CENTRAL_MIRROR: google
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+      - working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Exercise real serializers, prefix scope and app receipts
+        run: |
+          chmod +x gradlew
+          bash scripts/verify-tool-recovery.sh --continue :ai:testDebugUnitTest --tests '*WirePrefixTrackerTest' --tests '*ExplicitResponseCacheTest' --tests '*ChatGPTProviderTest' --tests '*ChatCompletionsUsageParsingTest' --tests '*ResponseApiStreamDecoderTest' :app:testGithubDebugUnitTest --tests '*UsageRecorderTest' --tests '*CacheUsageTest' --tests '*StableRequestPrefixTest'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Wire-cache-test-evidence
+          path: |
+            ai/build/test-results/testDebugUnitTest
+            app/build/test-results/testGithubDebugUnitTest
+          if-no-files-found: warn
+          retention-days: 7

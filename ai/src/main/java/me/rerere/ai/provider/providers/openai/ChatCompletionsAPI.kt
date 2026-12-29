@@ -131,6 +131,7 @@ class ChatCompletionsAPI(
                 }
             }
 
+            runCatching { params.wirePrefixCapture?.observe(requestBody, request, response.request) }
             val bodyStr = response.body?.string() ?: ""
             val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
 
@@ -205,6 +206,10 @@ class ChatCompletionsAPI(
         }
 
         val listener = object : EventSourceListener() {
+            override fun onOpen(eventSource: EventSource, response: Response) {
+                runCatching { params.wirePrefixCapture?.observe(requestBody, request, response.request) }
+            }
+
             override fun onEvent(
                 eventSource: EventSource,
                 id: String?,

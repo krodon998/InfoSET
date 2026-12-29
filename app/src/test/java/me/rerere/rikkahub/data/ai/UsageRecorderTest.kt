@@ -79,7 +79,7 @@ class UsageRecorderTest {
         assertEquals(1, record.cacheWrite30mTokens)
         assertEquals(2, record.cacheWrite12hTokens)
         assertEquals(false, record.estimatedCostKnown)
-        assertEquals("FIRST_OR_PROCESS_RESTART", record.prefixRelation)
+        assertNull("A fake provider never emitted an actual serialized HTTP observation", record.prefixRelation)
         assertNull(record.prefixCommonChars)
         assertEquals(params.reasoningLevel.name, record.reasoningLevel)
     }

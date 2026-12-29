@@ -1,0 +1,255 @@
+package me.rerere.ai.provider
+
+import kotlinx.serialization.json.*
+import okhttp3.Request
+import java.security.SecureRandom
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
+
+/**
+ * Local, bounded observation of the FINAL provider JSON, after schema serialization and
+ * custom-body merge. Only fixed codes/counts leave this tracker. A per-process random
+ * HMAC key, the digests and all route identity comparison stay in memory; no text,
+ * URL, account ID, token, arbitrary cache value or hash is persisted/logged.
+ *
+ * A cache hit is exclusively a provider receipt. Dialogue characters are NOT token
+ * counts, and a provider may place tools before the dialogue on its own side.
+ */
+data class WirePrefixEvidence(
+    val relation: String,
+    val route: String,
+    val cacheMode: String,
+    val sameSegment: Boolean?,
+    val commonTextChars: Int?,
+    val previousTextChars: Int?,
+    val currentTextChars: Int,
+    val changeKind: String?,
+    val sameTools: Boolean?,
+    val limited: Boolean,
+)
+
+class WirePrefixTracker {
+    private val secret = ByteArray(32).also(SecureRandom()::nextBytes)
+    internal data class UnitDigest(val hash: ByteArray, val length: Int, val kind: String)
+    internal data class Snapshot(
+        val routeHash: ByteArray, val requestModel: ByteArray, val actualModel: String,
+        val segment: String?, val turn: String?, val units: List<UnitDigest>,
+        val tools: ByteArray?, val options: ByteArray, val chars: Int, val limited: Boolean,
+        val route: String, val mode: String,
+    )
+    private val history = object : LinkedHashMap<String, Snapshot>(16, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Snapshot>?): Boolean = size > 16
+    }
+
+    private var generation = 0L
+    private val latest = object : LinkedHashMap<String, Long>(16, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean = size > 16
+    }
+    @Synchronized
+    fun begin(conversation: String, providerId: String, subscription: Boolean, segment: String?, turn: String?): Capture {
+        val ordinal = ++generation
+        latest[conversation] = ordinal
+        return Capture(conversation, providerId, subscription, segment, turn, ordinal, history.remove(conversation))
+    }
+
+    /** A receipt always uses its actual successful HTTP request, not the initial auth attempt.
+     * If the network rewrote the body or HTTP method, observation is unavailable. */
+    inner class Capture internal constructor(
+        private val conversation: String, private val provider: String,
+        private val subscription: Boolean, private val segment: String?, private val turn: String?,
+        private val ordinal: Long, private var prior: Snapshot?,
+    ) {
+        private var pending: Snapshot? = null
+        @Synchronized
+        fun observe(body: JsonObject, sent: Request, accepted: Request) {
+            pending = null
+            if (sent.body == null || sent.body !== accepted.body || sent.method != accepted.method || sent.url != accepted.url)
+                return
+            pending = runCatching { snapshot(body, accepted, provider, subscription, segment, turn) }.getOrNull()
+        }
+
+        @Synchronized
+        fun complete(actualModel: String?): WirePrefixEvidence? {
+            val before = prior
+            prior = null
+            val next = pending ?: return null
+            pending = null
+            return finish(conversation, ordinal, before, next, actualModel)
+        }
+    }
+
+    @Synchronized
+    private fun finish(conversation: String, ordinal: Long, previous: Snapshot?, next: Snapshot, actualModel: String?): WirePrefixEvidence {
+        val actual = actualModel?.takeIf { it.isNotBlank() && it.length <= 180 }
+        if (actual != null && latest[conversation] == ordinal) history[conversation] = next.copy(actualModel = actual)
+        val routeMatches = previous != null && previous.routeHash.contentEquals(next.routeHash) &&
+            previous.requestModel.contentEquals(next.requestModel) && previous.actualModel == actual
+        val relation = when {
+            actual == null -> "ACTUAL_MODEL_UNKNOWN"
+            previous == null -> "FIRST_OR_PROCESS_RESTART"
+            !routeMatches -> "ROUTE_CHANGED"
+            next.turn == null || previous.turn == null -> "UNKNOWN_TURN"
+            next.turn == previous.turn -> "SAME_TURN"
+            else -> "CROSS_TURN"
+        }
+        if (!routeMatches || previous == null || actual == null) return WirePrefixEvidence(
+            relation, next.route, next.mode, null, null, null, next.chars, null, null, next.limited)
+        var count = 0
+        var chars = 0
+        while (count < minOf(next.units.size, previous.units.size) &&
+            previous.units[count].hash.contentEquals(next.units[count].hash)) {
+            chars += next.units[count].length
+            count++
+        }
+        val sameTools = if (previous.tools == null || next.tools == null) null else previous.tools.contentEquals(next.tools)
+        val change = when {
+            !previous.options.contentEquals(next.options) -> "REQUEST_OPTIONS"
+            sameTools == false -> "TOOLS_CHANGED"
+            count < minOf(previous.units.size, next.units.size) -> {
+                val before = previous.units[count].kind
+                val after = next.units[count].kind
+                when {
+                    "RUNTIME_STATE" in setOf(before, after) -> "RUNTIME_STATE"
+                    "SYNTHETIC_CONTEXT" in setOf(before, after) -> "SYNTHETIC_CONTEXT"
+                    else -> after
+                }
+            }
+            previous.limited || next.limited -> "LIMIT_REACHED"
+            count == previous.units.size && count == next.units.size -> "IDENTICAL"
+            count == previous.units.size -> "APPENDED"
+            else -> "REMOVED_SUFFIX"
+        }
+        return WirePrefixEvidence(relation, next.route, next.mode,
+            previous.segment?.let { old -> next.segment?.let { old == it } }, chars, previous.chars, next.chars,
+            change, sameTools, previous.limited || next.limited)
+    }
+
+    private fun snapshot(body: JsonObject, request: Request, provider: String, subscription: Boolean,
+        segment: String?, turn: String?): Snapshot? {
+        // No reusable evidence for an unauthenticated/unknown account. Fingerprint ALL
+        // final request headers (including org/project/custom auth) and exact endpoint.
+        // Rotating tokens/headers are conservatively treated as route changes.
+        if (request.headers.values("Authorization").none { it.isNotBlank() }) return null
+        val mac = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(secret, "HmacSHA256")) }
+        fun hash(value: String): ByteArray = mac.doFinal(value.toByteArray(Charsets.UTF_8))
+        val route = when {
+            subscription && request.url.isHttps && request.url.port == 443 && request.url.host == "api.openai.com" && request.url.encodedPath == "/v1/responses" -> "CHATGPT_RESPONSES"
+            !subscription && request.url.isHttps && request.url.port == 443 && request.url.host == "api.openai.com" && request.url.encodedPath == "/v1/responses" -> "OPENAI_RESPONSES"
+            !subscription && request.url.isHttps && request.url.port == 443 && request.url.host == "api.deepseek.com" && request.url.encodedPath in setOf("/v1/chat/completions", "/chat/completions") -> "DEEPSEEK_CHAT"
+            else -> "OTHER_GATEWAY"
+        }
+        val mode = when {
+            body["prompt_cache_options"] is JsonObject -> {
+                val options = body.getValue("prompt_cache_options").jsonObject
+                val ttl = options["ttl"]?.let { it as? JsonPrimitive }?.contentOrNull
+                val mode = options["mode"]?.let { it as? JsonPrimitive }?.contentOrNull
+                val markers = (body["input"] as? JsonArray).orEmpty().flatMap { item ->
+                    ((item as? JsonObject)?.get("content") as? JsonArray).orEmpty().mapNotNull {
+                        (it as? JsonObject)?.get("prompt_cache_breakpoint")
+                    }
+                }
+                val lifetimes = markers.map { item ->
+                    val marker = item as? JsonObject
+                    if ((marker?.get("mode") as? JsonPrimitive)?.contentOrNull != "explicit") null
+                    else (marker?.get("ttl") as? JsonPrimitive)?.contentOrNull ?: ttl
+                }.toSet()
+                when {
+                    route != "OPENAI_RESPONSES" || mode != "explicit" -> "OTHER_OPTIONS_SENT"
+                    markers.isEmpty() -> "EXPLICIT_NO_BREAKPOINT_SENT"
+                    lifetimes == setOf("12h") -> "EXPLICIT_12H_SENT"
+                    lifetimes == setOf("30m") -> "EXPLICIT_30M_SENT"
+                    lifetimes == setOf("12h", "30m") -> "EXPLICIT_MIXED_SENT"
+                    else -> "OTHER_OPTIONS_SENT"
+                }
+            }
+            "prompt_cache_retention" in body || "prompt_cache_breakpoint" in body -> "OTHER_OPTIONS_SENT"
+            route == "DEEPSEEK_CHAT" -> "DEEPSEEK_AUTOMATIC"
+            route == "OPENAI_RESPONSES" -> "API_DEFAULT"
+            else -> "UNCONFIRMED_DEFAULT"
+        }
+        val routeHash = hash(buildString {
+            append(provider.length).append(':').append(provider)
+            append(request.url.toString().length).append(':').append(request.url)
+            request.headers.names().filterNot { it.lowercase() in setOf("content-length", "content-type", "host", "accept", "accept-encoding", "connection", "user-agent", "transfer-encoding") }.sorted().forEach { name ->
+                // OkHttp's native header names are case-insensitive.
+                append(name.lowercase()).append(':')
+                request.headers.values(name).forEach { append(it.length).append(':').append(it) }
+                append(';')
+            }
+        })
+        val units = mutableListOf<UnitDigest>()
+        var chars = 0
+        var limited = false
+        fun add(value: String, kind: String, n: Int = 0) {
+            if (units.size >= 8192 || chars + n > 1_048_576) { limited = true; return }
+            if (limited) return
+            units += UnitDigest(hash(value), n, kind)
+            chars += n
+        }
+        fun detect(text: String, fallback: String): String = when {
+            text.startsWith("<runtime_state>") || text.startsWith("<time_reminder>") -> "RUNTIME_STATE"
+            text.startsWith("<retrieved_archive_evidence>") || text.startsWith("<user_profile>") -> "SYNTHETIC_CONTEXT"
+            text.startsWith("<core_bond_state>") -> "SYSTEM"
+            else -> fallback
+        }
+        fun field(value: String, kind: String, count: Boolean) {
+            val type = if (count) detect(value, kind) else kind
+            add("start:" + type, type)
+            var i = 0
+            while (i < value.length && !limited) {
+                val end = minOf(i + 128, value.length)
+                add(value.substring(i, end), type, if (count) end-i else 0)
+                i = end
+            }
+            add("end:" + type, type)
+        }
+        fun walk(el: JsonElement, type: String, fieldName: String?, level: Int) {
+            if (limited) return
+            if (level > 32) { limited = true; return }
+            when (el) {
+                is JsonObject -> {
+                    val role = (el["role"] as? JsonPrimitive)?.contentOrNull
+                    val wireType = (el["type"] as? JsonPrimitive)?.contentOrNull
+                    val kind = when {
+                        role == "developer" -> "DEVELOPER"
+                        role == "system" -> "SYSTEM"
+                        role == "assistant" -> "ASSISTANT_HISTORY"
+                        role == "tool" || wireType in setOf("function_call", "function_call_output") -> "TOOL_HISTORY"
+                        wireType == "reasoning" -> "REASONING"
+                        wireType in setOf("input_image", "image_url", "input_audio", "input_file") -> "ATTACHMENT"
+                        role == "user" -> "USER_HISTORY"
+                        else -> type
+                    }
+                    add("object", kind)
+                    for ((k,v) in el) {
+                        field(k,kind,false)
+                        walk(v,kind,k,level+1)
+                    }
+                    add("end-object", kind)
+                }
+                is JsonArray -> {
+                    add("array",type)
+                    el.forEach { walk(it,type,fieldName,level+1) }
+                    add("end-array",type)
+                }
+                is JsonPrimitive -> {
+                    val text = fieldName in setOf("instructions", "content", "text", "output", "arguments", "reasoning_content")
+                    add("primitive:" + el.isString, type)
+                    field(el.content, type, text && type != "ATTACHMENT")
+                }
+            }
+        }
+        body["instructions"]?.let { field("instructions","SYSTEM",false); walk(it,"SYSTEM","instructions",0) }
+        val transcript = body["input"] ?: body["messages"]
+        // No outer array end sentinel: appending new messages is an actual continuation.
+        if (transcript is JsonArray) transcript.forEach { walk(it, "USER_HISTORY", null, 0) }
+        else transcript?.let { walk(it, "USER_HISTORY", "content", 0) }
+        // All non-dialogue/options fields, independent of their object order, are conservative
+        // compatibility evidence. Stream/store don't change prompt content.
+        val options = JsonObject(body.filterKeys { it !in setOf("input","messages","instructions","tools","stream","stream_options","store") }.toSortedMap())
+        val tools = body["tools"]?.toString().orEmpty().takeIf { it.length <= 1_048_576 }?.let { hash(it) }
+        val model = (body["model"] as? JsonPrimitive)?.contentOrNull ?: return null
+        return Snapshot(routeHash, hash(model), "", segment, turn, units, chars = chars, tools = tools,
+            options = hash(options.toString()), limited = limited || tools == null, route = route, mode = mode)
+    }
+}
