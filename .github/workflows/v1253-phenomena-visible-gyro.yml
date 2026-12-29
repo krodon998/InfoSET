@@ -37,7 +37,7 @@ jobs:
         run: |
           chmod +x gradlew
           bash scripts/verify-tool-recovery.sh :app:testGithubDebugUnitTest \
-            --tests '*Phenomena*Test' --tests '*EventDirectorTest' --tests '*UniverseRendererStateTest' --tests '*OverviewVolumeTest' --tests '*UniverseCameraTest' --tests '*HitIndexTest' --tests '*CameraFlightTest' \
+            --tests '*Phenomena*Test' --tests '*ExtinguishSessionTrackerTest' --tests '*EventDirectorTest' --tests '*UniverseRendererStateTest' --tests '*OverviewVolumeTest' --tests '*UniverseCameraTest' --tests '*HitIndexTest' --tests '*CameraFlightTest' \
             :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
       - name: Enable emulator acceleration
         run: |

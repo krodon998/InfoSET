@@ -93,7 +93,9 @@ class MemoryUniverseP12VisualTest {
                     }
                 } else {
                     with(PhenomenaRenderer) {
-                        render(current.event, current.progress, scene, projection, budget, palette, current.lowGpu)
+                        check(render(current.event, current.progress, scene, projection, budget, palette, current.lowGpu)) {
+                            "Expected executable renderer fixture: " + current.event.kind
+                        }
                     }
                 }
             }
@@ -114,6 +116,8 @@ class MemoryUniverseP12VisualTest {
             )
         }
         listOf(
+            UniverseEventKind.STARBURST,
+            UniverseEventKind.CAPTURE,
             UniverseEventKind.IGNITE,
             UniverseEventKind.COMET,
             UniverseEventKind.LENS,
@@ -146,6 +150,10 @@ class MemoryUniverseP12VisualTest {
             VisualCase(event(UniverseEventKind.COMET), static = false, progress = .5f, lowGpu = true),
             "P12-low-gpu.png"
         )
+        listOf(UniverseEventKind.STARBURST, UniverseEventKind.CAPTURE).forEach { kind ->
+            capture(device, visual, VisualCase(event(kind), static = false, progress = .5f, lowGpu = true),
+                "P12-" + kind.name.lowercase() + "-low-gpu.png")
+        }
         capture(
             device,
             visual,
@@ -191,6 +199,8 @@ class MemoryUniverseP12VisualTest {
         }
         val subjectId = if (source) {
             "source"
+        } else if (kind == UniverseEventKind.CAPTURE) {
+            "g1" // destination d is actually in g1
         } else if (galaxy) {
             "g0"
         } else {

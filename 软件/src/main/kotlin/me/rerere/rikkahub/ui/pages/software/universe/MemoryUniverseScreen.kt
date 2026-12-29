@@ -663,10 +663,14 @@ fun MemoryUniverseScreen(
                 val duration = PhenomenaAnimationSpec.durationMillis(event).coerceAtLeast(1L) * 2L
                 try {
                     var previousFrame = withFrameNanos { it }
+                    val startedAt = previousFrame
                     var lastPaint = previousFrame
                     while (activeEventId == event.id && !motion.moving && readyOnCurrentFrame()) {
                         val frame = withFrameNanos { it }
                         if (activeEventId != event.id || motion.moving || !readyOnCurrentFrame()) break
+                        // Even intermittent/stalling draws cannot hold the
+                        // user's idle input indefinitely. Leave it unread.
+                        if (frame - startedAt > (duration * 2L + 400L) * 1_000_000L) break
                         val progress = eventProgressState.floatValue
                         if (playbackReceipt.acknowledged(event.id, progress)) {
                             lastPaint = frame
@@ -694,9 +698,12 @@ fun MemoryUniverseScreen(
                 }
             }
 
-            LaunchedEffect(scene, snapshot.version, width, height, env.reducedMotion, env.lowGpu, env.thermalSevere) {
+            LaunchedEffect(scene, snapshot.version, width, height, mode, env.active, motion.moving,
+                env.reducedMotion, env.lowGpu, env.thermalSevere) {
                 val current = scene
-                if (current == null || width <= 0 || height <= 0) {
+                if (current == null || width <= 0 || height <= 0 || mode != MemoryDisplayMode.SKY ||
+                    !env.active || motion.moving) {
+                    extinguishTracker.reset()
                     extinguishState.value = emptyList()
                     return@LaunchedEffect
                 }
@@ -725,7 +732,10 @@ fun MemoryUniverseScreen(
                                     radius = projection.starRadius[index].coerceAtLeast(2f),
                                 )
                         }
-                val currentIds = current.starAtomIds.toSet()
+                // Scope/culling changes are not deletion. Only actual removal
+                // from the memory library may create this short-lived trace.
+                val currentIds = snapshot.atoms.mapTo(hashSetOf()) { it.id }
+                val sceneScope = current.mode.name + ":" + current.focusedGalaxyId + ":" + width + "x" + height
                 var visuals =
                     extinguishTracker.update(
                         currentAtomIds = currentIds,
@@ -733,6 +743,7 @@ fun MemoryUniverseScreen(
                         now = System.currentTimeMillis(),
                         reducedMotion = env.reducedMotion,
                         lowGpu = env.lowGpu || env.thermalSevere,
+                        sceneScope = sceneScope,
                     )
                 extinguishState.value = visuals
                 while (visuals.isNotEmpty()) {
@@ -744,6 +755,7 @@ fun MemoryUniverseScreen(
                             now = System.currentTimeMillis(),
                             reducedMotion = env.reducedMotion,
                             lowGpu = env.lowGpu || env.thermalSevere,
+                        sceneScope = sceneScope,
                         )
                     extinguishState.value = visuals
                 }

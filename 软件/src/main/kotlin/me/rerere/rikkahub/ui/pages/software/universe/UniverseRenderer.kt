@@ -295,6 +295,7 @@ fun Modifier.universeRenderer(
                     catalogue.draw(this, camera, projection, skyDepth.backToFront(projection.galaxyDepth), seconds)
                     // The old early return discarded even scheduled galaxy events.
                     drawPhenomena(projection, catalogueMode = true)
+                    extinguishVisuals().forEach { visual -> drawExtinguish(visual, palette) }
                     return@translate
                 }
                 if (scene.localDisc) {
