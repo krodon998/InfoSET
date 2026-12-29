@@ -10,13 +10,13 @@ permissions:
 env:
   INFOSET_CENTRAL_MIRROR: google
   # Source candidate is deliberately non-signing. The workflow-only gate commit
-  # must pin the published 1251 APK digest and verified source parent.
-  INFOSET_NEXT_VERSION_NAME: 0.1.0-preview.1252-rc.1
-  INFOSET_NEXT_VERSION_CODE: "899174455"
-  INFOSET_BASELINE_TAG: v0.1.0-preview.1251-rc.1
-  INFOSET_BASELINE_VERSION_CODE: "899174454"
-  INFOSET_BASELINE_SOURCE_HEAD: 3af6e27fe8c1d5081ec634e07ea8e97e356fd4d7
-  INFOSET_BASELINE_ARM64_SHA256: "ec6588d605d5ecbec5a9eb670a4ca18fedc61ccbaef06f7342df4cb24944a653"
+  # must pin the published 1252 APK digest and verified source parent.
+  INFOSET_NEXT_VERSION_NAME: 0.1.0-preview.1253-rc.1
+  INFOSET_NEXT_VERSION_CODE: "899174456"
+  INFOSET_BASELINE_TAG: v0.1.0-preview.1252-rc.1
+  INFOSET_BASELINE_VERSION_CODE: "899174455"
+  INFOSET_BASELINE_SOURCE_HEAD: e3ba08aba4f7fe54b467e34f8a6e9e4687cb256e
+  INFOSET_BASELINE_ARM64_SHA256: "a6c2309e707f723c7cfc7f06873a1434abfa0bb778f11e6abcc2e5c638222289"
 concurrency:
   group: migration-recovery-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -142,9 +142,9 @@ jobs:
           retention-days: 7
 
 
-  # 1252 source: signing cannot run until the verified parent/digest gate is set.
+  # 1253 source: signing cannot run until the verified parent/digest gate is set.
   sign:
-    name: 1252 rc.1 APK · Build and sign ARM64 release
+    name: 1253 rc.1 APK · Build and sign ARM64 release
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
       github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
@@ -166,7 +166,7 @@ jobs:
             *) exit 1 ;;
           esac
           git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/migration-recovery.yml'
-          [[ "$INFOSET_NEXT_VERSION_NAME" == 0.1.0-preview.1252-rc.1 ]]
+          [[ "$INFOSET_NEXT_VERSION_NAME" == 0.1.0-preview.1253-rc.1 ]]
           [[ "$INFOSET_NEXT_VERSION_CODE" =~ ^[0-9]+$ && "$INFOSET_BASELINE_VERSION_CODE" =~ ^[0-9]+$ ]]
           [[ "$INFOSET_NEXT_VERSION_CODE" -gt "$INFOSET_BASELINE_VERSION_CODE" && "$INFOSET_NEXT_VERSION_CODE" -le 2100000000 ]]
           [[ "$INFOSET_BASELINE_ARM64_SHA256" =~ ^[[:xdigit:]]{64}$ && "$INFOSET_BASELINE_ARM64_SHA256" != '0000000000000000000000000000000000000000000000000000000000000000' ]]
@@ -245,7 +245,7 @@ jobs:
           [[ "$signing" =~ ^[[:xdigit:]]{64}$ ]]
           old="$INFOSET_BASELINE_TAG"
           baseline_sha="$INFOSET_BASELINE_ARM64_SHA256"
-          [[ "$old" == v0.1.0-preview.1251-rc.1 ]]
+          [[ "$old" == v0.1.0-preview.1252-rc.1 ]]
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$old" --jq .sha)" == "$INFOSET_BASELINE_SOURCE_HEAD" ]]
           gh release download "$old" --repo "$GITHUB_REPOSITORY" --pattern "InfoSET-${old#v}-arm64-v8a.apk" --dir baseline
           for prior in baseline/*.apk; do
@@ -289,7 +289,7 @@ jobs:
           overwrite: true
 
   preview:
-    name: 1252 rc.1 APK · Publish GitHub Release
+    name: 1253 rc.1 APK · Publish GitHub Release
     needs: [check, sign]
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
