@@ -2,6 +2,14 @@ package me.rerere.rikkahub.data.repository
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.compose.ui.test.*
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.ui.toast.rememberToasterState
+import me.rerere.ui.toast.Toaster
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.graphics.asAndroidBitmap
 import android.graphics.Bitmap
@@ -161,7 +169,13 @@ class AtomInterpretationReviewRoomTest {
             // Now exercise the production factory screen using the remaining encrypted queue.
             val uiSettings = settings.awaitLoaded()
             compose.setContent { InfosetVisualTheme(night = true) {
-                AtomQueueSettings(actor, "windows", {}, uiSettings, {})
+                val toastState = rememberToasterState()
+                CompositionLocalProvider(LocalToaster provides toastState) {
+                    Box(Modifier.fillMaxSize()) {
+                        AtomQueueSettings(actor, "windows", {}, uiSettings, {})
+                        Toaster(state = toastState, modifier = Modifier.align(Alignment.TopCenter))
+                    }
+                }
             } }
             compose.waitUntil(15_000) {
                 compose.onAllNodesWithTag("memory.atom.window/$id").fetchSemanticsNodes().isNotEmpty()

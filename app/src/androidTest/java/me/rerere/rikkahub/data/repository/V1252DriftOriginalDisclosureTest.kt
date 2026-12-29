@@ -112,6 +112,7 @@ class V1252DriftOriginalDisclosureTest {
         val library = actor.memoryId
         val listener = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
         val requests = AtomicInteger()
+        val fixtureFailure = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
         val assigned = java.util.concurrent.atomic.AtomicReference<List<String>>(emptyList())
         val target = java.util.concurrent.atomic.AtomicReference<String>("")
         val model = Model(modelId = "drift-no-result-fixture")
@@ -130,10 +131,15 @@ class V1252DriftOriginalDisclosureTest {
                         .associate { it.substringBefore(':').lowercase() to it.substringAfter(':').trim() }
                     val bytes = ByteArray(headers.getValue("content-length").toInt())
                     DataInputStream(input).readFully(bytes)
-                    val request = Json.parseToJsonElement(bytes.toString(Charsets.UTF_8)).jsonObject
                     val call = requests.incrementAndGet()
+                    val request = Json.parseToJsonElement(bytes.toString(Charsets.UTF_8)).jsonObject
                     val message = if (call == 2) {
-                        val prompt = request.getValue("messages").jsonArray.last().jsonObject.getValue("content").jsonPrimitive.content
+                        val content = request.getValue("messages").jsonArray.last().jsonObject.getValue("content")
+                        val prompt = when (content) {
+                            is JsonPrimitive -> content.content
+                            is JsonArray -> content.mapNotNull { (it as? JsonObject)?.get("text") as? JsonPrimitive }.joinToString("\n") { it.content }
+                            else -> error("Unexpected synthetic prompt structure")
+                        }
                         val ids = Regex("""(?m)^([a-f0-9-]{36}) galaxy=""").findAll(prompt).map { it.groupValues[1] }.toList()
                         require(ids.isNotEmpty())
                         assigned.set(ids)
@@ -158,7 +164,10 @@ class V1252DriftOriginalDisclosureTest {
                         write(body); flush()
                     }
                 }
-            } catch (_: java.io.IOException) { break }
+            } catch (e: Exception) {
+                if (!listener.isClosed) fixtureFailure.compareAndSet(null, e)
+                break
+            }
         }
         val ids = (1..320).map { UUID.randomUUID().toString() }
         try {
@@ -176,6 +185,7 @@ class V1252DriftOriginalDisclosureTest {
                 requireNotNull(koin.get<MemoryConsolidator>().organizeDrifters(library, actor.id))
             }
             val blocked = run()
+            fixtureFailure.get()?.let { throw AssertionError("Synthetic loopback fixture failed", it) }
             assertEquals(1, requests.get())
             assertEquals(0, blocked.reviewedDrifters)
             assertEquals(0, blocked.placedDrifters)
@@ -184,6 +194,7 @@ class V1252DriftOriginalDisclosureTest {
             assertEquals(0, tick?.completed)
             assertEquals(320, tick?.atoms)
             val retried = run()
+            fixtureFailure.get()?.let { throw AssertionError("Synthetic loopback fixture failed", it) }
             assertEquals(3, requests.get()) // one assignment then exactly one missing-receipt page
             assertTrue(assigned.get().isNotEmpty())
             assertEquals(assigned.get().size, retried.placedDrifters)

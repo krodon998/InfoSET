@@ -431,6 +431,7 @@ class MemoryConsolidator(
             batchIndex: Int = 0,
             validateDisclosure: suspend () -> Unit = {},
             completeAfterTools: () -> Boolean = { false },
+            onDriftStop: (String) -> Unit = {},
         ): AgentEvent.Finished {
             val retry = MemoryConsolidationRetry()
             var routedStepIndex = 0
@@ -568,7 +569,7 @@ class MemoryConsolidator(
                     if (driftLimits == null || operation != ModelOperation.MEMORY_ORGANIZE) return
                     val last = message.getTools().lastOrNull { it.toolName == toolName && it.isExecuted }
                     val raw = (last?.output?.singleOrNull() as? UIMessagePart.Text)?.text
-                    driftToolFailure(raw)?.let { throw DriftStageStopped(it) }
+                    driftToolFailure(raw)?.let(onDriftStop)
                 }
             }
 
@@ -596,9 +597,10 @@ class MemoryConsolidator(
                 }
                 throw e
             }
-            if (driftOnly && finished.reason == AgentFinishReason.StepLimitReached)
-                throw DriftStageStopped("本批达到模型调用步数上限；已完成的写入保留，不自动重发。")
-            check(finished.reason != AgentFinishReason.StepLimitReached) { "记忆处理达到本步调用上限" }
+            if (finished.reason == AgentFinishReason.StepLimitReached) {
+                if (driftOnly) onDriftStop("本批达到模型调用步数上限；已完成的写入保留，不自动重发。")
+                else error("记忆处理达到本步调用上限")
+            }
             return finished
         }
         val processSources = settings.contextConfiguration.adultPermissionEnabled()
@@ -692,6 +694,12 @@ class MemoryConsolidator(
         var completedDriftAtoms = 0
         val driftOriginals = DriftOriginals()
         var unresolvedDrift = 0
+        suspend fun stoppedDrift(reason: String): MemoryConsolidationRun {
+            val placed = drifting.intersect(memoryGalaxyRepository.observe(memoryId).first().flatMapTo(hashSetOf()) { it.atomIds })
+            return MemoryConsolidationRun(memoryId, System.currentTimeMillis(), fullReview = false,
+                changedAtomIds = (maintained + placed).toList(), reviewedDrifters = completedDriftAtoms,
+                placedDrifters = placed.size, driftOnly = true, error = reason)
+        }
         val organized = try { groups.flatMapIndexed { index, planned ->
             report("处理第 ${index + 1} 批", index, groups.size, totalAtoms)
             if (owner != null) {
@@ -796,6 +804,7 @@ class MemoryConsolidator(
                         ?.let { quote -> " 证据 " + quote }.orEmpty())
             }
             val placedReceipts = linkedSetOf<String>()
+            var pageStopReason: String? = null
             val outcome = runStage(
                 ModelOperation.MEMORY_ORGANIZE,
                 if (driftOnly) TaskPrompt.ASSIGN.resolve(actor, DRIFT_ASSIGNMENT_ONLY_PROMPT)
@@ -845,7 +854,8 @@ class MemoryConsolidator(
                     append(evidence)
                 },
                 (organizationTools(group.mapTo(hashSetOf()) { it.id }) + optional).sortedBy { it.name }
-                    .map { tool -> if (!driftOnly) tool else tool.copy(execute = { raw ->
+                    .map { tool -> if (!driftOnly) tool else tool.copy(execute = execute@{ raw ->
+                        if (pageStopReason != null) return@execute listOf(UIMessagePart.Text("""{"status":"stopped"}"""))
                         validateDisclosure()
                         val args = raw as? JsonObject ?: error("归类参数无效")
                         val targets = args["galaxy_ids"] as? kotlinx.serialization.json.JsonArray ?: error("缺少目标星系")
@@ -863,16 +873,18 @@ class MemoryConsolidator(
                     }) },
                 batchIndex = index,
                 validateDisclosure = validateDisclosure,
-                completeAfterTools = { group.isNotEmpty() && group.all { it.id in placedReceipts } },
+                completeAfterTools = { pageStopReason != null || group.isNotEmpty() && group.all { it.id in placedReceipts } },
+                onDriftStop = { if (pageStopReason == null) pageStopReason = it },
             ).message
             val confirmed = if (driftOnly) driftDispositions(group.mapTo(hashSetOf()) { it.id },
                 placedReceipts, outcome.toText()).size else original.size
             completedDriftAtoms += confirmed
             if (driftOnly) {
                 unresolvedDrift += group.size - confirmed
-                if (confirmed < group.size) {
+                if (confirmed < group.size || pageStopReason != null) {
                     report("本批部分未获回执", index, key = null)
-                    throw DriftStageStopped("本批模型已响应，但只有 $confirmed/${group.size} 颗有可核验归类或保留结论。已保留实际写入，请核对模型输出与记忆用量后手动重试；未继续请求下一批。")
+                    // Expected business stop, not an exceptional coroutine exit. No next paid request.
+                    return stoppedDrift(pageStopReason ?: "本批模型已响应，但只有 $confirmed/${group.size} 颗有可核验归类或保留结论。已保留实际写入，请核对模型输出与记忆用量后手动重试；未继续请求下一批。")
                 }
             }
             report("本批已处理", index + 1, key = null)
@@ -885,11 +897,7 @@ class MemoryConsolidator(
             // Keep actual committed receipts and expose partial progress. Do not publish the
             // succeeding ledger or retry the failed request here. A later explicit drift run
             // can use the live unassigned set (not the previous page's write arguments).
-            val placed = drifting.intersect(memoryGalaxyRepository.observe(memoryId).first().flatMapTo(hashSetOf()) { it.atomIds })
-            val affected = (maintained + placed).toList()
-            return MemoryConsolidationRun(memoryId, System.currentTimeMillis(), fullReview = false,
-                changedAtomIds = affected, reviewedDrifters = completedDriftAtoms,
-                placedDrifters = placed.size, driftOnly = true, error = driftFailureMessage(failure))
+            return stoppedDrift(driftFailureMessage(failure))
         }
         if (!driftOnly && !idle && !deferDecision && actor.atomizationModelEnabled) {
             report("更新账本与决策", key = null)

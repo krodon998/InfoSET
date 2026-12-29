@@ -23,6 +23,9 @@ run_test () {
   local name="$1" target="$2" expected="$3"
   if ! adb shell am instrument -w -r -e class "$target" "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$dir/$name.txt" || ! grep -Eq "^OK \($expected tests?\)" "$dir/$name.txt"; then
     failures+=("$name")
+    echo "::error::Instrumentation failed: $name (expected $expected passing tests)"
+    adb logcat -b crash -d | tee "$dir/$name-crash.txt" || true
+    adb shell dumpsys activity exit-info "$app" | tee "$dir/$name-exit-info.txt" || true
   fi
 }
 run_test drift me.rerere.rikkahub.data.repository.V1252DriftOriginalDisclosureTest 2
