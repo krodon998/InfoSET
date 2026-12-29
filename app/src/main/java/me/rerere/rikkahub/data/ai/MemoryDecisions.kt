@@ -32,7 +32,7 @@ internal typealias LedgerSourceProof = suspend (List<MemoryAtom>, Map<String, Se
 private fun ledgerProof(context: Context?, actor: Assistant?, requireModel: Boolean): LedgerSourceProof? =
     if (context == null || actor == null) null else { rows, edges ->
         GalaxyReviews(context.applicationContext, actor.id, actor.memoryId, "ledger-source-proof")
-            .liveSources(rows, edges, requireModelEnabled = requireModel)
+            .liveLedgerSources(rows, edges, requireModelEnabled = requireModel)
     }
 
 private suspend fun AtomicMemoryRepository.liveFacts(

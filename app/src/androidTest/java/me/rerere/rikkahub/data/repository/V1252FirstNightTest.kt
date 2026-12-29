@@ -84,6 +84,18 @@ class V1252FirstNightTest {
         var passed = false
         var chatContainsFact = false
         var phasePosts = mutableMapOf<String, Int>()
+        val proofAudit = linkedMapOf<String,JsonObject>()
+        suspend fun audit(label: String) {
+            val rows = atoms.getAtoms(lib)
+            val edges = atoms.ledgerSourceEdges(lib)
+            val session = GalaxyReviews(ctx, actor.id, lib, "ledger-source-proof")
+            val strict = session.liveSources(rows, edges)
+            val ledger = session.liveLedgerSources(rows, edges, true)
+            proofAudit[label] = buildJsonObject { for (r in rows) put(r.id,buildJsonObject {
+                put("statement",r.statement); put("state",r.state.name); put("strict",strict[r.id].orEmpty())
+                put("ledger",ledger[r.id].orEmpty()); put("ref",r.ledgerFact(edges[r.id].orEmpty())?.ref.orEmpty())
+            }) }
+        }
         suspend fun observe(until: () -> Boolean, timeout: Long) {
             withTimeout(timeout) { while (!until()) {
                 s.errors.peek()?.let { throw AssertionError("Loopback model contract", it) }
@@ -175,7 +187,7 @@ class V1252FirstNightTest {
             assertEquals(1,s.posts.count { it == "dream_assignment" }); assertEquals(1,s.posts.count { it == "dream_ack" })
         }
         suspend fun freshChatAndReuse() {
-            mark("next_chat")
+            mark("next_chat"); audit("before_read")
             // Empty history in a different ordinary window prevents a false pass from chat transcript echo.
             val chat = Conversation.ofId(Uuid.random(), assistantId = actor.id)
                 .updateCurrentMessages(listOf(UIMessage.user(CUE)))
@@ -186,6 +198,16 @@ class V1252FirstNightTest {
             assertEquals(ANSWER,reply.message.toText().trim())
             chatContainsFact = s.chatSawFact
             assertTrue("fact present in actual outgoing chat HTTP body",chatContainsFact)
+            audit("after_read")
+            val before = proofAudit.getValue("before_read"); val after = proofAudit.getValue("after_read")
+            assertEquals(before.keys, after.keys)
+            assertTrue("ordinary chat actually cooled old facts",snapshots.all { row ->
+                before.getValue(row.atom.id).jsonObject["state"] != after.getValue(row.atom.id).jsonObject["state"]
+            })
+            for (id in before.keys) {
+                assertEquals("unchanged evidence",before.getValue(id).jsonObject["ref"],after.getValue(id).jsonObject["ref"])
+                assertEquals("unchanged ledger proof",before.getValue(id).jsonObject["ledger"],after.getValue(id).jsonObject["ledger"])
+            }
             val count = s.posts.size
             val observation = MemoryStepObservation()
             withContext(observation) { scheduler.decideMemory(lib,actor.id) }
@@ -222,7 +244,7 @@ class V1252FirstNightTest {
                 val cursor = AtomQueue.read(ctx,actor,window)
                 val roomRows = atoms.getAtoms(lib)
                 val out = buildJsonObject {
-                    put("passed",passed); put("phase",phase); put("wirePosts",s.posts.size)
+                    put("proofAudit", JsonObject(proofAudit)); put("passed",passed); put("phase",phase); put("wirePosts",s.posts.size)
                     put("postOrder",JsonArray(s.posts.map(::JsonPrimitive)))
                     put("phaseStartPostCounts",buildJsonObject { phasePosts.forEach { (k,v) -> put(k,v) } })
                     put("cursorStatus",cursor.status); put("sourcePosition",cursor.position)
