@@ -44,7 +44,7 @@ class FoundationActivity : Activity() {
             insets
         }
         val scroll = ScrollView(this).apply {
-            fillViewport = true
+            setFillViewport(true)
             setBackgroundColor(dark)
             addView(box)
         }
