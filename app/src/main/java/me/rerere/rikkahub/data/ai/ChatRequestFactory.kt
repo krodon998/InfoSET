@@ -1438,21 +1438,16 @@ class ChatRequestFactory(
             }
         }
 
-        val runtimePrompt = buildString {
-            appendLine("<runtime_state>")
-            appendLine("provider=${turn.providerSetting.name}")
-            appendLine("model=${turn.model.modelId}")
-            appendLine("context_segment=${turn.contextSegmentId}")
-            if (turn.toolRegistry.wake == null) {
-                appendLine(me.rerere.rikkahub.data.ai.intelligent.uiHint(
-                    directory = turn.toolRegistry.tools.any { it.name == "infoset_tool_directory" },
-                    query = currentQuery,
-                ))
-            }
-
-            requestTime?.let(::appendLine)
-            append("</runtime_state>")
-        }
+        val runtimeDirectory = turn.toolRegistry.tools.any { it.name == "infoset_tool_directory" }
+        val genericRuntimeHint = if (turn.toolRegistry.wake == null)
+            me.rerere.rikkahub.data.ai.intelligent.uiHint(runtimeDirectory, "") else null
+        val currentRuntimeHint = if (turn.toolRegistry.wake == null)
+            me.rerere.rikkahub.data.ai.intelligent.uiHint(runtimeDirectory, currentQuery) else null
+        val runtimePrompts = runtimePromptItems(
+            turn.providerSetting.name, turn.model.modelId, turn.contextSegmentId, turn.model.id.toString(),
+            genericRuntimeHint, currentRuntimeHint, requestTime, activeSlot("runtime_state"),
+            effectiveSlots.any { it.insertionPoint in setOf(ContextInsertionPoint.BEFORE_RUNTIME, ContextInsertionPoint.AFTER_RUNTIME) },
+        )
         val eventBudget = listOfNotNull(
             coreBondSlot?.contentLimitTokens(),
             activeSlot("runtime_state")?.contentLimitTokens()?.let { it - 8 },
@@ -1466,16 +1461,7 @@ class ChatRequestFactory(
             items = listOfNotNull(
                 pendingStateItem(coreBondSlot, events),
                 liveSharedStateItem(coreBondSlot, state.selfContext, turn.contextSegmentId),
-                ContextComposer.item(
-                    id = "runtime:${turn.contextSegmentId}:${turn.model.id}",
-                    layer = ContextLayerKind.RUNTIME_STATE,
-                    contentKind = ContextContentKind.RUNTIME,
-                    source = "request_runtime",
-                    selectionReason = "ephemeral request state",
-                    provenance = ContextProvenance("runtime", turn.contextSegmentId),
-                    messages = listOf(UIMessage.system(runtimePrompt).copy(isSynthetic = true)),
-                )
-            ),
+            ) + runtimePrompts,
         ).configured("runtime_state")
 
         val checkpoint = history.checkpoint.configured("checkpoint")

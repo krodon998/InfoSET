@@ -36,7 +36,7 @@ jobs:
       - name: Exercise real serializers, prefix scope and app receipts
         run: |
           chmod +x gradlew
-          bash scripts/verify-tool-recovery.sh --continue :ai:testDebugUnitTest --tests '*WirePrefixTrackerTest' --tests '*ExplicitResponseCacheTest' --tests '*ChatGPTProviderTest' --tests '*ChatCompletionsUsageParsingTest' --tests '*ResponseApiStreamDecoderTest' --tests '*AgentLoopTest' --tests '*ProviderMessageGroupingTest' --tests '*FinalHttpRequestPrefixTest' :app:testGithubDebugUnitTest --tests '*UsageRecorderTest' --tests '*CacheUsageTest' --tests '*StableRequestPrefixTest' --tests '*LegacyPinnedContextTest'
+          bash scripts/verify-tool-recovery.sh --continue :ai:testDebugUnitTest --tests '*WirePrefixTrackerTest' --tests '*ExplicitResponseCacheTest' --tests '*ChatGPTProviderTest' --tests '*ChatCompletionsUsageParsingTest' --tests '*ResponseApiStreamDecoderTest' --tests '*AgentLoopTest' --tests '*ProviderMessageGroupingTest' --tests '*FinalHttpRequestPrefixTest' :app:testGithubDebugUnitTest --tests '*UsageRecorderTest' --tests '*CacheUsageTest' --tests '*StableRequestPrefixTest' --tests '*LegacyPinnedContextTest' --tests '*RuntimePrefixTest'
       - uses: actions/upload-artifact@v4
         if: always()
         with:

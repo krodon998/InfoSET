@@ -17,6 +17,9 @@ import me.rerere.ai.provider.providers.openai.OpenAIProvider
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.ai.ChatRequestFactory
 import me.rerere.rikkahub.data.ai.ContextComposer
+import me.rerere.rikkahub.data.ai.ContextInsertionPoint
+import me.rerere.rikkahub.data.datastore.contextFor
+import me.rerere.rikkahub.data.datastore.saveContextFor
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.datastore.ModelRoutingPolicy
@@ -185,6 +188,31 @@ class V1253ChatWireJourneyTest {
                     assertTrue(wire.bodies[midflight.first].toString().contains("Keep headings compact."))
                     assertTrue(midflight.drop(1).all { !wire.bodies[it].toString().contains("Keep headings compact.") })
                     assertEquals(legacy, files.getFile(actor.memoryId, MemoryFile.PREFERENCES_PATH)?.content)
+                    // Ordinary no-memory, no-time-reminder requests now have a truly static route
+                    // block and should append without touching earlier wire items at all.
+                    actor = actor.copy(enableTimeReminder = false); saveActor()
+                    val noTimeFirst = request("Time reminder is disabled, first append-only request.")
+                    val noTimeSecond = request("Time reminder stays disabled, next append-only request.")
+                    val a = wire.bodies[noTimeFirst.first].getValue(inputName).jsonArray
+                    val b = wire.bodies[noTimeSecond.first].getValue(inputName).jsonArray
+                    assertFalse(a.toString().contains("<time_reminder>"))
+                    assertEquals("$route real no-time payload extends unchanged",a.toList(),b.take(a.size))
+                    val noTimeFirstIndex = noTimeFirst.first
+                    val noTimeSecondIndex = noTimeSecond.first
+                    // A user explicitly moved the Runtime State slot: the default optimization
+                    // cannot silently move this combined block back to the leading prefix.
+                    store.update { current ->
+                        val cfg = current.contextFor(actor.id)
+                        current.saveContextFor(actor.id, cfg.copy(slots = cfg.slots.map { slot ->
+                            if (slot.id == "runtime_state") slot.copy(version = slot.version + 1,
+                                insertionPoint = ContextInsertionPoint.AFTER_RECENT) else slot
+                        }))
+                    }
+                    val moved = request("Explicitly moved Runtime State slot.")
+                    val movedItems = wire.bodies[moved.first].getValue(inputName).jsonArray
+                    val runtimeIndex = movedItems.indexOfFirst { "<runtime_state>" in it.toString() }
+                    assertTrue(runtimeIndex > movedItems.indexOfFirst { "Time reminder stays disabled, next append-only request." in it.toString() })
+                    assertTrue(runtimeIndex < movedItems.indexOfLast { "Explicitly moved Runtime State slot." in it.toString() })
                     // Read the SAME persisted production WirePrefixTracker evidence which the user sees;
                     // compare FINAL, unmodified provider JSON, including runtime/time. No hit inferred.
                     val db = k.get<AppDatabase>().openHelper.readableDatabase
@@ -221,10 +249,14 @@ class V1253ChatWireJourneyTest {
                         assertEquals(true,receipt.getValue("sameTools").jsonPrimitive.boolean)
                         assertEquals(false,receipt.getValue("limited").jsonPrimitive.boolean)
                     }
+                    val noTimeReceipt = observed[noTimeSecondIndex]
+                    assertEquals("APPENDED",noTimeReceipt.getValue("change").jsonPrimitive.content)
+                    assertEquals(observed[noTimeFirstIndex].getValue("currentChars"),noTimeReceipt.getValue("commonChars"))
                     assertTrue(observed.all { it.getValue("readReported").jsonPrimitive.boolean &&
                         it.getValue("fixtureReadTokens").jsonPrimitive.int == 0 })
                     evidence[route] = buildJsonObject {
                         put("priorHistoryChars", historyChars)
+                        put("noTimeAppendOnlyReceipt", noTimeReceipt)
                         put("actualProductionWireReceipts", JsonArray(observed))
                         put("requests", wire.bodies.size)
                         put("legacyTokensBefore", ContextComposer.estimateTextTokens(legacy))
