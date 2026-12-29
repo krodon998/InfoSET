@@ -141,6 +141,13 @@ class V1252FullScale5448JourneyTest {
             }
         }
 
+        // Stable UUIDs for repeatable sources and assertions: original permissions and
+        // private-marker checks remain part of the production read path.
+        fun fixtureId(kind: Int, group: Int, index: Int): Uuid {
+            var owner = kind * 100_000 + group * 2_000 + index
+            val suffix = CharArray(12) { val digit = owner % 6; owner /= 6; 'a' + digit }.concatToString()
+            return Uuid.parse("abceabcd-deab-4ace-acde-" + suffix)
+        }
         suspend fun seed() {
             assertEquals(5448, counts.sum())
             for (name in names) catalogueRows += galaxies.create(library, name, "stress-fixture")
@@ -163,9 +170,9 @@ class V1252FullScale5448JourneyTest {
                         }
                     }
                     val messages = chunk.zip(texts).map { (i, text) ->
-                        if (i == pairs[g] * 2 + 1) UIMessage.assistant(text) else UIMessage.user(text)
+                        (if (i == pairs[g] * 2 + 1) UIMessage.assistant(text) else UIMessage.user(text)).copy(id = fixtureId(1, g, i))
                     }
-                    val source = Conversation.ofId(Uuid.random(), assistantId = actor.id)
+                    val source = Conversation.ofId(fixtureId(2, g, chunk.first()), assistantId = actor.id)
                         .copy(title = "Synthetic source " + g + "/" + chunk.first()).updateCurrentMessages(messages)
                     db.withTransaction {
                         chats.insertConversation(source)
@@ -175,7 +182,7 @@ class V1252FullScale5448JourneyTest {
                             val ref = AtomicMemoryRepository.chatSourceRef(source.id.toString(), stored.currentMessages[j].id.toString())
                             val who = if (i == pairs[g] * 2 + 1) actor.name else "隐"
                             val text = texts[j]
-                            MemoryAtom(UUID.randomUUID().toString(), library, text,
+                            MemoryAtom(fixtureId(3, g, i).toString(), library, text,
                                 topic = if (i < pairs[g] * 2) text else null,
                                 tags = if (i <= pairs[g] * 2 + 1) listOf("偏好") else emptyList(),
                                 pinned = i == n - 1,
@@ -217,7 +224,8 @@ class V1252FullScale5448JourneyTest {
             val p = requireNotNull(session.read()); startedRuns[g] = p
             assertTrue(p.fullReview && !p.wholeLibrary)
             assertEquals(1, p.startBreakdown.protectedCount)
-            assertEquals(1, p.startBreakdown.unauthorized)
+            val extra = groups.getValue(g).filter { !it.pinned && it.id !in restricted && it.id !in p.frozenMembers }.take(6)
+            assertEquals("unexpected exclusions g=" + g + " synthetic rows=" + extra.map { it.statement to it.sourceRef }, 1, p.startBreakdown.unauthorized)
             assertEquals(groups.getValue(g).filterNot { it.pinned || it.id in restricted }.map { it.id }.toSet(), p.frozenMembers.keys)
             assertTrue("expected multiple actual pages", p.pageEnds.size > 1)
         }
