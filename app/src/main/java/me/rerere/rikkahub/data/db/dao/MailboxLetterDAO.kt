@@ -58,8 +58,100 @@ data class SentHeading(val id: String, val title: String)
 
 data class SentLetterCard(val id: String, val title: String, @ColumnInfo("written_at") val writtenAt: Long)
 
+/** This projection must never fetch a title, body, signature or raw source metadata. */
+data class ChatLetterHeader(
+    val source: String,
+    @ColumnInfo("unlock_at") val unlockAt: Long,
+    @ColumnInfo("opened_at") val openedAt: Long?,
+    val sender: String?,
+    val recipient: String?,
+)
+
+data class ChatLetterRead(
+    val status: String,
+    val id: String,
+    val unlockAt: Long? = null,
+    val letter: MailboxLetterEntity? = null,
+    val received: Boolean = false,
+)
+
 @Dao
 interface MailboxLetterDAO {
+    @Query("""SELECT source, unlock_at, opened_at,
+        CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.senderId') END AS sender,
+        CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.recipientId') END AS recipient
+        FROM mailbox_letters WHERE id = :id LIMIT 1""")
+    suspend fun chatLetterHeader(id: String): ChatLetterHeader?
+
+    @Query("""SELECT state FROM object_source_state WHERE source_app_id = 'infoset.mailbox'
+        AND source_object_type = 'letter' AND source_object_id = :id LIMIT 1""")
+    suspend fun chatLetterBlock(id: String): String?
+
+    @Query("""SELECT target_ref FROM source_object_registry WHERE object_id = :sourceId
+        AND document_version > 0 AND state IN ('IMPORTED','MOVED') AND conflict_state IS NULL
+        AND target_ref LIKE 'infoset.mailbox/letter/%' LIMIT 1""")
+    suspend fun importedLetterTarget(sourceId: String): String?
+
+    /** One transaction for identity, ownership, time and body. Only a real recipient may break a seal. */
+    @Transaction
+    suspend fun readChatLetter(
+        requested: String, actor: String, now: Long, shares: Set<String>, hidden: Set<String>,
+    ): ChatLetterRead {
+        val prefix = "source-mailbox:"
+        val full = "infoset.mailbox/letter/"
+        val sourceId = requested.removePrefix(prefix)
+        val alias = prefix + sourceId
+        // Only accept a shortened UUID when the exact prefixed pointer is present in this chat.
+        // Never reinterpret an existing native ID as a different letter.
+        var id = requested
+        var header = chatLetterHeader(id)
+        val bySource = header == null && alias in shares && sourceId.isNotBlank()
+        if (bySource) {
+            id = alias
+            header = chatLetterHeader(id)
+            if (header == null) {
+                val target = importedLetterTarget(sourceId)
+                if (target != null && target.startsWith(full)) {
+                    id = target.removePrefix(full)
+                    header = chatLetterHeader(id)
+                    if (header != null && header.source !in setOf("historical_letter", "import")) {
+                        return ChatLetterRead("permission_denied", requested)
+                    }
+                }
+            }
+        }
+        val keys = if (bySource) setOf(requested, alias, id) else setOf(id)
+        for (key in keys) {
+            if (key in hidden) return ChatLetterRead("removed", requested)
+            val block = chatLetterBlock(key)
+            if (block != null) return ChatLetterRead(if (block == "DELETED") "deleted" else "unrestored", requested)
+        }
+        val row = header ?: return ChatLetterRead("not_found", requested)
+        val received = row.source == "user_sent"
+        when (row.source) {
+            "mailbox_draft" -> return ChatLetterRead("permission_denied", requested)
+            "user_sent" -> if (actor == "user:self" || getRecipientAvailability(id, actor) == null)
+                return ChatLetterRead("wrong_recipient", requested)
+            "assistant_sent" -> if (row.sender != actor || (row.recipient != null && row.recipient != "user:self"))
+                return ChatLetterRead("permission_denied", requested)
+            else -> {
+                // Imported/legacy letters live in the user's archive. They need an explicit
+                // reference in the current chat, even when already opened by the user.
+                if ((!bySource && id !in shares) ||
+                    (row.sender != null && row.sender != actor) ||
+                    (row.recipient != null && row.recipient != "user:self")
+                ) return ChatLetterRead("permission_denied", requested)
+            }
+        }
+        if (row.unlockAt > now) return ChatLetterRead("sealed", requested, row.unlockAt)
+        if (!received && row.openedAt == null) return ChatLetterRead("unopened", requested)
+        if (row.openedAt != null && row.openedAt !in row.unlockAt..now)
+            return ChatLetterRead("invalid_open_state", requested)
+        val letter = (if (received) open(id, now, actor) else getOpened(id, now))
+            ?: return ChatLetterRead("permission_denied", requested)
+        return ChatLetterRead("opened", id, row.unlockAt, letter, received)
+    }
+
     @Query("SELECT id, title FROM mailbox_letters WHERE source = 'user_sent' ORDER BY written_at DESC")
     fun observeManagementSent(): Flow<List<SentHeading>>
 

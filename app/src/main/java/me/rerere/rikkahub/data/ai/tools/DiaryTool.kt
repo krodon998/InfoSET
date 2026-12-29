@@ -12,11 +12,14 @@ import me.rerere.rikkahub.data.vault.*
 
 private val moves = DiaryAction.entries.associateBy { it.name.lowercase() }
 
-internal fun diaryTool(actor: Uuid, book: DiaryStore, home: DaddyHomeRepository, brain: VaultBrain?) = Tool(
+internal fun diaryTool(
+    actor: Uuid, book: DiaryStore, home: DaddyHomeRepository, brain: VaultBrain?,
+    visibleShare: suspend (String) -> Boolean = { true },
+) = Tool(
     name = "infoset_diary",
     description = """
         双人日记。你是 Aire。inbox 定位隐的待处理申请，access 按 segmentId 查双方权限，不读正文。yin_readable 表示隐能否读，aire_readable 和 readable 表示你能否读。
-        list 和 inbox 可按 day、query、segmentId 筛选，返回 items、total、has_more。按 next_offset 续查，处理申请后从头查。read 按 segmentId 阅读。
+        list 和 inbox 可按 day、query、segmentId 筛选，返回 items、total、has_more。按 next_offset 续查，处理申请后从头查。read 按 segmentId 阅读，共享日记可直接传聊天里的完整 object。
         append、edit 只传公开正文 body，tags 用空格分隔。私密新篇由你自主选择 infoset_vault_append 的 kind=journal，
         在私密模型里写进同一本日记，禁止向此工具传私密正文。私密 read 也只在私密模型内阅读。
         对隐的私密页可 request、withdraw。对自己的私密页可 deny、allow_hour 或 allow_always，亦可主动开放或 revoke。
@@ -45,7 +48,9 @@ internal fun diaryTool(actor: Uuid, book: DiaryStore, home: DaddyHomeRepository,
         val action = arg("action")
         val me = DiaryOwner.AIRE
         fun id(key: String = "segmentId"): UUID {
-            val value = requireNotNull(arg(key))
+            val rawId = requireNotNull(arg(key))
+            val value = if (key == "segmentId" && action in setOf("read", "access"))
+                ChatReferenceKind.DIARY.id(rawId) else rawId
             return UUID.fromString(value).also { require(it.toString().equals(value, ignoreCase = true)) }
         }
         fun version() = requireNotNull(arg("version")?.toLongOrNull()?.takeIf { it > 0 })
@@ -80,7 +85,11 @@ internal fun diaryTool(actor: Uuid, book: DiaryStore, home: DaddyHomeRepository,
                     book.write(me, row.visibility, requireNotNull(arg("body")), tags() ?: content.tags, content.files, row.id, version()).toString()
                 }
                 "read" -> {
-                    val row = book.page(id(), me)
+                    val segment = id()
+                    val shared = arg("segmentId")?.trim()?.startsWith(ChatReferenceKind.DIARY.prefix) == true
+                    if (shared) check(visibleShare(segment.toString()))
+                    val row = book.page(segment, me)
+                    if (shared) check(row.visibility == DiaryVisibility.SHARED)
                     val content = checkNotNull(row.content)
                     if (row.visibility == DiaryVisibility.SHARED) {
                         content.body

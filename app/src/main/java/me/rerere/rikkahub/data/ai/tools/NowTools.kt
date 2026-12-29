@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import me.rerere.rikkahub.data.repository.ChatReferenceKind
+
 import me.rerere.rikkahub.data.db.entity.DynamicPostInteractionEntity
 import me.rerere.rikkahub.data.db.entity.DynamicPostInteractionTypes
 import java.io.File
@@ -209,7 +211,7 @@ fun buildNowTools(
                 properties = buildJsonObject {
                     nowWriteParameters()
                     put("action", enumSchema("read", "list", "thread", "interactions", "bulk_archive", "bulk_restore", "bulk_delete", "rollback", "verify_receipt", "notifications", "mark_read"))
-                    put("post_id", stringSchema("Required by read and thread. Your posts or a visible partner post."))
+                    put("post_id", stringSchema("Read and thread accept the complete infoset.now/post/... object or a post ID."))
                     put("interaction_id", stringSchema("Read exactly this discussion entry together with post_id."))
                     put("cursor", stringSchema("Pass next_cursor unchanged for list, thread, interactions or notifications."))
                     put("notification_id", stringSchema("Read or mark a single alert."))
@@ -242,7 +244,7 @@ fun buildNowTools(
             val actorId = assistant.id.toString()
             val result = when (action) {
                 "read" -> {
-                    val snapshot = repository.readableNowPost(obj.string("post_id"), actorId)
+                    val snapshot = repository.readableNowPost(ChatReferenceKind.POST.id(obj.string("post_id")), actorId)
                     val post = snapshot.post
                     val receipt = if (post.deletedAt != null) repository.deletionReceipt(post) else null
                     val current = postDetails(snapshot, 20, recoverable = post.deletedAt == null || receipt != null, viewer = actorId)
@@ -255,7 +257,8 @@ fun buildNowTools(
                     }
                 }
                 "thread", "interactions" -> {
-                    val postId = if (action == "thread") obj.string("post_id") else obj.optionalString("post_id")
+                    val postId = (if (action == "thread") obj.string("post_id") else obj.optionalString("post_id"))
+                        ?.let { ChatReferenceKind.POST.id(it) }
                     val kind = if (action == "thread") "comments" else obj.optionalString("kind") ?: "all"
                     val limit = obj.nowLimit(8).coerceAtMost(12)
                     val (stamp, after) = obj.nowCursor()
