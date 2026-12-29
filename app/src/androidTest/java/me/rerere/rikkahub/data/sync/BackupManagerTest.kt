@@ -121,6 +121,95 @@ class BackupManagerTest {
         directory.deleteRecursively()
     }
 
+    @Test fun preparationUsesRealBackupManagerAndNeverMislabelsInventoryAsComplete() = runBlocking {
+        val scope = AppScope()
+        try {
+            val disk = androidx.datastore.preferences.core.PreferenceDataStoreFactory.create(scope = scope) {
+                File(directory, "preparation.preferences_pb")
+            }
+            val localSettings = SettingsStore(disk, scope)
+            val backup = BackupManager(context, liveDatabase, localSettings, JsonInstant)
+            val pass = "synthetic-private-pass".toCharArray()
+            val phases = mutableListOf<String>()
+            val start = android.os.SystemClock.elapsedRealtime()
+            val result = backup.createMigrationPreparation(pass) { phases.add(it) }
+            try {
+                assertTrue(result.archive.isFile && result.archive.length() > 0)
+                assertTrue(result.blockers > 0)
+                ProtectedBackupArchive.read(result.archive, context.cacheDir,
+                    { BackupRecoveryKeyStore(context).read() }, requireProtected = true) { zip ->
+                    val manifest = JsonInstant.decodeFromString<MigrationPreparationManifest>(
+                        zip.getInputStream(zip.getEntry(MigrationPreparationManifest.ENTRY)).bufferedReader().use { it.readText() })
+                    assertFalse(manifest.migrationReady)
+                    assertEquals(result.blockers, manifest.blockers.size)
+                    assertTrue(manifest.inventory.map { it.domain }.containsAll(
+                        MigrationPreparationCollector.expectedTables.map { "room/$it" }))
+                    assertNull(zip.getEntry(DatabaseBackup.ARCHIVE_DATABASE))
+                    assertTrue(manifest.parts.isNotEmpty())
+                    for (receipt in manifest.parts) {
+                        val bytes = zip.getInputStream(zip.getEntry(receipt.entry)).use { it.readBytes() }
+                        assertEquals(receipt.bytes, bytes.size.toLong())
+                        assertEquals(receipt.sha256, java.security.MessageDigest.getInstance("SHA-256")
+                            .digest(bytes).joinToString("") { "%02x".format(it) })
+                    }
+                }
+                assertTrue(runCatching { backup.stageRestore(result.archive, BackupSelection.all()) }.isFailure)
+                assertFalse(phases.isEmpty())
+                liveDatabase.openHelper.readableDatabase.query("SELECT text FROM backup_probe").use {
+                    assertTrue(it.moveToFirst()); assertEquals("live", it.getString(0))
+                }
+                println("MIGRATION_PREPARATION_SYNTHETIC_EMPTY_MS=" + (android.os.SystemClock.elapsedRealtime() - start))
+            } finally {
+                result.archive.delete()
+            }
+        } finally { scope.cancel() }
+    }
+
+    @Test(timeout = 480_000) fun fullBackupTwentyThousandSyntheticNodesAndCompressedMediaMeasuresActualPath() = runBlocking {
+        val conversationId = Uuid.random().toString()
+        liveDatabase.conversationDao().insert(ConversationEntity(
+            id = conversationId, assistantId = Uuid.random().toString(), title = "Synthetic workload",
+            nodes = "[]", createAt = 1, updateAt = 1, chatSuggestions = "[]", isPinned = false,
+        ))
+        val db = liveDatabase.openHelper.writableDatabase
+        val plainText = "synthetic-history-" + "日常记录".repeat(45)
+        val marker = "private-vault-synthetic-guard"
+        db.beginTransaction()
+        try {
+            for (i in 0 until 20_000) {
+                val message = UIMessage.assistant(plainText + i)
+                val projected = if (i % 5 != 0) message else message.copy(parts = listOf(
+                    UIMessagePart.Text(plainText), UIMessagePart.Tool("private", "infoset_vault_read",
+                        marker, listOf(UIMessagePart.Text(marker)))))
+                val raw = JsonInstant.encodeToString(listOf(projected))
+                db.execSQL("INSERT INTO message_node (rowid,id,conversation_id,node_index,messages,select_index) VALUES (?,?,?,?,?,0)",
+                    arrayOf<Any>(i - 1L, Uuid.random().toString(), conversationId, i, raw))
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        val media = File(context.filesDir, "upload/synthetic.jpg")
+        media.parentFile!!.mkdirs()
+        val fixture = ByteArray(8 * 1024 * 1024).also { java.util.Random(1253L).nextBytes(it) }
+        media.writeBytes(fixture)
+        val started = android.os.SystemClock.elapsedRealtime()
+        val file = manager.createBackup(BackupSelection.all())
+        val archiveMs = android.os.SystemClock.elapsedRealtime() - started
+        try {
+            readBackup(file) { zip ->
+                val payload = zip.getInputStream(requireNotNull(zip.getEntry(DatabaseBackup.ARCHIVE_DATABASE))).use { it.readBytes() }
+                assertFalse(payload.toString(Charsets.ISO_8859_1).contains(marker))
+                val copy = File(directory, "perf-restored.db").apply { writeBytes(payload) }
+                withRoom(copy) { restored -> assertEquals(20_000, rowCount(restored, "message_node")) }
+                assertArrayEquals(fixture, zip.getInputStream(requireNotNull(zip.getEntry("upload/synthetic.jpg"))).use { it.readBytes() })
+            }
+            val verifyStart = android.os.SystemClock.elapsedRealtime()
+            val target = File(directory, "verified-perf.zip")
+            BackupDocumentWriter.writeVerified(file, { target.outputStream() }, { target.inputStream() })
+            println("MIGRATION_PERF_SYNTHETIC_20000_NODES_8MIB archiveMs=$archiveMs verifyMs=" +
+                (android.os.SystemClock.elapsedRealtime() - verifyStart) + " bytes=" + file.length())
+        } finally { file.delete() }
+    }
+
     @Test fun skillsRoundTripAndPruneMissingNames() = runBlocking {
         val scope = AppScope()
         try {

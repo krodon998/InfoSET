@@ -132,6 +132,11 @@ class BackupManager(
         }
     }
 
+    internal suspend fun createMigrationPreparation(privatePass: CharArray, progress: (String) -> Unit):
+        MigrationPreparationResult =
+        MigrationPreparationCollector(context, database, settingsStore, json, backupKeys.read())
+            .create(privatePass, progress)
+
     internal suspend fun fingerprintCurrentApp(appId: String): BackupContentFingerprint =
         withContext(Dispatchers.IO) {
             val selection = BackupSelection(
@@ -208,6 +213,9 @@ class BackupManager(
                     val seen = mutableSetOf<String>()
                     var restoredEntries = 0
                     ProtectedBackupArchive.read(archive, staging, backupKeys::read) { zip ->
+                        require(zip.getEntry(MigrationPreparationManifest.ENTRY) == null) {
+                            "搬家准备包不是普通备份，不能在旧家恢复"
+                        }
                         val manifest = zip.getEntry(InfoSetBackupManifest.ARCHIVE_PATH)?.let { entry ->
                             zip.getInputStream(entry).bufferedReader().use { reader ->
                                 json.decodeFromString<InfoSetBackupManifest>(reader.readText())
@@ -352,10 +360,25 @@ class BackupManager(
     private fun isAttachmentOrFalse(name: String): Boolean =
         runCatching { isAttachment(name) }.getOrDefault(false)
 
-    private fun addFile(zip: ZipOutputStream, file: File, name: String) {
+    private suspend fun addFile(zip: ZipOutputStream, file: File, name: String) {
+        // Already compressed attachments gain essentially nothing from a second
+        // DEFLATE pass. Keep data/manifest compression and all ZIP entry formats
+        // compatible with the existing reader; level 0 is still DEFLATE.
+        val media = file.extension.lowercase() in setOf("jpg", "jpeg", "png", "webp", "gif",
+            "mp4", "m4a", "mp3", "aac", "ogg", "flac", "zip", "pdf", "heic", "avif")
+        zip.setLevel(if (media) java.util.zip.Deflater.NO_COMPRESSION else java.util.zip.Deflater.DEFAULT_COMPRESSION)
         zip.putNextEntry(ZipEntry(name))
-        file.inputStream().use { it.copyTo(zip) }
+        val buffer = ByteArray(128 * 1024)
+        file.inputStream().buffered().use { input ->
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val size = input.read(buffer)
+                if (size < 0) break
+                zip.write(buffer, 0, size)
+            }
+        }
         zip.closeEntry()
+        zip.setLevel(java.util.zip.Deflater.DEFAULT_COMPRESSION)
     }
 
     companion object {

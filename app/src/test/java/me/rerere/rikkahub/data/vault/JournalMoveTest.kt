@@ -66,6 +66,28 @@ class JournalMoveTest {
         assertTrue(runCatching { JournalPack.restore(target, pass, bytes.inputStream()) }.isFailure)
     }
 
+    @Test fun portablePackRejectsWrongActorGenerationAndTruncationBeforeWrites() {
+        val old = newStore("portable-old")
+        old.append(UUID.randomUUID(), "JRN", "portable-private-marker")
+        val actor = UUID.randomUUID().toString()
+        val generation = UUID.randomUUID().toString()
+        val pass = "synthetic-distinct-pass".toCharArray()
+        val output = ByteArrayOutputStream()
+        assertEquals(1, JournalPack.write(old, pass, output, actor = actor, generation = generation))
+        val bytes = output.toByteArray()
+        assertFalse(bytes.decodeToString().contains("portable-private-marker"))
+        val target = newStore("portable-new")
+        fun restore(content: ByteArray, restoreActor: String, restoreGeneration: String) =
+            JournalPack.restore(target, pass, content.inputStream(), expectedActor = restoreActor,
+                expectedGeneration = restoreGeneration, requireBound = true)
+        assertTrue(runCatching { restore(bytes, UUID.randomUUID().toString(), generation) }.isFailure)
+        assertTrue(runCatching { restore(bytes, actor, UUID.randomUUID().toString()) }.isFailure)
+        assertTrue(runCatching { restore(bytes.copyOf(bytes.size - 1), actor, generation) }.isFailure)
+        assertTrue(target.ids(10).isEmpty())
+        assertEquals(1, restore(bytes, actor, generation))
+        assertEquals(old.load(old.ids(1).single()), target.load(target.ids(1).single()))
+    }
+
     @Test fun upgradeFromTwentyEightAndRestartAfterAnotherBatch() = runBlocking {
         val key = KeyGenerator.getInstance("AES").generateKey()
         fun reopen() = LocalJournal(dir.resolve("actor"), key)

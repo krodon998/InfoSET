@@ -10,6 +10,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,6 +26,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.FileExport
 import me.rerere.hugeicons.stroke.FileImport
@@ -45,7 +50,6 @@ import me.rerere.rikkahub.ui.pages.backup.components.backupContentItem
 import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import me.rerere.ui.toast.ToastType
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -62,6 +66,11 @@ fun ImportExportTab(
     val selectedApps by vm.localBackupApps.collectAsStateWithLifecycle()
     var isExporting by remember { mutableStateOf(false) }
     var isRestoring by remember { mutableStateOf(false) }
+    var showMigrationDialog by remember { mutableStateOf(false) }
+    var migrationPass by remember { mutableStateOf("") }
+    var migrationRepeat by remember { mutableStateOf("") }
+    var migrationExporting by remember { mutableStateOf(false) }
+    val migrationProgress by vm.migrationPreparationProgress.collectAsStateWithLifecycle()
     var showImportConfirmDialog by remember { mutableStateOf(false) }
     var deepSeekImportResult by remember { mutableStateOf<DeepSeekImportResult?>(null) }
     var deepSeekImportPreview by remember { mutableStateOf<DeepSeekImportScan?>(null) }
@@ -84,34 +93,83 @@ fun ImportExportTab(
         uri?.let { targetUri ->
             scope.launch {
                 isExporting = true
-                runCatching {
-                    // 导出文件
-                    val exportFile = vm.exportToFile()
-
-                    // 复制到用户选择的位置
-                    context.contentResolver.openOutputStream(targetUri)?.use { outputStream ->
-                        FileInputStream(exportFile).use { inputStream ->
-                            inputStream.copyTo(outputStream)
-                        }
-                    }
-
-                    // 清理临时文件
-                    exportFile.delete()
-
+                try {
+                    vm.exportToDocument(context.contentResolver, targetUri)
                     toaster.show(
                         context.getString(R.string.backup_page_backup_success),
                         type = ToastType.Success
                     )
-                }.onFailure { e ->
-                    e.printStackTrace()
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
                     toaster.show(
-                        context.getString(R.string.backup_page_restore_failed, e.message ?: ""),
+                        "备份保存或回读校验失败。旧备份未被应用替换，请另选新文件重试。",
                         type = ToastType.Error
                     )
+                } finally {
+                    isExporting = false
                 }
-                isExporting = false
+
             }
         }
+    }
+
+    val migrationSave = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        val pass = migrationPass.toCharArray()
+        migrationPass = ""
+        migrationRepeat = ""
+        showMigrationDialog = false
+        if (uri == null) pass.fill('\u0000') else scope.launch {
+            migrationExporting = true
+            try {
+                val blockers = vm.exportMigrationPreparation(context.contentResolver, uri, pass)
+                toaster.show("加密准备包已保存并校验；仍有 $blockers 类整家迁入阻断项，不能替代普通备份。",
+                    type = ToastType.Success)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                toaster.show("搬家准备包未完成，请保留旧家、核对恢复码、独立口令或剩余空间。",
+                    type = ToastType.Error)
+            } finally {
+                pass.fill('\u0000')
+                migrationExporting = false
+            }
+        }
+    }
+
+    if (showMigrationDialog) {
+        fun dismissMigration() {
+            showMigrationDialog = false
+            migrationPass = ""
+            migrationRepeat = ""
+        }
+        SoftwareAlertDialog(
+            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+            onDismissRequest = { dismissMigration() },
+            title = { Text("独立搬家准备包") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("使用已保存的备份恢复码加密外包；逐主体私密日记、交接和意图另用独立口令封装。" +
+                        "独立口令仅在新家受权恢复时使用，不交给转换器。")
+                    Text("目前是准备清点包，未解决的密封信件、外部唯一原件、历史记录与一致性会列为阻断。不能直接恢复、不能卸载旧家。")
+                    OutlinedTextField(migrationPass, { migrationPass = it },
+                        label = { Text("独立私密口令（至少 12 位）") }, singleLine = true,
+                        visualTransformation = PasswordVisualTransformation())
+                    OutlinedTextField(migrationRepeat, { migrationRepeat = it },
+                        label = { Text("再次输入口令") }, singleLine = true,
+                        visualTransformation = PasswordVisualTransformation())
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = migrationPass.length >= 12 && migrationPass == migrationRepeat,
+                    onClick = {
+                        migrationSave.launch("infoset_migration_preparation_" + java.util.UUID.randomUUID() + ".zip")
+                    }) { Text("生成准备包") }
+            },
+            dismissButton = { TextButton(onClick = { dismissMigration() }) { Text("取消") } },
+        )
     }
 
     // 创建文件选择的launcher
@@ -246,7 +304,7 @@ fun ImportExportTab(
                 onChange = vm::updateLocalBackupApps,
             ) { app -> app.displayName }
             item(
-                onClick = if (!isExporting) {
+                onClick = if (!isExporting && !migrationExporting) {
                     {
                         val timestamp = LocalDateTime.now()
                             .format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))
@@ -269,7 +327,7 @@ fun ImportExportTab(
             )
 
             item(
-                onClick = if (!isRestoring) {
+                onClick = if (!isRestoring && !migrationExporting) {
                     {
                         showImportConfirmDialog = true
                     }
@@ -292,11 +350,23 @@ fun ImportExportTab(
             )
         }
 
+        CardGroup(title = { Text("搬家准备") }) {
+            item(
+                onClick = if (!migrationExporting && !isExporting && !isRestoring) {
+                    { showMigrationDialog = true }
+                } else null,
+                headlineContent = { Text("加密搬家准备包") },
+                supportingContent = { Text(if (migrationExporting) migrationProgress.ifBlank { "正在核验保存…" }
+                    else "独立于普通备份；清点阻断，含已支持的资料和密封分区") },
+                leadingContent = { BackupActionIcon(HugeIcons.FileExport, loading = migrationExporting) },
+            )
+        }
+
         CardGroup(
             title = { Text(stringResource(R.string.backup_page_import_from_other_app)) },
         ) {
             item(
-                onClick = if (!isRestoring) {
+                onClick = if (!isRestoring && !migrationExporting) {
                     {
                         importType = "chatgpt"
                         openDocumentLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed"))
@@ -312,7 +382,7 @@ fun ImportExportTab(
             )
 
             item(
-                onClick = if (!isRestoring) {
+                onClick = if (!isRestoring && !migrationExporting) {
                     {
                         importType = "deepseek"
                         openDocumentLauncher.launch(arrayOf("application/zip"))
@@ -330,7 +400,7 @@ fun ImportExportTab(
             )
 
             item(
-                onClick = if (!isRestoring) {
+                onClick = if (!isRestoring && !migrationExporting) {
                     {
                         importType = "rikkahub"
                         openDocumentLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed"))
@@ -346,7 +416,7 @@ fun ImportExportTab(
             )
 
             item(
-                onClick = if (!isRestoring) {
+                onClick = if (!isRestoring && !migrationExporting) {
                     {
                         importType = "chatbox"
                         openDocumentLauncher.launch(arrayOf("application/zip"))
@@ -362,7 +432,7 @@ fun ImportExportTab(
             )
 
             item(
-                onClick = if (!isRestoring) {
+                onClick = if (!isRestoring && !migrationExporting) {
                     {
                         importType = "cherry"
                         openDocumentLauncher.launch(arrayOf("application/zip"))

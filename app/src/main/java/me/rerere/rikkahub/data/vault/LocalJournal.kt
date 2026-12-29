@@ -277,9 +277,27 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
         }
     }
 
-    fun exportRows(diaryOnly: Boolean, begin: (Int) -> Unit, emit: (JsonObject) -> Unit): Int = synchronized(lock) {
+    fun exportRows(diaryOnly: Boolean, begin: (Int) -> Unit, emit: (JsonObject) -> Unit): Int =
+        exportRowsWithLegacy(diaryOnly, false, { size, _ -> begin(size) }, emit)
+
+    /** Legacy receipts are historical evidence, never executable resume instructions.
+     * Snapshot them under the same lock as journal rows. Diary-only packs exclude
+     * the all-vault cursor and identity index. */
+    internal fun exportRowsWithLegacy(diaryOnly: Boolean, includeLegacy: Boolean, begin: (Int, JsonObject) -> Unit,
+        emit: (JsonObject) -> Unit): Int = synchronized(lock) {
         val selected = storedIds(Int.MAX_VALUE).filter { !diaryOnly || load(it).field("kind") == "JRN" }
-        begin(selected.size)
+        val legacy = buildJsonObject {
+            if (!diaryOnly && includeLegacy) {
+                if (pending.isFile) put("incomplete", loadFrom(checkpointId, pending))
+                if (indexFile.isFile) put("index", loadFrom(checkpointId, indexFile))
+                val receipt = File(root, "legacy.receipt")
+                if (receipt.isFile) {
+                    require(receipt.length() <= 8192L) { "Invalid legacy receipt" }
+                    put("receipt", receipt.readText())
+                }
+            }
+        }
+        begin(selected.size, legacy)
         selected.forEach { emit(load(it)) }
         selected.size
     }

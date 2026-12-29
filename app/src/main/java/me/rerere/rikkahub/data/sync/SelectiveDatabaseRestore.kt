@@ -95,7 +95,7 @@ internal object SelectiveDatabaseRestore {
             rewriteExportColumn(db, "message_node", "messages") { raw ->
                 val payload = decodeMessageNodePayload(raw)
                 val messages = payload.messages.map { it.forOrdinaryExport() }
-                if (JsonInstant.parseToJsonElement(raw) is JsonArray) {
+                if (raw.firstOrNull { !it.isWhitespace() } == '[') {
                     JsonInstant.encodeToString(messages)
                 } else {
                     encodeMessageNodePayload(messages, payload.reactions)
@@ -193,18 +193,34 @@ internal object SelectiveDatabaseRestore {
     ) {
         db.beginTransaction()
         try {
-            var lastRow = 0L
+            // Start without a lower bound: old SQLite archives may contain zero or
+            // negative rowids. Keyset paging avoids O(n) individual queries while
+            // keeping the memory bound to a small batch (or one large message).
+            var lastRow: Long? = null
             while (true) {
-                val row = db.query(
-                    "SELECT rowid, $column FROM $table WHERE rowid > ? AND $predicate ORDER BY rowid LIMIT 1",
-                    arrayOf(lastRow),
-                ).use { if (it.moveToFirst()) it.getLong(0) to it.getString(1) else null } ?: break
-                lastRow = row.first
-                val safe = project(row.second)
-                if (safe !=
-                    row.second) {
-                    db.execSQL("UPDATE $table SET $column = ? WHERE rowid = ?", arrayOf<Any>(safe, lastRow))
+                val previous = lastRow
+                val rows = db.query(
+                    "SELECT rowid, $column FROM $table WHERE " +
+                        (if (previous == null) "" else "rowid > ? AND ") +
+                        "($predicate) ORDER BY rowid LIMIT 64",
+                    if (previous == null) emptyArray<Any>() else arrayOf<Any>(previous),
+                ).use { cursor ->
+                    buildList<Pair<Long, String>> {
+                        var chars = 0L
+                        while (cursor.moveToNext()) {
+                            val raw = cursor.getString(1)
+                            add(cursor.getLong(0) to raw)
+                            chars += raw.length
+                            if (chars >= 1_048_576L) break
+                        }
+                    }
                 }
+                if (rows.isEmpty()) break
+                for ((row, raw) in rows) {
+                    val safe = project(raw)
+                    if (safe != raw) db.execSQL("UPDATE $table SET $column = ? WHERE rowid = ?", arrayOf<Any>(safe, row))
+                }
+                lastRow = rows.last().first
             }
             db.setTransactionSuccessful()
         } finally {

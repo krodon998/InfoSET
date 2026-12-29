@@ -142,8 +142,40 @@ class BackupVM(
                 appIds = localBackupApps.value.map(InfoSetBackupApp::appId),
             )
         )
-        recordBackupTime()
         file
+    }
+
+    /** Commit the reminder only after the selected external document is verified. */
+    suspend fun exportToDocument(resolver: android.content.ContentResolver, destination: Uri) =
+        diagnose("本地备份保存校验失败") {
+            val file = exportToFile()
+            try {
+                me.rerere.rikkahub.data.sync.BackupDocumentWriter.writeVerified(file, resolver, destination)
+                recordBackupTime()
+            } finally {
+                file.delete()
+            }
+        }
+
+    val migrationPreparationProgress = MutableStateFlow("")
+
+    internal suspend fun exportMigrationPreparation(
+        resolver: android.content.ContentResolver, destination: Uri, privatePass: CharArray,
+    ): Int {
+        try {
+            val result = webDavSync.prepareMigration(privatePass) { migrationPreparationProgress.value = it }
+            try {
+                migrationPreparationProgress.value = "校验保存位置"
+                me.rerere.rikkahub.data.sync.BackupDocumentWriter.writeVerified(result.archive, resolver, destination)
+                // Never advance the ordinary backup success reminder for a preparation package.
+                return result.blockers
+            } finally {
+                result.archive.delete()
+            }
+        } finally {
+            privatePass.fill('\u0000')
+            migrationPreparationProgress.value = ""
+        }
     }
 
     suspend fun restoreFromLocalFile(file: File) = diagnose("本地备份恢复失败") {
