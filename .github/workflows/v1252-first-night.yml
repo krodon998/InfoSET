@@ -6,7 +6,7 @@ permissions:
   contents: read
 concurrency:
   group: infoset-first-night-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 env:
   INFOSET_CENTRAL_MIRROR: google
 jobs:
