@@ -48,7 +48,7 @@ internal fun MemoryAtom.ledgerFact(sourceEdges: Set<Pair<String, String>> = empt
     return LedgerFact(key, summary, meta)
 }
 
-internal data class LedgerPage(val basis: String, val refs: List<String>, val coverage: String? = null) {
+internal data class LedgerPage(val basis: String, val refs: List<String>, val coverage: String? = null, val configuration: String? = null) {
     fun resolve(live: Map<String, LedgerFact>) = refs.mapNotNull(live::get).distinctBy { it.text }
 
     // A sibling's Markdown is not evidence. Only currently eligible members of that
@@ -73,7 +73,11 @@ internal fun parseLedger(content: String?): LedgerPage? {
     if (coverage.size > 1) return null
     val stamp = coverage.singleOrNull()?.removePrefix("coverage: ")
     if (stamp != null && (stamp.length != 64 || stamp.any { it !in "0123456789abcdef" })) return null
-    return LedgerPage(basis, refs, stamp)
+    val configLines = lines.filter { it.startsWith("configuration: ") }
+    if (configLines.size > 1) return null
+    val config = configLines.singleOrNull()?.removePrefix("configuration: ")
+    if (config != null && (config.length != 64 || config.any { it !in "0123456789abcdef" })) return null
+    return LedgerPage(basis, refs, stamp, config)
 }
 
 /** A content-only completeness proof, including unselected inputs. No personal text
@@ -99,12 +103,14 @@ internal fun hasCanonicalCoverage(total: LedgerPage, decision: LedgerPage, curre
     total.coverage == current && decision.coverage == current
 
 
-internal fun ledgerDocument(name: String, basis: String, facts: List<LedgerFact>, coverage: String? = null): String = buildString {
+internal fun ledgerDocument(name: String, basis: String, facts: List<LedgerFact>, coverage: String? = null,
+    configuration: String? = null): String = buildString {
     appendLine("---")
     appendLine("kind: memory_selection_v1")
     appendLine("title: " + JsonPrimitive(name.replace(lineBreaks, " ").take(96)))
     appendLine("basis: $basis")
     if (coverage != null) appendLine("coverage: $coverage")
+    if (configuration != null) appendLine("configuration: $configuration")
     appendLine("refs: " + facts.joinToString(",") { it.ref })
     appendLine("---")
     if (facts.isEmpty()) appendLine("本轮没有需要常驻的记录。")
@@ -114,10 +120,10 @@ internal fun ledgerDocument(name: String, basis: String, facts: List<LedgerFact>
 /** Text capacity is editable, but serialization must still fit the existing file limit.
  * Drop lower-priority complete facts instead of slicing evidence or UTF-8. */
 internal fun fitLedgerFile(name: String, basis: String, facts: List<LedgerFact>, budget: Int,
-    coverage: String? = null,
+    coverage: String? = null, configuration: String? = null,
 ): List<LedgerFact> {
     var left = budget
-    var bytes = ledgerDocument(name, basis, emptyList(), coverage).toByteArray().size
+    var bytes = ledgerDocument(name, basis, emptyList(), coverage, configuration).toByteArray().size
     return facts.filter {
         val extra = it.ref.length + 1 + "- ${it.text}\n".toByteArray().size
         if (left < it.cost || bytes + extra > me.rerere.rikkahub.data.model.MemoryFile.MAX_BYTES) false
@@ -140,12 +146,13 @@ internal fun selectedOrdinals(raw: String, count: Int): List<Int> {
 }
 
 @kotlinx.serialization.Serializable
-internal data class LedgerCursor(val basis: String, val through: Int, val refs: List<String>)
+internal data class LedgerCursor(val basis: String, val through: Int, val refs: List<String>, val configuration: String? = null)
 
 /** Opaque receipt for one exact ledger request. Null selection means the
  * caller cannot know whether a provider accepted the request. No raw text saved. */
 @kotlinx.serialization.Serializable
-internal data class LedgerDispatchReceipt(val requestStamp: String, val selected: List<Int>? = null, val attemptId: String = "")
+internal data class LedgerDispatchReceipt(val requestStamp: String, val selected: List<Int>? = null, val attemptId: String = "",
+    val configuration: String? = null)
 
 @kotlinx.serialization.Serializable
 internal data class ScopedLedgerHold(val key: String, val receipt: LedgerDispatchReceipt, val confirmed: Boolean = false)

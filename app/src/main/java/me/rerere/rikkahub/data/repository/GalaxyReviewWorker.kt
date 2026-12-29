@@ -134,11 +134,22 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
         }
     }
 
+    /** A ledger selects facts, not retrieval recency. Never reuse this signature as a mutation grant. */
+    suspend fun liveLedgerSources(rows: List<MemoryAtom>, edges: Map<String, Set<Pair<String, String>>>,
+        requireModelEnabled: Boolean, legacyStates: MutableMap<String,Set<String>>? = null): Map<String, String> {
+        val proofs = mutableMapOf<String, String>()
+        liveSources(rows.filterNot { it.state == MemoryAtomState.TOMBSTONED }, edges,
+            requireModelEnabled = requireModelEnabled, ledgerProofs = proofs, ledgerLegacyStates = legacyStates)
+        return proofs
+    }
+
     suspend fun liveSources(rows: List<MemoryAtom>, edges: Map<String, Set<Pair<String, String>>>,
         justMerged: Set<String> = emptySet(), claimAuthors: MutableMap<String, ReviewClaimAttribution>? = null,
         requireModelEnabled: Boolean = true, legacyLocators: MutableMap<String, String>? = null,
         recoveredEvidence: MutableMap<String, String>? = null,
-        evidenceClocks: MutableMap<String, kotlinx.serialization.json.JsonArray>? = null): Map<String, String> {
+        evidenceClocks: MutableMap<String, kotlinx.serialization.json.JsonArray>? = null,
+        ledgerProofs: MutableMap<String, String>? = null,
+        ledgerLegacyStates: MutableMap<String,Set<String>>? = null): Map<String, String> {
         if (rows.isEmpty()) return emptyMap()
         val prefs = settingsStore.awaitLoaded()
         val assistant = prefs.getAssistantById(actor) ?: return emptyMap()
@@ -173,8 +184,26 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
         }
         val found = (chat + manual).mapValues { (id, raw) ->
             val row = byId.getValue(id)
-            me.rerere.rikkahub.data.ai.memoryStamp(raw + "/" + segmentEvidenceVersion(row, complete.getValue(id), "library") +
-                "/" + listOf(row.state, row.pinned, row.importance, row.negativeFeedbackCount, row.tags, row.relations))
+            val base = raw + "/" + segmentEvidenceVersion(row, complete.getValue(id), "library") + "/"
+            fun stamp(state: MemoryAtomState) = me.rerere.rikkahub.data.ai.memoryStamp(base +
+                listOf(state, row.pinned, row.importance, row.negativeFeedbackCount, row.tags, row.relations))
+            val actual = stamp(row.state)
+            // Verify the saved lineage before producing any ledger signature. An existing anchor
+            // may have been made at a different live temperature. Accept ONLY an exact historical
+            // stamp with that temperature; source permissions, content, and all other inputs must match.
+            if (ledgerProofs != null && row.state != MemoryAtomState.TOMBSTONED) {
+                val original = backed[id]
+                if (original == null || original == actual ||
+                    listOf(MemoryAtomState.ACTIVE, MemoryAtomState.COOLING, MemoryAtomState.DORMANT)
+                        .any { it != row.state && original == stamp(it) }) {
+                    // Reuse prior ACTIVE page signatures without invalidating the whole library at upgrade.
+                    ledgerProofs[id] = if (row.state == MemoryAtomState.ACTIVE) actual else stamp(MemoryAtomState.ACTIVE)
+                    // Only requested for a legacy page with a matching completed local input index.
+                    ledgerLegacyStates?.set(id,listOf(MemoryAtomState.ACTIVE,MemoryAtomState.COOLING,MemoryAtomState.DORMANT)
+                        .mapTo(linkedSetOf()) { if (it == row.state) actual else stamp(it) })
+                }
+            }
+            actual
         }
         // Previously truncated originals cannot be silently re-approved on a later sweep
         // after their source text, actor, or permission changed.
