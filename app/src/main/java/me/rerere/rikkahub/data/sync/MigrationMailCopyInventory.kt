@@ -373,7 +373,7 @@ internal object MigrationMailCopyInventory {
             // No recursive following of untrusted paths or ZIP extraction.
             if (!file.isFile) { flags += MigrationMailCopyLimit.FILE_INVENTORY_NOT_PROVEN_COMPLETE; continue }
             val bytes = file.inputStream().use { stream ->
-                val target = ByteArray((file.length().coerceAtMost(MAX_CELL_BYTES)).toInt())
+                val target = ByteArray((file.length().coerceAtMost(MAX_CELL_BYTES.toLong())).toInt())
                 var filled = 0
                 while (filled < target.size) {
                     val n = stream.read(target, filled, target.size - filled)
