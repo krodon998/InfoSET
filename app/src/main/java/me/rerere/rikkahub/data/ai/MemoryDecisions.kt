@@ -476,6 +476,11 @@ internal class MemoryDecisions(
                     if (delta == null) "" else "/delta/${history?.basis}")
                 var completedDispatch: String? = null
                 val saved = resume?.load(key)?.let { cursor ->
+                    // Do not mix paid selections from two configurations or restart paid pages.
+                    // The old cursor remains intact for resumption under its original settings.
+                    check(cursor.configuration == null || cursor.configuration == configuration) {
+                        "账本整理途中更换了模型或处理配置；已保留断点，不会自动重付。请恢复此前配置继续"
+                    }
                     if (delta == null && cursor.basis != checkpointBasis && cursor.basis == memoryStamp(basis + old?.version + prefix.legacy()))
                         cursor.copy(basis = checkpointBasis) else cursor
                 }
@@ -484,17 +489,18 @@ internal class MemoryDecisions(
                     ordered else rollLedger(ordered, budget, resume = saved, basis = checkpointBasis, turn = turn,
                     winnerMetadataBudget = if (aggregate) maxOf(6500, budget) else maxOf(3000, budget * 4 / 5),
                     save = { cursor ->
-                        resume?.save(key, cursor)
+                        resume?.save(key, cursor.copy(configuration = configuration))
                         completedDispatch?.let { resume?.clearDispatch(it) }
                         completedDispatch = null
                     }) { page ->
                     check(checkOwner().memoryLedgerCapacity.normalized() == capacity) { "账本容量已变化，请重新整理" }
                     val dispatchKey = ledgerPageDispatchKey(key, checkpointBasis, page)
-                    val result = select(actor, prefix, path, title, page, budget, final, reviewTarget, dispatchKey) {
+                    val result = select(actor, prefix, path, title, page, budget, final, reviewTarget, dispatchKey, configuration) {
                         checkConfiguration(final)
                         checkScopedInputs(sourceGalaxyId, final)
                         verifyDisclosedPage(page)
                     }
+                    checkConfiguration(final)
                     checkScopedInputs(sourceGalaxyId, final)
                     verifyDisclosedPage(page)
                     completedDispatch = dispatchKey
@@ -689,7 +695,7 @@ internal class MemoryDecisions(
     private suspend fun select(
         actor: Assistant, prefix: MemoryStagePromptParts, path: String, title: String,
         facts: List<LedgerFact>, budget: Int, final: Boolean, reviewTarget: String? = null,
-        dispatchKey: String,
+        dispatchKey: String, configuration: String,
         beforeRequest: suspend () -> Unit = {},
     ): List<Int> {
         val settings = store.awaitLoaded()
@@ -714,7 +720,8 @@ internal class MemoryDecisions(
         // Saved before provider invocation. A process death or transport failure
         // remains uncertain and must never silently start a new billed request.
         resume?.loadDispatch(dispatchKey)?.let { saved ->
-            if (saved.requestStamp != requestStamp || saved.selected == null)
+            if (saved.requestStamp != requestStamp || saved.selected == null ||
+                saved.configuration != null && saved.configuration != configuration)
                 throw LedgerDispatchUnconfirmed(requireNotNull(resume), dispatchKey, saved)
             require(saved.selected.all { it in facts.indices } && saved.selected.distinct() == saved.selected)
             beforeRequest()
@@ -742,7 +749,7 @@ internal class MemoryDecisions(
                     } catch (blocked: Throwable) {
                         throw ScopedLedgerDispatchBlocked(blocked)
                     }
-                    resume?.saveDispatch(dispatchKey, LedgerDispatchReceipt(requestStamp, attemptId = task))
+                    resume?.saveDispatch(dispatchKey, LedgerDispatchReceipt(requestStamp, attemptId = task, configuration = configuration))
                     marked = true
                     val raw = prepared.provider.generateText(prepared.providerSetting,
                         listOf(UIMessage.system(prompt), UIMessage.user(input.toString())), params).message.toText()
@@ -750,7 +757,7 @@ internal class MemoryDecisions(
                     val result = selectedOrdinals(raw, facts.size)
                     // Record the verified selection before the independent routing
                     // commit and before moving the ledger cursor.
-                    resume?.saveDispatch(dispatchKey, LedgerDispatchReceipt(requestStamp, result, attemptId = task))
+                    resume?.saveDispatch(dispatchKey, LedgerDispatchReceipt(requestStamp, result, attemptId = task, configuration = configuration))
                     result
                 })
         } catch (failure: Throwable) {

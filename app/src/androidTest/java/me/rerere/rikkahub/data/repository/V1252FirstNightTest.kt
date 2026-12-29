@@ -247,6 +247,30 @@ class V1252FirstNightTest {
             assertTrue("bounded requests for this particular two-scope/one-new-fact case",s.posts.size <= 16)
             s.errors.peek()?.let { throw AssertionError("Unexpected provider request",it) }
         }
+        suspend fun challengeInterruptedConfiguration() {
+            suspend fun setCap(cap: Int) {
+                store.update { it.withTaskModelProfile(actor.id,TaskModelKey.MEMORY_DECISION,
+                    TaskModelProfile(maxOutputTokens=cap)) }
+            }
+            setCap(3072)
+            s.afterNextTotal = { runBlocking { setCap(4096) } }
+            val before = s.posts.size
+            val interrupted = runCatching { scheduler.decideMemory(lib,actor.id) }.exceptionOrNull()
+            assertNotNull("changing configuration during a paid page cannot bless that page",interrupted)
+            assertEquals(listOf("ledger/长期记忆总账本"),s.posts.drop(before))
+            val paid = s.posts.size
+            val held = runCatching { scheduler.decideMemory(lib,actor.id) }.exceptionOrNull()
+            assertTrue("old paid page must not be overwritten under a different model configuration: $held",
+                held is LedgerDispatchUnconfirmed)
+            assertEquals("a held paid page must not dispatch again",paid,s.posts.size)
+            challenges["midflight_changed_configuration_block"] = s.posts.size-paid
+            setCap(3072)
+            scheduler.decideMemory(lib,actor.id)
+            assertEquals("the acknowledged total is reused; only the unfinished injection is requested",
+                listOf("ledger/记忆注入"),s.posts.drop(paid))
+            assertEquals(3072,s.ledgerCaps.last())
+            challenges["restored_configuration_unfinished_step"] = s.posts.size-paid
+        }
         suspend fun challengeChangedInputs() {
             journeyPosts = s.posts.size
             mark("separate_config_and_revocation_challenges")
@@ -291,10 +315,12 @@ class V1252FirstNightTest {
             assertEquals(listOf("ledger/长期记忆总账本","ledger/记忆注入"),s.posts.drop(start))
             assertEquals(listOf(2048,2048),s.ledgerCaps.toList().takeLast(2))
             challenges["changed_final_model_configuration"] = s.posts.size - start
-            val afterConfig = s.posts.size
+            val completedConfig = s.posts.size
             scheduler.decideMemory(lib,actor.id)
-            assertEquals(afterConfig,s.posts.size)
-            challenges["unchanged_new_configuration"] = s.posts.size - afterConfig
+            assertEquals(completedConfig,s.posts.size)
+            challenges["unchanged_new_configuration"] = s.posts.size - completedConfig
+            challengeInterruptedConfiguration()
+            val afterConfig = s.posts.size
             val source = originals.first()
             val oldText = snapshots.first().atom.statement
             assertTrue(decisionText().contains(oldText))
@@ -403,6 +429,7 @@ private class NightServer : AutoCloseable {
     val errors = ConcurrentLinkedQueue<Throwable>()
     val reviewGate = CountDownLatch(2)
     @Volatile var chatSawFact = false
+    @Volatile var afterNextTotal: (() -> Unit)? = null
     private fun readLine(input: java.io.BufferedInputStream) = buildString {
         while (true) { val c=input.read(); require(c>=0 && length<8192); if(c==10) break; if(c!=13) append(c.toChar()) }
     }
@@ -436,6 +463,9 @@ private class NightServer : AutoCloseable {
             json?.containsKey("entries")==true -> {
                 val name=json["name"]?.jsonPrimitive?.content
                 posts.add("ledger/" + name); ledgerCaps.add(body.getValue("max_tokens").jsonPrimitive.int)
+                if (name == "长期记忆总账本") {
+                    val callback = afterNextTotal; afterNextTotal = null; callback?.invoke()
+                }
                 buildJsonObject { put("keep",JsonArray(json.getValue("entries").jsonArray.map { it.jsonObject.getValue("n") })) }.toString()
             }
             json?.containsKey("checks")==true -> {
