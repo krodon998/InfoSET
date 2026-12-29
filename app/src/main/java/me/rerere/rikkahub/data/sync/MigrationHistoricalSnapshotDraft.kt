@@ -359,7 +359,10 @@ internal object MigrationHistoricalSnapshotDraft {
                 // Do not catch fence failures (including races): the entire capture must abort.
                 stage(e.file, target)
                 val hash = sha256(target)
-                val logical = e.path.dropLast(1).joinToString("/").let { prefix ->
+                // Fixed route components already identify the domain; retain only dynamic identity components.
+                val logical = s.dirs.zip(e.path.dropLast(1))
+                    .filter { (pattern, _) -> pattern == "*" }.map { (_, value) -> value }
+                    .joinToString("/").let { prefix ->
                     val n = e.path.last().removeSuffix(".bak").removeSuffix(".snapshot")
                     if (prefix.isEmpty()) n else "$prefix/$n"
                 }
