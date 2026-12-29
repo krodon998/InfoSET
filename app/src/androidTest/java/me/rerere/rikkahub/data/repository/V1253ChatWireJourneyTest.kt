@@ -1,0 +1,274 @@
+package me.rerere.rikkahub.data.repository
+
+import android.os.Build
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.single
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.*
+import me.rerere.ai.agent.*
+import me.rerere.ai.provider.*
+import me.rerere.ai.provider.providers.chatgpt.ChatGPTProvider
+import me.rerere.ai.provider.providers.openai.OpenAIProvider
+import me.rerere.ai.ui.UIMessage
+import me.rerere.rikkahub.data.ai.ChatRequestFactory
+import me.rerere.rikkahub.data.ai.ContextComposer
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.ModelRoutingPolicy
+import me.rerere.rikkahub.data.model.*
+import okhttp3.*
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.koin.core.context.GlobalContext
+import java.io.File
+import java.net.UnknownHostException
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.uuid.Uuid
+
+/** Whole application request path, synthetic local Room data, all three real serializer transports.
+ * Application interceptor terminates every HTTP request before DNS; no provider is called. */
+@RunWith(AndroidJUnit4::class)
+class V1253ChatWireJourneyTest {
+    @Test(timeout = 240_000)
+    fun legacyDisabledEnabledAndRevokedAcrossRealTurnsAndToolContinuations() = runBlocking<Unit> {
+        check(InstrumentationRegistry.getArguments().getString("disposableChatWire") == "yes" &&
+            Build.HARDWARE in setOf("ranchu", "goldfish")) { "Disposable emulator only" }
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val k = GlobalContext.get()
+        val store = k.get<SettingsStore>()
+        val manager = k.get<ProviderManager>()
+        val archive = k.get<ConversationRepository>()
+        val files = k.get<MemoryRepository>()
+        val factory = k.get<ChatRequestFactory>()
+        val prior = store.awaitLoaded()
+        val originalApi = manager.getProvider("openai")
+        val originalAccount = manager.getProvider("chatgpt")
+        val evidence = linkedMapOf<String, JsonElement>()
+        val disabled = RecallPreferences(includeSegments = false, includeAtoms = false, includeArchive = false,
+            includeGalaxyLedgers = false, semanticRecall = false)
+        val enableSegments = disabled.copy(includeSegments = true)
+        val legacy = "Keep headings compact.\n\n" + "灯光色温与文字层级设计。".repeat(1200)
+        val profile = "Prefers neutral punctuation."
+        assertTrue(ContextComposer.estimateTextTokens(legacy) > 14000)
+        assertTrue(legacy.toByteArray().size <= MemoryFile.MAX_BYTES)
+        try {
+            for (route in listOf("deepseek", "api", "subscription")) {
+                val model = Model(modelId = "synthetic-wire-model", contextLength = 128_000, maxOutputTokens = 4096,
+                    abilities = listOf(ModelAbility.TOOL))
+                val provider: ProviderSetting = if (route == "subscription")
+                    ProviderSetting.ChatGPT(name = "Synthetic subscription", models = listOf(model),
+                        credential = OAuthCredential("synthetic-only", accountId = "fixture-account"))
+                else ProviderSetting.OpenAI(name = "Synthetic " + route, models = listOf(model), apiKey = "synthetic-only",
+                    baseUrl = if (route == "api") "https://api.openai.com/v1" else "https://api.deepseek.com/v1",
+                    useResponseApi = route == "api")
+                var actor = Assistant(name = "Cache fixture", systemPrompt = "Stable identity fixture. ".repeat(256),
+                    enableMemory = true, autoConsolidateMemory = false, streamOutput = false,
+                    recallPolicy = RecallPolicy(disabled), enableTimeReminder = true, timeReminderIntervalMinutes = 60,
+                    contextTokenBudget = 64_000, localTools = emptyList(), mcpServers = emptySet())
+                val wire = ChatWireFixture(route, model.modelId)
+                manager.registerProvider("openai", OpenAIProvider(wire.client, ctx))
+                manager.registerProvider("chatgpt", ChatGPTProvider(wire.client,
+                    AccountCredentialProvider { setting, _ -> checkNotNull(setting.credential) }))
+                suspend fun saveActor() {
+                    store.update { it.copy(assistants = it.assistants.filter { a -> a.id != actor.id } + actor,
+                        assistantId = actor.id, providers = listOf(provider), chatModelId = model.id,
+                        fastModelId = model.id, memoryModelId = model.id, modelRoutingPolicy = ModelRoutingPolicy()) }
+                }
+                saveActor()
+                assertTrue(files.writeFile(actor.memoryId, MemoryFile.PREFERENCES_PATH, legacy) is MemoryWriteResult.Success)
+                assertTrue(files.writeFile(actor.memoryId, MemoryFile.PROFILE_PATH, profile) is MemoryWriteResult.Success)
+                var chat = Conversation.ofId(Uuid.random(), assistantId = actor.id)
+                suspend fun request(cue: String, tools: Boolean = false, revokeBeforeDispatch: Boolean = false,
+                                    revokeDuringTools: Boolean = false): IntRange {
+                    val first = wire.bodies.size
+                    chat = chat.updateCurrentMessages(chat.currentMessages + UIMessage.user(cue))
+                    if (first == 0) archive.insertConversation(chat) else archive.updateConversation(chat)
+                    val turn = factory.createContext(store.awaitLoaded(), chat)
+                    if (revokeBeforeDispatch) {
+                        actor = actor.copy(recallPolicy = actor.recallPolicy.change(actor.recallPolicy.revision, disabled))
+                        saveActor()
+                    }
+                    wire.toolBatches = if (tools) 2 else 0
+                    val (request, hooks) = factory.createAgent(turn, chat.currentMessages, MutableStateFlow<String?>(null))
+                    var didRevoke = false
+                    val guarded = if (!revokeDuringTools) hooks else object : AgentHooks by hooks {
+                        override suspend fun onStepRequestSucceeded() {
+                            hooks.onStepRequestSucceeded()
+                            if (!didRevoke) {
+                                didRevoke = true
+                                actor = actor.copy(recallPolicy = actor.recallPolicy.change(actor.recallPolicy.revision, disabled))
+                                saveActor()
+                            }
+                        }
+                    }
+                    val result = runAgent(request, guarded).filterIsInstance<AgentEvent.Finished>().single()
+                    assertEquals("fixture response", result.message.toText().trim())
+                    if (tools) {
+                        val dispatched = result.message.getTools()
+                        assertEquals(3, dispatched.size)
+                        assertEquals(listOf(dispatched[0].toolCallId, dispatched[0].toolCallId,
+                            dispatched[2].toolCallId), dispatched.map { it.dispatchBatchId })
+                        assertTrue(dispatched.all { it.isExecuted })
+                    }
+                    chat = chat.updateCurrentMessages(chat.currentMessages + result.message)
+                    archive.updateConversation(chat)
+                    return first until wire.bodies.size
+                }
+                try {
+                    val first = request("Discuss fixture typography in the reading room.", tools = true)
+                    assertEquals(3, first.count())
+                    val second = request("Consecutive second actual user message.")
+                    val third = request("Consecutive third actual user message.")
+                    val fourth = request("Consecutive fourth actual user message.")
+                    val clean = (first + second + third + fourth).map { wire.bodies[it] }
+                    assertTrue(clean.all { !it.toString().contains("Keep headings compact.") && !it.toString().contains(profile) })
+                    val inputName = if (route == "deepseek") "messages" else "input"
+                    val rows = clean.map { it.getValue(inputName).jsonArray }
+                    assertTrue(rows.all { it.toString().contains("Stable identity fixture.") })
+                    assertTrue(rows.all { it.toString().contains("<runtime_state>") && it.toString().contains("<time_reminder>") })
+                    assertTrue(rows.last().toString().contains("Discuss fixture typography in the reading room."))
+                    assertTrue(rows.last().toString().contains("Consecutive second actual user message."))
+                    assertTrue(rows.last().toString().contains("Consecutive third actual user message."))
+                    assertTrue(rows.last().toString().contains("Consecutive fourth actual user message."))
+                    // Completed earlier tool-result ordering is immutable. Runtime guidance can
+                    // legitimately change before the tail; compare the causal call/result subsequence.
+                    fun toolRows(row: JsonArray) = row.filter { item ->
+                        val o = item.jsonObject
+                        o["type"]?.jsonPrimitive?.contentOrNull in setOf("function_call", "function_call_output") ||
+                            o["role"]?.jsonPrimitive?.contentOrNull == "tool" || "tool_calls" in o
+                    }
+                    assertEquals(toolRows(rows[1]), toolRows(rows[2]).take(toolRows(rows[1]).size))
+                    assertEquals(toolRows(rows[2]), toolRows(rows[5]))
+                    // Tool schema must stay stable when permissions and advertised tools do not change.
+                    assertTrue(clean.all { it["tools"] == clean.first()["tools"] })
+                    actor = actor.copy(recallPolicy = actor.recallPolicy.change(actor.recallPolicy.revision, enableSegments)); saveActor()
+                    val authorized = request("Discuss typography in the reading room again.")
+                    val enabledBody = wire.bodies[authorized.first].toString()
+                    assertTrue(enabledBody.contains("Keep headings compact."))
+                    assertTrue(enabledBody.contains(profile))
+                    assertFalse(enabledBody.contains("灯光色温与文字层级设计。".repeat(100)))
+                    val revoked = request("Discuss typography after the user revokes memory.", revokeBeforeDispatch = true)
+                    assertFalse(wire.bodies[revoked.first].toString().contains("Keep headings compact."))
+                    assertFalse(wire.bodies[revoked.first].toString().contains(profile))
+                    actor = actor.copy(recallPolicy = actor.recallPolicy.change(actor.recallPolicy.revision, enableSegments)); saveActor()
+                    val midflight = request("Dispatch the tool inspection then withdraw recall.", tools = true, revokeDuringTools = true)
+                    assertTrue(wire.bodies[midflight.first].toString().contains("Keep headings compact."))
+                    assertTrue(midflight.drop(1).all { !wire.bodies[it].toString().contains("Keep headings compact.") })
+                    assertEquals(legacy, files.getFile(actor.memoryId, MemoryFile.PREFERENCES_PATH)?.content)
+                    evidence[route] = buildJsonObject {
+                        put("requests", wire.bodies.size)
+                        put("legacyTokensBefore", ContextComposer.estimateTextTokens(legacy))
+                        put("sharedPrefixItems", JsonArray(rows.zipWithNext().map { (a,b) ->
+                            JsonPrimitive(a.zip(b).takeWhile { (x,y) -> x == y }.count())
+                        }))
+                        put("firstDifferenceKinds", JsonArray(rows.zipWithNext().map { (a,b) ->
+                            val common = a.zip(b).takeWhile { (x,y) -> x == y }.count()
+                            val item = a.getOrNull(common)?.toString().orEmpty()
+                            JsonPrimitive(when {
+                                common == a.size -> "APPENDED"
+                                "<runtime_state>" in item -> "LIVE_RUNTIME"
+                                "<style_preferences>" in item -> "LEGACY_PREFERENCES"
+                                else -> "OTHER_CONTEXT"
+                            })
+                        }))
+                        put("cacheMeaning", "Local serialized prefix only; no provider cache observation.")
+                    }
+                } finally {
+                    archive.deleteConversation(chat)
+                    files.deleteFilesOfAssistant(actor.memoryId)
+                    wire.client.dispatcher.executorService.shutdown()
+                    wire.client.connectionPool.evictAll()
+                }
+            }
+            File(ctx.cacheDir, "v1253-chat-wire.json").writeText(buildJsonObject {
+                put("passed", true); put("routes", JsonObject(evidence))
+            }.toString())
+        } finally {
+            store.update { prior }
+            manager.registerProvider("openai", originalApi)
+            manager.registerProvider("chatgpt", originalAccount)
+        }
+    }
+}
+
+private class ChatWireFixture(private val route: String, private val model: String) {
+    val bodies = mutableListOf<JsonObject>()
+    var toolBatches = 0
+    private val counter = AtomicInteger()
+    val client = OkHttpClient.Builder().dns(Dns { throw UnknownHostException("External DNS forbidden") })
+        .addInterceptor { chain ->
+            val req = chain.request()
+            check(req.method == "POST" && req.header("Authorization") == "Bearer synthetic-only")
+            check(req.url.host == if (route == "deepseek") "api.deepseek.com" else "api.openai.com")
+            val buffer = Buffer(); checkNotNull(req.body).writeTo(buffer)
+            val body = Json.parseToJsonElement(buffer.readUtf8()).jsonObject
+            val step = counter.incrementAndGet()
+            val batch = synchronized(bodies) { bodies.add(body); toolBatches.also { if (it > 0) toolBatches-- } }
+            val calls = if (batch == 2) listOf("catalog", "search") else if (batch == 1) listOf("search") else emptyList()
+            fun arguments(kind: String) = if (kind == "catalog") """{"action":"catalog"}""" else
+                """{"action":"search","query":"fixture-$step"}"""
+            fun function(id: String, kind: String) = buildJsonObject {
+                put("type","function_call"); put("id","item-$id"); put("call_id",id)
+                put("name","infoset_tool_directory"); put("arguments",arguments(kind))
+            }
+            val ids = calls.mapIndexed { i, kind -> "call-$step-$i" to kind }
+            fun responseRoot() = buildJsonObject {
+                put("id","fixture-$step"); put("model",model); put("status","completed")
+                put("output",buildJsonArray {
+                    if (calls.isEmpty()) add(buildJsonObject {
+                        put("type","message"); put("content",buildJsonArray { add(buildJsonObject {
+                            put("type","output_text"); put("text","fixture response")
+                        }) })
+                    }) else ids.forEach { (id, kind) -> add(function(id,kind)) }
+                })
+                put("usage",buildJsonObject { put("input_tokens",1000); put("output_tokens",20)
+                    put("total_tokens",1020); put("input_tokens_details",buildJsonObject { put("cached_tokens",0) }) })
+            }
+            val (mime, raw) = when (route) {
+                "deepseek" -> "application/json" to buildJsonObject {
+                    put("id","fixture-$step"); put("model",model)
+                    put("choices",buildJsonArray { add(buildJsonObject {
+                        put("finish_reason",if (calls.isEmpty()) "stop" else "tool_calls")
+                        put("message",buildJsonObject {
+                            put("role","assistant")
+                            if (calls.isEmpty()) put("content","fixture response") else {
+                                put("content",JsonNull)
+                                put("tool_calls",buildJsonArray { ids.forEach { (id,kind) -> add(buildJsonObject {
+                                    put("id",id); put("type","function")
+                                    put("function",buildJsonObject { put("name","infoset_tool_directory"); put("arguments",arguments(kind)) })
+                                }) } })
+                            }
+                        })
+                    }) })
+                    put("usage",buildJsonObject { put("prompt_tokens",1000); put("completion_tokens",20)
+                        put("total_tokens",1020); put("prompt_cache_hit_tokens",0) })
+                }.toString()
+                "api" -> "application/json" to responseRoot().toString()
+                else -> "text/event-stream" to buildString {
+                    fun event(type: String, fields: JsonObject) {
+                        append("event: $type\ndata: ")
+                        append(JsonObject(fields + ("type" to JsonPrimitive(type))))
+                        append("\n\n")
+                    }
+                    if (calls.isEmpty()) {
+                        event("response.output_text.delta", buildJsonObject {
+                            put("item_id","text-$step"); put("content_index",0); put("delta","fixture response")
+                        })
+                        event("response.output_text.done", buildJsonObject { put("item_id","text-$step"); put("content_index",0) })
+                    } else ids.forEach { (id,kind) ->
+                        event("response.output_item.added",buildJsonObject { put("item",function(id,kind)) })
+                        event("response.output_item.done",buildJsonObject { put("item",function(id,kind)) })
+                    }
+                    event("response.completed",buildJsonObject { put("response",responseRoot()) })
+                }
+            }
+            Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .header("Content-Type",mime).body(raw.toResponseBody(mime.toMediaType())).build()
+        }.build()
+}

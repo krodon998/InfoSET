@@ -1,7 +1,9 @@
 package me.rerere.rikkahub.data.ai
 
+import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.RecallPreferences
+import me.rerere.rikkahub.data.repository.memoryId
 
 /** Legacy markdown remains stored; automatic prompt exposure is controlled by recall and slot settings. */
 internal fun selectLegacyChatFiles(
@@ -52,3 +54,11 @@ internal fun MemoryFile.pinnedChatExcerpt(
     if (chosen.isEmpty()) return null
     return PinnedContextExcerpt(chosen.joinToString("\n\n") + marker, original)
 }
+
+/** Cached/selected evidence has no authority of its own. Any changed recall choice
+ * starts a fresh selection on the next user turn rather than leaking a stale one. */
+internal fun permitsCapturedRecall(snapshot: Assistant, live: Assistant?, minimal: Boolean): Boolean =
+    !minimal && snapshot.enableMemory && live != null && live.enableMemory &&
+        live.memoryId == snapshot.memoryId && live.recallPolicy == snapshot.recallPolicy &&
+        live.contextRecallTokenBudget == snapshot.contextRecallTokenBudget &&
+        live.recallPolicy.current.budget(live.contextRecallTokenBudget) > 0

@@ -459,10 +459,15 @@ class ChatRequestFactory(
                 val requestTime = if (activeTurn.assistant.enableTimeReminder) {
                     runtimeTimeReminder(messages, activeTurn.assistant.timeReminderIntervalMinutes)
                 } else null
+                val currentSettings = settingsStore.awaitLoaded()
+                val currentOwner = currentSettings.assistants.firstOrNull { it.id == activeTurn.assistant.id }
                 val key = listOf(
                     turn.conversationId, runtimeTaskId, activeTurn.assistant.id, activeTurn.projectContext,
                     prepared.providerSetting.id, prepared.model.id, profile,
-                    settingsStore.awaitLoaded().contextFor(activeTurn.assistant.id).reloadGeneration,
+                    currentSettings.contextFor(activeTurn.assistant.id).reloadGeneration,
+                    // A retained approval projection cannot outlive recall permission or budget.
+                    currentOwner?.let { listOf(it.enableMemory, it.memoryId, it.recallPolicy,
+                        it.contextRecallTokenBudget) },
                     state.context, state.current, state.selfContext, requestTime,
                 )
                 val restored = resume?.let { turn.continuation.resume(key, messages, it) }
@@ -900,6 +905,16 @@ class ChatRequestFactory(
             .withContinuationHint()
         val currentQuery = modelHistory.lastOrNull { it.role == MessageRole.USER }?.toText().orEmpty()
         val activeToolNames = modelHistory.activeTurnToolNames()
+        val liveSettings = settingsStore.awaitLoaded()
+        val latest = liveSettings.contextFor(assistant.id)
+        val configuration = turn.settings.contextFor(assistant.id).forRequest(latest)
+        val liveRecall = liveSettings.assistants.firstOrNull { it.id == assistant.id }
+        // A passive recall was selected under the turn's snapshot. A change in
+        // settings or library invalidates the selection; the next turn recomputes it.
+        val liveRecallValid = permitsCapturedRecall(assistant, liveRecall, latest.minimalMode || configuration.minimalMode)
+        val liveRecallBudget = liveRecall?.takeIf {
+            liveRecallValid && it.recallPolicy.current.includeSegments
+        }?.let { it.recallPolicy.current.budget(it.contextRecallTokenBudget) } ?: 0
         val slotEnvironment = ContextSlotEnvironment(
             assistantId = assistant.id.toString(),
             conversationId = turn.conversationId.toString(),
@@ -908,14 +923,12 @@ class ChatRequestFactory(
             providerId = turn.providerSetting.id.toString(),
             modelId = turn.model.modelId,
             activeToolNames = activeToolNames,
-            memoryRecallHappened =
+            memoryRecallHappened = liveRecallValid && (
                 turn.archiveRecall.isNotEmpty() ||
                     turn.passiveSurface?.injectedContent?.isNotBlank() == true ||
-                    turn.passiveSurface?.candidates?.any { it.injected } == true,
+                    turn.passiveSurface?.candidates?.any { it.injected } == true
+                ),
         )
-        val liveSettings = settingsStore.awaitLoaded()
-        val latest = liveSettings.contextFor(assistant.id)
-        val configuration = turn.settings.contextFor(assistant.id).forRequest(latest)
         val effectiveSlots = configuration.effectiveSlots(slotEnvironment)
         consumeOneRequestSlots(turn, modelHistory, effectiveSlots)
         fun activeSlot(id: String) = effectiveSlots.firstOrNull { it.id == id }
@@ -981,11 +994,6 @@ class ChatRequestFactory(
             }.orEmpty(),
         ).configured("core_bond")
 
-        val liveRecall = liveSettings.assistants.firstOrNull { it.id == assistant.id }
-        val liveRecallBudget = liveRecall?.takeIf {
-            it.enableMemory && it.recallPolicy.current.includeSegments && !configuration.minimalMode
-        }
-            ?.let { it.recallPolicy.current.budget(it.contextRecallTokenBudget) } ?: 0
         // When the user withdraws permission during a tool continuation, never retain
         // old legacy evidence for caching. Core identity and explicit style remain independent.
         val profileFile = turn.memories.firstOrNull { it.path == MemoryFile.PROFILE_PATH }
@@ -1241,7 +1249,7 @@ class ChatRequestFactory(
             )
         } else null
         val decision = turn.decision.takeIf {
-            activeSlot("memory_summary")?.let { slot -> slot.contentLimitTokens() != 0 } == true && it.isNotBlank()
+            liveRecallBudget > 0 && activeSlot("memory_summary")?.let { slot -> slot.contentLimitTokens() != 0 } == true && it.isNotBlank()
         }
         val wake = if (assistant.enableMemory && !focus.declinesMemory && !configuration.minimalMode &&
             assistant.recallPolicy.current.includeSegments && liveRecallBudget > 0 &&
@@ -1251,6 +1259,7 @@ class ChatRequestFactory(
             assistant.id.toString(), assistant.memoryId, activeSlot("memory_summary"))
 
         val retrievedItems = buildList {
+            if (!liveRecallValid) return@buildList
             val selected = turn.passiveSurface?.candidates.orEmpty().filter { it.injected }
             val surfaced = selected.filterNot { it.galaxyLedger != null && it.atom.repeatsDecision(decision) }
             val sources = selected.map { it.atom.sourceRef.orEmpty().substringBefore('#') }.toSet()
