@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import me.rerere.rikkahub.data.repository.ChatReferenceKind
+
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -18,7 +20,7 @@ import me.rerere.rikkahub.data.repository.shelfKey
 
 internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,actorId:String)=Tool(
     name="infoset_reading",
-    description="共读书架同源工具。list_groups 只列出隐本人已在书架创建的真实文件夹；无另一套共同或私人分类，来源路径只作各书原始出处，不是可浏览的文件夹。不得另建文件夹或按来源路径建同名组；经授权可使用现有 group_id 将书籍移入或移出。list_items 默认列出这些文件夹、连载目录及未分组书籍数量，不展开章节。传 group_id、series_id 或 item_id 查看指定范围，scope=loose 仅未分组书籍，scope=all 显式查看全部分页，scope=directory 分页查看目录。固定筛选，沿用 next_offset；旧调用传 limit/offset 仍分页列条目。列表只返回元数据，正文用 read_original。同步已迁入来源、浏览章节、读取指定章节、按书名/章名/正文搜索、收藏、按 item_id 或 item_ids 批量归类、从自己的书架移除和还原、协助维护隐已有文件夹与当前读者的独立进度、稳定批注、多轮回复与永久连载系列。创建小说用 new_book，传 series_title、title（第一章）、body、request_id（稳定英文数字短键，重试沿用）。续写用 write_chapter，传 series_id、title、body、request_id。编辑 edit_chapter 传 series_id、item_id、document_version 及新 title 或完整 body。单次写章上限 $MAX_CHAPTER_UNITS 个 UTF-16 代码单元。用 read_original 传 item_id 无损读回 Markdown/TXT，续读沿用 document_version 和 next_offset 作为 offset，按顺序直接拼接 text，勿加分隔符。reorder_chapters 给 series_id 和全书有序 item_ids。remove_book / restore_book 操作整本，remove_chapter / restore_chapter 另传 item_id，均须 series_id，单章仅操作自己的创作，混合书不能整本移除，移除后进共享已移除。用 list_shared_removed 直接查共享已移除，按 next_offset 继续，authored_by_me 为真的条目可用上述恢复动作。list_removed 只查个人移除，用 restore_to_shelf 恢复。给导入连载续写沿用原 series_id。add_to_series 传目标 series_id 和已有 item_id，可将自己的单章书无损改挂，默认追加，勿重写或先删书。create_series 新建需 series_title 和 item_id 或 item_ids；更名传原 series_id 和 series_title。shared_progress 只查两位共读者的当前版本进度和批注计数；shared_annotations 分页查看同一共享作品的实际批注，传 item_id、document_version、可选 section_id、offset、limit。",
+    description="共读书架同源工具。list_groups 只列出隐本人已在书架创建的真实文件夹；无另一套共同或私人分类，来源路径只作各书原始出处，不是可浏览的文件夹。不得另建文件夹或按来源路径建同名组；经授权可使用现有 group_id 将书籍移入或移出。list_items 默认列出这些文件夹、连载目录及未分组书籍数量，不展开章节。传 group_id、series_id 或 item_id 查看指定范围，scope=loose 仅未分组书籍，scope=all 显式查看全部分页，scope=directory 分页查看目录。固定筛选，沿用 next_offset；旧调用传 limit/offset 仍分页列条目。列表只返回元数据，正文用 read_original。同步已迁入来源、浏览章节、读取指定章节、按书名/章名/正文搜索、收藏、按 item_id 或 item_ids 批量归类、从自己的书架移除和还原、协助维护隐已有文件夹与当前读者的独立进度、稳定批注、多轮回复与永久连载系列。创建小说用 new_book，传 series_title、title（第一章）、body、request_id（稳定英文数字短键，重试沿用）。续写用 write_chapter，传 series_id、title、body、request_id。编辑 edit_chapter 传 series_id、item_id、document_version 及新 title 或完整 body。单次写章上限 $MAX_CHAPTER_UNITS 个 UTF-16 代码单元。聊天引用可直接用完整 object 作为 item_id，必须带引用中的 document_version。用 read_original 传 item_id 无损读回 Markdown/TXT，续读沿用 document_version 和 next_offset 作为 offset，按顺序直接拼接 text，勿加分隔符。reorder_chapters 给 series_id 和全书有序 item_ids。remove_book / restore_book 操作整本，remove_chapter / restore_chapter 另传 item_id，均须 series_id，单章仅操作自己的创作，混合书不能整本移除，移除后进共享已移除。用 list_shared_removed 直接查共享已移除，按 next_offset 继续，authored_by_me 为真的条目可用上述恢复动作。list_removed 只查个人移除，用 restore_to_shelf 恢复。给导入连载续写沿用原 series_id。add_to_series 传目标 series_id 和已有 item_id，可将自己的单章书无损改挂，默认追加，勿重写或先删书。create_series 新建需 series_title 和 item_id 或 item_ids；更名传原 series_id 和 series_title。shared_progress 只查两位共读者的当前版本进度和批注计数；shared_annotations 分页查看同一共享作品的实际批注，传 item_id、document_version、可选 section_id、offset、limit。",
     needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("delete_annotation","remove_from_shelf", "delete_group", "remove_chapter", "remove_book") },
     parameters={
         InputSchema.Obj(properties=buildJsonObject{
@@ -60,10 +62,19 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
         val a = raw.jsonObject
         val action = requireNotNull(a["action"]?.jsonPrimitive?.contentOrNull) { "请提供 action" }
         fun t(k: String) = a[k]?.jsonPrimitive?.contentOrNull
-        fun req(k: String) = requireNotNull(t(k)) { "缺少必填参数 $k" }
+        fun req(k: String): String {
+            val rawId = requireNotNull(t(k)) { "缺少必填参数 $k" }
+            return if (k == "item_id" && action in setOf("read_original", "read_section", "list_sections",
+                    "shared_annotations", "shared_progress")) ChatReferenceKind.BOOK.id(rawId) else rawId
+        }
         fun int(k: String) = a[k]?.jsonPrimitive?.intOrNull
         fun pageValue(key: String): Int? = if (key !in a) null else requireNotNull(int(key)) { "$key 应为整数" }
 
+        if (t("item_id")?.trim()?.startsWith(ChatReferenceKind.BOOK.prefix) == true) {
+            require(action in setOf("read_original", "read_section", "list_sections", "shared_annotations", "shared_progress"))
+            val version = requireNotNull(pageValue("document_version")) { "请使用引用中的 document_version" }
+            check(repository.canShareReference(req("item_id"), version, actorId)) { "书籍已移除或引用版本不可用" }
+        }
         require("actor_id" !in a && "owner_actor_id" !in a)
         require("source_folder_id" !in a && t("scope") != "source") { "书架仅使用隐的现有文件夹，不提供来源目录分类；使用 item_id 查原文" }
         suspend fun sharedItem(): me.rerere.rikkahub.data.db.entity.ReadingItemEntity {

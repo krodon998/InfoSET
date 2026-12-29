@@ -59,7 +59,7 @@ internal suspend fun projectMomentReferences(
                     "AVAILABLE" -> {
                         val ref = ObjectRef(InfoSetObjectTypes.NOW_APP, InfoSetObjectTypes.NOW_POST, id)
                         val label = JsonPrimitive(ref.stableKey).toString().replace("]", "\\u005d")
-                        UIMessagePart.Text("[quoted: object=$label]\n此刻引用（正文未附上；按既有动态权限按需查询）\n[/quoted]")
+                        UIMessagePart.Text("[quoted: object=$label]\n此刻引用（正文未附上；按需调用 infoset_now_manage，action=read，post_id 传完整 object）\n[/quoted]")
                     }
                     "DELETED" -> UIMessagePart.Text("[quoted]\n动态已删除\n[/quoted]")
                     else -> UIMessagePart.Text("[quoted]\n动态暂不可用\n[/quoted]")
@@ -69,7 +69,7 @@ internal suspend fun projectMomentReferences(
         val letterPointers = letters.map { id ->
             val ref = ObjectRef(InfoSetObjectTypes.MAILBOX_APP, InfoSetObjectTypes.MAILBOX_LETTER, id)
             val label = JsonPrimitive(ref.stableKey).toString().replace("]", "\\u005d")
-            UIMessagePart.Text("[quoted: object=$label]\n信件引用（正文未附上；按既有信箱权限按需查询）\n[/quoted]")
+            UIMessagePart.Text("[quoted: object=$label]\n信件引用（正文未附上；按需调用 mailbox_open_letter，letter_id 传完整 object，保留前缀。收件人调用会拆开已到期的来信）\n[/quoted]")
         }
         val otherPointers = objects.map { share -> objectPointers.getOrPut(share) {
             val ref = share.sourceRefOrNull()
@@ -83,8 +83,8 @@ internal suspend fun projectMomentReferences(
             if (available && ref != null) {
                 val label = JsonPrimitive(ref.stableKey).toString().replace("]", "\\u005d")
                 val guide = if (share.kind == "reading_item")
-                    "书籍引用，document_version=${share.documentVersion}（正文未附上；按需使用共读工具和该版本读取）"
-                else "共享日记引用（正文未附上；仅按既有共享日记权限按需查询）"
+                    "书籍引用，document_version=${share.documentVersion}（正文未附上；按需调用 infoset_reading，action=read_original，item_id 传完整 object，带上此版本）"
+                else "共享日记引用（正文未附上；按需调用 infoset_diary，action=read，segmentId 传完整 object）"
                 UIMessagePart.Text("[quoted: object=$label]\n$guide\n[/quoted]")
             } else UIMessagePart.Text("[quoted]\n引用原件暂不可用\n[/quoted]")
         } }

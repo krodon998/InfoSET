@@ -12,6 +12,7 @@ import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.repository.ChatReferenceKind
 import me.rerere.rikkahub.data.repository.DaddyCapability
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import me.rerere.rikkahub.data.repository.SourceMigrationRepository
@@ -25,7 +26,7 @@ internal fun sourceMigrationTool(
         Ordinary documents: preflight_document(binding_id, query) finds a unique file, detects its format
         and returns pinned arguments for import_document. Import verifies bytes and returns operation_id for
         rollback_import. Never pass bodies. Use infoset_life_import for native letters, delayed boxes, novels, posts and pools; historical_import_github for monthly manifests.
-        Lists use after and next. For the visible reading shelf's imported source folders use infoset_reading list_items scope=source, not the migration registry. list_registry shows compact metadata in bounded pages; supply exact object_id for detailed registry metadata. Moves, identity conflicts and rollback require separate decisions.
+        Lists use after and next. For reading shelf folders and series use infoset_reading list_items scope=directory. list_registry shows compact metadata in bounded pages; supply exact object_id or full infoset.source/document/ reference for detailed registry metadata. Moves, identity conflicts and rollback require separate decisions.
     """.trimIndent().replace("\n", " "),
     needsApproval = { raw ->
         raw.jsonObject["action"]?.jsonPrimitive?.content in setOf(
@@ -182,7 +183,7 @@ internal fun sourceMigrationTool(
             "list_registry" -> buildJsonObject {
                 val after = arg("after").orEmpty()
                 val limit = arg("limit")?.toIntOrNull()?.coerceIn(1, 12) ?: 8
-                val exactId = arg("object_id")
+                val exactId = arg("object_id")?.let { ChatReferenceKind.SOURCE.id(it) }
                 val rows = repository.allObjects().asSequence()
                     .filter { it.objectId > after && (bindingId == null || it.sourceBindingId == bindingId) }
                     .filter { exactId == null || it.objectId == exactId }
@@ -198,7 +199,7 @@ internal fun sourceMigrationTool(
                 }))
                 put("has_more", rows.size > limit)
                 if (rows.size > limit) put("next", rows[limit - 1].objectId)
-                put("hint", "迁移登记与实际可见书架不同；读书架来源目录请调用 infoset_reading scope=source。指定 object_id 查看完整登记。")
+                put("hint", "指定 object_id 查看完整迁移登记。查看实际书架目录请调用 infoset_reading list_items scope=directory。")
             }
             "register_object" -> {
                 val row = repository.registerObject(

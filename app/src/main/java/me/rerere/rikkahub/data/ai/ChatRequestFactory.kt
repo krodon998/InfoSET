@@ -53,6 +53,7 @@ import me.rerere.rikkahub.data.ai.transformers.OutputMessageTransformer
 import me.rerere.rikkahub.data.ai.transformers.PlaceholderTransformer
 import me.rerere.rikkahub.data.ai.transformers.RegexOutputTransformer
 import me.rerere.rikkahub.data.ai.transformers.MomentReferenceTransformer
+import me.rerere.rikkahub.data.repository.sharedLetterIds
 import me.rerere.rikkahub.data.ai.transformers.ReplyReferenceTransformer
 import me.rerere.rikkahub.data.ai.transformers.TemplateTransformer
 import me.rerere.rikkahub.data.ai.transformers.ThinkTagTransformer
@@ -363,6 +364,7 @@ class ChatRequestFactory(
                         it.metadata?.containsKey(me.rerere.rikkahub.data.ai.tools.WAKE_ID) == true
                     },
                     hasRelatedBranches = joinCandidates(conversation.id, branchMetadata).isNotEmpty(),
+                    sharedLetters = recallHistory.sharedLetterIds(),
                     workspaceCwd = conversation.workspaceCwd,
                 )
             },

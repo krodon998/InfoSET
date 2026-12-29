@@ -13,6 +13,7 @@ import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.db.dao.MailboxLetterDAO
 import me.rerere.rikkahub.data.db.entity.MailboxLetterEntity
+import me.rerere.rikkahub.data.repository.ChatReferenceKind
 import me.rerere.rikkahub.data.repository.DaddyCapability
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import java.time.Instant
@@ -147,23 +148,25 @@ internal fun buildMailboxOpenTool(
     mailboxLetterDAO: MailboxLetterDAO,
     recipientId: String,
     home: DaddyHomeRepository? = null,
+    sharedLetters: suspend () -> Set<String> = { emptySet() },
+    hiddenLetters: () -> Set<String> = { emptySet() },
     nowMillis: () -> Long = System::currentTimeMillis,
 ): Tool {
     require(recipientId.isNotBlank()) { "recipientId must not be blank" }
     return Tool(
         name = "mailbox_open_letter",
         description = """
-            Open one future letter addressed to you by its stable letter_id.
-            Before unlock_at, this returns only a sealed status and the delivery time.
-            On or after unlock_at, calling this tool is your deliberate opening action: openedAt is recorded
-            and the plain-text body is returned. It cannot read letters addressed to another assistant.
+            读信可把聊天引用里的完整 object 原样传给 letter_id，保留 source-mailbox: 前缀，无需搜索外部来源。
+            可读取本会话中用户明确引用且已拆的历史信，或自己寄出且对方已拆的信。读这些信不会改变拆封记录。
+            Calling this tool deliberately opens a due letter addressed to you. Future letters stay sealed.
+            unopened 表示对方尚未拆信，wrong_recipient 或 permission_denied 表示无权读取，不要换编号尝试。
         """.trimIndent().replace("\n", " "),
         parameters = {
             InputSchema.Obj(
                 properties = buildJsonObject {
                     put("letter_id", buildJsonObject {
                         put("type", "string")
-                        put("description", "Stable mailbox letter id.")
+                        put("description", "Stable native id or full infoset.mailbox/letter/... chat pointer.")
                     })
                 },
                 required = listOf("letter_id"),
@@ -176,41 +179,20 @@ internal fun buildMailboxOpenTool(
                 return@Tool mailboxToolResult("MISSING_REQUIRED", "letter_id is required.")
             }
 
-            val availability = mailboxLetterDAO.getRecipientAvailability(id, recipientId)
-                ?: return@Tool listOf(
-                    UIMessagePart.Text(
-                        buildJsonObject {
-                            put("status", "unavailable")
-                            put("id", id)
-                        }.toString()
-                    )
-                )
-
-            val now = nowMillis()
-            if (availability.unlockAt > now) {
-                return@Tool listOf(
-                    UIMessagePart.Text(
-                        buildJsonObject {
-                            put("status", "sealed")
-                            put("id", id)
-                            put("unlock_at", Instant.ofEpochMilli(availability.unlockAt).atZone(MAILBOX_ZONE).toString())
-                        }.toString()
-                    )
-                )
+            val requested = try {
+                ChatReferenceKind.LETTER.id(id)
+            } catch (_: IllegalArgumentException) {
+                return@Tool listOf(UIMessagePart.Text("""{"status":"invalid_reference"}"""))
             }
-
-            val opened = mailboxLetterDAO.open(id, now, recipientId)
-                ?: return@Tool listOf(
-                    UIMessagePart.Text(
-                        buildJsonObject {
-                            put("status", "unavailable")
-                            put("id", id)
-                        }.toString()
-                    )
-                )
-
+            val shares = sharedLetters()
+            val read = mailboxLetterDAO.readChatLetter(requested, recipientId, nowMillis(), shares, hiddenLetters())
+            val opened = read.letter ?: return@Tool listOf(UIMessagePart.Text(buildJsonObject {
+                put("status", read.status)
+                put("id", read.id)
+                read.unlockAt?.let { put("unlock_at", Instant.ofEpochMilli(it).atZone(MAILBOX_ZONE).toString()) }
+            }.toString()))
             home?.recordAudit(
-                action = "MAILBOX_OPEN",
+                action = if (read.received) "MAILBOX_OPEN" else "MAILBOX_READ_OPENED",
                 capability = DaddyCapability.TOOL_EXECUTE,
                 sourceRef = recipientId,
                 targetRef = opened.id,
@@ -223,7 +205,7 @@ internal fun buildMailboxOpenTool(
                         put("status", "opened")
                         put("id", opened.id)
                         put("unlock_at", Instant.ofEpochMilli(opened.unlockAt).atZone(MAILBOX_ZONE).toString())
-                        put("opened_at", Instant.ofEpochMilli(opened.openedAt ?: now).atZone(MAILBOX_ZONE).toString())
+                        put("opened_at", Instant.ofEpochMilli(requireNotNull(opened.openedAt)).atZone(MAILBOX_ZONE).toString())
                         put("body", opened.body)
                     }.toString()
                 )
@@ -270,7 +252,7 @@ internal fun buildMailboxQueryTool(
     home: DaddyHomeRepository? = null,
 ) = Tool(
     name = "mailbox_query",
-    description = "查自己的已寄信件与收件箱，按范围浏览可拆、已拆、未到期的信。从收件箱取得的 ID 可以交给 mailbox_open_letter。Query statuses include upcoming, ready, opened, sent_upcoming, sent_ready, sent_opened. Query returns safe metadata only. Search by ID or already-opened received title/body; sealed content cannot match. Filter unlock time with from/to epoch milliseconds. Use next to page.",
+    description = "查自己的已寄信件与收件箱，按范围浏览可拆、已拆、未到期的信。聊天信件引用请直接把完整 object 交给 mailbox_open_letter，历史引用不要求出现在本列表。Query statuses include upcoming, ready, opened, sent_upcoming, sent_ready, sent_opened. Query returns safe metadata only. Search by ID or already-opened received title/body; sealed content cannot match. Filter unlock time with from/to epoch milliseconds. Use next to page.",
     parameters = { InputSchema.Obj(buildJsonObject {
         put("box", buildJsonObject { put("type", "string"); put("enum", buildJsonArray {
             listOf("sent", "inbox", "upcoming", "ready", "opened", "sent_upcoming", "sent_ready", "sent_opened").forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) }
@@ -291,7 +273,7 @@ internal fun buildMailboxQueryTool(
         require(from <= to)
         val now = System.currentTimeMillis()
         val rows = dao.queryActorMailboxStatus(actor, box, now, args["after"]?.jsonPrimitive?.content.orEmpty(),
-            limit + 1, args["query"]?.jsonPrimitive?.content.orEmpty(), from, to)
+            limit + 1, args["query"]?.jsonPrimitive?.content.orEmpty().removePrefix(ChatReferenceKind.LETTER.prefix), from, to)
         home?.recordAudit(
             action = "MAILBOX_QUERY",
             capability = DaddyCapability.TOOL_EXECUTE,

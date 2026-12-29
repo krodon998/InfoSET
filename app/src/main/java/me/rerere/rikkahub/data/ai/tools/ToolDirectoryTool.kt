@@ -163,7 +163,7 @@ private val directoryTerms = mapOf(
     "mailbox_query" to listOf("信箱", "查信"),
     "mailbox_write_letter" to listOf("写信", "寄信"),
     "github_project_files" to listOf("仓库文件", "项目文件", "项目分支"),
-    "mailbox_open_letter" to listOf("拆信", "读信"),
+    "mailbox_open_letter" to listOf("拆信", "读信", "信件引用", "source-mailbox", "infoset.mailbox/letter"),
     "mailbox_draft" to listOf("信件草稿", "草稿信"),
     "memory_segment" to listOf("记忆片段", "片段回执"),
     "memory_regenerate_segment" to listOf("重写片段", "重写记忆片段"),

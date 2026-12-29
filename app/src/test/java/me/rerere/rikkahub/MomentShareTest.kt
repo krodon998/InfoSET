@@ -10,6 +10,10 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.transformers.projectMomentReferences
 import me.rerere.rikkahub.data.db.dao.ChatMomentPreview
 import me.rerere.rikkahub.ui.hooks.ChatInputState
+import me.rerere.rikkahub.data.repository.ChatReferenceKind
+import me.rerere.rikkahub.data.repository.sharedLetterIds
+import me.rerere.ai.ui.MessageLifecycleState
+import me.rerere.ai.ui.withLifecycleState
 import me.rerere.rikkahub.ui.pages.chat.ChatBranchDrafts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -161,6 +165,39 @@ class MomentShareTest {
         }
     }
 
+    @Test fun objectAddressingRejectsCrossDomainReadsAndKeepsOpaqueIds() {
+        for (kind in ChatReferenceKind.entries) {
+            val id = "source-mailbox:11111111-1111-1111-1111-111111111111"
+            assertEquals(id, kind.id(kind.prefix + id))
+            assertEquals(id, kind.id(id))
+            assertTrue(runCatching { kind.id(kind.prefix) }.isFailure)
+            for (other in ChatReferenceKind.entries - kind) {
+                assertTrue(runCatching { kind.id(other.prefix + id) }.isFailure)
+            }
+        }
+    }
+
+    @Test fun relatedReadersAcceptOnlyTheirOwnFullObjectsAndKeepNestedIds() {
+        assertEquals("task/1", ChatReferenceKind.TASK.id("infoset.todo/task/task/1"))
+        assertEquals("event:2", ChatReferenceKind.EVENT.id("infoset.calendar/event/event:2"))
+        assertEquals("doc/3", ChatReferenceKind.SOURCE.id("infoset.source/document/doc/3"))
+        assertTrue(runCatching { ChatReferenceKind.LETTER.id("infoset.mailbox/letter/infoset.todo/task/1") }.isFailure)
+    }
+
+    @Test fun aPastedIdOrInactiveMessageCannotGrantLetterAccess() {
+        val input = ChatInputState()
+        input.attachLetter("source-mailbox:fixture", "do not copy this")
+        val sent = share().copy(annotations = input.outgoingAnnotations(), contextSegmentId = "one")
+        assertEquals(setOf("source-mailbox:fixture"), listOf(sent).sharedLetterIds())
+        val text = UIMessage.user("infoset.mailbox/letter/source-mailbox:fixture")
+        val rejected = listOf(text, sent.copy(role = MessageRole.ASSISTANT), sent.copy(isSynthetic = true),
+            sent.copy(developerInstruction = true), sent.withLifecycleState(MessageLifecycleState.HIDDEN),
+            sent.withLifecycleState(MessageLifecycleState.DELETED))
+        assertTrue(rejected.sharedLetterIds().isEmpty())
+        assertTrue(listOf(sent, text.copy(isContextCheckpoint = true)).sharedLetterIds().isEmpty())
+        assertTrue(listOf(sent, text.copy(contextSegmentId = "two")).sharedLetterIds().isEmpty())
+    }
+
     @Test fun lettersProjectStablePointersWithoutContentsOrPostLookup() = runBlocking {
         val sent = share().copy(annotations = listOf(
             UIMessageAnnotation.LetterReference("letter-123"),
@@ -169,7 +206,8 @@ class MomentShareTest {
         val projected = projectMomentReferences(listOf(sent)) { error("not a post") }.single()
         assertEquals(2, projected.parts.size)
         val pointer = (projected.parts.first() as UIMessagePart.Text).text
-        assertTrue("letter-123" in pointer)
+        assertTrue("infoset.mailbox/letter/letter-123" in pointer)
+        assertTrue("mailbox_open_letter" in pointer && "letter_id" in pointer)
         assertTrue("正文未附上" in pointer)
         assertEquals(sent.parts.single(), projected.parts.last())
     }
