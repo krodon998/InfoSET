@@ -105,7 +105,7 @@ class MigrationWriteFenceTest {
             val bytes = source.readBytes()
             val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
             val changed = AtomicBoolean(false)
-            val scope = MigrationWriteFence.Scope(mapOf(source.canonicalPath to
+            val scope = MigrationWriteFence.Scope("synthetic", mapOf(source.canonicalPath to
                 MigrationFileStamp(source.length(), hash, source.lastModified(), null)),
                 privateStage, changed, MigrationActivityGate.editorEpoch())
             assertEquals(hash, scope.expectFile(source))

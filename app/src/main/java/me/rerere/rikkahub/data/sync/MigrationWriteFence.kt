@@ -215,6 +215,7 @@ internal object MigrationWriteFence {
     data class Captured<T>(val value: T, val proof: MigrationFenceProof)
 
     internal class Scope internal constructor(
+        val generation: String,
         private val baseline: Map<String, MigrationFileStamp>,
         private val staging: File,
         private val changed: AtomicBoolean,
@@ -341,7 +342,7 @@ internal object MigrationWriteFence {
                     val inodeBefore = Os.stat(primary.absolutePath).let { it.st_dev to it.st_ino }
                     val baseline = scan(roots, excluded, changed, watches, watch = true)
                     val settingsBefore = settingsStore.awaitLoaded()
-                    val scope = Scope(baseline, context.cacheDir, changed, editorEpoch)
+                    val scope = Scope(generation, baseline, context.cacheDir, changed, editorEpoch)
                     val dispositions = readRuntime(context)
                     scope.checkpoint()
                     val value = capture(scope)
