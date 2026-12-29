@@ -224,13 +224,21 @@ internal object MigrationMailSeal {
                     writer
                 }.toMutableList()
                 val knownLetters = plan.letters.mapTo(hashSetOf()) { it.id }
-                val orphanStates = plan.states.filter { it.app == MAIL_APP && it.id !in knownLetters }
-                val orphanEdges = plan.edges.filter { it.ownerApp == MAIL_APP && it.ownerId !in knownLetters ||
-                    it.sourceApp == MAIL_APP && it.sourceId !in knownLetters }
-                if (orphanStates.isNotEmpty() || orphanEdges.isNotEmpty()) {
+                val orphanSources = plan.sourceToLetter.filterValues { it !in knownLetters }.keys.toSortedSet()
+                val orphanStates = plan.states.filter { (it.app == MAIL_APP && it.id !in knownLetters) ||
+                    (it.app == SOURCE_APP && it.id in orphanSources) }
+                val orphanMailIds = orphanStates.filter { it.app == MAIL_APP }.mapTo(hashSetOf()) { it.id }
+                val orphanEdges = plan.edges.filter { edge ->
+                    (edge.ownerApp == MAIL_APP && edge.ownerId !in knownLetters) ||
+                        (edge.sourceApp == MAIL_APP && edge.sourceId !in knownLetters) ||
+                        edgeInGroup(edge, orphanMailIds, orphanSources)
+                }
+                if (orphanSources.isNotEmpty() || orphanStates.isNotEmpty() || orphanEdges.isNotEmpty()) {
                     groups += { output ->
-                        writeGroup(db, output, Authority(null, USER, "tombstones-only"),
-                            emptySet(), emptySet(), orphanStates, orphanEdges)
+                        // Missing bodies remain missing. Their original actor is not re-created;
+                        // this authority is evidence-only and no actor is allowed to open it.
+                        writeGroup(db, output, Authority(null, null, "tombstones-only"),
+                            emptySet(), orphanSources, orphanStates, orphanEdges)
                     }
                 }
                 check(groups.isNotEmpty())
@@ -308,6 +316,9 @@ internal object MigrationMailSeal {
                     val declaredSender = jsonRef?.get("senderId")?.let {
                         runCatching { it.jsonPrimitive.contentOrNull }.getOrNull()
                     }
+                    val declaredAuthor = jsonRef?.get("authorId")?.let {
+                        runCatching { it.jsonPrimitive.contentOrNull }.getOrNull()
+                    }
                     val declaredRecipient = jsonRef?.get("recipientId")?.let {
                         runCatching { it.jsonPrimitive.contentOrNull }.getOrNull()
                     }
@@ -315,6 +326,7 @@ internal object MigrationMailSeal {
                         (jsonRef?.containsKey("mailboxEnvelope") == true && envelope == null) ||
                             (source != "mailbox_draft" && envelope?.lifecycle == MailboxLetterLifecycle.DRAFT) ||
                             (declaredSender != null && declaredSender != author) ||
+                            (declaredAuthor != null && declaredAuthor != author) ||
                             (declaredRecipient != null && declaredRecipient != recipient)
                     if (!validAuthority || authorityConflict || entity.id.isBlank() || entity.id.length > 512)
                         blockers += MigrationMailSealBlocker.UNKNOWN_LETTER_AUTHORITY
@@ -360,16 +372,20 @@ internal object MigrationMailSeal {
         }.mapTo(linkedSetOf()) { it.id }
         mailSources += allVersions.filter { it.targetKind == "mailbox" }.map { it.id }
         val sourceToLetter = linkedMapOf<String, String>()
+        val absentMailTombstones = allStates.filter { it.app == MAIL_APP && it.type == MAIL_TYPE &&
+            it.state in setOf("DELETED", "UNRESTORED") && it.id !in letterById }.mapTo(hashSetOf()) { it.id }
         fun link(sourceId: String, letterId: String) {
             mailSources += sourceId
             val previous = sourceToLetter.putIfAbsent(sourceId, letterId)
             if (previous != null && previous != letterId) blockers += MigrationMailSealBlocker.AMBIGUOUS_SOURCE
-            if (letterId !in letterById) blockers += MigrationMailSealBlocker.UNLINKED_SOURCE
+            if (letterId !in letterById && letterId !in absentMailTombstones)
+                blockers += MigrationMailSealBlocker.UNLINKED_SOURCE
         }
         for (source in allSources.filter { it.id in mailSources }) {
             val target = source.target
             if (source.targetKind != "mailbox" || target?.startsWith(TARGET_PREFIX) != true ||
-                source.state !in setOf("IMPORTED", "MOVED") || source.conflict != null) {
+                source.state !in setOf("IMPORTED", "MOVED", "UPDATE_AVAILABLE", "SOURCE_UNAVAILABLE") ||
+                source.conflict != null) {
                 blockers += MigrationMailSealBlocker.UNLINKED_SOURCE
             } else {
                 link(source.id, requireNotNull(target).removePrefix(TARGET_PREFIX))
@@ -388,7 +404,9 @@ internal object MigrationMailSeal {
             val source = sourcesById[objectId]
             val version = ref?.get("documentVersion")?.let { runCatching { it.jsonPrimitive.intOrNull }.getOrNull() }
             val hash = ref?.get("contentHash")?.let { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull() }
-            if (source == null || version != source.version || hash != source.hash) {
+            val retained = allVersions.singleOrNull { it.id == objectId && it.version == version && it.hash == hash }
+            if (source == null || version != source.version || retained == null ||
+                (source.state in setOf("IMPORTED", "MOVED") && hash != source.hash)) {
                 blockers += MigrationMailSealBlocker.AMBIGUOUS_SOURCE
             }
         }
@@ -409,14 +427,27 @@ internal object MigrationMailSeal {
             val history = versionsBySource[id].orEmpty()
             if (source == null || sourceToLetter[id] == null)
                 blockers += MigrationMailSealBlocker.UNLINKED_SOURCE
-            if (source == null || source.version <= 0 ||
-                history.count { it.version == source.version && it.hash == source.hash } != 1)
-                blockers += MigrationMailSealBlocker.SOURCE_VERSION_MISSING
+            val pinned = source?.let { row -> history.singleOrNull { it.version == row.version } }
+            val targetLetter = sourceToLetter[id]?.let(letterById::get)
+            val remoteMayDiffer = source?.state in setOf("UPDATE_AVAILABLE", "SOURCE_UNAVAILABLE")
+            val nativeRef = targetLetter?.ref?.let(::parseRef)
+            val nativePin = nativeRef?.get("contentHash")?.let { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull() }
+            val nativeVersion = nativeRef?.get("documentVersion")?.let { runCatching { it.jsonPrimitive.intOrNull }.getOrNull() }
+            val pinVerified = source != null && pinned != null && source.version > 0 &&
+                (pinned.hash == source.hash || (remoteMayDiffer &&
+                    ((nativePin == pinned.hash && nativeVersion == pinned.version) ||
+                        (targetLetter == null && sourceToLetter[id] in absentMailTombstones))))
+            if (!pinVerified) blockers += MigrationMailSealBlocker.SOURCE_VERSION_MISSING
             if (history.map { it.version }.distinct().size != history.size ||
                 history.any { it.declaredBytes < 0 || it.declaredBytes != it.actualBytes ||
                     it.actualBytes > MAX_CELL || !it.hash.matches(Regex("[0-9a-fA-F]{64}")) })
                 blockers += MigrationMailSealBlocker.SOURCE_VERSION_CORRUPT
         }
+        // The frozen local version, not a remotely advertised blob, is authoritative.
+        // Verify physical bytes even in metadata-only readiness analysis; report only an enum.
+        if (MigrationMailSealBlocker.SOURCE_VERSION_CORRUPT !in blockers &&
+            runCatching { verifyVersionBytes(db, versions) }.isFailure)
+            blockers += MigrationMailSealBlocker.SOURCE_VERSION_CORRUPT
         val mailHashes = versions.mapTo(hashSetOf()) { it.hash.lowercase() }
         if (allVersions.any { it.id !in mailSources && it.hash.lowercase() in mailHashes })
             blockers += MigrationMailSealBlocker.DUPLICATE_SOURCE_BYTES
@@ -425,6 +456,10 @@ internal object MigrationMailSeal {
             (it.app == SOURCE_APP && it.type == SOURCE_TYPE && it.id in mailSources) }
         if (states.any { it.state !in setOf("DELETED", "UNRESTORED") })
             blockers += MigrationMailSealBlocker.UNKNOWN_SOURCE_STATE
+        // A live letter and a tombstone claiming that exact native identity cannot be
+        // resolved by migration heuristics. Preserve the old source, block activation.
+        if (states.any { it.app == MAIL_APP && it.id in letterById })
+            blockers += MigrationMailSealBlocker.AMBIGUOUS_SOURCE
         val edges = allEdges.filter {
             (it.ownerApp == MAIL_APP && it.ownerType == MAIL_TYPE) ||
                 (it.sourceApp == MAIL_APP && it.sourceType == MAIL_TYPE) ||

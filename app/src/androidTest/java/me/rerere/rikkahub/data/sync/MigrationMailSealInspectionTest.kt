@@ -144,6 +144,54 @@ class MigrationMailSealInspectionTest {
         assertTrue(MigrationMailSealBlocker.INVALID_OPEN_STATE in result.blockedReasons)
     }
 
+    @Test fun disconnectedAndUpdatedRegistryPreservePinnedLocalVersionsAndDeletedEvidence() {
+        open().use { db ->
+            linkMail(db, "offline", "retained disconnected bytes".toByteArray(), "infoset.mailbox/letter/source-mailbox:offline")
+            db.execSQL("UPDATE source_object_registry SET state='SOURCE_UNAVAILABLE' WHERE object_id='offline'")
+            linkMail(db, "updated", "retained prior bytes".toByteArray(), "infoset.mailbox/letter/source-mailbox:updated")
+            val advertised = "f".repeat(64)
+            db.execSQL("UPDATE source_object_registry SET state='UPDATE_AVAILABLE',content_sha256=? WHERE object_id='updated'", arrayOf(advertised))
+            linkMail(db, "deleted", "retained deleted bytes".toByteArray(), "infoset.mailbox/letter/source-mailbox:deleted")
+            db.execSQL("DELETE FROM mailbox_letters WHERE id='source-mailbox:deleted'")
+            db.execSQL("INSERT INTO object_source_state VALUES('infoset.mailbox','letter','source-mailbox:deleted','DELETED')")
+            linkMail(db, "unrestored", "retained unresolved bytes".toByteArray(), "infoset.mailbox/letter/source-mailbox:unrestored")
+            db.execSQL("DELETE FROM mailbox_letters WHERE id='source-mailbox:unrestored'")
+            db.execSQL("INSERT INTO object_source_state VALUES('infoset.mailbox','letter','source-mailbox:unrestored','UNRESTORED')")
+        }
+        val result = inspect()
+        assertEquals(2, result.protectedLetters)
+        assertEquals(4, result.sealedSources)
+        assertEquals(4, result.sourceVersions)
+        assertEquals(2, result.tombstoneRecords)
+        assertEquals(setOf(MigrationMailSealBlocker.DESTINATION_PAIRING_REQUIRED,
+            MigrationMailSealBlocker.CROSS_DOMAIN_COPY_REVIEW_REQUIRED), result.blockedReasons)
+        assertFalse(result.safeForOrdinarySnapshot)
+    }
+
+    @Test fun changedDigestMissingPinConflictAndRevokedTargetAreNotReconstructed() {
+        open().use { db ->
+            linkMail(db, "corrupt", "original fixed-size bytes".toByteArray(), "infoset.mailbox/letter/source-mailbox:corrupt")
+            db.execSQL("UPDATE source_document_version SET bytes=? WHERE object_id='corrupt'", arrayOf("modified fixed-size bytes".toByteArray()))
+            linkMail(db, "missing", "required local version".toByteArray(), "infoset.mailbox/letter/source-mailbox:missing")
+            db.execSQL("UPDATE source_object_registry SET state='SOURCE_UNAVAILABLE' WHERE object_id='missing'")
+            db.execSQL("DELETE FROM source_document_version WHERE object_id='missing'")
+            linkMail(db, "conflict", "retained conflicting version".toByteArray(), "infoset.mailbox/letter/source-mailbox:conflict")
+            db.execSQL("UPDATE source_object_registry SET state='CONFLICT',conflict_state='fixture' WHERE object_id='conflict'")
+            linkMail(db, "revoked", "retained revoked version".toByteArray(), "infoset.mailbox/letter/source-mailbox:revoked")
+            db.execSQL("INSERT INTO object_source_state VALUES('infoset.mailbox','letter','source-mailbox:revoked','DELETED')")
+            linkMail(db, "wrong-pin", "older local bytes".toByteArray(), "infoset.mailbox/letter/source-mailbox:wrong-pin")
+            db.execSQL("UPDATE source_object_registry SET state='UPDATE_AVAILABLE',content_sha256=? WHERE object_id='wrong-pin'", arrayOf("e".repeat(64)))
+            db.execSQL("UPDATE mailbox_letters SET source_ref=? WHERE id='source-mailbox:wrong-pin'",
+                arrayOf("""{"sourceObjectId":"wrong-pin","documentVersion":1,"contentHash":"${"e".repeat(64)}"}"""))
+        }
+        val result = inspect()
+        assertTrue(MigrationMailSealBlocker.SOURCE_VERSION_CORRUPT in result.blockedReasons)
+        assertTrue(MigrationMailSealBlocker.SOURCE_VERSION_MISSING in result.blockedReasons)
+        assertTrue(MigrationMailSealBlocker.UNLINKED_SOURCE in result.blockedReasons)
+        assertTrue(MigrationMailSealBlocker.AMBIGUOUS_SOURCE in result.blockedReasons)
+        assertFalse(result.safeForOrdinarySnapshot)
+    }
+
     @Test fun copyInventoryFindsChatJsonMemoryAndFileCopiesButNeverAuthorisesPayload() {
         val protected = "synthetic protected letter body long enough for embedded matching"
         val reference = "source-mailbox:fixture-reference-0123456789"
