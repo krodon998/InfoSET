@@ -32,7 +32,7 @@ internal typealias LedgerSourceProof = suspend (List<MemoryAtom>, Map<String, Se
 private fun ledgerProof(context: Context?, actor: Assistant?, requireModel: Boolean): LedgerSourceProof? =
     if (context == null || actor == null) null else { rows, edges ->
         GalaxyReviews(context.applicationContext, actor.id, actor.memoryId, "ledger-source-proof")
-            .liveSources(rows, edges, requireModelEnabled = requireModel)
+            .liveLedgerSources(rows, edges, requireModelEnabled = requireModel)
     }
 
 private suspend fun AtomicMemoryRepository.liveFacts(
@@ -104,9 +104,11 @@ internal class LedgerDispatchUnconfirmed(
     }
 }
 
-internal fun scopedSiblingReport(content: String?, basis: String, entries: List<LedgerFact>): List<LedgerFact>? {
+internal fun scopedSiblingReport(content: String?, basis: String, entries: List<LedgerFact>,
+    configuration: String? = null): List<LedgerFact>? {
     if (content == null) return emptyList<LedgerFact>().takeIf { entries.isEmpty() }
-    return parseLedger(content)?.submitted(entries, basis, false)
+    return parseLedger(content)?.takeIf { configuration == null || it.configuration == null || it.configuration == configuration }
+        ?.submitted(entries, basis, false)
 }
 
 /** Read-only display projection. Never render old Markdown body as current evidence.
@@ -390,6 +392,14 @@ internal class MemoryDecisions(
             TaskPrompt.DECISION.text(actor, settings) + "\n" + actor.systemPrompt + "\n" + settings.modeInjections
             .filter { it.isActiveFor(actor.modeInjectionIds) }.sortedByDescending { it.priority }
             .joinToString("\n") { it.content })
+        val localConfiguration = settings.ledgerSelectionConfiguration(actorId, false)
+        val finalConfiguration = settings.ledgerSelectionConfiguration(actorId, true)
+        fun configurationFor(final: Boolean) = if (final) finalConfiguration else localConfiguration
+        suspend fun checkConfiguration(final: Boolean) {
+            check(store.awaitLoaded().ledgerSelectionConfiguration(actorId, final) == configurationFor(final)) {
+                "账本模型或处理配置已变化，请重新整理"
+            }
+        }
         var changed = false
         var submitted = 0
         val reports = mutableMapOf<String, List<LedgerFact>>()
@@ -415,18 +425,44 @@ internal class MemoryDecisions(
             val aggregate = path == MEMORY_TOTAL_PATH
             val budget = budgetFor(path, final)
             val basis = basisFor(path, title, entries, final)
-            val cached = prior?.submitted(entries, basis, false)
+            val configuration = configurationFor(final)
+            // Pre-configuration pages may adopt the current route locally only when the existing
+            // content/proof matches; never force a whole paid replay just to upgrade the format.
+            val compatible = prior?.configuration == null || prior.configuration == configuration
+            val historyKey = "completed/$key"
+            val previousPolicy = memoryStamp("delta-v1/$identity/$title/$budget")
+            val historyIndex = resume?.load(historyKey)
+            val verifiedOld = prior?.takeIf { compatible }?.submitted(entries, basis, false)
+            val cached = verifiedOld ?: if (prior != null && prior.configuration == null && historyIndex != null &&
+                    historyIndex.basis == "$previousPolicy/${prior.basis}" && historyIndex.through == historyIndex.refs.size) {
+                migrateLedgerTemperatures(prior, entries, historyIndex.refs,
+                    basisFor = { page -> basisFor(path,title,page,final) }) { required ->
+                    val currentContext = context ?: return@migrateLedgerTemperatures emptyMap()
+                    val ids = required.mapNotNullTo(hashSetOf(),idsByRef::get)
+                    val rows = atoms.visibleAtomsById(library,ids)
+                    val edges = atoms.ledgerSourceEdges(library,ids)
+                    val variants = mutableMapOf<String,Set<String>>()
+                    val live = GalaxyReviews(currentContext,actor.id,library,"ledger-source-proof")
+                        .liveLedgerSources(rows,edges,true,variants)
+                    required.mapNotNull { ref ->
+                        val id = idsByRef[ref] ?: return@mapNotNull null
+                        // A concurrent permission/source edit cannot gain a match through a historical index.
+                        if (live[id] == null || live[id] != facts[id]?.sourceProof) return@mapNotNull null
+                        variants[id]?.let { ref to it }
+                    }.toMap()
+                }
+            } else null
             if (authorizedAtomIds != null) checkScopedInputs(sourceGalaxyId, final)
             // Never stamp a sibling's prior report as newly reviewed, or discard a
             // newer in-flight cursor belonging to that galaxy's own review.
             if (sibling && cached != null) return cached
-            val historyKey = "completed/$key"
-            val policy = memoryStamp("delta-v1/$identity/$title/$budget")
+            val policy = memoryStamp("delta-v2/$previousPolicy/$configuration")
             val inputKeys = entries.map { memoryStamp(it.ref + it.context + (it.sourceProof?.let { stamp -> "\u0000$stamp" } ?: "")) }
             val proposed = cached ?: run {
                 val remembered = prior?.refs.orEmpty().toSet()
-                val history = resume?.load(historyKey)?.takeIf {
-                    prior != null && it.basis == "$policy/${prior.basis}" && it.through == it.refs.size
+                val history = historyIndex?.takeIf {
+                    prior != null && compatible && it.through == it.refs.size &&
+                        (it.basis == "$policy/${prior.basis}" || prior.configuration == null && it.basis == "$previousPolicy/${prior.basis}")
                 }
                 val keep = entries.indices.filter { entries[it].ref in remembered }.mapTo(hashSetOf()) { inputKeys[it] }
                 val delta = if (history != null)
@@ -455,6 +491,7 @@ internal class MemoryDecisions(
                     check(checkOwner().memoryLedgerCapacity.normalized() == capacity) { "账本容量已变化，请重新整理" }
                     val dispatchKey = ledgerPageDispatchKey(key, checkpointBasis, page)
                     val result = select(actor, prefix, path, title, page, budget, final, reviewTarget, dispatchKey) {
+                        checkConfiguration(final)
                         checkScopedInputs(sourceGalaxyId, final)
                         verifyDisclosedPage(page)
                     }
@@ -464,8 +501,9 @@ internal class MemoryDecisions(
                     result
                 } ?: return null
             }
-            val selected = fitLedgerFile(title, basis, proposed, budget, coverage)
-            val document = ledgerDocument(title, basis, selected, coverage)
+            checkConfiguration(final)
+            val selected = fitLedgerFile(title, basis, proposed, budget, coverage, configuration)
+            val document = ledgerDocument(title, basis, selected, coverage, configuration)
             verifyDisclosedPage(selected)
             if (old?.content != document && (old != null || entries.isNotEmpty() || final || galaxyId != null ||
                     (reviewTarget != null && !sibling))) {
@@ -550,7 +588,7 @@ internal class MemoryDecisions(
             val title = row.name + " · 长期账本"
             if (reviewScope != null && row.id !in reviewScope) {
                 val prior = previous[path]
-                val reusable = scopedSiblingReport(prior?.content, basisFor(path, title, entries, false), entries)
+                val reusable = scopedSiblingReport(prior?.content, basisFor(path, title, entries, false), entries, localConfiguration)
                 if (reusable == null) staleOutsideScope = true
                 else if (decide) {
                     reports[row.id] = reusable
@@ -564,7 +602,7 @@ internal class MemoryDecisions(
                 val complete = scopedLedgerInputsCovered(
                     coveredFacts(row.atomIds, facts), coveredFacts(row.atomIds, facts), authorizedAtomIds())
                 if (!complete || entries.isEmpty()) {
-                    val existing = scopedSiblingReport(previous[path]?.content, basisFor(path, title, entries, false), entries)
+                    val existing = scopedSiblingReport(previous[path]?.content, basisFor(path, title, entries, false), entries, localConfiguration)
                     if (!complete || existing == null) staleOutsideScope = true
                     else if (decide) {
                         reports[row.id] = existing
@@ -581,7 +619,7 @@ internal class MemoryDecisions(
                 reports[row.id] = report
                 if (authorizedAtomIds != null) {
                     val stored = records.getFile(library, path)
-                    if (scopedSiblingReport(stored?.content, basisFor(path, title, entries, false), entries) != report)
+                    if (scopedSiblingReport(stored?.content, basisFor(path, title, entries, false), entries, localConfiguration) != report)
                         throw ScopedLedgerDeferred()
                     reportVersions[row.id] = stored?.version
                 }
