@@ -964,8 +964,9 @@ fun MemoryUniverseScreen(
                 labelEpoch += 1
             }
 
-            val animateSky = sky && clearSky && env.atlasMotion && !jank.degraded &&
-                selected == null && activeEventId == null && !motion.moving && !searchOpen
+            val idleSkyInputAllowed = sky && clearSky && selected == null &&
+                activeEventId == null && !motion.moving && !searchOpen
+            val animateSky = idleSkyInputAllowed && env.atlasMotion && !jank.degraded
             val starlightClock = rememberSkyLight(animateSky)
             SkyTilt(camera, animateSky && settings.displaySetting.skyParallax, focused != null)
             UniverseAmbientRotationEffect(
@@ -1260,7 +1261,7 @@ fun MemoryUniverseScreen(
                             .semantics {
                                 this[SkyPhenomenonKind] = playing?.takeIf { it.id == activeEventId }?.kind.orEmpty()
                                 this[SkyPhenomenonProgress] = eventProgressState.floatValue
-                                this[SkyIdleMotionAllowed] = animateSky
+                                this[SkyIdleMotionAllowed] = idleSkyInputAllowed
                             }
                             .universePointerInput(
                                 camera = camera,
@@ -1367,7 +1368,11 @@ fun MemoryUniverseScreen(
                                         phenomenonFrames.value = frame
                                     }
                                 },
-                                onPhenomenonPainted = playbackReceipt::painted,
+                                onPhenomenonPainted = { id, progress ->
+                                    if (currentScene === scene && transfer == null && specimen == null && outgoing == null && sky) {
+                                        playbackReceipt.painted(id, progress)
+                                    }
+                                },
                                 nebulae = nebulaVisuals,
                                 extinguishVisuals = { extinguishState.value },
                                 shaders = env.shaders,
