@@ -33,6 +33,8 @@
     android:required="false" />
 
   <queries>
+    <!-- Explicit future migration destination; no general package scanning. -->
+    <package android:name="com.infoset.home" />
     <intent>
       <action android:name="android.intent.action.TTS_SERVICE" />
     </intent>

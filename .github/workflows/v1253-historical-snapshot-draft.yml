@@ -1,0 +1,41 @@
+name: InfoSET · old historical evidence draft (no release)
+on:
+  push:
+    branches: [fix/v1253-historical-snapshot-draft]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  INFOSET_CENTRAL_MIRROR: google
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+      - working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Synthetic draft parser / no-replay evidence
+        run: |
+          chmod +x gradlew
+          bash scripts/verify-tool-recovery.sh :app:testGithubDebugUnitTest --tests '*MigrationHistoricalSnapshotDraftTest'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: historical-draft-jvm-tests
+          path: app/build/test-results/testGithubDebugUnitTest/TEST-*.xml

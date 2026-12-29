@@ -14,6 +14,9 @@ import javax.crypto.spec.*
 internal object JournalPack {
     private val magic = "AIREV001".toByteArray()
     private val current = "ISETD002".toByteArray()
+    private val bound = "ISETD003".toByteArray()
+    private const val MAX_FRAME = 16_777_216
+    private const val MAX_RECORDS = 1_000_000
     private const val MAX = 64 * 1024 * 1024
 
     private fun key(header: ByteArray, pass: CharArray): SecretKeySpec {
@@ -34,23 +37,35 @@ internal object JournalPack {
             updateAAD(header)
         }
 
-    fun write(journal: LocalJournal, pass: CharArray, output: OutputStream, diaryOnly: Boolean = false): Int {
-        val header = current + ByteArray(28).also { SecureRandom().nextBytes(it) }
+    /** The portable mover requires a stable actor binding. Existing v1/v2 packs
+     * remain readable as legacy disaster recovery, but cannot prove that binding. */
+    fun write(journal: LocalJournal, pass: CharArray, output: OutputStream, diaryOnly: Boolean = false,
+        actor: String? = null, generation: String? = null, checkpoint: () -> Unit = {}): Int {
+        require((actor == null) == (generation == null))
+        require(actor == null || runCatching { java.util.UUID.fromString(actor).toString() == actor }.getOrDefault(false))
+        require(generation == null || runCatching { java.util.UUID.fromString(generation).toString() == generation }.getOrDefault(false))
+        val header = (if (actor == null) current else bound) + ByteArray(28).also { SecureRandom().nextBytes(it) }
         val key = key(header, pass)
         val out = DataOutputStream(output)
         out.write(header)
         var index = 0
         fun seal(value: JsonObject) {
+            checkpoint()
             val clear = value.toString().toByteArray()
             try {
+                require(clear.size <= MAX_FRAME - 16) { "Journal frame too large" }
                 val bytes = frame(key, header, index++, Cipher.ENCRYPT_MODE).doFinal(clear)
                 out.writeInt(bytes.size)
                 out.write(bytes)
             } finally { clear.fill(0) }
         }
-        val count = journal.exportRows(diaryOnly, { size ->
+        val count = journal.exportRowsWithLegacy(diaryOnly, actor != null, { size, legacy ->
+            require(size in 0..MAX_RECORDS) { "Journal record limit exceeded" }
             seal(buildJsonObject {
-                put("schema", 2)
+                put("schema", if (actor == null) 2 else 3)
+                actor?.let { put("actor", it) }
+                generation?.let { put("generation", it) }
+                if (actor != null && !diaryOnly) put("legacyEvidence", legacy)
                 put("count", size)
                 put("exportedAt", System.currentTimeMillis())
                 put("scope", if (diaryOnly) "diary" else "all")
@@ -60,24 +75,43 @@ internal object JournalPack {
         return count
     }
 
-    fun restore(journal: LocalJournal, pass: CharArray, input: InputStream, diaryOnly: Boolean = false): Int {
+    fun restore(journal: LocalJournal, pass: CharArray, input: InputStream, diaryOnly: Boolean = false,
+        expectedActor: String? = null, expectedGeneration: String? = null, requireBound: Boolean = false): Int {
         val source = DataInputStream(input)
         val header = ByteArray(36).also { source.readFully(it) }
-        if (header.take(8) == magic.toList()) return restoreOld(journal, pass, source, header, diaryOnly)
-        check(header.take(8) == current.toList())
+        if (header.take(8) == magic.toList()) {
+            check(!requireBound && expectedGeneration == null) { "Legacy package has no confirmed actor binding" }
+            return restoreOld(journal, pass, source, header, diaryOnly)
+        }
+        val isBound = header.take(8) == bound.toList()
+        check(isBound || header.take(8) == current.toList())
+        check(isBound || (!requireBound && expectedGeneration == null)) { "Legacy package has no confirmed actor binding" }
         val key = key(header, pass)
         var index = 0
         fun read(): JsonObject {
             val size = source.readInt()
-            require(size in 17..16777216)
+            require(size in 17..MAX_FRAME)
             val bytes = ByteArray(size).also { source.readFully(it) }
             val clear = frame(key, header, index++, Cipher.DECRYPT_MODE).doFinal(bytes)
             return try { Json.parseToJsonElement(clear.decodeToString()).jsonObject } finally { clear.fill(0) }
         }
         val manifest = read()
-        require(manifest.field("schema") == "2" && manifest.field("scope") in setOf("diary", "all"))
+        require(manifest.field("schema") == (if (isBound) "3" else "2") &&
+            manifest.field("scope") in setOf("diary", "all"))
+        if (isBound) {
+            // ISETD003 is the migration-only protocol, not a legacy disaster
+            // recovery input. Caller must explicitly bind both dimensions.
+            require(requireBound && expectedActor != null && expectedGeneration != null) {
+                "Portable journal requires an authenticated actor and generation"
+            }
+            require(manifest.field("actor") == expectedActor) { "Journal belongs to a different actor" }
+            val generation = manifest.field("generation")
+            require(runCatching { java.util.UUID.fromString(generation).toString() == generation }.getOrDefault(false))
+            require(generation == expectedGeneration) { "Journal generation mismatch" }
+            if (requireBound && !diaryOnly) require(manifest.field("scope") == "all")
+        }
         val count = manifest.field("count").toInt()
-        require(count in 0..1_000_000)
+        require(count in 0..MAX_RECORDS)
         return journal.restoreStaged { staging ->
             var kept = 0
             repeat(count) {

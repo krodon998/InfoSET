@@ -147,7 +147,13 @@ class BackgroundShellManager(
             "$running background commands are already running. Wait for one to finish or stop one with workspace_shell_kill."
         }
         val id = newId()
-        val backgroundCommand = workspaceRepository.startBackgroundCommand(workspaceId, command, cwd, id)
+        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.enter()
+        val backgroundCommand = try {
+            workspaceRepository.startBackgroundCommand(workspaceId, command, cwd, id)
+        } catch (failure: Throwable) {
+            migrationLease.close()
+            throw failure
+        }
         val task = BackgroundShellTask(
             id = id,
             conversationId = conversationId,
@@ -162,13 +168,19 @@ class BackgroundShellManager(
         BackgroundShellForegroundService.acquire(context, id, conversationId)
         // 每个命令一个守护线程等待退出, 不占用协程的 IO 线程池
         thread(name = "background-shell-$id", isDaemon = true) {
+            var confirmedExit = false
             val exitCode = try {
-                backgroundCommand.waitFor()
+                backgroundCommand.waitFor().also { confirmedExit = true }
             } catch (e: Exception) {
                 Log.e(TAG, "waitFor failed: $id", e)
                 -1
             }
-            onExit(id, handle, exitCode)
+            try { onExit(id, handle, exitCode) }
+            finally {
+                // Unknown exit cannot be proof of quiescence. Leave the previous generation
+                // blocked rather than kill, re-launch or assume an external process stopped.
+                if (confirmedExit) migrationLease.close()
+            }
         }
         Log.i(TAG, "start: $id, conversation=$conversationId, workspace=$workspaceId")
         return task

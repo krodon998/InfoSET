@@ -1,0 +1,69 @@
+name: InfoSET · 1253 migration preparation evidence (no release)
+on:
+  push:
+    branches: [fix/v1253-preflight-export, fix/v1253-preflight-export-integration]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: infoset-v1253-preflight-export-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  INFOSET_CENTRAL_MIRROR: google
+jobs:
+  preparation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+      - working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compile and scoped JVM tests
+        run: |
+          chmod +x gradlew
+          bash scripts/verify-tool-recovery.sh :app:testGithubDebugUnitTest \
+            --tests '*MigrationPreparationProtocolTest' --tests '*BackupDocumentWriterTest' \
+            --tests '*JournalMoveTest' --tests '*LocalJournalTest' --tests '*MigrationLegacyFileDraftTest' \
+            --tests '*MigrationWriteFenceTest' --tests '*MigrationMailSealCodecTest' \
+            --tests '*MigrationHistoricalSnapshotDraftTest' --tests '*MigrationWorkspaceDraftTest' --tests '*ToolOutputStartupRetentionTest' \
+            :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: ReactiveCircus/android-emulator-runner@v2
+        with:
+          emulator-build: 13610412
+          api-level: 35
+          target: default
+          cores: 2
+          ram-size: 4096
+          emulator-options: -no-snapshot -no-window -memory 4096 -skin 720x1560 -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          arch: x86_64
+          profile: pixel_6
+          script: bash scripts/test-v1253-preflight-export.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: InfoSET-1253-export-evidence
+          path: |
+            app/build/test-results/testGithubDebugUnitTest/TEST-*.xml
+            build/v1253-preflight-export
+          retention-days: 7
+          if-no-files-found: error

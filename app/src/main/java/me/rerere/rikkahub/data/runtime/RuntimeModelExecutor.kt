@@ -111,7 +111,7 @@ class RuntimeModelExecutor(
         requiredAbilities: Set<ModelAbility> = emptySet(),
         requiredInputModalities: Set<Modality> = emptySet(),
         initialProfile: TaskRequestProfile? = null,
-    ): RuntimePreparedModelStep {
+    ): RuntimePreparedModelStep = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
         // Wake is a genuine existing activity conversation; preserve CHAT recovery, while its
         // explicitly tagged work selects the BACKGROUND configuration, not narration defaults.
         val configurationOperation = if (operation == ModelOperation.CHAT &&
@@ -318,7 +318,7 @@ class RuntimeModelExecutor(
             }
             .maxByOrNull(ModelAttemptFact::startedAt)
             ?.modelName
-        return RuntimePreparedModelStep(
+        RuntimePreparedModelStep(
             execution = selection.task,
             attempt = attempt,
             model = model,

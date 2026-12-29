@@ -41,12 +41,17 @@ class ProviderCredentialVault internal constructor(
 
     @Synchronized
     fun write(providerId: Uuid, credential: OAuthCredential) {
+        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.beginLocalMutation()
+        try {
         val updated = readPayload().credentials + (providerId.toString() to credential)
         writePayload(ProviderCredentialPayload(updated))
+        } finally { migrationLease.close() }
     }
 
     @Synchronized
     fun remove(providerId: Uuid) {
+        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.beginLocalMutation()
+        try {
         val current = readPayload().credentials
         if (providerId.toString() !in current) return
         val updated = current - providerId.toString()
@@ -55,6 +60,7 @@ class ProviderCredentialVault internal constructor(
         } else {
             writePayload(ProviderCredentialPayload(updated))
         }
+        } finally { migrationLease.close() }
     }
 
     private fun readPayload(): ProviderCredentialPayload {

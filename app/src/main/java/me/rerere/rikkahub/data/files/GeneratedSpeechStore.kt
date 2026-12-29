@@ -18,7 +18,7 @@ internal class GeneratedSpeechStore(context: Context) {
     private val root = File(context.filesDir, "generated-speech")
 
     suspend fun generate(manager: TTSManager, provider: TTSProviderSetting, text: String): String =
-        withContext(Dispatchers.IO) {
+        me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity { withContext(Dispatchers.IO) {
             val chunks = TextChunker(160).split(text)
             require(chunks.isNotEmpty()) { "语音内容为空" }
             val id = UUID.randomUUID().toString()
@@ -49,7 +49,7 @@ internal class GeneratedSpeechStore(context: Context) {
             } finally {
                 stage.deleteRecursively()
             }
-        }
+        } }
 
     fun files(id: String): List<File> {
         if (!validGeneratedSpeechId(id)) return emptyList()

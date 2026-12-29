@@ -55,7 +55,9 @@ internal fun enqueueDreamSync(context: Context, library: String) {
 class CanonicalLedgerWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params), KoinComponent {
     private val store by inject<SettingsStore>()
     private val canonical by inject<CanonicalLedgerSync>()
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity { doGuardedWork() }
+
+    private suspend fun doGuardedWork(): Result {
         val library = inputData.getString(SYNC_LIBRARY) ?: return Result.failure()
         if (store.awaitLoaded().memorySync[library]?.canonicalWriteEnabled != true) return Result.success()
         val status = applicationContext.getSharedPreferences("github_memory_sync_checkpoints", Context.MODE_PRIVATE)
@@ -172,7 +174,9 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
     private val galaxyV2Codec = GalaxySyncV2Codec()
     private val checkpoints = context.getSharedPreferences("github_memory_sync_checkpoints", Context.MODE_PRIVATE)
 
-    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+    override suspend fun doWork(): Result = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity { doGuardedWork() }
+
+    private suspend fun doGuardedWork(): Result = withContext(Dispatchers.IO) {
         syncRun.withLock { synchronize(inputData.getString(SYNC_LIBRARY)) }
     }
 
