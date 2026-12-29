@@ -143,11 +143,10 @@ import me.rerere.hugeicons.stroke.ComputerTerminal01
 import me.rerere.hugeicons.stroke.Smile
 import me.rerere.hugeicons.stroke.Zap
 import me.rerere.rikkahub.R
-import me.rerere.rikkahub.data.datastore.ModelCandidateRef
-import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.chatPickerCandidates
+import me.rerere.rikkahub.data.datastore.chatPickerRef
 import me.rerere.rikkahub.data.datastore.getQuickMessagesOfAssistant
-import me.rerere.rikkahub.data.datastore.resolveModelCandidates
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.QuickMessage
@@ -229,11 +228,10 @@ fun ChatInput(
             bottomStart = corners.bottomStart,
         )
     }
-    val chatCandidates = settings.resolveModelCandidates(ModelOperation.CHAT).mapTo(linkedSetOf()) { it.ref }
-    val currentChatRef = chatModel?.let { model ->
-        settings.providers.firstOrNull { provider -> provider.models.any { it.id == model.id } }
-            ?.let { provider -> ModelCandidateRef(provider.id, model.id) }
+    val chatCandidates = remember(settings, assistant.id) {
+        settings.chatPickerCandidates(assistant.id)
     }
+    val currentChatRef = chatModel?.let { settings.chatPickerRef(it) }
     val chatModelInPool = chatModel == null || (currentChatRef != null && currentChatRef in chatCandidates)
     val modelListState = rememberModelListState(
         modelId = chatModel?.id,
@@ -504,7 +502,7 @@ fun ChatInput(
                     }
                     if (!chatModelInPool) {
                         Text(
-                            text = "当前模型不在 Chat 模型范围内，请从模型调度的 Chat 候选池中选择。",
+                            text = "当前模型已不在此助手的可用范围内，请重新选择叙说模型。",
                             modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 2.dp),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.error,

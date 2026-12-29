@@ -41,10 +41,10 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.isEmptyInputMessage
 import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.R
-import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
-import me.rerere.rikkahub.data.datastore.resolveModelCandidates
+import me.rerere.rikkahub.data.datastore.chatPickerCandidates
+import me.rerere.rikkahub.data.datastore.chatPickerRef
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Avatar
@@ -312,10 +312,12 @@ class ChatVM(
     fun setChatModel(model: Model) {
         viewModelScope.launch {
             val settings = settingsStore.awaitLoaded()
-            val allowed = settings.resolveModelCandidates(ModelOperation.CHAT).any { it.model.id == model.id }
-            if (!allowed) {
+            // Recheck the live conversation owner and policy, even if the sheet opened before an edit.
+            val ownerId = settings.getAssistantOf(live.value).id
+            val ref = settings.chatPickerRef(model)
+            if (ref == null || ref !in settings.chatPickerCandidates(ownerId)) {
                 chatService.addError(
-                    error = IllegalArgumentException("该模型不在 Chat 模型范围内，请先在设置 → 模型调度 → Chat 中添加。"),
+                    error = IllegalArgumentException("该模型已不可用，请检查当前助手的叙说模型设置和供应商开关。"),
                     conversationId = _conversationId,
                     title = "模型不可用于当前叙说",
                 )
