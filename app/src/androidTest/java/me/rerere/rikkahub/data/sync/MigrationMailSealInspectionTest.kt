@@ -62,7 +62,7 @@ class MigrationMailSealInspectionTest {
         val hash = MigrationMailSealCodec.digest(content).joinToString("") { "%02x".format(it.toInt() and 255) }
         db.execSQL("INSERT INTO source_object_registry VALUES(?,?,?,1,?,'IMPORTED',NULL)", arrayOf(oid, targetKind, target, hash))
         db.execSQL("INSERT INTO source_document_version VALUES(?,1,?,?,?,?)",
-            arrayOf(oid, hash, targetKind, content.size, content))
+            arrayOf<Any?>(oid, hash, targetKind, content.size, content))
         if (targetKind == "mailbox") {
             mail(db, "source-mailbox:$oid", "import",
                 """{"sourceObjectId":"$oid","documentVersion":1,"contentHash":"$hash"}""", now + 100_000, null)
@@ -111,7 +111,7 @@ class MigrationMailSealInspectionTest {
             val old = "historical source bytes".toByteArray()
             val hash = MigrationMailSealCodec.digest(old).joinToString("") { "%02x".format(it.toInt() and 255) }
             db.execSQL("INSERT INTO source_document_version VALUES(?,0,?,'mailbox',?,?)",
-                arrayOf("test-object", hash, old.size, old))
+                arrayOf<Any?>("test-object", hash, old.size, old))
             db.execSQL("INSERT INTO object_reference_edge VALUES('e','infoset.mailbox','letter','source-mailbox:test-object','infoset.source','document','test-object')")
             db.execSQL("INSERT INTO object_source_state VALUES('infoset.source','document','test-object','UNRESTORED')")
         }

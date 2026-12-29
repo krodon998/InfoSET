@@ -447,7 +447,7 @@ internal object MigrationMailSeal {
     private fun verifyVersionBytes(db: SQLiteDatabase, versions: List<Version>) {
         for (version in versions) {
             db.query("SELECT bytes FROM source_document_version WHERE object_id=? AND document_version=?",
-                arrayOf(version.id, version.version)).use { cursor ->
+                arrayOf<Any?>(version.id, version.version)).use { cursor ->
                 check(cursor.moveToFirst())
                 val bytes = cursor.getBlob(0)
                 try {
