@@ -44,6 +44,38 @@ class ProjectionBuffer(
     var dustVisible = ByteArray(dustCapacity)
         private set
 
+    // Point evidence must lie in the actual visible aperture. The general
+    // picker visibility flags intentionally include large edge hit radii.
+    private var apertureWidth = Float.POSITIVE_INFINITY
+    private var apertureTop = Float.NEGATIVE_INFINITY
+    private var apertureBottom = Float.POSITIVE_INFINITY
+    private var opticalShiftX = 0f
+    private var opticalShiftY = 0f
+
+    internal fun projectionAperture(width: Float, height: Float, shiftX: Float, shiftY: Float) {
+        apertureWidth = width
+        apertureTop = 0f
+        apertureBottom = height
+        opticalShiftX = shiftX
+        opticalShiftY = shiftY
+    }
+
+    internal fun clipPhenomenaTo(top: Float, bottom: Float) {
+        apertureTop = top.coerceAtLeast(apertureTop)
+        apertureBottom = bottom.coerceAtMost(apertureBottom)
+    }
+
+    private fun pointInAperture(x: Float, y: Float): Boolean =
+        x.isFinite() && y.isFinite() && x + opticalShiftX >= 0f &&
+            x + opticalShiftX <= apertureWidth && y + opticalShiftY >= apertureTop &&
+            y + opticalShiftY <= apertureBottom
+
+    fun phenomenonStarVisible(index: Int): Boolean =
+        starVisible.getOrNull(index) == 1.toByte() && pointInAperture(starX[index], starY[index])
+
+    fun phenomenonGalaxyVisible(index: Int): Boolean =
+        galaxyVisible.getOrNull(index) == 1.toByte() && pointInAperture(galaxyX[index], galaxyY[index])
+
     internal val scratch = ProjectionScratch()
 
     fun ensure(scene: Scene) {
@@ -122,6 +154,7 @@ object UniverseProjection {
         phenomenaStarIndices: IntArray = intArrayOf(),
     ) {
         out.ensure(scene)
+        out.projectionAperture(width, height, shiftX, shiftY)
         val minDimension = min(width, height)
         val scratch = out.scratch
 

@@ -196,11 +196,12 @@ fun Modifier.universeRenderer(
         fun frameVisibility(projection: ProjectionBuffer): PhenomenaFrameVisibility {
             var changed = checkedFrame == null
             projectedEventStars.forEachIndexed { i, index ->
-                val visible = projection.starVisible[index]
+                val visible: Byte = if (projection.phenomenonStarVisible(index)) 1 else 0
                 if (priorStars[i] != visible) changed = true
                 priorStars[i] = visible
             }
-            projection.galaxyVisible.forEachIndexed { i, visible ->
+            projection.galaxyVisible.indices.forEach { i ->
+                val visible: Byte = if (projection.phenomenonGalaxyVisible(i)) 1 else 0
                 if (priorGalaxies[i] != visible) changed = true
                 priorGalaxies[i] = visible
             }
@@ -266,6 +267,7 @@ fun Modifier.universeRenderer(
                     shiftX = opticalShift.x, shiftY = opticalShift.y,
                     phenomenaStarIndices = projectedEventStars,
                 )
+            projection.clipPhenomenaTo(frameTopPx.toFloat(), size.height - frameBottomPx)
             onPhenomenaVisibility?.invoke(frameVisibility(projection))
 
             val selected = selectedAtomId()?.let { scene.starAtomIds.indexOf(it) } ?: -1

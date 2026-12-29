@@ -175,6 +175,22 @@ class PhenomenaRendererTest {
         assertFalse(PhenomenaRenderer.animationReady(capture, moved, projection))
     }
 
+    @Test
+    fun visiblePickerRadiusOutsideActualApertureIsNotAPlaybackAnchor() {
+        val (scene, projection) = fixture()
+        UniverseProjection.project(scene, 400f, 800f, 0f, 0f, 1f, 0f, 0f, 0f, projection)
+        val ignite = event("ignite", UniverseEventKind.IGNITE, "ATOM", "a")
+        projection.starVisible[0] = 1
+        projection.starX[0] = -2f
+        assertFalse(PhenomenaRenderer.animationReady(ignite, scene, projection))
+        projection.starX[0] = 200f
+        projection.starY[0] = 790f
+        projection.clipPhenomenaTo(60f, 730f)
+        assertFalse(PhenomenaRenderer.animationReady(ignite, scene, projection))
+        projection.starY[0] = 400f
+        assertTrue(PhenomenaRenderer.animationReady(ignite, scene, projection))
+    }
+
     private fun fixture(): Pair<Scene, ProjectionBuffer> {
         val starIds = arrayOf("a", "b", "c", "d")
         val scene =

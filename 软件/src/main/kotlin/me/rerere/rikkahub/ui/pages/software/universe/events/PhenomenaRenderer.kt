@@ -1052,7 +1052,7 @@ object PhenomenaRenderer {
         projection: ProjectionBuffer,
     ): Offset? {
         val index = scene.starAtomIds.indexOf(atomId)
-        if (index < 0 || projection.starVisible.getOrNull(index) != 1.toByte()) return null
+        if (!projection.phenomenonStarVisible(index)) return null
         return Offset(projection.starX[index], projection.starY[index]).takeIf { it.x.isFinite() && it.y.isFinite() }
     }
 
@@ -1062,7 +1062,7 @@ object PhenomenaRenderer {
         projection: ProjectionBuffer,
     ): Offset? {
         val index = scene.galaxyIds.indexOf(galaxyId)
-        if (index < 0 || projection.galaxyVisible.getOrNull(index) != 1.toByte()) return null
+        if (!projection.phenomenonGalaxyVisible(index)) return null
         return Offset(projection.galaxyX[index], projection.galaxyY[index]).takeIf { it.x.isFinite() && it.y.isFinite() }
     }
 
