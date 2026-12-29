@@ -2,6 +2,11 @@ package me.rerere.rikkahub.data.repository
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.net.Proxy
+import java.net.UnknownHostException
+import me.rerere.ai.provider.ProviderManager
+import me.rerere.ai.provider.providers.openai.OpenAIProvider
+import okhttp3.OkHttpClient
 import androidx.room.withTransaction
 import androidx.work.WorkManager
 import androidx.work.await
@@ -371,6 +376,10 @@ class V1252FullScale5448JourneyTest {
             val settings = store.awaitLoaded()
             val limits = meter.load().limits
             assertFalse("dedicated clean emulator required", evidence.exists())
+            val providers = koin.get<ProviderManager>()
+            val original = providers.getProvider("openai")
+            val intercepted = server.localOnlyClient()
+            providers.registerProvider("openai", OpenAIProvider(intercepted, context))
             try {
                 store.update { it.copy(assistants = it.assistants + actor, assistantId = actor.id,
                     providers = listOf(server.provider), chatModelId = server.model.id, fastModelId = server.model.id,
@@ -392,7 +401,12 @@ class V1252FullScale5448JourneyTest {
                 try {
                     for (session in sessions.values) WorkManager.getInstance(context).cancelUniqueWork(session.name).await()
                 } finally {
-                    server.close(); meter.configure { limits }; store.update { settings }
+                    try {
+                        server.close(); meter.configure { limits }; store.update { settings }
+                    } finally {
+                        providers.registerProvider("openai", original)
+                        intercepted.connectionPool.evictAll(); intercepted.dispatcher.executorService.shutdown()
+                    }
                 }
             }
         }
@@ -405,7 +419,24 @@ class V1252FullScale5448JourneyTest {
         private val listener = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
         val model = Model(modelId = "seven-journey-" + UUID.randomUUID(), contextLength = 131_072, maxOutputTokens = 16_384)
         val provider = ProviderSetting.OpenAI(name = "localhost-only seven galaxy", models = listOf(model),
-            baseUrl = "http://127.0.0.1:${listener.localPort}/v1", apiKey = "synthetic-fixture")
+            baseUrl = "https://api.deepseek.com/v1", apiKey = "synthetic-fixture")
+        // Keep the real recognized Chat Completions serializer and hard-budget checks.
+        // Test-only application interceptor runs before routing and only forwards
+        // this one synthetic credential and exact endpoint to our local listener.
+        fun localOnlyClient(): OkHttpClient = OkHttpClient.Builder()
+            .proxy(Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false)
+            .retryOnConnectionFailure(false).readTimeout(100, TimeUnit.SECONDS)
+            .dns { host ->
+                if (host != "127.0.0.1") throw UnknownHostException("External DNS is disabled for this fixture")
+                listOf(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
+            }
+            .addInterceptor { chain ->
+                val request = chain.request()
+                check(request.method == "POST" && request.url.toString() == "https://api.deepseek.com/v1/chat/completions")
+                check(request.header("Authorization") == "Bearer synthetic-fixture")
+                chain.proceed(request.newBuilder()
+                    .url("http://127.0.0.1:${listener.localPort}/v1/chat/completions").build())
+            }.build()
         val requests = ConcurrentLinkedQueue<Event>()
         val failures = ConcurrentLinkedQueue<Throwable>()
         val firstSources = ConcurrentHashMap.newKeySet<String>()
@@ -437,7 +468,10 @@ class V1252FullScale5448JourneyTest {
                                 val bytes = ByteArray(headers.getValue("content-length").toInt())
                                 DataInputStream(input).readFully(bytes)
                                 check(!bytes.decodeToString().contains("SYNTHSCOPEDCANARY")) { "A scoped fixture marker crossed the HTTP boundary" }
-                                val user = Json.parseToJsonElement(bytes.decodeToString()).jsonObject.getValue("messages").jsonArray
+                                val payload = Json.parseToJsonElement(bytes.decodeToString()).jsonObject
+                                val cap = payload.getValue("max_tokens").jsonPrimitive.int
+                                check(cap in 1..16_384) { "missing or invalid serialized model output cap" }
+                                val user = payload.getValue("messages").jsonArray
                                     .map { it.jsonObject }.last { it["role"] == JsonPrimitive("user") }.getValue("content")
                                 val bodyText = if (user is JsonPrimitive) user.content else user.jsonArray.first().jsonObject.getValue("text").jsonPrimitive.content
                                 val prompt = Json.parseToJsonElement(bodyText).jsonObject
@@ -470,7 +504,11 @@ class V1252FullScale5448JourneyTest {
                                 } else buildJsonObject {
                                     put("keep", buildJsonArray { entries.take(6).forEach { entry -> add(entry.jsonObject.getValue("n")) } })
                                 }.toString()
-                                val body = """{"id":"synthetic","model":${JsonPrimitive(model.modelId)},"choices":[{"message":{"role":"assistant","content":${JsonPrimitive(answer)}},"finish_reason":"stop"}],"usage":{"prompt_tokens":300,"completion_tokens":100,"total_tokens":400,"prompt_tokens_details":{"cached_tokens":0}}}""".toByteArray()
+                                // Fixture tokenizer charges one unit per UTF-8 output byte. Reject
+                                // an oversized reply rather than claiming a cap without enforcing it.
+                                val used = answer.toByteArray(Charsets.UTF_8).size
+                                check(used in 1..cap) { "synthetic model refused reply of $used units over cap $cap" }
+                                val body = """{"id":"synthetic","model":${JsonPrimitive(model.modelId)},"choices":[{"message":{"role":"assistant","content":${JsonPrimitive(answer)}},"finish_reason":"stop"}],"usage":{"prompt_tokens":300,"completion_tokens":$used,"total_tokens":${300 + used},"prompt_tokens_details":{"cached_tokens":0}}}""".toByteArray()
                                 socket.getOutputStream().apply {
                                     write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray()); write(body); flush()
                                 }
