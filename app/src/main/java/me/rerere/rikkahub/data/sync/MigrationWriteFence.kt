@@ -237,8 +237,20 @@ internal class MigrationGenerationMarker(private val directory: File) {
 /** Baseline hashes stay only in process memory. Paths and content hashes never go to diagnostics. */
 internal data class MigrationFileStamp(val size: Long, val sha256: String, val modified: Long, val key: String?)
 
+/** Path-free counters only. Size is an estimate, never proof of coverage. */
+internal data class MigrationFenceProgress(
+    val phase: String,
+    val bytesProcessed: Long,
+    val filesProcessed: Int,
+    val estimatedSourceBytes: Long?,
+    val stagingFreeBytes: Long,
+    val captureTimeoutMs: Long?,
+)
+
 internal object MigrationWriteFence {
-    private const val MAX_CAPTURE_MS = 300_000L
+    private const val MIN_CAPTURE_MS = 10 * 60_000L
+    private const val MAX_CAPTURE_MS = 120 * 60_000L
+    private const val FREE_RESERVE_BYTES = 16 * 1024 * 1024L
     private const val FENCE_DIRECTORY = "migration-write-fence"
     private const val MAX_WATCHES = 8192
     private val EVENTS = FileObserver.MODIFY or FileObserver.ATTRIB or FileObserver.CLOSE_WRITE or
@@ -247,6 +259,38 @@ internal object MigrationWriteFence {
 
     data class Captured<T>(val value: T, val proof: MigrationFenceProof)
 
+    internal class ProgressReporter(private val staging: File, private val callback: (MigrationFenceProgress) -> Unit) {
+        private var phase = "ESTIMATE"
+        private var bytes = 0L
+        private var files = 0
+        private var estimate: Long? = null
+        private var timeout: Long? = null
+        private var last = 0L
+        @Synchronized fun begin(value: String) {
+            phase = value; bytes = 0; files = 0; last = 0
+            emit(force = true)
+        }
+        @Synchronized fun ensurePhase(value: String) {
+            if (phase != value) begin(value)
+        }
+        @Synchronized fun estimated(size: Long, time: Long) {
+            estimate = size; timeout = time
+            emit(force = true)
+        }
+        @Synchronized fun advance(count: Long, file: Boolean = false) {
+            bytes = (bytes + count).coerceAtLeast(bytes)
+            if (file) files++
+            emit(force = false)
+        }
+        private fun emit(force: Boolean) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (force || now - last >= 250) {
+                last = now
+                callback(MigrationFenceProgress(phase, bytes, files, estimate, staging.usableSpace, timeout))
+            }
+        }
+    }
+
     internal class Scope internal constructor(
         val generation: String,
         private val baseline: Map<String, MigrationFileStamp>,
@@ -254,6 +298,8 @@ internal object MigrationWriteFence {
         private val changed: AtomicBoolean,
         private val editorEpoch: Long,
         private val captureDatabase: (suspend (File) -> Unit)? = null,
+        private val databaseSizeEstimate: Long = 0,
+        private val progress: ProgressReporter? = null,
     ) {
         private val required = Collections.synchronizedSet(mutableSetOf<String>())
         private val copied = Collections.synchronizedSet(mutableSetOf<String>())
@@ -283,7 +329,8 @@ internal object MigrationWriteFence {
             checkpoint()
             val expected = stampOf(source)
             requireStaged(staged)
-            val actual = fingerprint(staged)
+            progress?.ensurePhase("STAGE_RAW")
+            val actual = fingerprint(staged) { count -> progress?.advance(count) }
             if (actual.size != expected.size || actual.sha256 != expected.sha256)
                 throw MigrationFenceException("MIGRATION_STAGED_BYTES_CHANGED")
             declareRawInput(source)
@@ -297,9 +344,11 @@ internal object MigrationWriteFence {
             if (target.exists() || !databaseTarget.compareAndSet(false, true))
                 throw MigrationFenceException("MIGRATION_STAGING_EXISTS")
             try {
+                requireSpace(target, databaseSizeEstimate)
+                progress?.begin("STAGE_DATABASE")
                 val capture = captureDatabase ?: throw MigrationFenceException("MIGRATION_DATABASE_NOT_RESERVED")
                 capture(target)
-                verifiedTargets[target.canonicalPath] = fingerprint(target)
+                verifiedTargets[target.canonicalPath] = fingerprint(target) { count -> progress?.advance(count) }
                 checkpoint()
             } catch (failure: Throwable) {
                 databaseTarget.set(false)
@@ -309,11 +358,15 @@ internal object MigrationWriteFence {
         }
         suspend fun stageFile(source: File, target: File) = withContext(Dispatchers.IO) {
             checkpoint()
-            stampOf(source)
+            val expected = stampOf(source)
             requireStaged(target)
+            progress?.ensurePhase("STAGE_RAW")
+            requireSpace(target, expected.size)
             if (target.exists()) throw MigrationFenceException("MIGRATION_STAGING_EXISTS")
             val temp = File.createTempFile("stage-", ".tmp", target.parentFile)
             try {
+                val digest = MessageDigest.getInstance("SHA-256")
+                var size = 0L
                 source.inputStream().use { input -> FileOutputStream(temp).use { output ->
                     val buffer = ByteArray(128 * 1024)
                     while (true) {
@@ -321,26 +374,37 @@ internal object MigrationWriteFence {
                         val count = input.read(buffer)
                         if (count < 0) break
                         output.write(buffer, 0, count)
+                        digest.update(buffer, 0, count)
+                        size += count
+                        progress?.advance(count.toLong())
                     }
                     output.fd.sync()
                 } }
-                verifyCopiedFile(source, temp)
+                val sha = digest.digest().joinToString("") { "%02x".format(it) }
+                if (size != expected.size || sha != expected.sha256)
+                    throw MigrationFenceException("MIGRATION_STAGED_BYTES_CHANGED")
+                checkpoint()
                 if (!temp.renameTo(target)) throw MigrationFenceException("MIGRATION_STAGING_PUBLISH_FAILED")
-                val stamp = verifiedTargets.remove(temp.canonicalPath)
-                    ?: throw MigrationFenceException("MIGRATION_STAGED_BYTES_CHANGED")
-                verifiedTargets[target.canonicalPath] = stamp
+                // Verify bytes during the copy, then actually re-read the final target before
+                // returning proof. No additional full read of its temporary file.
+                declareRawInput(source)
+                copied += source.canonicalPath
+                verifiedTargets[target.canonicalPath] = MigrationFileStamp(size, sha, target.lastModified(), null)
+                progress?.advance(0, file = true)
             } finally { temp.delete() }
         }
         /** Called only after pre/post source comparison and while the original writer reservation
          * remains active. Detect accidental staged artifact mutation after the first copy check. */
         internal suspend fun finishLocalCoverage(): MigrationLocalInputCoverage = withContext(Dispatchers.IO) {
             checkpoint()
+            progress?.begin("VERIFY_STAGED")
             verifiedTargets.forEach { (path, expected) ->
                 val target = File(path)
                 requireStaged(target)
-                val actual = fingerprint(target)
+                val actual = fingerprint(target) { count -> progress?.advance(count) }
                 if (actual.size != expected.size || actual.sha256 != expected.sha256)
                     throw MigrationFenceException("MIGRATION_STAGED_BYTES_CHANGED")
+                progress?.advance(0, file = true)
             }
             val declared = synchronized(required) { required.toSet() }
             val verified = synchronized(copied) { copied.toSet() }
@@ -358,6 +422,12 @@ internal object MigrationWriteFence {
                 databaseTarget.get() && missing.isEmpty(), missingCoverage = reasons,
             )
         }
+        private fun requireSpace(file: File, bytes: Long) {
+            val available = file.parentFile!!.usableSpace
+            if (bytes < 0 || available <= FREE_RESERVE_BYTES || bytes > available - FREE_RESERVE_BYTES)
+                throw MigrationFenceException("MIGRATION_STAGING_DISK_BUDGET")
+        }
+
         private fun requireStaged(file: File) {
             val path = file.canonicalFile.toPath()
             if (!path.startsWith(staging.canonicalFile.toPath()) || file.canonicalFile == staging.canonicalFile ||
@@ -375,14 +445,28 @@ internal object MigrationWriteFence {
         context: Context,
         database: AppDatabase,
         settingsStore: SettingsStore,
+        onProgress: (MigrationFenceProgress) -> Unit = {},
         capture: suspend (Scope) -> T,
     ): Captured<T> {
         settingsStore.awaitLoaded()
+        val progress = ProgressReporter(context.cacheDir, onProgress)
+        val databasePath = withContext(Dispatchers.IO) { database.openHelper.writableDatabase.path }
+            ?: throw MigrationFenceException("MIGRATION_DATABASE_NOT_FILE_BACKED")
+        val primary = File(databasePath).canonicalFile
+        val lockDirectory = File(context.noBackupFilesDir, FENCE_DIRECTORY)
+        // Metadata-only estimate before locking the source. This estimate does not authorize
+        // a partial archive and may be stale by the time actual capture begins.
+        progress.begin("ESTIMATE")
+        val estimatedFiles = estimate(durableRoots(context), exclusions(context, primary, lockDirectory), progress)
+        val estimatedBytes = (estimatedFiles + primary.length() + File(primary.path + "-wal").length())
+            .coerceAtLeast(estimatedFiles)
+        val timeout = (MIN_CAPTURE_MS + (estimatedBytes / (512 * 1024L)).coerceAtMost(MAX_CAPTURE_MS / 1000) * 1000)
+            .coerceAtMost(MAX_CAPTURE_MS)
+        progress.estimated(estimatedBytes, timeout)
         val executor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "migration-capture") }
         return executor.asCoroutineDispatcher().use { dispatcher ->
             withContext(dispatcher) {
-                withTimeout(MAX_CAPTURE_MS) {
-                    val lockDirectory = File(context.noBackupFilesDir, FENCE_DIRECTORY)
+                withTimeout(timeout) {
                     if (!lockDirectory.isDirectory && !lockDirectory.mkdirs())
                         throw MigrationFenceException("MIGRATION_MARKER_UNAVAILABLE")
                     RandomAccessFile(File(lockDirectory, "lock"), "rw").use { file ->
@@ -390,7 +474,7 @@ internal object MigrationWriteFence {
                             ?: throw MigrationFenceException("MIGRATION_CAPTURE_ALREADY_ACTIVE")
                         lock.use {
                             MigrationActivityGate.freeze().use {
-                                captureLocked(context, database, settingsStore, lockDirectory, capture)
+                                captureLocked(context, database, settingsStore, lockDirectory, progress, capture)
                             }
                         }
                     }
@@ -400,7 +484,7 @@ internal object MigrationWriteFence {
     }
 
     private suspend fun <T> captureLocked(context: Context, database: AppDatabase, settingsStore: SettingsStore,
-        lockDirectory: File, capture: suspend (Scope) -> T): Captured<T> {
+        lockDirectory: File, progress: ProgressReporter, capture: suspend (Scope) -> T): Captured<T> {
         val started = System.currentTimeMillis()
         val generation = UUID.randomUUID().toString()
         val marker = MigrationGenerationMarker(lockDirectory)
@@ -431,9 +515,10 @@ internal object MigrationWriteFence {
                 reserved.beginTransactionNonExclusive()
                 try {
                     val inodeBefore = Os.stat(primary.absolutePath).let { it.st_dev to it.st_ino }
-                    val baseline = scan(roots, excluded, changed, watches, watch = true)
+                    progress.begin("HASH_BEFORE")
+                    val baseline = scan(roots, excluded, changed, watches, watch = true, progress = progress)
                     val settingsBefore = settingsStore.awaitLoaded()
-                    val scope = Scope(generation, baseline, context.cacheDir, changed, editorEpoch) { target ->
+                    val scope = Scope(generation, baseline, context.cacheDir, changed, editorEpoch, captureDatabase = { target ->
                         DatabaseBackup.createFileSnapshot(context, primary, target)
                         val config = SQLiteConfiguration.configure(context,
                             SQLiteDatabaseConfiguration(target.absolutePath, SQLiteDatabase.OPEN_READONLY))
@@ -443,12 +528,14 @@ internal object MigrationWriteFence {
                                     throw MigrationFenceException("MIGRATION_STAGED_DATABASE_INVALID")
                             }
                         }
-                    }
+                    }, databaseSizeEstimate = primary.length(), progress = progress)
                     val dispositions = readRuntime(context)
                     scope.checkpoint()
+                    progress.begin("STAGE_RAW")
                     val value = capture(scope)
                     scope.checkpoint()
-                    val after = scan(roots, excluded, changed, watches, watch = false)
+                    progress.begin("HASH_AFTER")
+                    val after = scan(roots, excluded, changed, watches, watch = false, progress = progress)
                     val inodeAfter = Os.stat(primary.absolutePath).let { it.st_dev to it.st_ino }
                     MigrationActivityGate.requireQuiescentEditors()
                     if (baseline != after || settingsBefore != settingsStore.awaitLoaded() || inodeBefore != inodeAfter ||
@@ -465,6 +552,7 @@ internal object MigrationWriteFence {
             if (changed.get() || MigrationActivityGate.localMutationRaced() || editorEpoch != MigrationActivityGate.editorEpoch())
                 throw MigrationFenceException("MIGRATION_SOURCE_CHANGED")
             marker.mark(generation, "VALIDATED_LOCAL", captured.proof.validatedAt)
+            progress.begin("VALIDATED_LOCAL")
             validated = true
             return captured
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
@@ -488,7 +576,9 @@ internal object MigrationWriteFence {
 
     private fun durableRoots(context: Context): List<File> = (listOf(context.dataDir) +
         context.getExternalFilesDirs(null).filterNotNull().filter { it.exists() } +
-        context.externalMediaDirs.filter { it.exists() }).map { it.canonicalFile }.distinct()
+        context.externalMediaDirs.filter { it.exists() }).map { it.canonicalFile }.distinct().let { all ->
+        all.filter { root -> all.none { other -> other != root && root.toPath().startsWith(other.toPath()) } }
+    }
 
     /** Cache and Android's ephemeral or derived OS state is not a portable business input. */
     private fun exclusions(context: Context, primary: File, marker: File): Set<String> = setOf(
@@ -501,25 +591,46 @@ internal object MigrationWriteFence {
         listOf("", "-wal", "-shm", "-journal").map { suffix -> File(dir, "androidx.work.workdb$suffix").canonicalPath }
     }
 
+    private fun excludedPath(file: File, excluded: Set<String>): Boolean =
+        excluded.any { path -> file.absolutePath == path || file.absolutePath.startsWith("$path/") }
+
+    private suspend fun estimate(roots: List<File>, excluded: Set<String>, progress: ProgressReporter): Long =
+        withContext(Dispatchers.IO) {
+            var bytes = 0L
+            var directories = 0
+            suspend fun visit(file: File) {
+                currentCoroutineContext().ensureActive()
+                if (excludedPath(file, excluded)) return
+                if (Files.isSymbolicLink(file.toPath())) throw MigrationFenceException("MIGRATION_SOURCE_ALIAS")
+                if (file.isDirectory) {
+                    if (++directories > MAX_WATCHES) throw MigrationFenceException("MIGRATION_WATCH_LIMIT")
+                    val children = file.listFiles() ?: throw MigrationFenceException("MIGRATION_SOURCE_UNREADABLE")
+                    children.forEach { visit(it) }
+                } else if (file.isFile) {
+                    val length = file.length()
+                    bytes = (bytes + length).coerceAtLeast(bytes)
+                    progress.advance(length, file = true)
+                } else throw MigrationFenceException("MIGRATION_PREFLIGHT_CHANGED_RETRY")
+            }
+            roots.forEach { visit(it) }
+            bytes
+        }
+
     private suspend fun scan(roots: List<File>, excluded: Set<String>, changed: AtomicBoolean,
-        watches: MutableList<FileObserver>, watch: Boolean): Map<String, MigrationFileStamp> =
+        watches: MutableList<FileObserver>, watch: Boolean, progress: ProgressReporter): Map<String, MigrationFileStamp> =
         withContext(Dispatchers.IO) {
             val result = linkedMapOf<String, MigrationFileStamp>()
-            fun excludedPath(file: File): Boolean {
-                val path = file.absolutePath
-                return excluded.any { path == it || path.startsWith("$it/") }
-            }
             suspend fun visit(file: File) {
                 currentCoroutineContext().ensureActive()
                 if (changed.get()) throw MigrationFenceException("MIGRATION_SOURCE_CHANGED")
-                if (excludedPath(file)) return
+                if (excludedPath(file, excluded)) return
                 if (Files.isSymbolicLink(file.toPath())) throw MigrationFenceException("MIGRATION_SOURCE_ALIAS")
                 if (file.isDirectory) {
                     if (watch) {
                         if (watches.size >= MAX_WATCHES) throw MigrationFenceException("MIGRATION_WATCH_LIMIT")
                         @Suppress("DEPRECATION") val observer = object : FileObserver(file.absolutePath, EVENTS) {
                             override fun onEvent(event: Int, path: String?) {
-                                if (path == null || !excludedPath(File(file, path))) changed.set(true)
+                                if (path == null || !excludedPath(File(file, path), excluded)) changed.set(true)
                             }
                         }
                         observer.startWatching()
@@ -530,7 +641,8 @@ internal object MigrationWriteFence {
                     val children = file.listFiles() ?: throw MigrationFenceException("MIGRATION_SOURCE_UNREADABLE")
                     children.sortedBy { it.name }.forEach { visit(it) }
                 } else if (file.isFile) {
-                    result[file.canonicalPath] = fingerprint(file)
+                    result[file.canonicalPath] = fingerprint(file) { count -> progress.advance(count) }
+                    progress.advance(0, file = true)
                 } else throw MigrationFenceException("MIGRATION_SOURCE_UNREADABLE")
             }
             roots.forEach { visit(it) }
@@ -539,7 +651,7 @@ internal object MigrationWriteFence {
             result
         }
 
-    private suspend fun fingerprint(file: File): MigrationFileStamp {
+    private suspend fun fingerprint(file: File, onBytes: (Long) -> Unit = {}): MigrationFileStamp {
         fun attributes() = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
         val first = attributes()
         if (!first.isRegularFile || first.isSymbolicLink) throw MigrationFenceException("MIGRATION_SOURCE_ALIAS")
@@ -553,6 +665,7 @@ internal object MigrationWriteFence {
                 if (count < 0) break
                 bytes += count
                 digest.update(buffer, 0, count)
+                onBytes(count.toLong())
             }
         }
         val last = attributes()

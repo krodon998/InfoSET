@@ -232,6 +232,8 @@ class WorkspaceRepository(
         url: String,
         onProgress: (RootfsInstallProgress) -> Unit = {},
     ): Boolean {
+        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.enter()
+        try {
         val workspace = dao.getById(id) ?: return false
         require(workspace.capabilities().rootfs) { "Rootfs is not available for ${workspace.type} workspaces" }
         updateShellState(workspace, WorkspaceShellStatus.INSTALLING.name)
@@ -257,6 +259,7 @@ class WorkspaceRepository(
             updateShellState(workspace, WorkspaceShellStatus.BROKEN.name)
             throw e
         }
+        } finally { migrationLease.close() }
     }
 
     /** 工作区在执行环境内的目录约定, 工作区不存在时返回 null */
