@@ -27,7 +27,6 @@ import kotlinx.coroutines.runBlocking
 import me.rerere.common.android.appTempFolder
 import me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler
 import me.rerere.rikkahub.data.datastore.SettingsStore
-import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.remote.ModelsDevUpdater
 import me.rerere.rikkahub.data.repository.CrossAppOperationRepository
@@ -40,6 +39,7 @@ import me.rerere.rikkahub.data.runtime.RuntimeReconcileTrigger
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.sync.BackupManager
 import me.rerere.rikkahub.data.sync.RestoreFailedException
+import me.rerere.rikkahub.data.sync.ToolOutputStartupRetention
 import me.rerere.rikkahub.di.appModule
 import me.rerere.rikkahub.di.dataSourceModule
 import me.rerere.rikkahub.di.repositoryModule
@@ -86,6 +86,15 @@ class RikkaHubApp : Application() {
             Log.e(TAG, "Backup restore rolled back", e)
             Toast.makeText(this, "备份恢复失败，已保留原数据。请重新导入备份。", Toast.LENGTH_LONG).show()
         }
+        // Withdraw stale globally mounted output access before any tools/workers
+        // can read it. Retain only in private, unmounted migration quarantine.
+        try {
+            ToolOutputStartupRetention.withdrawLiveMount(filesDir, noBackupFilesDir)
+        } catch (failure: Exception) {
+            Log.e(TAG, "Migration output custody unavailable; stale tool mount not enabled", failure)
+            Toast.makeText(this, "旧工具结果保全失败，未启动工具。请保留原应用数据并检查存储。", Toast.LENGTH_LONG).show()
+            throw IllegalStateException("TOOL_OUTPUT_RETENTION_FAILED", failure)
+        }
         startKoin {
             androidLogger()
             androidContext(this@RikkaHubApp)
@@ -102,9 +111,6 @@ class RikkaHubApp : Application() {
 
         // delete temp files
         deleteTempFiles()
-
-        // cleanup stale tool output files
-        cleanupToolOutputs()
 
         // cleanup workspace temp dirs (proot + rootfs /tmp)
         cleanupWorkspaceTempDirs()
@@ -300,17 +306,6 @@ class RikkaHubApp : Application() {
             val dir = appTempFolder
             if (dir.exists()) {
                 dir.deleteRecursively()
-            }
-        }
-    }
-
-    private fun cleanupToolOutputs() {
-        get<AppScope>().launch(Dispatchers.IO) {
-            runCatching {
-                val dir = File(filesDir, FileFolders.TOOL_OUTPUTS)
-                if (dir.exists()) {
-                    dir.deleteRecursively()
-                }
             }
         }
     }
