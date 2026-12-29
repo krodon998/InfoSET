@@ -10,7 +10,10 @@ internal enum class ChatReferenceKind(val prefix: String) {
     LETTER("infoset.mailbox/letter/"),
     POST("infoset.now/post/"),
     BOOK("infoset.reading/item/"),
-    DIARY("infoset.diary/segment/");
+    DIARY("infoset.diary/segment/"),
+    TASK("infoset.todo/task/"),
+    EVENT("infoset.calendar/event/"),
+    SOURCE("infoset.source/document/");
 
     fun id(raw: String): String {
         val value = raw.trim()

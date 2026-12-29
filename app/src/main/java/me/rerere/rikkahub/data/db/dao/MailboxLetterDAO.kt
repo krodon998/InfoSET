@@ -89,7 +89,7 @@ interface MailboxLetterDAO {
 
     @Query("""SELECT target_ref FROM source_object_registry WHERE object_id = :sourceId
         AND document_version > 0 AND state IN ('IMPORTED','MOVED') AND conflict_state IS NULL
-        AND target_ref LIKE 'infoset.mailbox/letter/%' LIMIT 1""")
+        AND target_kind = 'mailbox' AND target_ref LIKE 'infoset.mailbox/letter/%' LIMIT 1""")
     suspend fun importedLetterTarget(sourceId: String): String?
 
     /** One transaction for identity, ownership, time and body. Only a real recipient may break a seal. */

@@ -109,6 +109,43 @@ class ChatPointerRoomTest {
         }
     }
 
+    @Test fun relatedPointersRoundTripWithoutChangingOwnerScope() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        try {
+            val actor = Assistant(name = "Test").id.toString()
+            val home = DaddyHomeRepository(db.daddyHomeDao())
+            home.grant(DaddyCapability.TOOL_EXECUTE)
+            home.grant(DaddyCapability.ACTIVITY_JOURNAL_WRITE)
+            val tasks = TaskRepository(db.taskDao())
+            tasks.create(actor, "t1", "task-marker")
+            tasks.create("other", "t2", "hidden-task")
+            val task = taskManageTool(actor, tasks, home)
+            suspend fun readTask(id: String) = (task.execute(buildJsonObject {
+                put("action", "read"); put("taskId", id)
+            }).single() as UIMessagePart.Text).text
+            val full = Json.parseToJsonElement(readTask("t1")).jsonObject.getValue("object_ref").jsonPrimitive.content
+            assertEquals("infoset.todo/task/t1", full)
+            assertEquals(readTask("t1"), readTask(full))
+            assertTrue(runCatching { readTask("infoset.todo/task/t2") }.isFailure)
+
+            val event = CalendarEvent("e1", actor, "fixture", "event-marker", 1000L, "UTC", false, 0, null, null)
+            db.lifeDao().save(event)
+            db.lifeDao().save(event.copy(id = "e2", owner = "other"))
+            db.lifeDao().save(event.copy(id = "e3", removedAt = 2000L))
+            val agenda = agendaTool(actor, db,
+                RecoverySchedulerRepository(db, db.recoveryScheduleDao(), db.dynamicPostDao()), home)
+            suspend fun readEvent(id: String) = (agenda.execute(buildJsonObject {
+                put("action", "list"); put("id", id)
+            }).single() as UIMessagePart.Text).text
+            assertEquals(readEvent("e1"), readEvent("infoset.calendar/event/e1"))
+            assertTrue("event-marker" in readEvent("infoset.calendar/event/e1"))
+            assertFalse("event-marker" in readEvent("infoset.calendar/event/e2"))
+            assertFalse("event-marker" in readEvent("infoset.calendar/event/e3"))
+        } finally {
+            db.close()
+        }
+    }
+
     @Test fun fullPointersUseNativePostBookAndDiaryReaders() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
         val assistant = Assistant(name = "Test")

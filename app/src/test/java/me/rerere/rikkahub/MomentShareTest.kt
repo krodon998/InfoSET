@@ -177,6 +177,13 @@ class MomentShareTest {
         }
     }
 
+    @Test fun relatedReadersAcceptOnlyTheirOwnFullObjectsAndKeepNestedIds() {
+        assertEquals("task/1", ChatReferenceKind.TASK.id("infoset.todo/task/task/1"))
+        assertEquals("event:2", ChatReferenceKind.EVENT.id("infoset.calendar/event/event:2"))
+        assertEquals("doc/3", ChatReferenceKind.SOURCE.id("infoset.source/document/doc/3"))
+        assertTrue(runCatching { ChatReferenceKind.LETTER.id("infoset.mailbox/letter/infoset.todo/task/1") }.isFailure)
+    }
+
     @Test fun aPastedIdOrInactiveMessageCannotGrantLetterAccess() {
         val input = ChatInputState()
         input.attachLetter("source-mailbox:fixture", "do not copy this")
