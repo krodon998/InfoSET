@@ -25,6 +25,9 @@ class FoundationActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var details: TextView
     private lateinit var heading: TextView
+    // Debug-only synthetic proof: only fixed phase, exception classes and code locations.
+    @Volatile var proofFailureDiagnostic: String? = null
+        private set
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -75,22 +78,35 @@ class FoundationActivity : Activity() {
     private fun startProof() {
         if (!run.isEnabled) return
         run.isEnabled = false
+        proofFailureDiagnostic = null
         status.text = "正在验证"
         details.text = "创建独立空白实例…"
         executor.execute {
             val runRoot = File(noBackupFilesDir, "synthetic-foundation/" + UUID.randomUUID().toString())
             var passed = false
+            var phase = "create-private-root"
             try {
                 check(runRoot.mkdirs())
                 FoundationJourney.run(runRoot) { label ->
+                    phase = label // fixed synthetic progress labels only
                     runOnUiThread { if (!isFinishing && !isDestroyed) details.text = label }
                 }
                 passed = true
-            } catch (_: Exception) {
-                // Never disclose a key, plaintext, raw archive path or exception body.
+            } catch (error: Exception) {
+                // Expose only class and code location, never message, data, path or keys.
+                val failures = generateSequence<Throwable>(error) { it.cause }.take(4).map { cause ->
+                    val frames = cause.stackTrace.take(10).joinToString(" <- ") {
+                        "${it.className}.${it.methodName}:${it.lineNumber}"
+                    }
+                    "${cause.javaClass.name} at $frames"
+                }.joinToString("; caused by ")
+                proofFailureDiagnostic = "$phase: $failures"
             } finally {
                 // Synthetic proof files are not a future restore fixture. Delete only this freshly created root.
-                if (runRoot.exists() && !runRoot.deleteRecursively()) passed = false
+                if (runRoot.exists() && !runRoot.deleteRecursively()) {
+                    passed = false
+                    if (proofFailureDiagnostic == null) proofFailureDiagnostic = "SYNTHETIC_CLEANUP_FAILED"
+                }
                 val outcome = passed
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed) {

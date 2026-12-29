@@ -37,7 +37,8 @@ class FoundationEntryTest {
             var passed = false
             while (SystemClock.elapsedRealtime() < deadline) {
                 instrument.runOnMainSync {
-                    assertNull("Proof failed", findText(activity.window.decorView, "验证失败 · 未确认结果"))
+                    assertNull("Proof failed: ${activity.proofFailureDiagnostic ?: \"diagnostic unavailable\"}",
+                        findText(activity.window.decorView, "验证失败 · 未确认结果"))
                     passed = findText(activity.window.decorView, "验证通过 · 2 次恢复") != null
                 }
                 if (passed) break
