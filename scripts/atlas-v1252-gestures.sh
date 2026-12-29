@@ -7,10 +7,22 @@ app=com.infoset.app.debug
 apk=$(find app/build/outputs/apk/github/debug -iname '*x86_64*.apk' | head -1)
 testapk=$(find app/build/outputs/apk/androidTest/github/debug -iname '*.apk' | head -1)
 test -s "$apk" && test -s "$testapk"
+# A newly booted Launcher can still be doing package/display initialization.
+# Capture diagnostics even when instrumentation or a screenshot fails.
+trap 'adb logcat -b crash -d > "$dir/crashes.txt" || true; adb logcat -d -s ActivityManager WindowManager AndroidRuntime > "$dir/system-window.txt" || true; adb shell dumpsys activity exit-info "$app" > "$dir/exit-info.txt" || true; adb shell dumpsys window windows > "$dir/windows.txt" || true; adb exec-out screencap -p > "$dir/final-screen.png" || true' EXIT
+adb shell am wait-for-broadcast-idle > "$dir/boot-idle.txt"
 adb install -r -t "$apk"
 adb install -r -t "$testapk"
 adb shell wm size 720x1560
 adb shell wm density 320
+adb shell am wait-for-broadcast-idle > "$dir/package-display-idle.txt"
+component=$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER "$app" | tr -d '\r' | tail -1)
+test -n "$component"
+adb shell am start -W -n "$component" | tr -d '\r' | tee "$dir/launcher.txt"
+grep -Fx 'Status: ok' "$dir/launcher.txt"
+adb shell am wait-for-broadcast-idle > "$dir/launcher-idle.txt"
+# Leave the real app foregrounded; no popup dismissal or screenshot bypass.
+sleep 3
 adb shell am instrument -w -r -e captureSoftwareHome true -e captureAtlas true -e class \
    me.rerere.rikkahub.ui.software.DotPreviewMemoryJourneyTest#v1252OrbitAndArchive \
    "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$dir/journey.txt"
