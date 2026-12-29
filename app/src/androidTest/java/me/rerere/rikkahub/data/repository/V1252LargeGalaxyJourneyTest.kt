@@ -75,7 +75,7 @@ class V1252LargeGalaxyJourneyTest {
                     sourceKind = AtomicMemoryRepository.CHAT_SOURCE, sourceRef = ref, sourceExcerpt = "隐：「$text」",
                     createdAt = 1_720_000_000_000L + i, updatedAt = 1_720_000_000_000L + i)
                 atoms.insertRevision(AtomRevision(atom, setOf(AtomicMemoryRepository.CHAT_SOURCE to ref)))
-                assertTrue(galaxies.addAtomToGalaxy(atom.id, galaxy.id, "large-journey-fixture"))
+                assertTrue(assignReviewFixture(koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>(), galaxies, library, actor.id.toString(), atom.id, galaxy.id, "large-journey-fixture"))
                 rows += atom
             }
             return rows

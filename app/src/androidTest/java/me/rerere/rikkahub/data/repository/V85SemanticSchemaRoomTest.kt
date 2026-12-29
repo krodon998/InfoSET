@@ -106,9 +106,17 @@ class V85SemanticSchemaRoomTest {
                     val atom = MemoryAtom(UUID.randomUUID().toString(), library, statement, topic = "阅读", tags = listOf("偏好"),
                         sourceKind = "CHAT", sourceRef = ref, sourceExcerpt = "隐：「$original」", createdAt = 1, updatedAt = 1)
                     atoms.insertRevision(AtomRevision(atom, setOf("CHAT" to ref))); members += atom
-                    assertTrue(galaxies.addAtomToGalaxy(atom.id, galaxy.id, "fixture"))
+                    // Deliberate same-home human placement: a verified semantic
+                    // synthesis must retain that existing actual lock, not turn it automatic.
+                    koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>().assign(
+                        library, me.rerere.rikkahub.data.memory.universe.UniverseActor.User, listOf(atom.id), galaxy.id,
+                        reason = "same-home human semantic fixture")
+                    assertTrue(koin.get<me.rerere.rikkahub.data.db.AppDatabase>().memoryGalaxyDao()
+                        .getMembershipsForAtom(atom.id).single().locked)
                 }
                 val before = members.associate { it.id to atoms.revision(library, it.id) }
+                val membershipsBefore = members.associate { it.id to koin.get<me.rerere.rikkahub.data.db.AppDatabase>()
+                    .memoryGalaxyDao().getMembershipsForAtom(it.id) }
                 val catalog = galaxies.observeAll(library).first(); val row = catalog.single { it.id == galaxy.id }
                 val session = GalaxyReviews(context, actor.id, library, row.id); sessions += session
                 session.start(row, members, 0, Int.MAX_VALUE, emptyList(), emptySet(), home, full = true,
@@ -125,10 +133,16 @@ class V85SemanticSchemaRoomTest {
                     for (donor in members.drop(1)) assertEquals(MemoryAtomState.TOMBSTONED, atoms.getAtom(library, donor.id)?.state)
                     assertEquals(1, state.changes.size)
                     assertTrue(state.notes.isEmpty())
+                    assertEquals(membershipsBefore.getValue(members.first().id),
+                        koin.get<me.rerere.rikkahub.data.db.AppDatabase>().memoryGalaxyDao().getMembershipsForAtom(members.first().id))
                 } else {
                     assertTrue(state.notes.any { it.allIds.toSet() == members.map { row -> row.id }.toSet() })
                     assertTrue(state.changes.isEmpty())
-                    for (atom in members) assertEquals(before.getValue(atom.id), atoms.revision(library, atom.id))
+                    for (atom in members) {
+                        assertEquals(before.getValue(atom.id), atoms.revision(library, atom.id))
+                        assertEquals(membershipsBefore.getValue(atom.id),
+                            koin.get<me.rerere.rikkahub.data.db.AppDatabase>().memoryGalaxyDao().getMembershipsForAtom(atom.id))
+                    }
                 }
             }
             assertEquals(2, requests.get())

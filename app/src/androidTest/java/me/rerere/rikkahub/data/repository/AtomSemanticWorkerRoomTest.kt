@@ -225,7 +225,7 @@ class AtomSemanticWorkerRoomTest {
         try {
             settings.update { it.copy(providers = listOf(endpoint.provider), chatModelId = endpoint.model.id,
                 fastModelId = endpoint.model.id, memoryModelId = endpoint.model.id) }
-            for (row in rows) assertTrue(galaxies.addAtomToGalaxy(row.id, galaxy.id, "native-topic-fixture"))
+            for (row in rows) assertTrue(assignReviewFixture(koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>(), galaxies, library, actor.id.toString(), row.id, galaxy.id, "native-topic-fixture"))
             val catalogue = galaxies.observeAll(library).first()
             assertTrue(themeEligible(rows[0], rows[1]))
             assertEquals(rows[0].occurredAt, rows[1].occurredAt)

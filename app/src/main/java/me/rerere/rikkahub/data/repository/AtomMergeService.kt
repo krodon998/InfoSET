@@ -57,6 +57,12 @@ internal class AtomMergeService(
             it.revision.atom.state == MemoryAtomState.TOMBSTONED ||
                 it.revision.atom.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE
         }) { "Merge requires editable atoms and relations" }
+        if (preserveReviewLocks) {
+            val keep = before.getValue(target).memberships
+            check(donors.all { donor -> before.getValue(donor).memberships.filter { it.locked }.all { locked ->
+                keep.any { equivalentReviewLock(it, locked) }
+            } }) { "不同人工归属必须保留原条" }
+        }
         val original = before.getValue(target).revision
         val revisions = inputs.map { before.getValue(it).revision }
         require(revisions.all { it.scope == original.scope }) { "先统一所选原子的适用范围" }
@@ -95,7 +101,7 @@ internal class AtomMergeService(
                 atomOperationId = operationId,
             )
             donors.forEach { id -> check(atoms.delete(id)) }
-            if (preserveReviewLocks) requirePreservedReviewLocks(before, capture(memoryId, before.keys))
+            if (preserveReviewLocks) requirePreservedReviewLocks(before, capture(memoryId, before.keys), target)
             before.keys
         }
     }
@@ -297,11 +303,30 @@ internal class AtomMergeService(
     internal suspend fun editReviewSelection(memoryId: String, ids: List<String>, edit: suspend (String) -> Unit): String =
         editSelectionScoped(memoryId, ids, "memory_atom_batch", edit, preserveReviewLocks = true)
 
-    private fun requirePreservedReviewLocks(before: Map<String, MergeAtomState>, after: Map<String, MergeAtomState>) {
+    private fun equivalentReviewLock(a: MemoryGalaxyMembershipEntity, b: MemoryGalaxyMembershipEntity): Boolean =
+        a.locked && b.locked && a.galaxyId == b.galaxyId && a.role == b.role &&
+            a.origin == b.origin && a.addedByActorId == b.addedByActorId && a.confidence == b.confidence
+
+    private fun requirePreservedReviewLocks(before: Map<String, MergeAtomState>, after: Map<String, MergeAtomState>,
+        mergeTarget: String? = null) {
+        // A verified same-home consolidation may represent two equivalent
+        // intentional placements with the target's *existing* unchanged lock.
+        // No distinct home/anchor/owner/intent is removed, promoted or relocked.
+        // Both original locked memberships remain in the reversible snapshot.
+        val targetBefore = mergeTarget?.let(before::get)
+        val targetAfter = mergeTarget?.let(after::get)
         check(before.all { (id, saved) ->
-            saved.memberships.filter { it.locked }.all { it in after[id]?.memberships.orEmpty() } &&
-                (saved.memberships.none { it.locked } || after[id]?.revision?.atom?.state != MemoryAtomState.TOMBSTONED)
-        }) { "复核不能更改已锁定归属" }
+            val locks = saved.memberships.filter { it.locked }
+            val live = after[id]
+            if (locks.isEmpty()) true
+            else if (live?.revision?.atom?.state != MemoryAtomState.TOMBSTONED)
+                live != null && locks.all { it in live.memberships }
+            else if (mergeTarget != null && id != mergeTarget && targetAfter?.revision?.atom?.state == MemoryAtomState.ACTIVE) {
+                locks.all { donor -> targetBefore?.memberships.orEmpty().any { retained ->
+                    equivalentReviewLock(retained, donor) && retained in targetAfter?.memberships.orEmpty()
+                } }
+            } else false
+        }) { "复核不能更改已锁定归属；独立人工归属须保留原条" }
     }
 
     internal suspend fun editGalaxyRemovalSelection(memoryId: String, ids: List<String>, edit: suspend (String) -> Unit): String =
@@ -593,7 +618,7 @@ internal class AtomMergeService(
             // Preserve any lock predating the operation. A lock created by that
             // exact receipt (e.g. human-confirmed destination) is reversible;
             // an independently added/changed lock cannot pass the CAS above.
-            requirePreservedReviewLocks(snapshot.before, current)
+            requirePreservedReviewLocks(snapshot.before, current, receipt.targetRef.takeIf { expectedAction == "memory_atom_merge" })
             check(current.all { (id, now) -> now.memberships.filter { it.locked }.all { locked ->
                 val prior = snapshot.before[id]?.memberships.orEmpty()
                 locked in prior || (expectedAction == "memory_atom_batch" && prior.none { it.galaxyId == locked.galaxyId })

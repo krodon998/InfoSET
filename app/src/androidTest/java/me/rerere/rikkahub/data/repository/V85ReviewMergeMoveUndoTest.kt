@@ -106,6 +106,33 @@ class V85ReviewMergeMoveUndoTest {
             val undoneMove = undo(moved)
             assertEquals(0, undoneMove.placed)
             assertEquals(setOf(source.id), service.memberships(library, moving.id).map { it.galaxyId }.toSet())
+            // Real same-home locks from the same human have identical intent.
+            // The target must preserve its exact existing lock and the receipt
+            // must restore each donor's original independent lock.
+            ids.take(2).forEach { service.assign(library, UniverseActor.User, listOf(it), source.id,
+                reason = "same-home manual fixture") }
+            val lockedBefore = ids.associateWith { db.memoryGalaxyDao().getMembershipsForAtom(it) }
+            assertTrue(ids.take(2).all { lockedBefore.getValue(it).single().locked })
+            val currentAtoms = ids.map { requireNotNull(atoms.getAtom(library, it)) }
+            val lockedProof = reviewHistoryProofs(session, atoms, library, currentAtoms)
+            val lockedReceipt = merge.merge(library, ids[0], listOf(ids[1]), "喜欢纸质阅读", preserveReviewLocks = true)
+            val lockedMerge = progress().copy(merged = 1, receipts = listOf(lockedReceipt),
+                changes = listOf(ReviewChange(ids[0], "已合并", lockedReceipt, priorProofs = lockedProof)))
+            assertEquals(lockedBefore.getValue(ids[0]), db.memoryGalaxyDao().getMembershipsForAtom(ids[0]))
+            undo(lockedMerge)
+            for (id in ids) assertEquals(lockedBefore.getValue(id), db.memoryGalaxyDao().getMembershipsForAtom(id))
+            service.assign(library, UniverseActor.User, listOf(ids[1]), target.id, reason = "independent manual home")
+            val separate = ids.associateWith { atoms.revision(library, it) }
+            val separateHomes = ids.associateWith { db.memoryGalaxyDao().getMembershipsForAtom(it) }
+            try {
+                merge.merge(library, ids[0], listOf(ids[1]), "喜欢纸质阅读", preserveReviewLocks = true)
+                fail("Unique manual home may not be consolidated away")
+            } catch (_: IllegalStateException) {
+                for (id in ids) {
+                    assertEquals(separate.getValue(id), atoms.revision(library, id))
+                    assertEquals(separateHomes.getValue(id), db.memoryGalaxyDao().getMembershipsForAtom(id))
+                }
+            }
         } finally {
             try {
                 conversations.getConversationById(window.id)?.let { conversations.deleteConversation(it) }

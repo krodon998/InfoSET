@@ -107,7 +107,7 @@ class V1252ObservedDateWorkerTest {
             assertEquals(2,sourceDates.values.toSet().size)
             val before=rows.associate { it.id to atoms.revision(library,it.id) }
             val galaxy=galaxies.create(library,"隔日观察","observed-date-fixture")
-            service.assign(library,UniverseActor.Auto(actor.id.toString(),"fixture"),rows.map { it.id },galaxy.id,reason="fixture")
+            service.assign(library,UniverseActor.Auto(actor.id.toString(),"consolidation"),rows.map { it.id },galaxy.id,reason="fixture")
             store.update { it.copy(providers=listOf(reviewEndpoint.provider),chatModelId=reviewEndpoint.model.id,
                 fastModelId=reviewEndpoint.model.id,memoryModelId=reviewEndpoint.model.id) }
             val catalogue=galaxies.observeAll(library).first()

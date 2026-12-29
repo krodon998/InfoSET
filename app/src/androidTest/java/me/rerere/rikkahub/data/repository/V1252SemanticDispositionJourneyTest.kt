@@ -83,7 +83,7 @@ class V1252SemanticDispositionJourneyTest {
                 sourceRef = ref, sourceExcerpt = "${if (input.assistant) actor.name else "隐"}：「${input.original}」",
                 createdAt = 1L, updatedAt = 1L).also { atom ->
                 atoms.insertRevision(AtomRevision(atom, setOf(AtomicMemoryRepository.CHAT_SOURCE to ref)))
-                assertTrue(galaxies.addAtomToGalaxy(atom.id, galaxy.id, "semantic-journey-fixture"))
+                assertTrue(assignReviewFixture(koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>(), galaxies, library, actor.id.toString(), atom.id, galaxy.id, "semantic-journey-fixture"))
             }
         }
         suspend fun waitFor(condition: () -> Boolean) = withTimeout(35_000) {

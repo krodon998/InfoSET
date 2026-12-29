@@ -137,7 +137,7 @@ class V85ReviewWorkerLoopbackTest {
             suspend fun ledgerOnlyScenario() {
                 meter.configure { it.copy(enabled = false, paused = false, prices = emptyMap()) }
                 val atom = fixture("阅读时喜欢清楚的章节目录")
-                assertTrue(galaxies.addAtomToGalaxy(atom.id, firstGalaxy.id, "v85-fixture"))
+                assertTrue(assignReviewFixture(koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>(), galaxies, library, actor.id.toString(), atom.id, firstGalaxy.id, "v85-fixture"))
                 val catalog = galaxies.observeAll(library).first()
                 val source = catalog.single { it.id == firstGalaxy.id }
                 val reviews = GalaxyReviews(context, actor.id, library, source.id)
@@ -170,8 +170,8 @@ class V85ReviewWorkerLoopbackTest {
             suspend fun bridgeOnlyScenario() {
                 val a = fixture("使用星图记录月相日期")
                 val b = fixture("查阅星图比较月相变化")
-                assertTrue(galaxies.addAtomToGalaxy(a.id, firstGalaxy.id, "v85-fixture"))
-                assertTrue(galaxies.addAtomToGalaxy(b.id, secondGalaxy.id, "v85-fixture"))
+                assertTrue(assignReviewFixture(koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>(), galaxies, library, actor.id.toString(), a.id, firstGalaxy.id, "v85-fixture"))
+                assertTrue(assignReviewFixture(koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>(), galaxies, library, actor.id.toString(), b.id, secondGalaxy.id, "v85-fixture"))
                 val rows = listOf(a, b)
                 val catalog = galaxies.observeAll(library).first()
                 val source = catalog.single { it.id == firstGalaxy.id }
@@ -229,7 +229,7 @@ class V85ReviewWorkerLoopbackTest {
             suspend fun budgetOnlyScenario() {
                 meter.configure { it.copy(enabled = true, paused = false, prices = emptyMap()) }
                 val item = fixture("阅读时喜欢清楚的章节目录")
-                assertTrue(galaxies.addAtomToGalaxy(item.id, firstGalaxy.id, "v85-fixture"))
+                assertTrue(assignReviewFixture(koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>(), galaxies, library, actor.id.toString(), item.id, firstGalaxy.id, "v85-fixture"))
                 val catalog = galaxies.observeAll(library).first()
                 val source = catalog.single { it.id == firstGalaxy.id }
                 val reviews = GalaxyReviews(context, actor.id, library, source.id)
@@ -266,8 +266,8 @@ class V85ReviewWorkerLoopbackTest {
                 val another = fixture("移动书架条目另册独立画稿")
                 val movedRows = listOf(misplaced, another)
                 for (item in movedRows) {
-                    assertTrue(galaxies.addAtomToGalaxy(item.id, secondGalaxy.id, "v85-fixture"))
-                    assertTrue(galaxies.addAtomToGalaxy(item.id, untouched.id, "v85-fixture"))
+                    assertTrue(assignReviewFixture(koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>(), galaxies, library, actor.id.toString(), item.id, secondGalaxy.id, "v85-fixture"))
+                    assertTrue(assignReviewFixture(koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>(), galaxies, library, actor.id.toString(), item.id, untouched.id, "v85-fixture"))
                 }
                 val before = movedRows.associate { it.id to db.memoryGalaxyDao().getMembershipsForAtom(it.id).toSet() }
                 val catalog = galaxies.observeAll(library).first()
@@ -309,7 +309,7 @@ class V85ReviewWorkerLoopbackTest {
             val all = preferences + events
             for ((index, atom) in all.withIndex()) {
                 val galaxy = if (index % 2 == 0) firstGalaxy else secondGalaxy
-                assertTrue(galaxies.addAtomToGalaxy(atom.id, galaxy.id, "v85-fixture"))
+                assertTrue(assignReviewFixture(koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>(), galaxies, library, actor.id.toString(), atom.id, galaxy.id, "v85-fixture"))
             }
             val before = all.associate { it.id to atoms.revision(library, it.id) }
             val beforeMembers = all.associate { it.id to db.memoryGalaxyDao().getMembershipsForAtom(it.id).toSet() }
@@ -451,7 +451,7 @@ class V85ReviewWorkerLoopbackTest {
             suspend fun resumeAndUndo(stopped: ReviewProgress) {
             // New arrivals must not silently join the already-authorized snapshot.
             val late = fixture("阅读时喜欢新添的桌灯")
-            assertTrue(galaxies.addAtomToGalaxy(late.id, secondGalaxy.id, "v85-fixture"))
+            assertTrue(assignReviewFixture(koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>(), galaxies, library, actor.id.toString(), late.id, secondGalaxy.id, "v85-fixture"))
             val lateBefore = atoms.revision(library, late.id)
 
             server.gateNext.set(true)

@@ -102,7 +102,7 @@ class V85DisjointGalaxyLoopbackTest {
                 val b = fixture("阅读时喜欢柔和灯光")
                 val selected = listOf(a, b)
                 koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>().assign(library,
-                    me.rerere.rikkahub.data.memory.universe.UniverseActor.Auto(actor.id.toString(), "fixture"),
+                    me.rerere.rikkahub.data.memory.universe.UniverseActor.Auto(actor.id.toString(), "consolidation"),
                     selected.map { it.id }, ga.id, reason = "fixture")
                 val before = selected.associate { it.id to atoms.revision(library, it.id) }
                 val catalog = galaxies.observeAll(library).first()
@@ -142,7 +142,7 @@ class V85DisjointGalaxyLoopbackTest {
                 val other = fixture(text, assistantSpeaker = true)
                 val selected = listOf(userA, userB, other)
                 koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>().assign(library,
-                    me.rerere.rikkahub.data.memory.universe.UniverseActor.Auto(actor.id.toString(), "fixture"),
+                    me.rerere.rikkahub.data.memory.universe.UniverseActor.Auto(actor.id.toString(), "consolidation"),
                     selected.map { it.id }, ga.id, reason = "fixture")
                 val otherBefore = atoms.revision(library, other.id)
                 val catalog = galaxies.observeAll(library).first()
