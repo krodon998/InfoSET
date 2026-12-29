@@ -72,12 +72,14 @@ class MigrationWriteFenceDeviceTest {
             val staged = File(context.cacheDir, "copy")
             val captured = MigrationWriteFence.withFrozenSnapshot(context, database, settings) { scope ->
                 scope.stageFile(source, staged)
-                DatabaseBackup.createFileSnapshot(context, File(database.openHelper.writableDatabase.path!!), dbSnapshot)
+                scope.stageDatabaseSnapshot(dbSnapshot)
                 scope.checkpoint()
                 "done"
             }
             assertEquals("done", captured.value)
             assertEquals(1, captured.proof.stagedFiles)
+            assertTrue(captured.proof.localInputs.scopeComplete)
+            assertTrue(captured.proof.localInputs.databaseSnapshotStaged)
             assertFalse(captured.proof.allWritersProven) // no claim about external/system data
             assertEquals("before", staged.readText())
             database.openHelper.writableDatabase.execSQL("INSERT INTO synthetic_migration(value) VALUES ('after')")
@@ -96,6 +98,9 @@ class MigrationWriteFenceDeviceTest {
     @Test fun independentWriterRaceAndCancellationDoNotProduceProofAndPermitNextCapture() = runBlocking(Dispatchers.IO) {
         fixture { context, database, settings, source ->
             val marker = MigrationGenerationMarker(File(context.noBackupFilesDir, "migration-write-fence"))
+            // A marker alone after process death is never authorization. Simulate stale durable
+            // capture metadata and confirm a later independently validated generation replaces it.
+            marker.mark("interrupted-old-generation", "CAPTURING", 1)
             val changed = runCatching {
                 MigrationWriteFence.withFrozenSnapshot(context, database, settings) {
                     source.writeText("raced")
@@ -117,6 +122,7 @@ class MigrationWriteFenceDeviceTest {
             }
             assertEquals("VALIDATED_LOCAL", marker.phase())
             assertEquals(1, recaptured.proof.stagedFiles)
+            assertNotEquals("interrupted-old-generation", recaptured.proof.generation)
         }
     }
 }

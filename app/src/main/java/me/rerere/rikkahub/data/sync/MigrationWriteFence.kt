@@ -164,6 +164,22 @@ internal fun migrationDispositions(state: RuntimePersistedState): List<Migration
     }
 }
 
+/** Exact local capture coverage. Per-domain completeness must be established by the caller's
+ * independently enumerated expected inputs, not inferred from how many files happened to copy. */
+@Serializable
+internal data class MigrationLocalInputCoverage(
+    val stableLocalInventory: Boolean,
+    val editorsQuiescent: Boolean,
+    val databaseSnapshotStaged: Boolean,
+    val declaredRawInputs: Int,
+    val verifiedRawInputs: Int,
+    val missingRequiredRawInputs: Int,
+    val unclaimedLocalFiles: Int,
+    val scopeComplete: Boolean,
+    val scope: String = "DECLARED_LOCAL_INPUTS_ONLY",
+    val missingCoverage: List<String>,
+)
+
 @Serializable
 internal data class MigrationFenceProof(
     val generation: String,
@@ -172,6 +188,7 @@ internal data class MigrationFenceProof(
     val monitoredPaths: Int,
     val stagedFiles: Int,
     val dispositions: List<MigrationRuntimeDisposition>,
+    val localInputs: MigrationLocalInputCoverage,
     /** Never represent the cooperative guards as proof of all writers or an external cutoff. */
     val allWritersProven: Boolean = false,
     val limitations: List<String> = listOf(
@@ -220,8 +237,12 @@ internal object MigrationWriteFence {
         private val staging: File,
         private val changed: AtomicBoolean,
         private val editorEpoch: Long,
+        private val captureDatabase: (suspend (File) -> Unit)? = null,
     ) {
+        private val required = Collections.synchronizedSet(mutableSetOf<String>())
         private val copied = Collections.synchronizedSet(mutableSetOf<String>())
+        private val verifiedTargets = ConcurrentHashMap<String, MigrationFileStamp>()
+        private val databaseTarget = AtomicBoolean(false)
         val stagedFiles: Int get() = copied.size
         suspend fun checkpoint() {
             currentCoroutineContext().ensureActive()
@@ -231,6 +252,12 @@ internal object MigrationWriteFence {
         suspend fun expectFile(source: File): String {
             checkpoint()
             return stampOf(source).sha256
+        }
+        /** The exporter enumerates its expected raw source files independently before copying. */
+        suspend fun declareRawInput(source: File) {
+            checkpoint()
+            stampOf(source)
+            required += source.canonicalPath
         }
         private fun stampOf(source: File): MigrationFileStamp {
             if (Files.isSymbolicLink(source.toPath())) throw MigrationFenceException("MIGRATION_SOURCE_ALIAS")
@@ -243,8 +270,26 @@ internal object MigrationWriteFence {
             val actual = fingerprint(staged)
             if (actual.size != expected.size || actual.sha256 != expected.sha256)
                 throw MigrationFenceException("MIGRATION_STAGED_BYTES_CHANGED")
+            declareRawInput(source)
             copied += source.canonicalPath
+            verifiedTargets[staged.canonicalPath] = actual
             checkpoint()
+        }
+        suspend fun stageDatabaseSnapshot(target: File) = withContext(Dispatchers.IO) {
+            checkpoint()
+            requireStaged(target)
+            if (target.exists() || !databaseTarget.compareAndSet(false, true))
+                throw MigrationFenceException("MIGRATION_STAGING_EXISTS")
+            try {
+                val capture = captureDatabase ?: throw MigrationFenceException("MIGRATION_DATABASE_NOT_RESERVED")
+                capture(target)
+                verifiedTargets[target.canonicalPath] = fingerprint(target)
+                checkpoint()
+            } catch (failure: Throwable) {
+                databaseTarget.set(false)
+                target.delete()
+                throw failure
+            }
         }
         suspend fun stageFile(source: File, target: File) = withContext(Dispatchers.IO) {
             checkpoint()
@@ -265,7 +310,37 @@ internal object MigrationWriteFence {
                 } }
                 verifyCopiedFile(source, temp)
                 if (!temp.renameTo(target)) throw MigrationFenceException("MIGRATION_STAGING_PUBLISH_FAILED")
+                val stamp = verifiedTargets.remove(temp.canonicalPath)
+                    ?: throw MigrationFenceException("MIGRATION_STAGED_BYTES_CHANGED")
+                verifiedTargets[target.canonicalPath] = stamp
             } finally { temp.delete() }
+        }
+        /** Called only after pre/post source comparison and while the original writer reservation
+         * remains active. Detect accidental staged artifact mutation after the first copy check. */
+        internal suspend fun finishLocalCoverage(): MigrationLocalInputCoverage = withContext(Dispatchers.IO) {
+            checkpoint()
+            verifiedTargets.forEach { (path, expected) ->
+                val target = File(path)
+                requireStaged(target)
+                val actual = fingerprint(target)
+                if (actual.size != expected.size || actual.sha256 != expected.sha256)
+                    throw MigrationFenceException("MIGRATION_STAGED_BYTES_CHANGED")
+            }
+            val declared = synchronized(required) { required.toSet() }
+            val verified = synchronized(copied) { copied.toSet() }
+            val missing = declared - verified
+            val unclaimed = baseline.keys.count { !it.endsWith("/") && it !in declared }
+            val reasons = buildList {
+                if (!databaseTarget.get()) add("DATABASE_SNAPSHOT_NOT_ATTESTED")
+                if (missing.isNotEmpty()) add("DECLARED_RAW_INPUTS_NOT_VERIFIED")
+                if (unclaimed > 0) add("UNCLAIMED_INPUTS_REQUIRE_DOMAIN_INVENTORY")
+            }
+            checkpoint()
+            MigrationLocalInputCoverage(
+                true, true, databaseTarget.get(), declared.size, verified.size, missing.size,
+                unclaimed,
+                databaseTarget.get() && missing.isEmpty(), missingCoverage = reasons,
+            )
         }
         private fun requireStaged(file: File) {
             val path = file.canonicalFile.toPath()
@@ -342,7 +417,17 @@ internal object MigrationWriteFence {
                     val inodeBefore = Os.stat(primary.absolutePath).let { it.st_dev to it.st_ino }
                     val baseline = scan(roots, excluded, changed, watches, watch = true)
                     val settingsBefore = settingsStore.awaitLoaded()
-                    val scope = Scope(generation, baseline, context.cacheDir, changed, editorEpoch)
+                    val scope = Scope(generation, baseline, context.cacheDir, changed, editorEpoch) { target ->
+                        DatabaseBackup.createFileSnapshot(context, primary, target)
+                        val config = SQLiteConfiguration.configure(context,
+                            SQLiteDatabaseConfiguration(target.absolutePath, SQLiteDatabase.OPEN_READONLY))
+                        SQLiteDatabase.openDatabase(config, null, null).use { snapshot ->
+                            snapshot.query("PRAGMA quick_check").use { cursor ->
+                                if (!cursor.moveToFirst() || cursor.getString(0) != "ok")
+                                    throw MigrationFenceException("MIGRATION_STAGED_DATABASE_INVALID")
+                            }
+                        }
+                    }
                     val dispositions = readRuntime(context)
                     scope.checkpoint()
                     val value = capture(scope)
@@ -352,9 +437,9 @@ internal object MigrationWriteFence {
                     MigrationActivityGate.requireQuiescentEditors()
                     if (baseline != after || settingsBefore != settingsStore.awaitLoaded() || inodeBefore != inodeAfter ||
                         dispositions != readRuntime(context)) throw MigrationFenceException("MIGRATION_SOURCE_CHANGED")
-                    scope.checkpoint()
+                    val localCoverage = scope.finishLocalCoverage()
                     val safe = System.currentTimeMillis()
-                    val proof = MigrationFenceProof(generation, started, safe, baseline.size, scope.stagedFiles, dispositions)
+                    val proof = MigrationFenceProof(generation, started, safe, baseline.size, scope.stagedFiles, dispositions, localCoverage)
                     Captured(value, proof)
                 } finally { reserved.endTransaction() }
             }

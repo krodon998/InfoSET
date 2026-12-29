@@ -76,6 +76,40 @@ class MigrationWriteFenceTest {
         gate.freeze().close()
     }
 
+    @Test fun realLoopbackResponseLeaseLastsUntilBodyFinishes() {
+        val listener = java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())
+        val writerFinished = CountDownLatch(1)
+        val server = Thread {
+            listener.accept().use { socket ->
+                val reader = socket.getInputStream().bufferedReader()
+                while (!reader.readLine().isNullOrEmpty()) { /* synthetic request headers only */ }
+                socket.getOutputStream().apply {
+                    write("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\nx".toByteArray())
+                    flush()
+                    writerFinished.await(5, TimeUnit.SECONDS)
+                }
+            }
+        }.apply { isDaemon = true; start() }
+        val client = okhttp3.OkHttpClient.Builder().withMigrationGuard().build()
+        try {
+            val host = listener.inetAddress.hostAddress.let { if (it.contains(':')) "[$it]" else it }
+            val request = okhttp3.Request.Builder().url("http://$host:${listener.localPort}/synthetic").build()
+            client.newCall(request).execute().use { response ->
+                assertEquals(200, response.code)
+                assertEquals("MIGRATION_WORK_STILL_ACTIVE",
+                    runCatching { MigrationActivityGate.freeze() }.exceptionOrNull()?.message)
+                writerFinished.countDown()
+            }
+            MigrationActivityGate.freeze().close()
+        } finally {
+            writerFinished.countDown()
+            listener.close()
+            server.join(1000)
+            client.dispatcher.cancelAll()
+            client.connectionPool.evictAll()
+        }
+    }
+
     @Test fun historicalRunningWaitingOrOrphanOperationsAreNotActivationAuthority() {
         val task = RuntimeTaskExecution("t", ModelOperation.CHAT, "s", RuntimeExecutionStatus.RUNNING,
             ModelRoutingSnapshot(ModelOperation.CHAT, 1, 1, emptyList(), 1), createdAt = 1, updatedAt = 2)
@@ -109,10 +143,20 @@ class MigrationWriteFenceTest {
                 MigrationFileStamp(source.length(), hash, source.lastModified(), null)),
                 privateStage, changed, MigrationActivityGate.editorEpoch())
             assertEquals(hash, scope.expectFile(source))
+            scope.declareRawInput(source)
+            val missing = scope.finishLocalCoverage()
+            assertEquals(1, missing.missingRequiredRawInputs)
+            assertFalse(missing.scopeComplete)
             scope.stageFile(source, target)
             assertArrayEquals(bytes, target.readBytes())
             assertEquals(1, scope.stagedFiles)
+            val coverage = scope.finishLocalCoverage()
+            assertEquals(0, coverage.missingRequiredRawInputs)
+            assertEquals(1, coverage.verifiedRawInputs)
+            assertFalse(coverage.scopeComplete) // no actual DB capture in this fixture
             target.writeText("corrupt")
+            assertEquals("MIGRATION_STAGED_BYTES_CHANGED",
+                runCatching { scope.finishLocalCoverage() }.exceptionOrNull()?.message)
             assertEquals("MIGRATION_STAGED_BYTES_CHANGED",
                 runCatching { scope.verifyCopiedFile(source, target) }.exceptionOrNull()?.message)
             assertEquals("MIGRATION_UNMONITORED_SOURCE", runCatching {
