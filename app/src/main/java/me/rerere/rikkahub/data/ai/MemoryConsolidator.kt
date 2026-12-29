@@ -430,6 +430,7 @@ class MemoryConsolidator(
             tools: List<me.rerere.ai.core.Tool>,
             batchIndex: Int = 0,
             validateDisclosure: suspend () -> Unit = {},
+            completeAfterTools: () -> Boolean = { false },
         ): AgentEvent.Finished {
             val retry = MemoryConsolidationRetry()
             var routedStepIndex = 0
@@ -463,8 +464,9 @@ class MemoryConsolidator(
                     return message
                 }
 
-                override suspend fun shouldPause(message: UIMessage): Boolean = review &&
-                    message.parts.drop(stepStart).filterIsInstance<UIMessagePart.Tool>().reviewWritesComplete()
+                override suspend fun shouldPause(message: UIMessage): Boolean =
+                    (driftOnly && completeAfterTools()) || (review &&
+                        message.parts.drop(stepStart).filterIsInstance<UIMessagePart.Tool>().reviewWritesComplete())
 
                 override suspend fun prepareStep(messages: List<UIMessage>): StepRequest {
                     val prepared = routedPrepared ?: prepareRoutedStep().also { routedPrepared = it }
@@ -850,16 +852,30 @@ class MemoryConsolidator(
                         check(targets.all { target -> target is kotlinx.serialization.json.JsonPrimitive && catalog.any { it.id == target.content } }) {
                             "目标不在本批授权目录"
                         }
-                        tool.execute(raw).also { output -> placedReceipts += driftAssignedIds(tool.name, output) }
+                        tool.execute(raw).also { output ->
+                            // A provider-facing assignment receipt is not itself proof of a write.
+                            // Read the requested targets only; count IDs that have a real current membership.
+                            val current = targets.flatMap { target ->
+                                database.memoryGalaxyDao().getMembershipsForGalaxy((target as kotlinx.serialization.json.JsonPrimitive).content)
+                            }.mapTo(hashSetOf()) { it.atomId }
+                            placedReceipts += driftAssignedIds(tool.name, output).intersect(current)
+                        }
                     }) },
                 batchIndex = index,
                 validateDisclosure = validateDisclosure,
+                completeAfterTools = { group.isNotEmpty() && group.all { it.id in placedReceipts } },
             ).message
             val confirmed = if (driftOnly) driftDispositions(group.mapTo(hashSetOf()) { it.id },
                 placedReceipts, outcome.toText()).size else original.size
             completedDriftAtoms += confirmed
-            if (driftOnly) unresolvedDrift += group.size - confirmed
-            report(if (driftOnly && confirmed < group.size) "本批部分未获回执" else "本批已处理", index + 1, key = null)
+            if (driftOnly) {
+                unresolvedDrift += group.size - confirmed
+                if (confirmed < group.size) {
+                    report("本批部分未获回执", index, key = null)
+                    throw DriftStageStopped("本批模型已响应，但只有 $confirmed/${group.size} 颗有可核验归类或保留结论。已保留实际写入，请核对模型输出与记忆用量后手动重试；未继续请求下一批。")
+                }
+            }
+            report("本批已处理", index + 1, key = null)
             carryIds = group.takeLast(5).map { it.id }
             outcome.getTools()
         } } catch (failure: CancellationException) {
