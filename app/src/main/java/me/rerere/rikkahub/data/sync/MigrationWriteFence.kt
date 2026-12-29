@@ -48,6 +48,7 @@ internal class MigrationAdmission {
     private val lock = java.lang.Object()
     private var activities = 0
     private var closing: CompletableDeferred<Unit>? = null
+    private var racedLocalMutation = false
     private val _capturing = MutableStateFlow(false)
     val capturing = _capturing.asStateFlow()
 
@@ -67,6 +68,7 @@ internal class MigrationAdmission {
             if (closed.compareAndSet(false, true)) synchronized(lock) {
                 check(closing === signal)
                 closing = null
+                racedLocalMutation = false
                 _capturing.value = false
                 lock.notifyAll()
                 signal.complete(Unit)
@@ -103,11 +105,22 @@ internal class MigrationAdmission {
         Activity()
     }
 
+    /** Synchronous UI/file writes must never stall the main thread. Let the edit complete, but
+     * atomically invalidate the capture from its first mutation, even when bytes later match. */
+    fun enterLocalMutation(): Activity = synchronized(lock) {
+        if (closing != null) racedLocalMutation = true
+        activities++
+        Activity()
+    }
+
+    fun localMutationRaced(): Boolean = synchronized(lock) { racedLocalMutation }
+
     fun freeze(): Freeze = synchronized(lock) {
         if (closing != null) throw MigrationFenceException("MIGRATION_CAPTURE_ALREADY_ACTIVE")
         if (activities != 0) throw MigrationFenceException("MIGRATION_WORK_STILL_ACTIVE")
         val signal = CompletableDeferred<Unit>()
         closing = signal
+        racedLocalMutation = false
         _capturing.value = true
         Freeze(signal)
     }
@@ -132,6 +145,9 @@ internal object MigrationActivityGate {
     suspend fun enter() = admission.enter()
     fun enterHttp(cancelled: () -> Boolean) = admission.enterHttp(cancelled)
     fun freeze() = admission.freeze()
+    fun localMutationRaced() = admission.localMutationRaced()
+    fun beginLocalMutation() = admission.enterLocalMutation()
+    inline fun <T> withLocalMutation(block: () -> T): T = beginLocalMutation().use { block() }
     suspend inline fun <T> withActivity(block: () -> T): T = enter().use { block() }
 }
 
@@ -246,7 +262,7 @@ internal object MigrationWriteFence {
         val stagedFiles: Int get() = copied.size
         suspend fun checkpoint() {
             currentCoroutineContext().ensureActive()
-            if (changed.get() || editorEpoch != MigrationActivityGate.editorEpoch())
+            if (changed.get() || MigrationActivityGate.localMutationRaced() || editorEpoch != MigrationActivityGate.editorEpoch())
                 throw MigrationFenceException("MIGRATION_SOURCE_CHANGED")
         }
         suspend fun expectFile(source: File): String {
@@ -446,7 +462,7 @@ internal object MigrationWriteFence {
             // Publication remains in the guarded process. The marker is only an audit record;
             // success here can never make any staged file or old task externally runnable.
             currentCoroutineContext().ensureActive()
-            if (changed.get() || editorEpoch != MigrationActivityGate.editorEpoch())
+            if (changed.get() || MigrationActivityGate.localMutationRaced() || editorEpoch != MigrationActivityGate.editorEpoch())
                 throw MigrationFenceException("MIGRATION_SOURCE_CHANGED")
             marker.mark(generation, "VALIDATED_LOCAL", captured.proof.validatedAt)
             validated = true

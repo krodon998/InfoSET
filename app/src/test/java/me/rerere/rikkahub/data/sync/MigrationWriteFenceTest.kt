@@ -54,6 +54,23 @@ class MigrationWriteFenceTest {
         gate.freeze().close()
     }
 
+    @Test fun synchronousLocalWriteInvalidatesFreezeWithoutBlockingAndDoesNotLeak() {
+        val gate = MigrationAdmission()
+        gate.enterLocalMutation().use {
+            assertEquals("MIGRATION_WORK_STILL_ACTIVE",
+                runCatching { gate.freeze() }.exceptionOrNull()?.message)
+        }
+        val freeze = gate.freeze()
+        try {
+            gate.enterLocalMutation().use {
+                assertTrue(gate.localMutationRaced())
+            }
+            assertTrue(gate.localMutationRaced()) // even if writer restores original bytes
+        } finally { freeze.close() }
+        assertFalse(gate.localMutationRaced())
+        gate.freeze().close()
+    }
+
     @Test fun cancelledHttpWaitNeverDispatchesAndGateRemainsReusable() {
         val gate = MigrationAdmission()
         val cancelled = AtomicBoolean(false)

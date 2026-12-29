@@ -109,6 +109,13 @@ class MigrationWriteFenceDeviceTest {
             assertTrue(changed.exceptionOrNull() is MigrationFenceException)
             assertEquals("ABORTED", marker.phase())
             assertFalse(MigrationActivityGate.capturing.value)
+            val noByteChangeRace = runCatching {
+                MigrationWriteFence.withFrozenSnapshot(context, database, settings) {
+                    MigrationActivityGate.withLocalMutation { /* writer restored original bytes */ }
+                }
+            }
+            assertEquals("MIGRATION_SOURCE_CHANGED", noByteChangeRace.exceptionOrNull()?.message)
+            assertEquals("ABORTED", marker.phase())
             val cancelled = runCatching {
                 MigrationWriteFence.withFrozenSnapshot(context, database, settings) {
                     throw CancellationException("synthetic user cancellation")
