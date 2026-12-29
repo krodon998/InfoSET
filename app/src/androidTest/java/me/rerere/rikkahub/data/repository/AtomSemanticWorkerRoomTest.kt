@@ -52,7 +52,9 @@ class AtomSemanticWorkerRoomTest {
         {"n":5,"quote":"我喜欢长篇小说","interpretation":"隐喜欢长篇小说","topic":"偏好","confidence":0.99},
         {"n":6,"quote":"我喜欢短篇小说","interpretation":"隐喜欢短篇小说","topic":"偏好","confidence":0.99},
         {"n":7,"quote":"工作坊以后用粗纹纸","interpretation":"隐计划工作坊今后使用粗纹纸","topic":"计划","confidence":0.99},
-        {"n":7,"quote":"剧本里我住在海底城","interpretation":"隐住在海底城","topic":"个人资料","confidence":0.99}]}"""
+        {"n":7,"quote":"剧本里我住在海底城","interpretation":"隐住在海底城","topic":"个人资料","confidence":0.99},
+        {"n":8,"quote":"阿葵收工就绕到河边喝姜茶","interpretation":"隐下班会去河边喝姜茶","topic":"日常","confidence":0.99},
+        {"n":8,"quote":"阿葵收工就绕到河边喝姜茶","interpretation":"阿葵下班会去河边喝姜茶","topic":"日常","confidence":0.99}]}"""
 
     @Test(timeout = 180_000) fun oneBoundedVerificationCallCreatesNaturalFactAndBothIndependentEvents() = runBlocking<Unit> {
         exercise(false)
@@ -75,7 +77,8 @@ class AtomSemanticWorkerRoomTest {
         val secondPreference = UIMessage.user("我喜欢短篇小说").copy(createdAt = firstPreference.createdAt)
         val window = Conversation.ofId(Uuid.random(), assistantId = actor.id)
             .updateCurrentMessages(listOf(natural, two, uncertain, agreement, long).map { UIMessage.user(it) } +
-                listOf(firstPreference, secondPreference, UIMessage.user("今天讨论了剧本。工作坊以后用粗纹纸。剧本里我住在海底城。")))
+                listOf(firstPreference, secondPreference, UIMessage.user("今天讨论了剧本。工作坊以后用粗纹纸。剧本里我住在海底城。"),
+                    UIMessage.user("回到现实。阿葵收工就绕到河边喝姜茶。")))
         val id = window.id.toString()
         val real = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
         val model = Model(modelId = "semantic-fixture-" + UUID.randomUUID())
@@ -143,12 +146,13 @@ class AtomSemanticWorkerRoomTest {
             AtomQueue.enqueueTracked(context, window.id, true, "", follow = false).await()
             withTimeout(55_000) { while (!AtomQueue.read(context, actor, id).paused) delay(50) }
             val state = AtomQueue.read(context, actor, id)
-            assertEquals(8, state.position)
+            assertEquals(9, state.position)
             assertNull(state.extractionDispatch); assertNull(state.semanticReceipt)
             val saved = atoms.getAtoms(actor.memoryId).map { it.statement }.toSet()
             assertTrue(saved.contains("隐喜欢山茶")); assertTrue(saved.contains("隐打算周五去青岛"))
             assertFalse(saved.contains("隐把旧杯子送给朋友"))
             assertFalse(saved.contains("隐住在海底城"))
+            assertFalse(saved.contains("隐下班会去河边喝姜茶"))
             assertTrue(state.pending.any { it.suggestedInterpretation == "隐把旧杯子送给朋友" && it.needsInterpretation })
             if (recover) {
                 assertEquals(0, primaryPosts.get()); assertEquals(0, verificationPosts.get())
@@ -160,6 +164,7 @@ class AtomSemanticWorkerRoomTest {
                 assertTrue(saved.contains("隐要求编译完成先报告结果，报错只贴第一条"))
                 assertTrue(saved.contains("只要隐准备晚归，就先提醒她带宿舍钥匙"))
                 assertTrue(saved.contains("隐计划工作坊今后使用粗纹纸"))
+                assertTrue(saved.contains("阿葵下班会去河边喝姜茶"))
                 // These fields are produced by the real extraction Worker, not
                 // by fixture insertion or manual topic edits.
                 val persisted = atoms.getAtoms(actor.memoryId).associateBy { it.statement }
@@ -170,6 +175,10 @@ class AtomSemanticWorkerRoomTest {
                 assertTrue(agreements.all { it.topic == "约定" })
                 val preferences = listOf(persisted.getValue("隐喜欢长篇小说"), persisted.getValue("隐喜欢短篇小说"))
                 assertTrue(preferences.all { it.topic == "偏好" })
+                assertTrue(preferences.all { it.occurredAt == null })
+                val clocks = archive.sourceClocks(preferences.map { requireNotNull(it.sourceRef) }, setOf(actor.id))
+                assertEquals(2, clocks.size)
+                assertTrue(clocks.values.all { it.precision == "exact" && it.epochMillis != null })
                 reviewExtractedTopics(actor, preferences)
             }
         } finally {

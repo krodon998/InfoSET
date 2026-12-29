@@ -34,6 +34,7 @@ internal fun reviewBridgePlan(
     semantic: Map<String, List<String>> = emptyMap(),
     budget: ReviewPageBudget = ReviewPageBudget.legacy(),
     recoveredEvidence: Map<String, String> = emptyMap(),
+    evidenceClocks: Map<String, kotlinx.serialization.json.JsonArray> = emptyMap(),
 ): ReviewBridgePlan {
     val rows = authorized.distinctBy { it.id }
     if (rows.size < 2) return ReviewBridgePlan(emptyList(), 0, 0)
@@ -97,7 +98,7 @@ internal fun reviewBridgePlan(
     if (retained.isEmpty()) return ReviewBridgePlan(emptyList(), 0, 0)
     val used = hashSetOf<Int>()
     val demands = hashMapOf<Int, ReviewPageDemand>()
-    fun costOf(index: Int) = demands.getOrPut(index) { reviewPageDemand(rows[index], recoveredEvidence[rows[index].id]) }
+    fun costOf(index: Int) = demands.getOrPut(index) { reviewPageDemand(rows[index], recoveredEvidence[rows[index].id], evidenceClocks[rows[index].id]) }
     val pages = mutableListOf<MutableList<Int>>()
     val costs = mutableListOf<ReviewPageDemand>()
     var scheduled = 0

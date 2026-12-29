@@ -115,7 +115,11 @@ val repositoryModule = module {
     }
 
     single {
-        AtomicMemoryRepository(get(), get())
+        AtomicMemoryRepository(get(), get(), mentionClocks = { library, refs ->
+            val owners = get<SettingsStore>().awaitLoaded().assistants
+                .filter { it.enableMemory && !it.isSecretary && it.memoryId == library }.mapTo(hashSetOf()) { it.id }
+            get<ConversationRepository>().sourceClocks(refs, owners)
+        }, clock = System::currentTimeMillis)
     }
 
     single {

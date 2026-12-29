@@ -259,11 +259,11 @@ internal fun atomPage(
 
 /** Only identifiers, stamps and bounded excerpts leave the Room read. Never retain the message
  * object or its model snapshots, tool calls and attachments across suspension. */
-internal data class AtomTurn(val id: String, val role: String, val millis: Long, val line: EvidenceLine?) {
-    fun mark() = AtomMark(id, role, millis, line?.stamp)
+internal data class AtomTurn(val id: String, val role: String, val millis: Long, val line: EvidenceLine?, val evidenceAt: Long? = millis) {
+    fun mark() = AtomMark(id, role, millis, line?.stamp, evidenceAt)
 }
 
-internal data class AtomMark(val id: String, val role: String, val millis: Long, val stamp: String?)
+internal data class AtomMark(val id: String, val role: String, val millis: Long, val stamp: String?, val evidenceAt: Long? = millis)
 
 internal data class AtomRead(
     val from: Int,

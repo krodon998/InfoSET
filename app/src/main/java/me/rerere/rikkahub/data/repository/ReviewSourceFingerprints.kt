@@ -8,10 +8,13 @@ import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.memory.MemoryAtomEditService
+import me.rerere.rikkahub.data.archive.ChatMessageTime
+import me.rerere.rikkahub.data.archive.sourceClock
+import kotlinx.serialization.json.JsonArray
 
 /** Material stays local. Only the opaque hash is persisted in the review snapshot. */
 internal data class ReviewSourceProof(val line: EvidenceLine, val permissionStamp: String, val clock: String,
-    val authorKey: String? = null)
+    val authorKey: String? = null, val sourceClock: ChatMessageTime? = null)
 
 /** Ephemeral actual-source attribution, never model input or persisted as proof of a future write. */
 internal data class ReviewClaimAttribution(val authorKey: String, val primarySource: String, val exactPrimary: Boolean,
@@ -267,6 +270,7 @@ internal suspend fun liveReviewSourceFingerprints(
     // Optional local diagnostic only; never enters the returned authorization map.
     legacyLocators: MutableMap<String, String>? = null,
     recoveredEvidence: MutableMap<String, String>? = null,
+    evidenceClocks: MutableMap<String, JsonArray>? = null,
 ): Map<String,String> {
     val library = owner.memoryId
     val liveOwner = settings.getAssistantById(owner.id)
@@ -310,7 +314,7 @@ internal suspend fun liveReviewSourceFingerprints(
                         val ref = "$window#$key"
                         if (line.source != ref) continue
                         put(ref, ReviewSourceProof(line, permission, message.createdAt.toString(),
-                            if (line.speaker == null) "USER" else "ASSISTANT:${sourceOwner.id}"))
+                            if (line.speaker == null) "USER" else "ASSISTANT:${sourceOwner.id}", message.sourceClock()))
                     }
                 }
             }
@@ -327,6 +331,8 @@ internal suspend fun liveReviewSourceFingerprints(
             reviewSourceLocatorFingerprint(atom, sourceEdges, proof)?.let { legacyLocators[atom.id] = it }
         strict?.let { stamp ->
             if (claimAuthors != null) reviewClaimAttribution(atom, sourceEdges, proof)?.let { claimAuthors[atom.id] = it }
+            if (evidenceClocks != null) evidenceClocks[atom.id] = JsonArray(sourceEdges.sortedBy { it.second }
+                .mapNotNull { proof[it.second]?.sourceClock?.evidence() })
             atom.id to stamp
         }
     }.toMap()

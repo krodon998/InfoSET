@@ -5,6 +5,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AtomEvidenceTest {
+    @Test fun independentSemanticApprovalCannotReplaceAnExplicitThirdPersonWithTheAuthor() {
+        val source = "阿葵收工就绕到河边喝姜茶。"
+        assertNull(semanticInterpretationSafe("隐下班会去河边喝姜茶", source, emptyList(), "隐"))
+        assertEquals("阿葵下班会去河边喝姜茶", semanticInterpretationSafe("阿葵下班会去河边喝姜茶", source, emptyList(), "隐"))
+        assertNull(semanticInterpretationSafe("隐下班会去河边喝姜茶", "林岚下班会去河边喝姜茶", emptyList(), "隐"))
+        assertNull(semanticInterpretationSafe("隐喜欢蓝莓", "我室友喜欢蓝莓", emptyList(), "隐"))
+        assertEquals("隐下班会去河边喝姜茶", semanticInterpretationSafe("隐下班会去河边喝姜茶", "我收工就绕到河边喝姜茶", emptyList(), "隐"))
+    }
     @Test fun realAndFictionalFactsInOneTurnKeepTheirOwnScope() {
         val real = "我喜欢长篇小说"
         val workshop = "工作坊以后用粗纹纸"

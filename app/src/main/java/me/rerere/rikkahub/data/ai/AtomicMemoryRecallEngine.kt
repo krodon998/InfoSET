@@ -31,19 +31,28 @@ object AtomicMemoryRecallEngine {
         intent: RecallIntent? = null,
         semanticScores: Map<String, Double> = emptyMap(),
         semanticThreshold: Double = 0.78,
+        mentionClocks: Map<String, me.rerere.rikkahub.data.archive.ChatMessageTime> = emptyMap(),
     ): RecallSelection {
         require(topK >= 0 && threshold.isFinite() && threshold >= 0.0)
         val queryTerms = termsOf(query)
+        // No vector expansion, provider call or change to quiet/explicit/private lookup.
+        val stateQuery = intent?.takeUnless { it.quiet || it.localEntityOnly || it.sensitive(query) }
+            ?.let { RecallStateQuestion.parse(query) }
         val base = atoms.mapNotNull { atom ->
             if (intent != null && (!intent.accepts(atom) || atom.state == MemoryAtomState.TOMBSTONED)) return@mapNotNull null
             val atomTerms = if (intent == null) termsOf(atom.searchableText()) else emptySet()
             val overlap = queryTerms.intersect(atomTerms).size
-            val lexical = intent?.relevance(atom) ?: if (queryTerms.isEmpty() || atomTerms.isEmpty()) {
+            val state = stateQuery?.match(atom.statement)
+            val ordinaryLexical = intent?.relevance(atom) ?: if (queryTerms.isEmpty() || atomTerms.isEmpty()) {
                 0.0
             } else {
                 (overlap.toDouble() / queryTerms.size * 0.65 + overlap.toDouble() / atomTerms.size * 0.35)
                     .coerceIn(0.0, 1.0)
             }
+            // Require positive concrete subject evidence *and* a requested state/exception.
+            // Do not broaden the ordinary path on a date or generic completion word alone.
+            val lexical = if (state != null && state.answer > 0)
+                maxOf(ordinaryLexical, .73) else ordinaryLexical
             val semantic = semanticScores[atom.id]?.takeIf { intent != null && !intent.short && !intent.quiet &&
                 it >= semanticThreshold && it.isFinite() }
             val relevance = hybridRelevance(lexical, semantic, semanticThreshold, intent)
@@ -60,7 +69,8 @@ object AtomicMemoryRecallEngine {
             val total = if (intent == null) original else
                 .54 * relevance + .14 * atom.authorityScore() + .12 * intent.recency(atom.occurredAt, now) +
                     .14 * original.coerceIn(0.0, 1.0) + .06 * feedback
-            Scored(atom, total, lexical, activation, importance, relation = 0.0, semantic = semantic)
+            Scored(atom, total, lexical, activation, importance, relation = 0.0, semantic = semantic,
+                stateMatch = state)
         }
         val anchorIds = base.asSequence()
             .filter { it.lexical > 0.0 && it.atom.state != MemoryAtomState.TOMBSTONED }
@@ -72,10 +82,30 @@ object AtomicMemoryRecallEngine {
             .filter { it.atom.id in anchorIds }
             .flatMap { it.atom.relations.asSequence() }
             .toSet()
+        // Rank known evidence dates *within this concrete subject*, not by import time.
+        // An unobserved date is unknown. An urgent-sounding but unrelated row cannot enter.
+        val clocks = base.filter { it.stateMatch?.grounded == true }.mapNotNull { item ->
+            val time = mentionClocks[item.atom.sourceRef] ?: return@mapNotNull null
+            val day = time.day()?.toEpochDay() ?: return@mapNotNull null
+            Triple(item.atom.id, day, time.epochMillis?.takeIf { time.precision == "exact" })
+        }
+        val withinDay = clocks.groupBy { it.second }.filterValues { group -> group.all { it.third != null } }.keys
+        // A date-only source cannot be ordered relative to an exact time on the same day.
+        val mentionKeys = clocks.associate { (id, day, instant) ->
+            id to (day to if (day in withinDay) instant else null)
+        }
+        val ordinal = mentionKeys.values.distinct()
+            .sortedWith(compareBy<Pair<Long,Long?>> { it.first }.thenBy { it.second })
+            .mapIndexed { i, key -> key to i }.toMap()
         val ranked = base.map { scored ->
             val related = scored.atom.id in anchorRelations || scored.atom.relations.any { it in anchorIds }
             val relation = if (related) minOf(weights.relation, if (intent == null) 1.0 else .03) else 0.0
-            scored.copy(total = scored.total + relation, relation = relation)
+            val state = scored.stateMatch
+            val position = mentionKeys[scored.atom.id]?.let(ordinal::get)
+            val chronological = if (position != null && ordinal.size > 1) .20 * position / (ordinal.size - 1) else 0.0
+            val stateBonus = (state?.answer ?: 0.0) * .60 + chronological
+            val ordinary = scored.total + relation
+            scored.copy(total = ordinary + (1.0 - ordinary).coerceAtLeast(0.0) * stateBonus, relation = relation)
         }.sortedWith(compareByDescending<Scored> { it.total }.thenBy { it.atom.id })
 
         val wrapperTokens = ContextComposer.estimateTextTokens("<atomic_memory>\n</atomic_memory>")
@@ -171,6 +201,7 @@ object AtomicMemoryRecallEngine {
         val importance: Double,
         val relation: Double,
         val semantic: Double? = null,
+        val stateMatch: RecallStateQuestion.Match? = null,
     )
 
     data class RecallSelection(

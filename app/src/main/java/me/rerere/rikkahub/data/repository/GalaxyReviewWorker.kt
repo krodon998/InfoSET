@@ -137,7 +137,8 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
     suspend fun liveSources(rows: List<MemoryAtom>, edges: Map<String, Set<Pair<String, String>>>,
         justMerged: Set<String> = emptySet(), claimAuthors: MutableMap<String, ReviewClaimAttribution>? = null,
         requireModelEnabled: Boolean = true, legacyLocators: MutableMap<String, String>? = null,
-        recoveredEvidence: MutableMap<String, String>? = null): Map<String, String> {
+        recoveredEvidence: MutableMap<String, String>? = null,
+        evidenceClocks: MutableMap<String, kotlinx.serialization.json.JsonArray>? = null): Map<String, String> {
         if (rows.isEmpty()) return emptyMap()
         val prefs = settingsStore.awaitLoaded()
         val assistant = prefs.getAssistantById(actor) ?: return emptyMap()
@@ -158,9 +159,10 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
         }?.let { atom.id to it.original } }.toMap()
         val verifiedAuthors = if (claimAuthors == null) null else mutableMapOf<String, ReviewClaimAttribution>()
         val recovered = if (recoveredEvidence == null) null else mutableMapOf<String, String>()
+        val clocks = if (evidenceClocks == null) null else mutableMapOf<String, kotlinx.serialization.json.JsonArray>()
         val scopes = atomRepo.recallScopes(library, byId.keys)
         val chat = liveReviewSourceFingerprints(archiveRepo, prefs, assistant, rows, complete,
-            scopes, windows, backed.keys + justMerged, verifiedAuthors, requireModelEnabled, legacyLocators, recovered)
+            scopes, windows, backed.keys + justMerged, verifiedAuthors, requireModelEnabled, legacyLocators, recovered, clocks)
         val manual = buildMap<String, String> {
             for (atom in rows) {
                 if (atom.sourceKind != "MANUAL") continue
@@ -179,6 +181,7 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
         return found.filter { (id, stamp) -> id in justMerged || id !in backed || backed[id] == stamp }.also { valid ->
             claimAuthors?.putAll(verifiedAuthors.orEmpty().filterKeys(valid::containsKey))
             recoveredEvidence?.putAll(recovered.orEmpty().filterKeys(valid::containsKey))
+            evidenceClocks?.putAll(clocks.orEmpty().filterKeys(valid::containsKey))
         }
     }
 
@@ -225,8 +228,9 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
         val actualEvidence = if (full) atomRepo.ledgerSourceEdges(library, candidates.mapTo(hashSetOf()) { it.id }) else evidence
         val legacyLocators = mutableMapOf<String, String>()
         val recoveredEvidence = mutableMapOf<String, String>()
+        val evidenceClocks = mutableMapOf<String, kotlinx.serialization.json.JsonArray>()
         val original = if (full) liveSources(candidates, actualEvidence, legacyLocators = legacyLocators,
-            recoveredEvidence = recoveredEvidence) else emptyMap()
+            recoveredEvidence = recoveredEvidence, evidenceClocks = evidenceClocks) else emptyMap()
         val eligible = if (full) candidates.filter { it.id in original } else candidates
         val legacyLocatorCount = if (full) legacyLocators.keys.count { it !in original } else 0
         if (full && eligible.isEmpty()) {
@@ -248,7 +252,7 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
             return@withLock
         }
         require(eligible.isNotEmpty())
-        val policy = me.rerere.rikkahub.data.ai.memoryStamp("v1/$allowDelete/$promptVersion/" +
+        val policy = me.rerere.rikkahub.data.ai.memoryStamp("v2-evidence-clock/$allowDelete/$promptVersion/" +
             catalog.filter { it.memoryId == library }.sortedBy { it.id }.joinToString("\n") {
                 listOf(it.id, it.name, it.description, it.status, it.lockLevel).joinToString("\u0000")
             })
@@ -261,14 +265,14 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
         val input = eligible.filter { it.id in selected }
         val destinations = catalog.filter { it.id in open && !privacy.sensitive(it.name) && extractableMemory(it.name) }
         val budget = if (full) reviewRouteBudget(settings, actor, row, destinations) else null
-        val oversize = budget?.let { b -> input.filterNot { b.fits(reviewPageDemand(it, recoveredEvidence[it.id])) }.mapTo(mutableSetOf()) { it.id } }.orEmpty()
+        val oversize = budget?.let { b -> input.filterNot { b.fits(reviewPageDemand(it, recoveredEvidence[it.id], evidenceClocks[it.id])) }.mapTo(mutableSetOf()) { it.id } }.orEmpty()
         val fitting = input.filterNot { it.id in oversize }
         if (full && input.isNotEmpty() && fitting.isEmpty()) throw IllegalStateException(
             "本轮 " + oversize.size + " 颗均超出当前复核上下文或输出预算，未发送请求。请到记忆模型设置提高输出上限或换用更大上下文。条目：" +
                 oversize.take(8).joinToString { it.takeLast(8) })
         val pages = if (full) {
             val proofs = fitting.associate { it.id to semanticEvidence(it, actualEvidence[it.id].orEmpty(), null) }
-            reviewCandidatePages(fitting, MemorySemanticIndex(app).reviewNeighbours(library, proofs), requireNotNull(budget), recoveredEvidence)
+            reviewCandidatePages(fitting, MemorySemanticIndex(app).reviewNeighbours(library, proofs), requireNotNull(budget), recoveredEvidence, evidenceClocks)
         } else emptyList()
         val ready = if (full) pages.flatten() else reviewOrder(input).map { it.id }
         val initial = ReviewProgress(UUID.randomUUID().toString(), source, row.revision,
@@ -831,7 +835,8 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                     p.retainedReasons[it.id] in setOf("independent", "no_change", "different_subject")
             } < 2)) return reset.copy(bridgePlanned = true)
         val recoveredEvidence = mutableMapOf<String, String>()
-        val originals = session.liveSources(currentRows, proof, recoveredEvidence = recoveredEvidence)
+        val evidenceClocks = mutableMapOf<String, kotlinx.serialization.json.JsonArray>()
+        val originals = session.liveSources(currentRows, proof, recoveredEvidence = recoveredEvidence, evidenceClocks = evidenceClocks)
         val live = currentRows.filter { atom -> originals[atom.id] != null && originals[atom.id] == p.originalStamps[atom.id] }
         val anchors = live.filter { it.id in p.nextPassAnchors }
         val bridgeMembers = if (p.bridgePlanned) emptyList() else live.filter {
@@ -854,7 +859,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
             val priorPages = p.pageEnds.map { end ->
                 p.ids.subList(start, end).also { start = end }
             }
-            val bridge = reviewBridgePlan(bridgeMembers, priorPages, semantic, pageBudget, recoveredEvidence)
+            val bridge = reviewBridgePlan(bridgeMembers, priorPages, semantic, pageBudget, recoveredEvidence, evidenceClocks)
             val marked = reset.copy(bridgePlanned = true,
                 bridgeCandidatePairs = bridge.candidatePairs, bridgeScheduledPairs = bridge.scheduledPairs,
                 bridgeExtraPages = bridge.pages.size)
@@ -863,7 +868,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                 pageEnds = p.pageEnds + bridge.pages.runningFold(p.ids.size) { n, page -> n + page.size }.drop(1))
         }
         if (anchors.isEmpty()) return planBridge()
-        val planned = reviewCandidatePages(ordered, semantic, pageBudget, recoveredEvidence)
+        val planned = reviewCandidatePages(ordered, semantic, pageBudget, recoveredEvidence, evidenceClocks)
         val byId = ordered.associateBy { it.id }
         val anchorHints = anchors.associate { it.id to candidateRetrievalKeys(it) }
         val pages = buildList<List<String>> {
@@ -881,13 +886,13 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                 // material limits, never a quota on which original candidates may be read.
                 val seed = byId.getValue(anchor)
                 var page = mutableListOf(anchor)
-                var demand = reviewPageDemand(seed, recoveredEvidence[seed.id])
+                var demand = reviewPageDemand(seed, recoveredEvidence[seed.id], evidenceClocks[seed.id])
                 for (candidate in chunk) {
-                    val next = reviewPageDemand(byId.getValue(candidate), recoveredEvidence[candidate])
+                    val next = reviewPageDemand(byId.getValue(candidate), recoveredEvidence[candidate], evidenceClocks[candidate])
                     if (!pageBudget.fits(demand + next)) {
                         if (page.size > 1) add(page)
                         page = mutableListOf(anchor)
-                        demand = reviewPageDemand(seed, recoveredEvidence[seed.id])
+                        demand = reviewPageDemand(seed, recoveredEvidence[seed.id], evidenceClocks[seed.id])
                     }
                     // Both items were individually reviewed already: never smuggle an
                     // over-budget bridge or reprocess a singleton as a "merge" page.
@@ -968,7 +973,8 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
     }
 
     private data class VerifiedPage(val catalogue: List<MemoryGalaxy>, val permission: String,
-        val members: List<ReviewDispositionMember>, val recoveredEvidence: Map<String, String>)
+        val members: List<ReviewDispositionMember>, val recoveredEvidence: Map<String, String>,
+        val evidenceClocks: Map<String, kotlinx.serialization.json.JsonArray>)
 
     private suspend fun currentNoChangeGate(p: ReviewProgress): String? {
         checkAccess()
@@ -991,7 +997,8 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
         val live = atoms.visibleAtomsById(library, ids.toSet()).associateBy { it.id }
         val evidence = atoms.ledgerSourceEdges(library, ids.toSet())
         val recoveredEvidence = mutableMapOf<String, String>()
-        val originals = session.liveSources(live.values.toList(), evidence, recoveredEvidence = recoveredEvidence)
+        val evidenceClocks = mutableMapOf<String, kotlinx.serialization.json.JsonArray>()
+        val originals = session.liveSources(live.values.toList(), evidence, recoveredEvidence = recoveredEvidence, evidenceClocks = evidenceClocks)
         val members = ids.map { id ->
             val atom = live[id] ?: return null
             val member = memberships[id].orEmpty().toSet()
@@ -1003,7 +1010,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                 member.any { galaxy -> rows.none { it.id == galaxy && it.status == "ACTIVE" && it.lockLevel != "FIXED" } }) return null
             ReviewDispositionMember(id, atom.updatedAt, stamp, original, member)
         }
-        return VerifiedPage(rows, reviewDispositionPermission(scopes, windows, hidden), members, recoveredEvidence)
+        return VerifiedPage(rows, reviewDispositionPermission(scopes, windows, hidden), members, recoveredEvidence, evidenceClocks)
     }
 
     private suspend fun prepare(p: ReviewProgress) {
@@ -1025,8 +1032,9 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
         val pageRows = p.batch.mapNotNull { byId[it] }
         val claimAuthors = mutableMapOf<String, ReviewClaimAttribution>()
         val recoveredEvidence = mutableMapOf<String, String>()
+        val evidenceClocks = mutableMapOf<String, kotlinx.serialization.json.JsonArray>()
         val verifiedSources = session.liveSources(pageRows, evidence, claimAuthors = claimAuthors,
-            recoveredEvidence = recoveredEvidence.takeIf { p.fullReview })
+            recoveredEvidence = recoveredEvidence.takeIf { p.fullReview }, evidenceClocks = evidenceClocks.takeIf { p.fullReview })
         val original = if (p.fullReview) verifiedSources else emptyMap()
         val batch = pageRows.filter { atom ->
             atom.id !in p.outputDeferredIds &&
@@ -1093,6 +1101,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
             val reference = listOf(carry, background, lineage).filter(String::isNotBlank).joinToString("\n")
             val pageIds = remaining.map { it.id }
             val wireEvidence = recoveredEvidence.filterKeys { it in pageIds }
+            val wireClocks = evidenceClocks.filterKeys { it in pageIds }
             val unchangedPage = reviewDispositionPageContextIntact(p) && pageIds == p.batch && pairs.isEmpty()
             val route = if (unchangedPage) reviewDispositionRoute(settings, owner) else null
             val range = route?.let { reviewDispositionRange(p) }
@@ -1124,7 +1133,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                 val evaluated = withTimeout(240_000L) {
                     auditGalaxy(runtime, store, owner, row, disclosed, remaining, reference,
                         ledger, injection, wholeLibrary = p.wholeLibrary, keptReasons = kept.takeIf { p.fullReview }, disclosedTransfers = p.transferCatalog != null,
-                        modelEvidence = modelEvidence.takeIf { route != null }, recoveredEvidence = wireEvidence, beforeDispatch = {
+                        modelEvidence = modelEvidence.takeIf { route != null }, recoveredEvidence = wireEvidence, evidenceClocks = wireClocks, beforeDispatch = {
                             if (p.fullReview) {
                                 // FULL context/lineage is derived from this authorized batch alone.
                                 // No DB transaction is held across the model request.
@@ -1132,6 +1141,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                                     ?: throw ReviewExpired()
                                 if (!reviewOutboundCatalogIntact(row, disclosed, verified.catalogue)) throw ReviewExpired()
                                 if (verified.recoveredEvidence.filterKeys { it in pageIds } != wireEvidence) throw ReviewExpired()
+                                if (verified.evidenceClocks.filterKeys { it in pageIds } != wireClocks) throw ReviewExpired()
                             }
                             GalaxyReviews.lock.withLock {
                                 val live = requireNotNull(current())

@@ -451,7 +451,9 @@ internal class AtomMergeService(
                         statement = row.fact,
                         topic = row.topic?.takeIf { it in evidenceTopics },
                         tags = group.flatMap { it.tags }.distinct(),
-                        occurredAt = group.mapNotNull { it.evidenceAt }.minOrNull(),
+                        // The source's sent time is available from its durable
+                        // CHAT source edge. It is not the date of the fact/event.
+                        occurredAt = null,
                         change = if (group.any { it.ledgerId != null }) "与长期账本对照后保留的聊天原话" else null,
                         sourceKind = evidence.first,
                         sourceRef = evidence.second,
