@@ -112,6 +112,7 @@ import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaAnimationSp
 import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaFramePolicy
 import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaFrameVisibility
 import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaPlaybackReceipt
+import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaPlaybackTimeline
 import me.rerere.rikkahub.ui.pages.software.universe.events.SkyPhenomenonKind
 import me.rerere.rikkahub.ui.pages.software.universe.events.SkyPhenomenonProgress
 import me.rerere.rikkahub.ui.pages.software.universe.events.SkyIdleMotionAllowed
@@ -662,18 +663,15 @@ fun MemoryUniverseScreen(
                 eventProgressState.floatValue = 0f
                 val duration = PhenomenaAnimationSpec.durationMillis(event).coerceAtLeast(1L) * 2L
                 try {
-                    var previousFrame = withFrameNanos { it }
-                    val startedAt = previousFrame
-                    var lastPaint = previousFrame
+                    val timeline = PhenomenaPlaybackTimeline(duration, withFrameNanos { it })
                     while (activeEventId == event.id && !motion.moving && readyOnCurrentFrame()) {
                         val frame = withFrameNanos { it }
                         if (activeEventId != event.id || motion.moving || !readyOnCurrentFrame()) break
                         // Even intermittent/stalling draws cannot hold the
                         // user's idle input indefinitely. Leave it unread.
-                        if (frame - startedAt > (duration * 2L + 400L) * 1_000_000L) break
+                        if (timeline.deadlineExceeded(frame)) break
                         val progress = eventProgressState.floatValue
                         if (playbackReceipt.acknowledged(event.id, progress)) {
-                            lastPaint = frame
                             if (progress >= 1f) {
                                 if (playbackReceipt.completed(event.id)) {
                                     playedEventIds = playedEventIds + event.id
@@ -681,14 +679,12 @@ fun MemoryUniverseScreen(
                                 }
                                 break
                             }
-                            // Advance only after a real draw. A stalled renderer
-                            // must neither skip the effect nor spend the quota.
-                            val elapsedMs = ((frame - previousFrame) / 1_000_000L).coerceIn(1L, 80L)
-                            eventProgressState.floatValue = (progress + elapsedMs.toFloat() / duration).coerceAtMost(1f)
-                        } else if (frame - lastPaint > 400_000_000L) {
+                            // Advance only after a real draw; a slow painter
+                            // still receives the whole acknowledged interval.
+                            eventProgressState.floatValue = timeline.nextAfterPaint(progress, frame)
+                        } else if (timeline.stalledWaitingForPaint(frame)) {
                             break
                         }
-                        previousFrame = frame
                     }
                 } finally {
                     if (activeEventId == event.id) {

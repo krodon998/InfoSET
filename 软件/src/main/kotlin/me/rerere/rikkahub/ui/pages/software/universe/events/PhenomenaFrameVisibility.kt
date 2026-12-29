@@ -42,6 +42,32 @@ class PhenomenaPlaybackReceipt {
     fun completed(id: String): Boolean = acknowledged(id, 1f) && meaningful
 }
 
+/**
+ * Clocks and draws can run at different cadences (30fps render on a 60Hz
+ * Compose clock, software GPU, or dropped draw frames). Accumulate elapsed
+ * time between successful painter acknowledgements, not between outstanding
+ * clock ticks. A non-rendered frame is never a completion receipt.
+ */
+class PhenomenaPlaybackTimeline(durationMillis: Long, private val startedAt: Long) {
+    private val duration = durationMillis.coerceAtLeast(1L)
+    private var lastPaintAt = startedAt
+
+    fun deadlineExceeded(now: Long): Boolean =
+        now - startedAt > (duration * 2L + 400L) * 1_000_000L
+
+    fun stalledWaitingForPaint(now: Long): Boolean =
+        now - lastPaintAt > 400_000_000L
+
+    /** Call only after the painter acknowledged the current requested progress. */
+    fun nextAfterPaint(progress: Float, now: Long): Float {
+        // Retain the full interval even if several clock frames arrived before
+        // this draw. Bound a hitch to a small fraction of a phenomenon.
+        val paintedIntervalMs = ((now - lastPaintAt) / 1_000_000L).coerceIn(1L, 120L)
+        lastPaintAt = now
+        return (progress + paintedIntervalMs.toFloat() / duration).coerceAtMost(1f)
+    }
+}
+
 /** Non-interactive diagnostics: useful for real entry-point rendering tests. */
 val SkyPhenomenonKind = SemanticsPropertyKey<String>("SkyPhenomenonKind")
 val SkyPhenomenonProgress = SemanticsPropertyKey<Float>("SkyPhenomenonProgress")
