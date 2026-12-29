@@ -271,7 +271,7 @@ class AtomSemanticWorkerRoomTest {
             val reopened = GalaxyReviews(context, actor.id, library, galaxy.id)
             val held = requireNotNull(reopened.read())
             assertTrue(held.paused)
-            assertTrue(WorkManager.getInstance(context).getWorkInfosByTag(reopened.tag(held)).await().isEmpty())
+            assertTrue(WorkManager.getInstance(context).getWorkInfosByTagFlow(reopened.tag(held)).first().isEmpty())
             assertEquals(requestsBeforeUndo, endpoint.requests.size)
             for (row in rows) {
                 val restored = atoms.revision(library, row.id)
