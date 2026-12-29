@@ -55,7 +55,7 @@ class V85ReviewHistoryReceiptTest {
                 tags = listOf("偏好"), createdAt = 1L, updatedAt = 1L)
             atoms.insertRevision(AtomRevision(initial, setOf("CHAT" to ref)))
             val galaxy = galaxies.create(library, "阅读", "v85 history synthetic")
-            assertTrue(galaxies.addAtomToGalaxy(id, galaxy.id, "history synthetic"))
+            assertTrue(assignReviewFixture(service, galaxies, library, owner.id.toString(), id, galaxy.id, "history synthetic"))
             val session = GalaxyReviews(context, owner.id, library, galaxy.id)
             for (action in listOf("已更新标签", "已改写", "已移除")) {
                 val row = galaxies.observeAll(library).first().single { it.id == galaxy.id }
@@ -156,7 +156,8 @@ class V85ReviewHistoryReceiptTest {
                 val row = MemoryAtom(id, library, oldTexts[i], sourceKind = "CHAT", sourceRef = ref,
                     sourceExcerpt = messages[i].toText(), createdAt = 1, updatedAt = 1)
                 atoms.insertRevision(AtomRevision(row, setOf("CHAT" to ref)))
-                assertTrue(galaxies.addAtomToGalaxy(id, home.id, "synthetic"))
+                service.assign(library, me.rerere.rikkahub.data.memory.universe.UniverseActor.User, listOf(id), home.id, reason = "synthetic human assignment")
+                assertTrue(db.memoryGalaxyDao().getMembershipsForAtom(id).single().locked)
             }
             val row = galaxies.observeAll(library).first().single { it.id == home.id }
             val session = GalaxyReviews(context, owner.id, library, row.id)

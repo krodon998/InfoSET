@@ -20,6 +20,7 @@ import me.rerere.rikkahub.data.memory.universe.events.EventWatermarkStore
 import me.rerere.rikkahub.data.memory.universe.events.SettingsEventWatermarkStore
 import me.rerere.rikkahub.data.repository.AtomMergeService
 import me.rerere.rikkahub.data.repository.AtomSnapshotStore
+import me.rerere.rikkahub.data.repository.memoryId
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.CrossAppOperationHandlerRegistry

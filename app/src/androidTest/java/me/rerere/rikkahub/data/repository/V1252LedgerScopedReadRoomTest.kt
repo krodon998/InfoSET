@@ -27,6 +27,8 @@ import me.rerere.rikkahub.data.ai.MemoryConsolidator
 import me.rerere.rikkahub.data.ai.galaxyLedgerPath
 import me.rerere.rikkahub.data.datastore.ModelRoutingPolicy
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
+import me.rerere.rikkahub.data.memory.universe.UniverseActor
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MemoryAtom
@@ -46,6 +48,7 @@ class V1252LedgerScopedReadRoomTest {
         val chats = koin.get<ConversationRepository>()
         val atoms = koin.get<AtomicMemoryRepository>()
         val galaxies = koin.get<MemoryGalaxyRepository>()
+        val galaxyService = koin.get<MemoryGalaxyService>()
         val records = koin.get<MemoryRepository>()
         val meter = koin.get<MemoryMeter>()
         val previous = store.awaitLoaded()
@@ -60,6 +63,7 @@ class V1252LedgerScopedReadRoomTest {
         val posts = AtomicInteger(0)
         val gate = CountDownLatch(1)
         val observedEntries = AtomicInteger(0)
+        val observedStatements = java.util.concurrent.atomic.AtomicReference<List<String>>(emptyList())
         val failure = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
         fun line(input: BufferedInputStream) = buildString {
             while (true) { val c = input.read(); require(c >= 0); if (c == 10) break; if (c != 13) append(c.toChar()) }
@@ -77,7 +81,9 @@ class V1252LedgerScopedReadRoomTest {
                     val user = Json.parseToJsonElement(bytes.decodeToString()).jsonObject.getValue("messages").jsonArray
                         .map { it.jsonObject }.last { it["role"] == JsonPrimitive("user") }.getValue("content")
                     val text = if (user is JsonPrimitive) user.content else user.jsonArray.first().jsonObject.getValue("text").jsonPrimitive.content
-                    observedEntries.set(Json.parseToJsonElement(text).jsonObject.getValue("entries").jsonArray.size)
+                    val entries = Json.parseToJsonElement(text).jsonObject.getValue("entries").jsonArray
+                    observedEntries.set(entries.size)
+                    observedStatements.set(entries.map { it.jsonObject.getValue("text").jsonPrimitive.content })
                     posts.incrementAndGet()
                     check(gate.await(30, TimeUnit.SECONDS))
                     val answer = "{\"keep\":[0]}"
@@ -121,9 +127,19 @@ class V1252LedgerScopedReadRoomTest {
                 failure.peek()?.let { throw AssertionError("Local fixture failed", it) }; delay(40)
             } }
             assertEquals(3, observedEntries.get())
-            // A tail member changes after payment but before CAS. Even if the
-            // provider kept only index zero, the complete scope has changed.
-            assertTrue(galaxies.removeAtomFromGalaxy(rows[2].id, source.id))
+            // A tail member changes after payment but before CAS. Move it
+            // explicitly to another active galaxy with the real user transfer
+            // service: ordinary unassign forbids dropping the last home.
+            val tail = rows.single { it.id == allowed.maxOrNull() }
+            assertTrue(observedStatements.get().last().contains(tail.statement))
+            assertFalse(observedStatements.get().first().contains(tail.statement))
+            val live = galaxies.observeAll(library).first().associateBy { it.id }
+            galaxyService.transferMemberships(library, UniverseActor.User, listOf(tail.id), source.id, unrelated.id,
+                live.getValue(source.id).revision, live.getValue(unrelated.id).revision, "synthetic user transfers tail while ledger response is held")
+            val moved = galaxies.observeAll(library).first().associateBy { it.id }
+            assertEquals(allowed - tail.id, moved.getValue(source.id).atomIds.toSet())
+            assertTrue(tail.id in moved.getValue(unrelated.id).atomIds)
+            assertEquals(21, moved.getValue(unrelated.id).atomIds.size)
             gate.countDown()
             val result = job.await()
             assertTrue(result.globalDeferred)
@@ -133,6 +149,18 @@ class V1252LedgerScopedReadRoomTest {
             assertTrue(reads.isNotEmpty())
             assertTrue(reads.all { (count, edges) -> count <= 3 && edges <= 3 })
             assertTrue(reads.any { it.first == 3 && it.second == 3 })
+            assertEquals(23, atoms.getAtoms(library).size)
+            // Positive control is a new explicitly authorized call for the
+            // now-current two-member scope; no stale call was auto-replayed.
+            val freshObservation = LedgerReadObservation()
+            withContext(freshObservation) {
+                koin.get<MemoryConsolidator>().publishScopedReviewStep(library, actor.id, source.id, setOf(source.id)) { allowed - tail.id }
+            }
+            assertEquals(2, posts.get())
+            assertEquals(2, observedEntries.get())
+            assertNotNull(records.getFile(library, galaxyLedgerPath(source.id)))
+            assertTrue(freshObservation.reads().all { (count, edges) -> count <= 2 && edges <= 2 })
+            assertTrue(freshObservation.reads().any { it.first == 2 && it.second == 2 })
             android.util.Log.i("V1252LedgerScopedRead", "libraryRows=23, materialReads=$reads, posts=${posts.get()}")
         } finally {
             gate.countDown()

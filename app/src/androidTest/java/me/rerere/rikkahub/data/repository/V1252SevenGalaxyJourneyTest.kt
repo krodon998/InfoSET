@@ -135,18 +135,19 @@ class V1252SevenGalaxyJourneyTest {
                 // Referenced relation targets already exist when a predecessor is inserted.
                 for (row in rows.asReversed()) {
                     atoms.insertRevision(AtomRevision(row, setOf(AtomicMemoryRepository.CHAT_SOURCE to requireNotNull(row.sourceRef))))
-                    koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>().assign(library,
-                        me.rerere.rikkahub.data.memory.universe.UniverseActor.Auto(actor.id.toString(), "fixture"),
-                        listOf(row.id), catalogueRows[g].id, reason = "seven-galaxy-fixture")
                 }
                 val complete = if (g == 2) {
-                    val shared = groups.getValue(1).last()
-                    koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>().assign(library,
-                        me.rerere.rikkahub.data.memory.universe.UniverseActor.Auto(actor.id.toString(), "fixture"),
-                        listOf(shared.id), catalogueRows[g].id, reason = "seven-galaxy-fixture")
-                    rows + shared
+                    rows + groups.getValue(1).last()
                 } else rows
                 assertEquals(count, complete.size)
+                val memberIds = complete.map { it.id }
+                koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>().assign(library,
+                    me.rerere.rikkahub.data.memory.universe.UniverseActor.Auto(actor.id.toString(), "consolidation"),
+                    memberIds, catalogueRows[g].id, reason = "seven-galaxy-fixture")
+                val memberships = koin.get<me.rerere.rikkahub.data.db.AppDatabase>().memoryGalaxyDao()
+                    .getMembershipsForAtoms(memberIds).filter { it.galaxyId == catalogueRows[g].id }
+                assertEquals(memberIds.toSet(), memberships.map { it.atomId }.toSet())
+                assertTrue(memberships.none { it.locked })
                 groups[g] = complete
             }
             val allBefore = groups.values.flatten().distinctBy { it.id }
