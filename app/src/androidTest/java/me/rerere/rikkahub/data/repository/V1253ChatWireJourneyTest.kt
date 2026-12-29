@@ -7,6 +7,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.single
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
 import me.rerere.ai.agent.*
 import me.rerere.ai.provider.*
@@ -16,6 +18,7 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.ai.ChatRequestFactory
 import me.rerere.rikkahub.data.ai.ContextComposer
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.datastore.ModelRoutingPolicy
 import me.rerere.rikkahub.data.model.*
 import okhttp3.*
@@ -83,7 +86,15 @@ class V1253ChatWireJourneyTest {
                 saveActor()
                 assertTrue(files.writeFile(actor.memoryId, MemoryFile.PREFERENCES_PATH, legacy) is MemoryWriteResult.Success)
                 assertTrue(files.writeFile(actor.memoryId, MemoryFile.PROFILE_PATH, profile) is MemoryWriteResult.Success)
+                val priorHistory = (1..8).flatMap { index ->
+                    listOf(UIMessage.user("Historical fixture chapter $index\n" +
+                        "历史阅读片段记录文字样式与书页留白，供测试完整保留。".repeat(200)),
+                        UIMessage.assistant("Historical reply $index"))
+                }
+                val historyChars = priorHistory.sumOf { it.toText().length }
+                assertTrue("real persisted history ~40K characters", historyChars in 35_000..50_000)
                 var chat = Conversation.ofId(Uuid.random(), assistantId = actor.id)
+                    .updateCurrentMessages(priorHistory)
                 suspend fun request(cue: String, tools: Boolean = false, revokeBeforeDispatch: Boolean = false,
                                     revokeDuringTools: Boolean = false): IntRange {
                     val first = wire.bodies.size
@@ -134,6 +145,7 @@ class V1253ChatWireJourneyTest {
                     assertTrue(clean.all { it["instructions"] == clean.first()["instructions"] })
                     assertTrue(rows.all { it.toString().contains("<runtime_state>") && it.toString().contains("<time_reminder>") })
                     assertTrue(rows.last().toString().contains("Discuss fixture typography in the reading room."))
+                    assertTrue(rows.all { row -> (1..8).all { row.toString().contains("Historical fixture chapter $it") } })
                     assertTrue(rows.last().toString().contains("Consecutive second actual user message."))
                     assertTrue(rows.last().toString().contains("Consecutive third actual user message."))
                     assertTrue(rows.last().toString().contains("Consecutive fourth actual user message."))
@@ -173,7 +185,47 @@ class V1253ChatWireJourneyTest {
                     assertTrue(wire.bodies[midflight.first].toString().contains("Keep headings compact."))
                     assertTrue(midflight.drop(1).all { !wire.bodies[it].toString().contains("Keep headings compact.") })
                     assertEquals(legacy, files.getFile(actor.memoryId, MemoryFile.PREFERENCES_PATH)?.content)
+                    // Read the SAME persisted production WirePrefixTracker evidence which the user sees;
+                    // compare FINAL, unmodified provider JSON, including runtime/time. No hit inferred.
+                    val db = k.get<AppDatabase>().openHelper.readableDatabase
+                    suspend fun receipts(): List<JsonObject> = db.query(
+                        """SELECT prefix_relation,prefix_common_chars,prefix_previous_chars,prefix_current_chars,
+                            prefix_change_kind,prefix_same_tools,prefix_limited,cache_read_reported,cached_tokens
+                            FROM usage_record WHERE conversation_id = ? ORDER BY created_at,id""",
+                        arrayOf(chat.id.toString())
+                    ).use { cursor ->
+                        buildList {
+                            while (cursor.moveToNext()) add(buildJsonObject {
+                                put("relation",cursor.getString(0)); if (!cursor.isNull(1)) put("commonChars",cursor.getLong(1))
+                                if (!cursor.isNull(2)) put("previousChars",cursor.getLong(2))
+                                if (!cursor.isNull(3)) put("currentChars",cursor.getLong(3))
+                                if (!cursor.isNull(4)) put("change",cursor.getString(4))
+                                if (!cursor.isNull(5)) put("sameTools",cursor.getInt(5) == 1)
+                                if (!cursor.isNull(6)) put("limited",cursor.getInt(6) == 1)
+                                put("readReported",cursor.getInt(7) == 1); put("fixtureReadTokens",cursor.getInt(8))
+                            })
+                        }
+                    }
+                    val observed = withTimeout(20_000) {
+                        var result: List<JsonObject>
+                        do { result = receipts(); if (result.size < wire.bodies.size) delay(40) }
+                        while (result.size < wire.bodies.size)
+                        result
+                    }
+                    assertEquals(wire.bodies.size, observed.size)
+                    val cleanReceipts = observed.take(clean.size)
+                    assertTrue(cleanReceipts.first().getValue("relation").jsonPrimitive.content.contains("FIRST_OR_PROCESS_RESTART"))
+                    for ((i, receipt) in cleanReceipts.drop(1).withIndex()) {
+                        assertTrue("$route actual wire prefix request $i: $receipt",
+                            receipt.getValue("commonChars").jsonPrimitive.long >= historyChars - 512)
+                        assertEquals(true,receipt.getValue("sameTools").jsonPrimitive.boolean)
+                        assertEquals(false,receipt.getValue("limited").jsonPrimitive.boolean)
+                    }
+                    assertTrue(observed.all { it.getValue("readReported").jsonPrimitive.boolean &&
+                        it.getValue("fixtureReadTokens").jsonPrimitive.int == 0 })
                     evidence[route] = buildJsonObject {
+                        put("priorHistoryChars", historyChars)
+                        put("actualProductionWireReceipts", JsonArray(observed))
                         put("requests", wire.bodies.size)
                         put("legacyTokensBefore", ContextComposer.estimateTextTokens(legacy))
                         put("sharedPrefixItems", JsonArray(rows.zipWithNext().map { (a,b) ->
