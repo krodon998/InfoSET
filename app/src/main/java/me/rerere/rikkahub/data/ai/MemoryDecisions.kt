@@ -429,18 +429,38 @@ internal class MemoryDecisions(
             // Pre-configuration pages may adopt the current route locally only when the existing
             // content/proof matches; never force a whole paid replay just to upgrade the format.
             val compatible = prior?.configuration == null || prior.configuration == configuration
-            val cached = prior?.takeIf { compatible }?.submitted(entries, basis, false)
+            val historyKey = "completed/$key"
+            val previousPolicy = memoryStamp("delta-v1/$identity/$title/$budget")
+            val historyIndex = resume?.load(historyKey)
+            val verifiedOld = prior?.takeIf { compatible }?.submitted(entries, basis, false)
+            val cached = verifiedOld ?: if (prior != null && prior.configuration == null && historyIndex != null &&
+                    historyIndex.basis == "$previousPolicy/${prior.basis}" && historyIndex.through == historyIndex.refs.size) {
+                migrateLedgerTemperatures(prior, entries, historyIndex.refs,
+                    basisFor = { page -> basisFor(path,title,page,final) }) { required ->
+                    val currentContext = context ?: return@migrateLedgerTemperatures emptyMap()
+                    val ids = required.mapNotNullTo(hashSetOf(),idsByRef::get)
+                    val rows = atoms.visibleAtomsById(library,ids)
+                    val edges = atoms.ledgerSourceEdges(library,ids)
+                    val variants = mutableMapOf<String,Set<String>>()
+                    val live = GalaxyReviews(currentContext,actor.id,library,"ledger-source-proof")
+                        .liveLedgerSources(rows,edges,true,variants)
+                    required.mapNotNull { ref ->
+                        val id = idsByRef[ref] ?: return@mapNotNull null
+                        // A concurrent permission/source edit cannot gain a match through a historical index.
+                        if (live[id] == null || live[id] != facts[id]?.sourceProof) return@mapNotNull null
+                        variants[id]?.let { ref to it }
+                    }.toMap()
+                }
+            } else null
             if (authorizedAtomIds != null) checkScopedInputs(sourceGalaxyId, final)
             // Never stamp a sibling's prior report as newly reviewed, or discard a
             // newer in-flight cursor belonging to that galaxy's own review.
             if (sibling && cached != null) return cached
-            val historyKey = "completed/$key"
-            val previousPolicy = memoryStamp("delta-v1/$identity/$title/$budget")
             val policy = memoryStamp("delta-v2/$previousPolicy/$configuration")
             val inputKeys = entries.map { memoryStamp(it.ref + it.context + (it.sourceProof?.let { stamp -> "\u0000$stamp" } ?: "")) }
             val proposed = cached ?: run {
                 val remembered = prior?.refs.orEmpty().toSet()
-                val history = resume?.load(historyKey)?.takeIf {
+                val history = historyIndex?.takeIf {
                     prior != null && compatible && it.through == it.refs.size &&
                         (it.basis == "$policy/${prior.basis}" || prior.configuration == null && it.basis == "$previousPolicy/${prior.basis}")
                 }
@@ -456,6 +476,11 @@ internal class MemoryDecisions(
                     if (delta == null) "" else "/delta/${history?.basis}")
                 var completedDispatch: String? = null
                 val saved = resume?.load(key)?.let { cursor ->
+                    // Do not mix paid selections from two configurations or restart paid pages.
+                    // The old cursor remains intact for resumption under its original settings.
+                    check(cursor.configuration == null || cursor.configuration == configuration) {
+                        "账本整理途中更换了模型或处理配置；已保留断点，不会自动重付。请恢复此前配置继续"
+                    }
                     if (delta == null && cursor.basis != checkpointBasis && cursor.basis == memoryStamp(basis + old?.version + prefix.legacy()))
                         cursor.copy(basis = checkpointBasis) else cursor
                 }
@@ -464,17 +489,18 @@ internal class MemoryDecisions(
                     ordered else rollLedger(ordered, budget, resume = saved, basis = checkpointBasis, turn = turn,
                     winnerMetadataBudget = if (aggregate) maxOf(6500, budget) else maxOf(3000, budget * 4 / 5),
                     save = { cursor ->
-                        resume?.save(key, cursor)
+                        resume?.save(key, cursor.copy(configuration = configuration))
                         completedDispatch?.let { resume?.clearDispatch(it) }
                         completedDispatch = null
                     }) { page ->
                     check(checkOwner().memoryLedgerCapacity.normalized() == capacity) { "账本容量已变化，请重新整理" }
                     val dispatchKey = ledgerPageDispatchKey(key, checkpointBasis, page)
-                    val result = select(actor, prefix, path, title, page, budget, final, reviewTarget, dispatchKey) {
+                    val result = select(actor, prefix, path, title, page, budget, final, reviewTarget, dispatchKey, configuration) {
                         checkConfiguration(final)
                         checkScopedInputs(sourceGalaxyId, final)
                         verifyDisclosedPage(page)
                     }
+                    checkConfiguration(final)
                     checkScopedInputs(sourceGalaxyId, final)
                     verifyDisclosedPage(page)
                     completedDispatch = dispatchKey
@@ -669,7 +695,7 @@ internal class MemoryDecisions(
     private suspend fun select(
         actor: Assistant, prefix: MemoryStagePromptParts, path: String, title: String,
         facts: List<LedgerFact>, budget: Int, final: Boolean, reviewTarget: String? = null,
-        dispatchKey: String,
+        dispatchKey: String, configuration: String,
         beforeRequest: suspend () -> Unit = {},
     ): List<Int> {
         val settings = store.awaitLoaded()
@@ -694,7 +720,8 @@ internal class MemoryDecisions(
         // Saved before provider invocation. A process death or transport failure
         // remains uncertain and must never silently start a new billed request.
         resume?.loadDispatch(dispatchKey)?.let { saved ->
-            if (saved.requestStamp != requestStamp || saved.selected == null)
+            if (saved.requestStamp != requestStamp || saved.selected == null ||
+                saved.configuration != null && saved.configuration != configuration)
                 throw LedgerDispatchUnconfirmed(requireNotNull(resume), dispatchKey, saved)
             require(saved.selected.all { it in facts.indices } && saved.selected.distinct() == saved.selected)
             beforeRequest()
@@ -722,7 +749,7 @@ internal class MemoryDecisions(
                     } catch (blocked: Throwable) {
                         throw ScopedLedgerDispatchBlocked(blocked)
                     }
-                    resume?.saveDispatch(dispatchKey, LedgerDispatchReceipt(requestStamp, attemptId = task))
+                    resume?.saveDispatch(dispatchKey, LedgerDispatchReceipt(requestStamp, attemptId = task, configuration = configuration))
                     marked = true
                     val raw = prepared.provider.generateText(prepared.providerSetting,
                         listOf(UIMessage.system(prompt), UIMessage.user(input.toString())), params).message.toText()
@@ -730,7 +757,7 @@ internal class MemoryDecisions(
                     val result = selectedOrdinals(raw, facts.size)
                     // Record the verified selection before the independent routing
                     // commit and before moving the ledger cursor.
-                    resume?.saveDispatch(dispatchKey, LedgerDispatchReceipt(requestStamp, result, attemptId = task))
+                    resume?.saveDispatch(dispatchKey, LedgerDispatchReceipt(requestStamp, result, attemptId = task, configuration = configuration))
                     result
                 })
         } catch (failure: Throwable) {

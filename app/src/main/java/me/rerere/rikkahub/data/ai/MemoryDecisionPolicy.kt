@@ -146,12 +146,13 @@ internal fun selectedOrdinals(raw: String, count: Int): List<Int> {
 }
 
 @kotlinx.serialization.Serializable
-internal data class LedgerCursor(val basis: String, val through: Int, val refs: List<String>)
+internal data class LedgerCursor(val basis: String, val through: Int, val refs: List<String>, val configuration: String? = null)
 
 /** Opaque receipt for one exact ledger request. Null selection means the
  * caller cannot know whether a provider accepted the request. No raw text saved. */
 @kotlinx.serialization.Serializable
-internal data class LedgerDispatchReceipt(val requestStamp: String, val selected: List<Int>? = null, val attemptId: String = "")
+internal data class LedgerDispatchReceipt(val requestStamp: String, val selected: List<Int>? = null, val attemptId: String = "",
+    val configuration: String? = null)
 
 @kotlinx.serialization.Serializable
 internal data class ScopedLedgerHold(val key: String, val receipt: LedgerDispatchReceipt, val confirmed: Boolean = false)
