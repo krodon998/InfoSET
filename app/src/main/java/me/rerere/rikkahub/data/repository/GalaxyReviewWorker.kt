@@ -408,7 +408,7 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
         }
     }
 
-    // Called under the review lock after a confirmed edit or undo. A paused review stays paused.
+    // Called under the review lock after an explicitly confirmed edit. A paused review stays paused.
     suspend fun saveAfterEdit(value: ReviewProgress, home: DaddyHomeRepository) {
         if (!value.done) {
             val old = requireNotNull(read())
@@ -422,6 +422,20 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
             expiresAt = System.currentTimeMillis() + 86_400_000L)
         save(updated)
         enqueue(updated)
+    }
+
+    /** Undo restores a local receipt. It is not consent to buy a new ledger or
+     * decision request. Keep the changed scope resumable at the same cursor;
+     * the normal explicit Continue action rechecks permission and budget. */
+    fun saveAfterUndo(value: ReviewProgress) {
+        val old = requireNotNull(read())
+        check(old.run == value.run && (old.done || old.paused))
+        val updated = if (old.done) value.copy(
+            paused = true, pauseRequested = false, failure = "", pendingDecision = true,
+            decisionSteps = 0, globalDecisionDeferred = false,
+            generation = old.generation + 1, editGeneration = old.editGeneration + 1,
+        ) else value.copy(paused = true, pauseRequested = false, editGeneration = old.editGeneration + 1)
+        save(updated)
     }
 
     /** Caller holds GalaxyReviews.lock; do not enqueue or grant any paid work

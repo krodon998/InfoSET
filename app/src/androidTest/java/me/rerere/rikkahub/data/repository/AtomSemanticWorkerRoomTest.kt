@@ -253,13 +253,26 @@ class AtomSemanticWorkerRoomTest {
             val merge = koin.get<AtomMergeService>()
             val service = koin.get<MemoryGalaxyService>()
             val db = koin.get<AppDatabase>()
+            val requestsBeforeUndo = endpoint.requests.size
             GalaxyReviews.lock.withLock {
                 assertEquals(report, session.read())
                 val restored = db.withTransaction {
                     report.undoReviewedMergeOrMove(item, session, merge, atoms, service, db, library)
                 }
-                session.saveAfterEdit(restored, home)
+                session.saveAfterUndo(restored)
+                val held = requireNotNull(session.read())
+                assertTrue(held.paused)
+                assertTrue(held.pendingDecision)
+                assertFalse(held.done)
+                assertEquals(report.run, held.run)
             }
+            // Reopen the same durable checkpoint as the history screen does.
+            // An undo must not queue a paid ledger refresh or silently regrant.
+            val reopened = GalaxyReviews(context, actor.id, library, galaxy.id)
+            val held = requireNotNull(reopened.read())
+            assertTrue(held.paused)
+            assertTrue(WorkManager.getInstance(context).getWorkInfosByTag(reopened.tag(held)).await().isEmpty())
+            assertEquals(requestsBeforeUndo, endpoint.requests.size)
             for (row in rows) {
                 val restored = atoms.revision(library, row.id)
                 assertEquals(before.getValue(row.id).atom.statement, restored.atom.statement)
@@ -268,7 +281,12 @@ class AtomSemanticWorkerRoomTest {
             assertEquals(rows.map { it.id }.toSet(), galaxies.observeAll(library).first().single { it.id == galaxy.id }.atomIds.toSet())
         } finally {
             WorkManager.getInstance(context).cancelUniqueWork(session.name).await()
-            session.read()?.let { p -> session.clear(p.run); home.revoke(DaddyCapability.MEMORY_WRITE, "GALAXY_REVIEW", p.run) }
+            session.read()?.let { p ->
+                // Do not mask an earlier behavioral assertion with a cleanup failure.
+                if (!p.paused && !p.done) session.save(p.pauseWith())
+                session.clear(p.run)
+                home.revoke(DaddyCapability.MEMORY_WRITE, "GALAXY_REVIEW", p.run)
+            }
             records.deleteFilesOfAssistant(library); galaxies.deleteAll(library); endpoint.close()
         }
     }

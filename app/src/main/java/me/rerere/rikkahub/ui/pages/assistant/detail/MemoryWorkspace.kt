@@ -1573,12 +1573,12 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                                                                 shown.undoReviewedMergeOrMove(item, session, merge, repository, service, db, library)
                                                             }
                                                         }
-                                                        session.saveAfterEdit(restored, home)
+                                                        session.saveAfterUndo(restored)
                                                         }
                                                     }
                                                 }
                                             }
-                                            status = "已恢复原有记忆和归属"
+                                            status = "已恢复原有记忆和归属，未重新发起模型请求"
                                         }
                                     }) { Text("撤回") }
                                 }
@@ -1800,6 +1800,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                 p.paused && p.scopedLedgerHold != null -> "核对账本中断"
                 p.paused && p.uncertainWork != null -> "核对中断"
                 p.failure.isNotBlank() -> "继续重试"
+                p.paused && p.fullReview && p.readyForDecision -> "继续更新星系账本"
                 else -> "继续整理"
             }) }
             if (changes.isNotEmpty()) FilledTonalButton(
