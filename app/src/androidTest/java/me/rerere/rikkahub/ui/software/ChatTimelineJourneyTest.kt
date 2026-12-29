@@ -1726,6 +1726,121 @@ class ChatTimelineJourneyTest {
     }
 
     @Test
+    fun usageLineOpensScrollableExistingDetailsAndRealWireReceipts() {
+        // Synthetic persisted receipts, never an outbound request or a real account.
+        val koin = GlobalContext.get()
+        val store = koin.get<SettingsStore>()
+        val old = runBlocking { store.awaitLoaded() }
+        val db = koin.get<AppDatabase>()
+        val facts = koin.get<me.rerere.rikkahub.data.runtime.RuntimeFactStore>()
+        val taskId = "v1253-usage-${Uuid.random()}"
+        val attemptIds = listOf("$taskId/1", "$taskId/2")
+        val prompt = 66_463
+        val completion = 696
+        val cached = 2560
+        val latest = me.rerere.ai.core.TokenUsage(promptTokens = prompt, completionTokens = completion,
+            cachedTokens = cached, cacheReadReported = true, cacheWriteReported = true)
+        val original = UIMessage.assistant("合成测试：用量与缓存入口。")
+            .copy(runtimeTaskId = taskId, usage = latest.copy(promptTokens = 131_712),
+                lastUsage = latest, stepCount = 2, finishedAt = kotlinx.datetime.LocalDateTime(2026, 12, 30, 0, 0, 5),
+                createdAt = kotlinx.datetime.LocalDateTime(2026, 12, 30, 0, 0), generationTimeMs = 5000)
+        val chat = Conversation.ofId(Uuid.random(), assistantId = old.assistantId)
+            .updateCurrentMessages(listOf(original))
+        val recordIds = mutableListOf<Long>()
+        try {
+            runBlocking {
+                store.update { it.copy(displaySetting = it.displaySetting.copy(showTokenUsage = true)) }
+                val operation = me.rerere.rikkahub.data.datastore.ModelOperation.CHAT
+                val task = me.rerere.rikkahub.data.runtime.RuntimeTaskExecution(taskId, operation, "step-2",
+                    me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.COMPLETED,
+                    me.rerere.rikkahub.data.runtime.ModelRoutingSnapshot(operation, 1L, 1L, emptyList(), 1000L),
+                    createdAt = 1000L, updatedAt = 7000L, conversationId = chat.id)
+                for ((i, id) in attemptIds.withIndex()) {
+                    val start = 1000L + i * 3000L
+                    val actual = "synthetic-receipt-model-with-a-very-long-name-for-wrapping-test"
+                    val attempt = me.rerere.rikkahub.data.runtime.ModelAttemptFact(id, taskId, "step-${i + 1}", i + 1,
+                        providerId = "synthetic", modelId = "synthetic-model", modelName = actual,
+                        status = me.rerere.rikkahub.data.runtime.ModelAttemptStatus.RUNNING,
+                        decisionReason = "fixture", startedAt = start)
+                    facts.recordAttemptStarted(task, attempt, "本机合成回执", actual)
+                    facts.recordProviderEvidence(id, me.rerere.ai.ui.ModelCallEvidence(
+                        configuredModel = actual, requestedModel = actual, actualModel = actual,
+                        actualModelEvidenceSource = "fixture", responseId = "synthetic-response-$i", attemptId = id,
+                        timestampEpochMillis = start))
+                    val row = db.usageRecordDao().insert(me.rerere.rikkahub.data.db.entity.UsageRecordEntity(
+                        createdAt = start, source = "CHAT", providerId = "synthetic", modelId = "synthetic-model",
+                        modelName = actual, assistantId = old.assistantId.toString(), conversationId = chat.id.toString(),
+                        promptTokens = if (i == 0) 65_249 else prompt, completionTokens = completion,
+                        cachedTokens = if (i == 0) 0 else cached, durationMs = 3000L,
+                        cacheReadReported = true, cacheWriteReported = i != 0,
+                        prefixRelation = if (i == 0) "WIRE/FIRST_OR_PROCESS_RESTART/CHATGPT_RESPONSES/API_DEFAULT" else
+                            "WIRE/SAME_TURN/CHATGPT_RESPONSES/EXPLICIT_12H_SENT",
+                        prefixSameSegment = if (i == 0) null else true,
+                        prefixCommonChars = if (i == 0) null else 25_600,
+                        prefixPreviousChars = 65_249, prefixCurrentChars = prompt,
+                        prefixChangeKind = if (i == 0) null else "TOOLS_CHANGED", prefixSameTools = if (i == 0) null else false))
+                    recordIds += row
+                    facts.linkUsage(id, row, null, me.rerere.rikkahub.data.runtime.RuntimeBillingSource.SUBSCRIPTION)
+                    facts.finishAttempt(id, me.rerere.rikkahub.data.runtime.ModelAttemptStatus.SUCCEEDED, null, start + 3000)
+                }
+            }
+            withPrimaryChat(chat) {
+                val usage = hasTestTag("chat.message.usage/${original.id}")
+                awaitNode(usage)
+                compose.onNode(usage).performScrollTo()
+                val row = compose.onNode(usage).fetchSemanticsNode().boundsInRoot
+                // Four separate accessible values remain in one row in the real chat layout.
+                val values = compose.onAllNodes(hasAnyAncestor(usage) and
+                    (hasContentDescription("2 步") or hasContentDescription("生成速度", substring = true) or
+                        hasContentDescription("末次有回执请求上下文占用", substring = true) or
+                        hasContentDescription("末次缓存读取", substring = true)), useUnmergedTree = true)
+                    .fetchSemanticsNodes()
+                assertEquals(4, values.size)
+                assertTrue(values.all { kotlin.math.abs(it.boundsInRoot.center.y - row.center.y) < 4f })
+                captureJourneyWindow("v1253-usage-line.png")
+                compose.onNode(usage).performClick()
+                awaitNode(hasTestTag("chat.message.detail.calls"))
+                compose.onNode(hasText("消息详情")).assertIsDisplayed()
+                compose.onNode(hasText("用量")).assertIsDisplayed()
+                val attempt2 = hasTestTag("chat.usage.attempt/${attemptIds[1]}")
+                awaitNode(attempt2)
+                compose.onNode(hasText("首次差异")).assertDoesNotExist()
+                compose.onNode(attempt2).performScrollTo().performClick()
+                val prefix = hasText("实际请求相同文本前缀")
+                compose.onNode(prefix).performScrollTo().assertIsDisplayed()
+                val fmt = java.text.NumberFormat.getIntegerInstance()
+                compose.onNode(hasText("至少 ${fmt.format(25600)} 字符 / 前次 ${fmt.format(65249)}")).assertExists()
+                compose.onNode(hasText("首次差异")).performScrollTo().assertIsDisplayed()
+                compose.onNode(hasText("工具定义变化（可能影响此前缀）")).assertExists()
+                compose.onNode(hasText("工具定义比较")).performScrollTo().assertIsDisplayed()
+                compose.onNode(hasText("已变")).assertExists()
+                compose.onNode(hasText("实际发送缓存设置")).performScrollTo().assertIsDisplayed()
+                compose.onNode(hasText("显式 12 小时（已发送；非命中回执）")).assertExists()
+                compose.onNode(prefix).performScrollTo()
+                captureJourneyWindow("v1253-usage-wire-detail.png")
+                compose.onNode(attempt2).performScrollTo().performClick()
+                compose.onNode(prefix).assertDoesNotExist()
+                // Existing raw and original-content paths are still the same sheet.
+                compose.onNode(hasContentDescription("关闭消息详情")).performClick()
+                val bubble = hasText(original.toText())
+                awaitNode(bubble)
+                compose.onNode(bubble).performTouchInput { doubleClick() }
+                awaitNode(hasText("原始内容"))
+                compose.onNode(hasContentDescription("查看调用详情和原始结构")).performClick()
+                awaitNode(attempt2)
+                compose.onNode(hasText("原始结构")).performClick()
+                awaitNode(hasText("复制 JSON"))
+            }
+        } finally {
+            runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+                db.openHelper.writableDatabase.execSQL("DELETE FROM runtime_model_attempt_fact WHERE task_id = ?", arrayOf(taskId))
+                recordIds.forEach { id -> db.openHelper.writableDatabase.execSQL("DELETE FROM usage_record WHERE id = ?", arrayOf(id)) }
+                store.update { old }
+            }
+        }
+    }
+
+    @Test
     fun longPressAssistantBubbleAndCorrectWithoutModel() {
         val koin = GlobalContext.get()
         val store = koin.get<SettingsStore>()

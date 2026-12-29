@@ -16,6 +16,16 @@ import org.junit.Test
 
 class ChatMessageDetailSnapshotTest {
     @Test
+    fun `old cumulative usage is not represented as a confirmed last request`() {
+        val usage = TokenUsage(promptTokens = 379386, completionTokens = 300, cachedTokens = 2560)
+        val multi = UIMessage.assistant("fixture").copy(usage = usage, stepCount = 8)
+        assertEquals(null, multi.confirmedLastUsage(null))
+        assertEquals(null, multi.toChatMessageDetailSnapshot(null).lastUsage)
+        assertEquals(usage, multi.toChatMessageDetailSnapshot(null).totalUsage)
+        assertEquals(usage, multi.copy(stepCount = 1).confirmedLastUsage(null))
+    }
+
+    @Test
     fun `copy detail edit and history agree on identical paragraphs in a later part`() {
         val raw = "重复\r\n\r\n重复"
         val message = UIMessage(

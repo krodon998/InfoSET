@@ -71,6 +71,16 @@ class MemoryUniverseV85ReviewScopeComposeTest {
                 })
             }
         }
+        val row = compose.onNodeWithTag("memory.review.scope.row").fetchSemanticsNode().boundsInRoot
+        val widths = GalaxyReviewMode.entries.map { item ->
+            compose.onNodeWithTag("memory.review.scope/${item.name}").fetchSemanticsNode().boundsInRoot
+        }
+        widths.forEach { bounds ->
+            assertEquals(widths.first().width, bounds.width, 1f)
+            assertEquals(widths.first().height, bounds.height, 1f)
+        }
+        assertEquals(row.left, widths.first().left, 1f)
+        assertEquals(row.right, widths.last().right, 1f)
         compose.onNodeWithTag("memory.review.scope/INCREMENTAL").assertIsSelected()
         compose.onNodeWithTag("memory.review.scope/FULL_GALAXY").performClick().assertIsSelected()
         compose.onNodeWithText("更新").performClick()
@@ -126,7 +136,18 @@ class MemoryUniverseV85ReviewScopeComposeTest {
         }
         compose.onNodeWithTag("memory.review.scope/FULL_LIBRARY").performClick().assertIsSelected()
         compose.onNodeWithTag("memory.review.page").assertIsDisplayed()
+        val row = compose.onNodeWithTag("memory.review.scope.row").fetchSemanticsNode().boundsInRoot
+        val cells = GalaxyReviewMode.entries.map { item ->
+            compose.onNodeWithTag("memory.review.scope/${item.name}").fetchSemanticsNode().boundsInRoot
+        }
+        cells.forEach { bounds ->
+            assertEquals(cells.first().width, bounds.width, 1f)
+            assertEquals(cells.first().height, bounds.height, 1f)
+        }
+        assertEquals(row.left, cells.first().left, 1f)
+        assertEquals(row.right, cells.last().right, 1f)
         capture("InfoSET-V85-production-review-scope")
+        captureJourneyWindow("v1253-review-scope.png")
         compose.onNodeWithText("更新").performClick()
         compose.onNodeWithTag("memory.review.scope.confirm").assertIsDisplayed()
         compose.waitUntil(8_000) {

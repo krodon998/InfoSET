@@ -22,6 +22,7 @@ import me.rerere.rikkahub.ui.pages.software.localPageTravel
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -733,11 +734,13 @@ internal fun me.rerere.rikkahub.data.repository.ReviewBatchTiming.observedLabel(
 @Composable
 internal fun GalaxyReviewScopePicker(mode: GalaxyReviewMode, enabled: Boolean,
     libraryBusy: Boolean = false, select: (GalaxyReviewMode) -> Unit) {
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).testTag("memory.review.scope.row"),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         GalaxyReviewMode.entries.forEach { item ->
-            FilterChip(mode == item, { select(item) }, { Text(item.label) },
-                enabled = enabled && item.canStartWhileLibraryBusy(libraryBusy),
-                modifier = Modifier.testTag("memory.review.scope/" + item.name))
+            FilterChip(mode == item, { select(item) }, {
+                Text(item.label, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+            }, enabled = enabled && item.canStartWhileLibraryBusy(libraryBusy),
+                modifier = Modifier.weight(1f).fillMaxHeight().testTag("memory.review.scope/" + item.name))
         }
     }
     Text(when (mode) {

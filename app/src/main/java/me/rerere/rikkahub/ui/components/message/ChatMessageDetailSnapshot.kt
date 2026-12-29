@@ -59,7 +59,7 @@ internal fun UIMessage.toChatMessageDetailSnapshot(
         durationMillis = runtime?.attempts?.sumOf { it.usage?.durationMs ?: 0L }?.takeIf { it > 0 } ?: duration,
         estimatedCostMicros = if (runtime != null) runtime.estimatedCostMicros else estimatedCostMicros,
         totalUsage = runtime?.totalUsage ?: usage,
-        lastUsage = selectedAttempt?.usage?.usage ?: lastRequestUsage(),
+        lastUsage = confirmedLastUsage(runtime),
         contextBlocks = if (runtime != null) selectedAttempt?.contextBlocks.orEmpty() else contextBlocks,
         rawJson = JsonInstant.encodeToString(this),
         runtimeTaskId = runtimeTaskId,
@@ -68,3 +68,8 @@ internal fun UIMessage.toChatMessageDetailSnapshot(
         hasUnknownCost = runtime?.hasUnknownCost == true,
     )
 }
+
+/** Legacy multi-step totals must never be shown as a confirmed individual request. */
+internal fun UIMessage.confirmedLastUsage(runtime: RuntimeTaskDetail?): TokenUsage? =
+    runtime?.attempts?.lastOrNull { it.usage?.usage != null }?.usage?.usage
+        ?: lastUsage ?: usage?.takeIf { stepCount == 1 }
