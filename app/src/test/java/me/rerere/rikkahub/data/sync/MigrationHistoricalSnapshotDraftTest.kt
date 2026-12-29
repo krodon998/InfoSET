@@ -97,6 +97,66 @@ class MigrationHistoricalSnapshotDraftTest {
         assertFalse(runCatching { bundle.groups(UUID.randomUUID().toString()) }.isSuccess)
     }
 
+    @Test fun everyRegisteredHistoricalDomainHasARealOldSerializerFixture() = fixture { f ->
+        val rr = "$record.snapshot"
+        val review = """{"run":"run","source":"source","revision":1,"ids":[],"offset":0,"portion":16}"""
+        val atom = """{"atom":{"id":"atom","memoryId":"memory","statement":"fixture","createdAt":1,"updatedAt":2},"sources":[]}"""
+        val legacy = linkedMapOf(
+            "vault-source-links/$rr" to """{"refs":["fixture"]}""",
+            "removed-windows/$rr" to """{"conversation":{"id":"$record","assistantId":"$actor","messageNodes":[]},"favorites":[]}""",
+            "removed-windows/attachments/$rr" to """{"key":"$record","owner":"$actor","window":"$record","digest":"fixture","urls":[]}""",
+            "archive-rollback/$rr" to """{"owner":"$actor","conversationId":"$record","batchId":"batch","layout":[],"removed":[]}""",
+            "chat-outbox-v1/$rr" to """{"window":"$record","pending":[],"receipts":[{"requestId":"request","event":"archived","at":1}]}""",
+            "compression-leases-v1/$rr" to """{"id":"lease","sourceDigest":"digest","boundaryId":"boundary","runtimeTaskId":"task"}""",
+            "cache-keepalive-consent-v1/$rr" to """{"taskId":"t","window":"w","providerId":"p","model":"m","expectedAt":12345,"budgetMicros":90}""",
+            "grants/${fixed("tool-grants-v1")}" to """{"keys":[],"audit":["declined"]}""",
+            "memory-meter/${fixed("memory-spending-v1")}" to """{"charges":[]}""",
+            "atom-queue/$rr" to """{"receipts":["fact"],"confirmedResendBasis":"must-not-carry"}""",
+            "galaxy-reviews/$rr" to review,
+            "galaxy-reviews/origins/$rr" to """{"anchors":{"id":{"basis":"basis","original":"source"}}}""",
+            "galaxy-reviews/completed/$rr" to """{"policy":"policy","stamps":{"id":"version"}}""",
+            "galaxy-reviews/history-index/$rr" to """{"runs":["run"]}""",
+            "galaxy-reviews/history/$actor/$rr" to review,
+            "galaxy-reviews/dispositions/$actor/$rr" to """{"basis":"basis","retained":{"a":"user_kept"}}""",
+            "memory-ledger-cursors/$rr" to """{"basis":"basis","through":0,"refs":["fact"]}""",
+            "memory-ledger-cursors/dispatch/$rr" to """{"requestStamp":"stamp","selected":null,"attemptId":"attempt"}""",
+            "official-reviews/${fixed("official-background-review-v1")}" to """{"rows":[{"id":"id","owner":"owner","task":"task","source":"src","provider":"provider","modelRecord":"mr","model":"m","configuration":"SECRET_CONFIG_HASH","access":"SECRET_ACCESS_HASH","window":"w","limit":1,"approvedUSD":1.0,"created":1,"state":"WAITING","reservedUSD":0.02}]}""",
+            "fixed-local-actions/${fixed("fixed-local-actions-v1")}" to """{"plans":{}}""",
+            "atom-revisions/$rr" to """{"before":$atom,"after":$atom}""",
+            "galaxy-transfers/$rr" to """{"library":"l","actor":"a","source":"x","target":"y","before":[],"after":[]}""",
+            "atom-merges/$rr" to """{"before":{},"after":{}}""",
+            "segment-revisions/$rr" to """{"library":"l","path":"p","before":"old","afterVersion":"v"}""",
+            "segment-revisions/groups/$rr" to """{"library":"l","changes":[]}""",
+            "graph-edge-revisions/$rr" to """{"library":"l","actor":"a","key":"e","before":null,"after":null}""",
+            "safe-settings-revisions/$actor/$rr" to """{"actor":"$actor","before":{},"after":{}}""",
+            "github-binding-revisions/$actor/$rr" to """{"actor":"$actor","accountId":3,"before":[],"after":[]}""",
+            "github-file-revisions/$rr" to """{"actor":"$actor","binding":"b","account":1,"repository":"r","prefix":"p","branch":"br","before":"old","after":"new"}""",
+            "now-revisions/$actor/$rr" to gzip("""{"actor":"$actor","action":"edit","before":[],"after":[]}"""),
+            "favorite-revisions/$actor/$rr" to """{"actor":"$actor","before":[],"after":[]}""",
+            "task-revisions/$actor/$rr" to """{"actor":"$actor","action":"complete","before":[],"after":[]}""",
+            "activity-policy-revisions/$actor/$rr" to """{"actor":"$actor","before":{"enabled":false},"after":{"enabled":true}}""",
+            "project-revisions/$rr" to """{"actor":"$actor","conversation":"$record","before":null,"after":null}""",
+            "project-revisions/batch/$rr" to """{"actor":"$actor","entries":[]}""",
+            "routing-revisions/$rr" to """{"actor":"$actor","operation":"CHAT","before":null,"after":null}""",
+            "workspace-text-batches/$actor/$rr" to """{"workspaceId":"$actor","before":[{"path":"file.txt","text":"old"}],"after":[]}""",
+        )
+        legacy.forEach { (p, value) -> f.put(p, value) }
+        f.put("runtime/runtime-state.json", """{"tasks":[],"attempts":[],"tools":[]}""", false)
+        f.put("local-vault-write-receipts-v1/$record", "$record|intent/false||0")
+        val capture = capture(f)
+        assertTrue(capture.report.toString(), capture.report.complete)
+        val all = capture.groups(generation).map(::unpack)
+        assertEquals(legacy.size + 2, all.size)
+        assertEquals(all.size, all.map { it.domain }.distinct().size)
+        assertTrue(capture.report.domainCounts.values.all { it == 1 })
+        val official = all.single { it.domain == "M326.official-review" }.facts.toString()
+        assertFalse(official.contains("SECRET_ACCESS_HASH"))
+        assertFalse(official.contains("SECRET_CONFIG_HASH"))
+        assertTrue(official.contains("0.02"))
+        assertFalse(all.single { it.domain == "M322.atom-cursor-history" }.facts.toString().contains("must-not-carry"))
+        assertEquals("NO_REPLAY", all.single { it.domain == "M323.review-progress" }.facts["activation"]!!.jsonPrimitive.content)
+    }
+
     @Test fun refusesUnknownSchemaPartialAtomicFilesAndUnclassifiedStore() = fixture { f ->
         f.put("vault-source-links/$record.snapshot", """{"refs":[],"futureField":"unknown"}""")
         f.put("atom-queue/$record.snapshot.new", """{}""")

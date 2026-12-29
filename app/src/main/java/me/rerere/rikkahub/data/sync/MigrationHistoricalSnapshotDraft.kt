@@ -192,7 +192,7 @@ internal object MigrationHistoricalSnapshotDraft {
     ))
     private fun historicalOfficialReviews(obj: JsonObject) = buildJsonObject {
         put("historicalRows", JsonArray((obj["rows"] as? JsonArray ?: JsonArray(emptyList())).map {
-            objWithout(it.jsonObject, "access")
+            objWithout(it.jsonObject, "access", "configuration")
         }))
         put("activation", "REAUTH_REQUIRED")
     }
@@ -301,7 +301,7 @@ internal object MigrationHistoricalSnapshotDraft {
         val blockers = linkedMapOf<Blocker, Int>()
         fun block(b: Blocker) { blockers[b] = (blockers[b] ?: 0) + 1 }
         val records = mutableListOf<Record>()
-        val domainCounts = linkedMapOf<String, Int>()
+        val domainCounts = specs.associate { it.domain to 0 }.toMutableMap()
         var sourceCount = 0
         var recognizedCount = 0
         var backupOnlyCount = 0
