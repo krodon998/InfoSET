@@ -22,6 +22,9 @@ import kotlinx.serialization.json.*
 import me.rerere.ai.agent.*
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.*
+import me.rerere.ai.provider.providers.openai.OpenAIProvider
+import okhttp3.OkHttpClient
+import okhttp3.Dns
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.ai.*
 import me.rerere.rikkahub.data.datastore.ModelRoutingPolicy
@@ -70,6 +73,8 @@ class V1252FirstNightTest {
         val wmgr = WorkManager.getInstance(ctx)
         val round = UUID.randomUUID().toString()
         val s = NightServer()
+        val manager = k.get<ProviderManager>()
+        val previousOpenAI = manager.getProvider("openai")
         val reviews = mutableListOf<GalaxyReviews>()
         val originals = mutableListOf<Conversation>()
         val snapshots = mutableListOf<AtomRevision>()
@@ -207,6 +212,8 @@ class V1252FirstNightTest {
             s.errors.peek()?.let { throw AssertionError("Unexpected provider request",it) }
         }
         try {
+            // Install the locked transport before selecting its synthetic account in real settings.
+            manager.registerProvider("openai", OpenAIProvider(s.client,ctx))
             scopedReviewsAndDecision(); driveNight(); freshChatAndReuse(); verifyPreservationAndAccounting()
             passed = true; mark("completed")
         } finally {
@@ -230,7 +237,11 @@ class V1252FirstNightTest {
                 evidence.writeText(out.toString()); println(out)
                 wmgr.cancelUniqueWork("idle-atoms/$window").await()
                 for (r in reviews) wmgr.cancelUniqueWork(r.name).await()
-            } finally { s.close(); meter.configure { limits }; store.update { prior } }
+            } finally {
+                try { store.update { prior }; meter.configure { limits } } finally {
+                    manager.registerProvider("openai", previousOpenAI); s.close()
+                }
+            }
         }
     }
 }
@@ -240,8 +251,23 @@ private class NightServer : AutoCloseable {
     private val listener = ServerSocket(0,16,InetAddress.getByName("127.0.0.1"))
     val model = Model(modelId="nightly-synthetic-" + UUID.randomUUID(),contextLength=65536,
         maxOutputTokens=16384, abilities=listOf(ModelAbility.TOOL))
-    val provider = ProviderSetting.OpenAI(name="Night loopback",models=listOf(model),
-        apiKey="synthetic",baseUrl="http://127.0.0.1:" + listener.localPort + "/v1")
+    // The production hard-cap gate recognizes known contracts only. Exercise its actual
+    // DeepSeek chat-completions serializer, NOT a production exemption for localhost.
+    // No upstream access: every socket destination is the local listener, and the
+    // independent local server below rejects missing or excessive memory response caps.
+    val provider = ProviderSetting.OpenAI(name="Simulated DeepSeek contract (loopback)",models=listOf(model),
+        apiKey="synthetic",baseUrl="https://api.deepseek.com/v1")
+    val client = OkHttpClient.Builder()
+        .proxy(java.net.Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
+        .dns(Dns { host ->
+            if (host != "127.0.0.1") throw java.net.UnknownHostException("No external DNS allowed in fixture")
+            listOf(InetAddress.getByName("127.0.0.1"))
+        }).addInterceptor { chain ->
+            val req=chain.request()
+            require(req.method=="POST" && req.url.toString()=="https://api.deepseek.com/v1/chat/completions" &&
+                req.header("Authorization")=="Bearer synthetic") { "Unexpected fixture route" }
+            chain.proceed(req.newBuilder().url("http://127.0.0.1:" + listener.localPort + "/v1/chat/completions").build())
+        }.build()
     val posts = ConcurrentLinkedQueue<String>()
     val errors = ConcurrentLinkedQueue<Throwable>()
     val reviewGate = CountDownLatch(2)
@@ -330,6 +356,12 @@ private class NightServer : AutoCloseable {
             put("usage",buildJsonObject { put("prompt_tokens",300); put("completion_tokens",40); put("total_tokens",340)
                 put("prompt_tokens_details",buildJsonObject { put("cached_tokens",20) }) })
         }.toString().toByteArray()
+        if (!text.contains(CUE)) {
+            val cap = requireNotNull(body["max_tokens"]?.jsonPrimitive?.intOrNull) { "Memory request omitted max_tokens" }
+            val responseContentBytes = (answer + (call?.toString() ?: "")).toByteArray().size
+            // Byte-length upper bound is deliberately conservative for this fixed fixture.
+            require(cap in 1..16384 && maxOf(40,responseContentBytes) <= cap) { "Response exceeds caller cap: $cap" }
+        }
         socket.getOutputStream().apply {
             write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + wire.size +
                 "\r\nConnection: close\r\n\r\n").toByteArray()); write(wire); flush()
