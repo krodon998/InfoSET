@@ -150,6 +150,41 @@ internal object MigrationMailSeal {
     }
 
     /**
+     * Bounded direct-copy and typed-reference inventory for the outer logical exporter.
+     * Only already detached cache payloads under this snapshot's staging tree are eligible.
+     * The report never approves ordinary payload or exposes individual source content/IDs.
+     */
+    fun inspectCopies(
+        context: Context,
+        snapshot: File,
+        detachedFiles: List<File> = emptyList(),
+    ): MigrationMailCopyReport = try {
+        requireCacheFile(context, snapshot, mustExist = true)
+        val stageRoot = requireNotNull(snapshot.canonicalFile.parentFile)
+        require(detachedFiles.size <= 10_000)
+        val files = detachedFiles.map { candidate ->
+            requireCacheFile(context, candidate, mustExist = true)
+            candidate.canonicalFile.also { file ->
+                require(file.path.startsWith(stageRoot.path + File.separator) &&
+                    file != snapshot.canonicalFile)
+            }
+        }
+        require(files.distinct().size == files.size)
+        withSnapshot(context, snapshot) { db ->
+            val plan = plan(db, System.currentTimeMillis())
+            MigrationMailCopyInventory.inspect(db, plan.letters.mapTo(linkedSetOf()) { it.id },
+                plan.sourceIds, files, plan.blockers.isEmpty())
+        }
+    } catch (_: Exception) {
+        MigrationMailCopyReport(
+            0, 0, 0, emptyList(),
+            setOf(MigrationMailCopyLimit.SNAPSHOT_UNVERIFIABLE,
+                MigrationMailCopyLimit.FILE_INVENTORY_NOT_PROVEN_COMPLETE,
+                MigrationMailCopyLimit.CROSS_DOMAIN_AUTHORITY_NOT_PROVEN),
+        )
+    }
+
+    /**
      * Create the known opaque partition in the cache after authenticated pairing. Reads a
      * detached immutable DB only, validates source bytes, and checks snapshot hash before
      * and after. It is deliberately not a cross-domain redaction proof: the outer exporter
@@ -269,8 +304,22 @@ internal object MigrationMailSeal {
                         in legacySources -> recipient == USER && author != USER
                         else -> false
                     }
-                    if (!validAuthority) blockers += MigrationMailSealBlocker.UNKNOWN_LETTER_AUTHORITY
-                    if (opened != null && opened !in unlock..now) blockers += MigrationMailSealBlocker.INVALID_OPEN_STATE
+                    val jsonRef = parseRef(ref)
+                    val declaredSender = jsonRef?.get("senderId")?.let {
+                        runCatching { it.jsonPrimitive.contentOrNull }.getOrNull()
+                    }
+                    val declaredRecipient = jsonRef?.get("recipientId")?.let {
+                        runCatching { it.jsonPrimitive.contentOrNull }.getOrNull()
+                    }
+                    val authorityConflict =
+                        (jsonRef?.containsKey("mailboxEnvelope") == true && envelope == null) ||
+                            (source != "mailbox_draft" && envelope?.lifecycle == MailboxLetterLifecycle.DRAFT) ||
+                            (declaredSender != null && declaredSender != author) ||
+                            (declaredRecipient != null && declaredRecipient != recipient)
+                    if (!validAuthority || authorityConflict || entity.id.isBlank() || entity.id.length > 512)
+                        blockers += MigrationMailSealBlocker.UNKNOWN_LETTER_AUTHORITY
+                    if (opened != null && (opened !in unlock..now || source == "mailbox_draft"))
+                        blockers += MigrationMailSealBlocker.INVALID_OPEN_STATE
                     add(Letter(entity.id, source, ref, unlock, opened, Authority(author, recipient, legacy),
                         opened == null || unlock > now || source == "mailbox_draft"))
                 }

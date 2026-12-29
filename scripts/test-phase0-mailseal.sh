@@ -17,4 +17,4 @@ grep -Fx 'Status: ok' "$dir/launcher.txt"
 adb shell input keyevent KEYCODE_HOME
 adb shell am wait-for-broadcast-idle > "$dir/broadcast-idle.txt"
 adb shell am instrument -w -r -e class me.rerere.rikkahub.data.sync.MigrationMailSealInspectionTest "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$dir/inspection.txt"
-grep -Eq '^OK \(5 tests?\)' "$dir/inspection.txt"
+grep -Eq '^OK \(7 tests?\)' "$dir/inspection.txt"

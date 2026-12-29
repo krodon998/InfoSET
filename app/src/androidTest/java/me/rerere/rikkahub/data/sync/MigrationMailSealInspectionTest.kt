@@ -144,6 +144,59 @@ class MigrationMailSealInspectionTest {
         assertTrue(MigrationMailSealBlocker.INVALID_OPEN_STATE in result.blockedReasons)
     }
 
+    @Test fun copyInventoryFindsChatJsonMemoryAndFileCopiesButNeverAuthorisesPayload() {
+        val protected = "synthetic protected letter body long enough for embedded matching"
+        val reference = "source-mailbox:fixture-reference-0123456789"
+        open().use { db ->
+            mail(db, reference, "assistant_sent", """{"senderId":"A"}""", now + 100000, null)
+            db.execSQL("UPDATE mailbox_letters SET body=? WHERE id=?", arrayOf(protected, reference))
+            db.execSQL("CREATE TABLE message_node(id TEXT, messages TEXT)")
+            db.execSQL("INSERT INTO message_node VALUES('fixture', ?)",
+                arrayOf("""{"content":"prefix $protected after","ref":"$reference"}"""))
+            db.execSQL("CREATE TABLE memory_atom(id TEXT, statement TEXT)")
+            db.execSQL("INSERT INTO memory_atom VALUES('fixture', ?)", arrayOf(protected))
+            db.execSQL("CREATE TABLE message_fts(id TEXT, body TEXT)")
+            db.execSQL("INSERT INTO message_fts VALUES('derived',?)", arrayOf(protected))
+            db.execSQL("CREATE TABLE unknown_payload(id TEXT, value BLOB)")
+            db.execSQL("INSERT INTO unknown_payload VALUES('unknown',?)", arrayOf(byteArrayOf(0, 7, 9)))
+        }
+        DatabaseBackup.removeSidecars(snapshot)
+        val detached = File(dir, "synthetic-file.txt").apply { writeText(protected) }
+        val before = MigrationMailSealCodec.fileDigest(snapshot)
+        val report = MigrationMailSeal.inspectCopies(context, snapshot, listOf(detached))
+        assertEquals(before, MigrationMailSealCodec.fileDigest(snapshot))
+        assertFalse(report.ordinaryPayloadAuthorised)
+        assertTrue(report.protectedPayloadSignatures > 0)
+        assertTrue(report.derivedTablesToOmitAndRebuild >= 1)
+        val chat = report.surfaces.single { it.surface == MigrationMailCopySurface.CHAT }
+        assertTrue(chat.containingProtectedTextMatches > 0)
+        assertTrue(chat.protectedReferenceMentions > 0)
+        val memory = report.surfaces.single { it.surface == MigrationMailCopySurface.MEMORY }
+        assertTrue(memory.exactProtectedCellMatches > 0)
+        val files = report.surfaces.single { it.surface == MigrationMailCopySurface.DETACHED_FILES }
+        assertEquals(1L, files.exactProtectedCellMatches)
+        assertTrue(MigrationMailCopyLimit.UNKNOWN_SCHEMA in report.limits)
+        assertTrue(MigrationMailCopyLimit.CROSS_DOMAIN_AUTHORITY_NOT_PROVEN in report.limits)
+        assertFalse(report.toString().contains(protected))
+        assertFalse(report.toString().contains(reference))
+        assertFalse(report.toString().contains(detached.name))
+    }
+
+    @Test fun oversizedFileAndOutsideStageNeverBecomeEvidenceOfAbsence() {
+        open().use { db -> mail(db, "synthetic", "assistant_sent", """{"senderId":"A"}""", now + 1000, null) }
+        DatabaseBackup.removeSidecars(snapshot)
+        val oversized = File(dir, "large-file").apply { writeBytes(ByteArray(256 * 1024 + 1)) }
+        val large = MigrationMailSeal.inspectCopies(context, snapshot, listOf(oversized))
+        assertTrue(MigrationMailCopyLimit.CELL_TOO_LARGE in large.limits)
+        assertFalse(large.ordinaryPayloadAuthorised)
+        val other = File.createTempFile("outside-mail-fixture-", ".txt", context.cacheDir)
+        try {
+            val denied = MigrationMailSeal.inspectCopies(context, snapshot, listOf(other))
+            assertTrue(MigrationMailCopyLimit.SNAPSHOT_UNVERIFIABLE in denied.limits)
+            assertFalse(denied.ordinaryPayloadAuthorised)
+        } finally { other.delete() }
+    }
+
     @Test fun unknownSnapshotSchemaOrSidecarCannotBeApproved() {
         open().use { it.execSQL("PRAGMA user_version=65") }
         val wrong = inspect()

@@ -1,7 +1,7 @@
 name: InfoSET · Phase 0 mailbox sealed migration
 on:
   push:
-    branches: [fix/v1253-mail-seal]
+    branches: [fix/v1253-mail-seal, fix/v1253-mail-seal-inventory]
 permissions:
   contents: read
 concurrency:
