@@ -429,18 +429,38 @@ internal class MemoryDecisions(
             // Pre-configuration pages may adopt the current route locally only when the existing
             // content/proof matches; never force a whole paid replay just to upgrade the format.
             val compatible = prior?.configuration == null || prior.configuration == configuration
-            val cached = prior?.takeIf { compatible }?.submitted(entries, basis, false)
+            val historyKey = "completed/$key"
+            val previousPolicy = memoryStamp("delta-v1/$identity/$title/$budget")
+            val historyIndex = resume?.load(historyKey)
+            val verifiedOld = prior?.takeIf { compatible }?.submitted(entries, basis, false)
+            val cached = verifiedOld ?: if (prior != null && prior.configuration == null && historyIndex != null &&
+                    historyIndex.basis == "$previousPolicy/${prior.basis}" && historyIndex.through == historyIndex.refs.size) {
+                migrateLedgerTemperatures(prior, entries, historyIndex.refs,
+                    basisFor = { page -> basisFor(path,title,page,final) }) { required ->
+                    val currentContext = context ?: return@migrateLedgerTemperatures emptyMap()
+                    val ids = required.mapNotNullTo(hashSetOf(),idsByRef::get)
+                    val rows = atoms.visibleAtomsById(library,ids)
+                    val edges = atoms.ledgerSourceEdges(library,ids)
+                    val variants = mutableMapOf<String,Set<String>>()
+                    val live = GalaxyReviews(currentContext,actor.id,library,"ledger-source-proof")
+                        .liveLedgerSources(rows,edges,true,variants)
+                    required.mapNotNull { ref ->
+                        val id = idsByRef[ref] ?: return@mapNotNull null
+                        // A concurrent permission/source edit cannot gain a match through a historical index.
+                        if (live[id] == null || live[id] != facts[id]?.sourceProof) return@mapNotNull null
+                        variants[id]?.let { ref to it }
+                    }.toMap()
+                }
+            } else null
             if (authorizedAtomIds != null) checkScopedInputs(sourceGalaxyId, final)
             // Never stamp a sibling's prior report as newly reviewed, or discard a
             // newer in-flight cursor belonging to that galaxy's own review.
             if (sibling && cached != null) return cached
-            val historyKey = "completed/$key"
-            val previousPolicy = memoryStamp("delta-v1/$identity/$title/$budget")
             val policy = memoryStamp("delta-v2/$previousPolicy/$configuration")
             val inputKeys = entries.map { memoryStamp(it.ref + it.context + (it.sourceProof?.let { stamp -> "\u0000$stamp" } ?: "")) }
             val proposed = cached ?: run {
                 val remembered = prior?.refs.orEmpty().toSet()
-                val history = resume?.load(historyKey)?.takeIf {
+                val history = historyIndex?.takeIf {
                     prior != null && compatible && it.through == it.refs.size &&
                         (it.basis == "$policy/${prior.basis}" || prior.configuration == null && it.basis == "$previousPolicy/${prior.basis}")
                 }

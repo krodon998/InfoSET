@@ -222,7 +222,8 @@ class V1252FirstNightTest {
             AtomQueue.enqueueTracked(ctx,main,true,"idle_main",follow=false).await()
             // Check WorkManager's persisted due time, not a one-second "nothing happened" guess.
             val scheduled = wmgr.getWorkInfosForUniqueWorkFlow("idle-atoms/$window").first { rows ->
-                rows.any { !it.state.isFinished && it.nextScheduleTimeMillis > System.currentTimeMillis() + 6*3600_000L }
+                rows.any { !it.state.isFinished && it.nextScheduleTimeMillis != Long.MAX_VALUE &&
+                    it.nextScheduleTimeMillis > System.currentTimeMillis() + 6*3600_000L }
             }
             queuedForLater = scheduled.any { !it.state.isFinished && it.nextScheduleTimeMillis < Long.MAX_VALUE &&
                 it.nextScheduleTimeMillis > System.currentTimeMillis() + 6*3600_000L }
@@ -254,6 +255,34 @@ class V1252FirstNightTest {
                 return liveDecision(d,atoms,lib,RecallIntent(""),total=files.getFile(lib,MEMORY_TOTAL_PATH),
                     context=ctx,actor=actor)
             }
+            // Install a pre-upgrade page and encrypted ordered index from the real legacy algorithms
+            // and actual strict source proofs. Its old ACTIVE/COOLING fingerprint differs from the new key.
+            val cfg = store.awaitLoaded()
+            val row = requireNotNull(atoms.getAtom(lib,snapshots.first().atom.id))
+            val edges = atoms.ledgerSourceEdges(lib,setOf(row.id))
+            val verifier = GalaxyReviews(ctx,actor.id,lib,"ledger-source-proof")
+            val strict = verifier.liveSources(listOf(row),edges).getValue(row.id)
+            val stable = verifier.liveLedgerSources(listOf(row),edges,true).getValue(row.id)
+            assertNotEquals(strict,stable)
+            val oldFact = requireNotNull(row.ledgerFact(edges[row.id].orEmpty())).copy(sourceProof=strict)
+            val galaxy = groups.observeAll(lib).first().single { it.id == galaxyIds.first() }
+            val path = galaxyLedgerPath(galaxy.id); val title = galaxy.name+" · 长期账本"
+            val identity = memoryStamp(me.rerere.rikkahub.data.ai.prompts.TaskPrompt.LEDGER.text(actor,cfg)+"\n"+
+                me.rerere.rikkahub.data.ai.prompts.TaskPrompt.DECISION.text(actor,cfg)+"\n"+actor.systemPrompt+"\n"+
+                cfg.modeInjections.filter { it.isActiveFor(actor.modeInjectionIds) }.sortedByDescending { it.priority }.joinToString("\n") { it.content })
+            val material = oldFact.ref + oldFact.context + "\u0000" + strict
+            val oldBasis = memoryStamp("v2\n$identity\n$title\n$material")
+            val oldPolicy = memoryStamp("delta-v1/$identity/$title/3700")
+            val previous = requireNotNull(files.getFile(lib,path))
+            assertTrue(files.writeFile(lib,path,ledgerDocument(title,oldBasis,listOf(oldFact)),previous.version) is MemoryWriteResult.Success)
+            val repo = LedgerSnapshots(File(ctx.noBackupFilesDir,"memory-ledger-cursors"))
+            repo.save("completed/$lib/${actor.id}/$path",LedgerCursor("$oldPolicy/$oldBasis",1,listOf(memoryStamp(material))))
+            val oldCount=s.posts.size
+            scheduler.decideMemory(lib,actor.id)
+            assertEquals("verified old cooling selection upgraded without a provider call",oldCount,s.posts.size)
+            val migrated = requireNotNull(me.rerere.rikkahub.data.ai.parseLedger(files.getFile(lib,path)?.content))
+            assertNotNull(migrated.configuration); assertNotEquals(oldBasis,migrated.basis); assertEquals(listOf(oldFact.ref),migrated.refs)
+            challenges["verified_legacy_cooling_upgrade"] = s.posts.size-oldCount
             // Changing only the FINAL selection's actual governed output limit must not repay sibling galaxies.
             val start = s.posts.size
             store.update { it.withTaskModelProfile(actor.id,TaskModelKey.MEMORY_DECISION,
@@ -296,11 +325,13 @@ class V1252FirstNightTest {
                 archive.updateConversation(source)
             }
             val old = requireNotNull(atoms.getAtom(lib,snapshots.last().atom.id))
+            val beforeTombstone = s.posts.size
             try {
                 atoms.upsert(old.copy(state=MemoryAtomState.TOMBSTONED))
                 val text = decisionText()
                 assertFalse(text.contains(old.statement)); assertTrue(text.contains(FACT))
-                challenges["tombstone_disclosure"] = 0
+                assertEquals(beforeTombstone,s.posts.size)
+                challenges["tombstone_disclosure"] = s.posts.size-beforeTombstone
             } finally { atoms.upsert(old) }
             for (x in originals) assertEquals(x.currentMessages,requireNotNull(archive.getConversationById(x.id)).currentMessages)
             val charges = meter.load().charges.filter { it.roundId == round }

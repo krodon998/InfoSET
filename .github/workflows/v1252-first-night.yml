@@ -33,6 +33,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - uses: gradle/actions/setup-gradle@v4
       - run: bash scripts/verify-tool-recovery.sh :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
+      - name: Verify selective migration and model settings
+        run: bash scripts/verify-tool-recovery.sh :app:testGithubDebugUnitTest --tests me.rerere.rikkahub.data.ai.LedgerTemperatureAndConfigurationTest
       - name: Enable emulator acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

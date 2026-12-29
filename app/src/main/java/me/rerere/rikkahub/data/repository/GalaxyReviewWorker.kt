@@ -136,10 +136,10 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
 
     /** A ledger selects facts, not retrieval recency. Never reuse this signature as a mutation grant. */
     suspend fun liveLedgerSources(rows: List<MemoryAtom>, edges: Map<String, Set<Pair<String, String>>>,
-        requireModelEnabled: Boolean): Map<String, String> {
+        requireModelEnabled: Boolean, legacyStates: MutableMap<String,Set<String>>? = null): Map<String, String> {
         val proofs = mutableMapOf<String, String>()
         liveSources(rows.filterNot { it.state == MemoryAtomState.TOMBSTONED }, edges,
-            requireModelEnabled = requireModelEnabled, ledgerProofs = proofs)
+            requireModelEnabled = requireModelEnabled, ledgerProofs = proofs, ledgerLegacyStates = legacyStates)
         return proofs
     }
 
@@ -148,7 +148,8 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
         requireModelEnabled: Boolean = true, legacyLocators: MutableMap<String, String>? = null,
         recoveredEvidence: MutableMap<String, String>? = null,
         evidenceClocks: MutableMap<String, kotlinx.serialization.json.JsonArray>? = null,
-        ledgerProofs: MutableMap<String, String>? = null): Map<String, String> {
+        ledgerProofs: MutableMap<String, String>? = null,
+        ledgerLegacyStates: MutableMap<String,Set<String>>? = null): Map<String, String> {
         if (rows.isEmpty()) return emptyMap()
         val prefs = settingsStore.awaitLoaded()
         val assistant = prefs.getAssistantById(actor) ?: return emptyMap()
@@ -196,7 +197,10 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
                     listOf(MemoryAtomState.ACTIVE, MemoryAtomState.COOLING, MemoryAtomState.DORMANT)
                         .any { it != row.state && original == stamp(it) }) {
                     // Reuse prior ACTIVE page signatures without invalidating the whole library at upgrade.
-                    ledgerProofs[id] = stamp(MemoryAtomState.ACTIVE)
+                    ledgerProofs[id] = if (row.state == MemoryAtomState.ACTIVE) actual else stamp(MemoryAtomState.ACTIVE)
+                    // Only requested for a legacy page with a matching completed local input index.
+                    ledgerLegacyStates?.set(id,listOf(MemoryAtomState.ACTIVE,MemoryAtomState.COOLING,MemoryAtomState.DORMANT)
+                        .mapTo(linkedSetOf()) { if (it == row.state) actual else stamp(it) })
                 }
             }
             actual
