@@ -230,6 +230,7 @@ fun ChatMessage(
         mutableStateOf<MessageBubbleTarget?>(null)
     }
     var previewTarget by remember(message.id) { mutableStateOf<MessageBubbleTarget?>(null) }
+    var previewUsage by remember(message.id) { mutableStateOf(false) }
     var directEditTarget by remember(message.id) { mutableStateOf<MessageBubbleTarget?>(null) }
     var reactionTarget by remember(message.id) { mutableStateOf<MessageBubbleTarget?>(null) }
     var showTranslateDialog by remember { mutableStateOf(false) }
@@ -384,7 +385,7 @@ fun ChatMessage(
                     if (inlineActions) contact.open()
                     actionTarget = target
                 },
-                onBubbleDoubleClick = { target -> previewTarget = target },
+                onBubbleDoubleClick = { target -> previewUsage = false; previewTarget = target },
                 onBubbleSwipeReply = { target -> onReply(target.partIndex, target.segmentIndex) },
             )
 
@@ -396,7 +397,10 @@ fun ChatMessage(
         )
 
         ProvideTextStyle(textStyle) {
-            ChatMessageNerdLine(message = message)
+            ChatMessageNerdLine(message = message, onOpenUsage = {
+                previewUsage = true
+                previewTarget = MessageBubbleTarget()
+            })
         }
     }
     reactionTarget?.let { target ->
@@ -426,7 +430,8 @@ fun ChatMessage(
             ),
             target = target,
             onCorrectText = onCorrectText.takeUnless { loading || shownTranslation != null },
-            onDismissRequest = { previewTarget = null },
+            initiallyShowDetails = previewUsage,
+            onDismissRequest = { previewTarget = null; previewUsage = false },
         )
     }
 
