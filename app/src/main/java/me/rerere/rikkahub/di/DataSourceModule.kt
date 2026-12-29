@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.di
 
+import me.rerere.rikkahub.data.sync.withMigrationGuard
 import android.content.Context
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -295,7 +296,7 @@ val dataSourceModule = module {
             level = HttpLoggingInterceptor.Level.HEADERS
         }
         lateinit var client: OkHttpClient
-        client = OkHttpClient.Builder()
+        client = OkHttpClient.Builder().withMigrationGuard()
             .proxySelector(SettingsProxySelector(settingsStore))
             .proxyAuthenticator(SettingsProxyAuthenticator(settingsStore))
             .connectTimeout(20, TimeUnit.SECONDS)
@@ -465,6 +466,7 @@ val dataSourceModule = module {
         HttpClient(OkHttp) {
             engine {
                 config {
+                    withMigrationGuard()
                     connectTimeout(20, TimeUnit.SECONDS)
                     readTimeout(10, TimeUnit.MINUTES)
                     writeTimeout(120, TimeUnit.SECONDS)

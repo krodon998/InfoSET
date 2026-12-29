@@ -137,7 +137,7 @@ class RuntimeExecutionStore private constructor(
 
     suspend fun update(
         transform: (RuntimePersistedState) -> RuntimePersistedState,
-    ): RuntimePersistedState = mutex.withLock {
+    ): RuntimePersistedState = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity { mutex.withLock {
         val previous = _state.value
         val changed = transform(previous)
         if (changed === previous) return@withLock previous
@@ -149,7 +149,7 @@ class RuntimeExecutionStore private constructor(
             _state.value = next
         }
         next
-    }
+    } }
 
     internal suspend fun startTool(
         taskId: String,

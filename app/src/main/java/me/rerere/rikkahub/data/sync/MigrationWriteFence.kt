@@ -1,0 +1,462 @@
+package me.rerere.rikkahub.data.sync
+
+import android.content.Context
+import android.os.FileObserver
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import java.io.Closeable
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InterruptedIOException
+import java.io.RandomAccessFile
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.attribute.BasicFileAttributes
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.ConcurrentHashMap
+import java.util.Collections
+import android.system.Os
+import io.requery.android.database.sqlite.SQLiteDatabase
+import io.requery.android.database.sqlite.SQLiteDatabaseConfiguration
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.db.SQLiteConfiguration
+import me.rerere.rikkahub.data.runtime.ModelAttemptStatus
+import me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus
+import me.rerere.rikkahub.data.runtime.RuntimePersistedState
+import me.rerere.rikkahub.utils.JsonInstant
+import kotlinx.serialization.Serializable
+
+/** This is a temporary old-install capture guard, not a migration permission or a cutover. */
+internal class MigrationFenceException(val reason: String) : IllegalStateException(reason)
+
+/** Admission and freeze use the same monitor; a task either already owns a lease or cannot start.
+ * No work is cancelled or silently retried. New callbacks wait for release before claiming work.
+ * A process death releases every lease; the on-disk generation marker never reopens an export. */
+internal class MigrationAdmission {
+    private val lock = java.lang.Object()
+    private var activities = 0
+    private var closing: CompletableDeferred<Unit>? = null
+    private val _capturing = MutableStateFlow(false)
+    val capturing = _capturing.asStateFlow()
+
+    inner class Activity internal constructor() : Closeable {
+        private val closed = AtomicBoolean(false)
+        override fun close() {
+            if (closed.compareAndSet(false, true)) synchronized(lock) {
+                check(activities > 0)
+                activities--
+            }
+        }
+    }
+
+    inner class Freeze internal constructor(private val signal: CompletableDeferred<Unit>) : Closeable {
+        private val closed = AtomicBoolean(false)
+        override fun close() {
+            if (closed.compareAndSet(false, true)) synchronized(lock) {
+                check(closing === signal)
+                closing = null
+                _capturing.value = false
+                lock.notifyAll()
+                signal.complete(Unit)
+            }
+        }
+    }
+
+    suspend fun enter(): Activity {
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val pending = synchronized(lock) {
+                val current = closing
+                if (current == null) {
+                    activities++
+                    return Activity()
+                }
+                current
+            }
+            pending.await()
+        }
+    }
+
+    /** Only called on the HTTP dispatch thread, before any transmission. No sleep-and-send race. */
+    fun enterHttp(cancelled: () -> Boolean): Activity = synchronized(lock) {
+        while (closing != null) {
+            if (cancelled()) throw InterruptedIOException("Request cancelled before migration gate released")
+            try { lock.wait(100) } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw InterruptedIOException("Request interrupted before migration gate released")
+            }
+        }
+        if (cancelled()) throw InterruptedIOException("Request cancelled before dispatch")
+        activities++
+        Activity()
+    }
+
+    fun freeze(): Freeze = synchronized(lock) {
+        if (closing != null) throw MigrationFenceException("MIGRATION_CAPTURE_ALREADY_ACTIVE")
+        if (activities != 0) throw MigrationFenceException("MIGRATION_WORK_STILL_ACTIVE")
+        val signal = CompletableDeferred<Unit>()
+        closing = signal
+        _capturing.value = true
+        Freeze(signal)
+    }
+}
+
+internal object MigrationActivityGate {
+    private val admission = MigrationAdmission()
+    private val editorChanges = AtomicLong()
+    private val inspectors = ConcurrentHashMap<UUID, () -> Boolean>()
+    /** Synchronous editor mutations may not suspend; invalidate any concurrent capture. */
+    fun editorChanged() { editorChanges.incrementAndGet() }
+    fun editorEpoch(): Long = editorChanges.get()
+    fun registerQuiescence(check: () -> Boolean): Closeable {
+        val id = UUID.randomUUID()
+        inspectors[id] = check
+        return Closeable { inspectors.remove(id) }
+    }
+    fun requireQuiescentEditors() {
+        if (inspectors.values.any { !it() }) throw MigrationFenceException("MIGRATION_UNFLUSHED_EDITOR_DATA")
+    }
+    val capturing get() = admission.capturing
+    suspend fun enter() = admission.enter()
+    fun enterHttp(cancelled: () -> Boolean) = admission.enterHttp(cancelled)
+    fun freeze() = admission.freeze()
+    suspend inline fun <T> withActivity(block: () -> T): T = enter().use { block() }
+}
+
+/** History evidence only: no id in this list grants permission to restart a task on a new install. */
+@Serializable
+internal data class MigrationRuntimeDisposition(
+    val taskId: String,
+    val oldStatus: String,
+    val attemptIds: List<String>,
+    val needsManualReconciliation: Boolean,
+    val activation: String = "NEVER_REPLAY_FROM_MIGRATION",
+)
+
+internal fun migrationDispositions(state: RuntimePersistedState): List<MigrationRuntimeDisposition> {
+    if (state.tasks.map { it.taskId }.toSet().size != state.tasks.size ||
+        state.attempts.map { it.id }.toSet().size != state.attempts.size) {
+        throw MigrationFenceException("MIGRATION_RUNTIME_DUPLICATE_ID")
+    }
+    val grouped = state.attempts.groupBy { it.taskId }
+    val terminal = setOf(RuntimeExecutionStatus.COMPLETED, RuntimeExecutionStatus.FAILED, RuntimeExecutionStatus.CANCELLED)
+    val tasks = state.tasks.map { task ->
+        val attempts = grouped[task.taskId].orEmpty()
+        MigrationRuntimeDisposition(task.taskId, task.status.name, attempts.map { it.id },
+            task.status !in terminal || task.activeToolLease != null || task.currentAttemptId != null ||
+                attempts.any { it.status == ModelAttemptStatus.RUNNING })
+    }
+    // Even an attempt that lost its parent cannot be promoted to a runnable task.
+    return tasks + grouped.filterKeys { id -> tasks.none { it.taskId == id } }.map { (id, attempts) ->
+        MigrationRuntimeDisposition(id, "MISSING_PARENT", attempts.map { it.id }, true)
+    }
+}
+
+@Serializable
+internal data class MigrationFenceProof(
+    val generation: String,
+    val startedAt: Long,
+    val validatedAt: Long,
+    val monitoredPaths: Int,
+    val stagedFiles: Int,
+    val dispositions: List<MigrationRuntimeDisposition>,
+    /** Never represent the cooperative guards as proof of all writers or an external cutoff. */
+    val allWritersProven: Boolean = false,
+    val limitations: List<String> = listOf(
+        "LOCAL_STAGED_GENERATION_ONLY",
+        "UNSTAGED_OR_TRANSFORMED_INPUTS_REQUIRE_DOMAIN_PROOF",
+        "EXTERNAL_AND_SYSTEM_OWNED_WRITERS_NOT_FROZEN",
+        "NEW_INSTALL_MUST_HOLD_ALL_OLD_OPERATIONS",
+    ),
+)
+
+/** Durable on-disk marker is history, never authorization. Writes use atomic replacement. */
+internal class MigrationGenerationMarker(private val directory: File) {
+    private val file = android.util.AtomicFile(File(directory, "last-generation"))
+    fun mark(generation: String, phase: String, now: Long) {
+        check(directory.isDirectory || directory.mkdirs())
+        val stream = file.startWrite()
+        try {
+            stream.write("$generation\n$phase\n$now\n".toByteArray(Charsets.UTF_8))
+            file.finishWrite(stream)
+        } catch (failure: Throwable) {
+            file.failWrite(stream)
+            throw failure
+        }
+    }
+    fun phase(): String? = if (file.baseFile.exists()) {
+        file.openRead().bufferedReader().use { it.readLine(); it.readLine() }
+    } else null
+}
+
+/** Baseline hashes stay only in process memory. Paths and content hashes never go to diagnostics. */
+internal data class MigrationFileStamp(val size: Long, val sha256: String, val modified: Long, val key: String?)
+
+internal object MigrationWriteFence {
+    private const val MAX_CAPTURE_MS = 300_000L
+    private const val FENCE_DIRECTORY = "migration-write-fence"
+    private const val MAX_WATCHES = 8192
+    private val EVENTS = FileObserver.MODIFY or FileObserver.ATTRIB or FileObserver.CLOSE_WRITE or
+        FileObserver.MOVED_FROM or FileObserver.MOVED_TO or FileObserver.CREATE or FileObserver.DELETE or
+        FileObserver.DELETE_SELF or FileObserver.MOVE_SELF
+
+    data class Captured<T>(val value: T, val proof: MigrationFenceProof)
+
+    internal class Scope internal constructor(
+        private val baseline: Map<String, MigrationFileStamp>,
+        private val staging: File,
+        private val changed: AtomicBoolean,
+        private val editorEpoch: Long,
+    ) {
+        private val copied = Collections.synchronizedSet(mutableSetOf<String>())
+        val stagedFiles: Int get() = copied.size
+        suspend fun checkpoint() {
+            currentCoroutineContext().ensureActive()
+            if (changed.get() || editorEpoch != MigrationActivityGate.editorEpoch())
+                throw MigrationFenceException("MIGRATION_SOURCE_CHANGED")
+        }
+        suspend fun expectFile(source: File): String {
+            checkpoint()
+            return stampOf(source).sha256
+        }
+        private fun stampOf(source: File): MigrationFileStamp {
+            if (Files.isSymbolicLink(source.toPath())) throw MigrationFenceException("MIGRATION_SOURCE_ALIAS")
+            return baseline[source.canonicalPath] ?: throw MigrationFenceException("MIGRATION_UNMONITORED_SOURCE")
+        }
+        suspend fun verifyCopiedFile(source: File, staged: File) = withContext(Dispatchers.IO) {
+            checkpoint()
+            val expected = stampOf(source)
+            requireStaged(staged)
+            val actual = fingerprint(staged)
+            if (actual.size != expected.size || actual.sha256 != expected.sha256)
+                throw MigrationFenceException("MIGRATION_STAGED_BYTES_CHANGED")
+            copied += source.canonicalPath
+            checkpoint()
+        }
+        suspend fun stageFile(source: File, target: File) = withContext(Dispatchers.IO) {
+            checkpoint()
+            stampOf(source)
+            requireStaged(target)
+            if (target.exists()) throw MigrationFenceException("MIGRATION_STAGING_EXISTS")
+            val temp = File.createTempFile("stage-", ".tmp", target.parentFile)
+            try {
+                source.inputStream().use { input -> FileOutputStream(temp).use { output ->
+                    val buffer = ByteArray(128 * 1024)
+                    while (true) {
+                        checkpoint()
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        output.write(buffer, 0, count)
+                    }
+                    output.fd.sync()
+                } }
+                verifyCopiedFile(source, temp)
+                if (!temp.renameTo(target)) throw MigrationFenceException("MIGRATION_STAGING_PUBLISH_FAILED")
+            } finally { temp.delete() }
+        }
+        private fun requireStaged(file: File) {
+            val path = file.canonicalFile.toPath()
+            if (!path.startsWith(staging.canonicalFile.toPath()) || file.canonicalFile == staging.canonicalFile ||
+                Files.isSymbolicLink(file.toPath()) || !file.parentFile!!.isDirectory) {
+                throw MigrationFenceException("MIGRATION_STAGING_OUTSIDE_PRIVATE_CACHE")
+            }
+        }
+    }
+
+    /** Freeze guarded activity; independently reserve the actual SQLite writer connection, then
+     * watch and hash durable local stores before and after staging. The callback must produce
+     * private staged artifacts only. It must not invoke live writers, network, or publish a ZIP.
+     * On any exception/cancel/timeout no proof is returned. Keep the old app usable in finally. */
+    suspend fun <T> withFrozenSnapshot(
+        context: Context,
+        database: AppDatabase,
+        settingsStore: SettingsStore,
+        capture: suspend (Scope) -> T,
+    ): Captured<T> {
+        settingsStore.awaitLoaded()
+        val executor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "migration-capture") }
+        return executor.asCoroutineDispatcher().use { dispatcher ->
+            withContext(dispatcher) {
+                withTimeout(MAX_CAPTURE_MS) {
+                    val lockDirectory = File(context.noBackupFilesDir, FENCE_DIRECTORY)
+                    if (!lockDirectory.isDirectory && !lockDirectory.mkdirs())
+                        throw MigrationFenceException("MIGRATION_MARKER_UNAVAILABLE")
+                    RandomAccessFile(File(lockDirectory, "lock"), "rw").use { file ->
+                        val lock = try { file.channel.tryLock() } catch (_: java.nio.channels.OverlappingFileLockException) { null }
+                            ?: throw MigrationFenceException("MIGRATION_CAPTURE_ALREADY_ACTIVE")
+                        lock.use {
+                            MigrationActivityGate.freeze().use {
+                                captureLocked(context, database, settingsStore, lockDirectory, capture)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun <T> captureLocked(context: Context, database: AppDatabase, settingsStore: SettingsStore,
+        lockDirectory: File, capture: suspend (Scope) -> T): Captured<T> {
+        val started = System.currentTimeMillis()
+        val generation = UUID.randomUUID().toString()
+        val marker = MigrationGenerationMarker(lockDirectory)
+        marker.mark(generation, "CAPTURING", started)
+        var validated = false
+        val watches = ArrayList<FileObserver>()
+        try {
+            // Open the Room database before reserving its writer; initialization can itself write.
+            val databasePath = database.openHelper.writableDatabase.path
+                ?: throw MigrationFenceException("MIGRATION_DATABASE_NOT_FILE_BACKED")
+            val primary = File(databasePath).canonicalFile
+            if (!primary.isFile) throw MigrationFenceException("MIGRATION_DATABASE_NOT_FILE_BACKED")
+            MigrationActivityGate.requireQuiescentEditors()
+            val editorEpoch = MigrationActivityGate.editorEpoch()
+            val changed = AtomicBoolean(false)
+            val excluded = exclusions(context, primary, lockDirectory)
+            val roots = durableRoots(context)
+            val configuration = SQLiteConfiguration.configure(context,
+                SQLiteDatabaseConfiguration(primary.absolutePath,
+                    SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING))
+            val captured = SQLiteDatabase.openDatabase(configuration, null) {
+                throw MigrationFenceException("MIGRATION_DATABASE_CORRUPT")
+            }.use { reserved ->
+                // Reserved WAL writer excludes another transaction while allowing Room's VACUUM
+                // snapshot read on a separate connection. Never call setTransactionSuccessful.
+                // This dedicated dispatcher keeps begin/end on the same SQLite thread.
+                reserved.query("PRAGMA busy_timeout=1000").use { it.moveToFirst() }
+                reserved.beginTransactionNonExclusive()
+                try {
+                    val inodeBefore = Os.stat(primary.absolutePath).let { it.st_dev to it.st_ino }
+                    val baseline = scan(roots, excluded, changed, watches, watch = true)
+                    val settingsBefore = settingsStore.awaitLoaded()
+                    val scope = Scope(baseline, context.cacheDir, changed, editorEpoch)
+                    val dispositions = readRuntime(context)
+                    scope.checkpoint()
+                    val value = capture(scope)
+                    scope.checkpoint()
+                    val after = scan(roots, excluded, changed, watches, watch = false)
+                    val inodeAfter = Os.stat(primary.absolutePath).let { it.st_dev to it.st_ino }
+                    MigrationActivityGate.requireQuiescentEditors()
+                    if (baseline != after || settingsBefore != settingsStore.awaitLoaded() || inodeBefore != inodeAfter ||
+                        dispositions != readRuntime(context)) throw MigrationFenceException("MIGRATION_SOURCE_CHANGED")
+                    scope.checkpoint()
+                    val safe = System.currentTimeMillis()
+                    val proof = MigrationFenceProof(generation, started, safe, baseline.size, scope.stagedFiles, dispositions)
+                    Captured(value, proof)
+                } finally { reserved.endTransaction() }
+            }
+            // Publication remains in the guarded process. The marker is only an audit record;
+            // success here can never make any staged file or old task externally runnable.
+            currentCoroutineContext().ensureActive()
+            if (changed.get() || editorEpoch != MigrationActivityGate.editorEpoch())
+                throw MigrationFenceException("MIGRATION_SOURCE_CHANGED")
+            marker.mark(generation, "VALIDATED_LOCAL", captured.proof.validatedAt)
+            validated = true
+            return captured
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: MigrationFenceException) { throw e }
+        catch (_: Exception) { throw MigrationFenceException("MIGRATION_CAPTURE_FAILED_OR_BUSY") }
+        finally {
+            watches.forEach { it.stopWatching() }
+            // No proof survives an interrupted generation as a runnable plan. Leave a small
+            // durable disposition marker for diagnosis; never copy it into a migration archive.
+            if (!validated) runCatching { marker.mark(generation, "ABORTED", System.currentTimeMillis()) }
+        }
+    }
+
+    private fun readRuntime(context: Context): List<MigrationRuntimeDisposition> {
+        val file = File(context.noBackupFilesDir, "runtime/runtime-state.json")
+        if (!file.exists()) return emptyList()
+        return try {
+            migrationDispositions(JsonInstant.decodeFromString<RuntimePersistedState>(file.readText(Charsets.UTF_8)))
+        } catch (_: Exception) { throw MigrationFenceException("MIGRATION_RUNTIME_EVIDENCE_UNREADABLE") }
+    }
+
+    private fun durableRoots(context: Context): List<File> = (listOf(context.dataDir) +
+        context.getExternalFilesDirs(null).filterNotNull().filter { it.exists() } +
+        context.externalMediaDirs.filter { it.exists() }).map { it.canonicalFile }.distinct()
+
+    /** Cache and Android's ephemeral or derived OS state is not a portable business input. */
+    private fun exclusions(context: Context, primary: File, marker: File): Set<String> = setOf(
+        context.cacheDir.canonicalPath, context.codeCacheDir.canonicalPath,
+        File(context.dataDir, "app_webview").canonicalPath,
+        File(context.dataDir, "lib").canonicalPath,
+        marker.canonicalPath, primary.canonicalPath,
+        primary.canonicalPath + "-wal", primary.canonicalPath + "-shm", primary.canonicalPath + "-journal",
+    ) + listOf(context.noBackupFilesDir, context.getDatabasePath("androidx.work.workdb").parentFile!!).flatMap { dir ->
+        listOf("", "-wal", "-shm", "-journal").map { suffix -> File(dir, "androidx.work.workdb$suffix").canonicalPath }
+    }
+
+    private suspend fun scan(roots: List<File>, excluded: Set<String>, changed: AtomicBoolean,
+        watches: MutableList<FileObserver>, watch: Boolean): Map<String, MigrationFileStamp> =
+        withContext(Dispatchers.IO) {
+            val result = linkedMapOf<String, MigrationFileStamp>()
+            fun excludedPath(file: File): Boolean {
+                val path = file.absolutePath
+                return excluded.any { path == it || path.startsWith("$it/") }
+            }
+            suspend fun visit(file: File) {
+                currentCoroutineContext().ensureActive()
+                if (changed.get()) throw MigrationFenceException("MIGRATION_SOURCE_CHANGED")
+                if (excludedPath(file)) return
+                if (Files.isSymbolicLink(file.toPath())) throw MigrationFenceException("MIGRATION_SOURCE_ALIAS")
+                if (file.isDirectory) {
+                    if (watch) {
+                        if (watches.size >= MAX_WATCHES) throw MigrationFenceException("MIGRATION_WATCH_LIMIT")
+                        @Suppress("DEPRECATION") val observer = object : FileObserver(file.absolutePath, EVENTS) {
+                            override fun onEvent(event: Int, path: String?) {
+                                if (path == null || !excludedPath(File(file, path))) changed.set(true)
+                            }
+                        }
+                        observer.startWatching()
+                        watches += observer
+                    }
+                    // Directories, even empty ones, participate in generation comparison.
+                    result[file.canonicalPath + "/"] = MigrationFileStamp(-1, "", 0, null)
+                    val children = file.listFiles() ?: throw MigrationFenceException("MIGRATION_SOURCE_UNREADABLE")
+                    children.sortedBy { it.name }.forEach { visit(it) }
+                } else if (file.isFile) {
+                    result[file.canonicalPath] = fingerprint(file)
+                } else throw MigrationFenceException("MIGRATION_SOURCE_UNREADABLE")
+            }
+            roots.forEach { visit(it) }
+            currentCoroutineContext().ensureActive()
+            if (changed.get()) throw MigrationFenceException("MIGRATION_SOURCE_CHANGED")
+            result
+        }
+
+    private suspend fun fingerprint(file: File): MigrationFileStamp {
+        fun attributes() = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        val first = attributes()
+        if (!first.isRegularFile || first.isSymbolicLink) throw MigrationFenceException("MIGRATION_SOURCE_ALIAS")
+        val digest = MessageDigest.getInstance("SHA-256")
+        var bytes = 0L
+        file.inputStream().use { input ->
+            val buffer = ByteArray(128 * 1024)
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val count = input.read(buffer)
+                if (count < 0) break
+                bytes += count
+                digest.update(buffer, 0, count)
+            }
+        }
+        val last = attributes()
+        if (bytes != first.size() || bytes != last.size() || first.lastModifiedTime() != last.lastModifiedTime() ||
+            first.fileKey() != last.fileKey()) throw MigrationFenceException("MIGRATION_SOURCE_CHANGED")
+        return MigrationFileStamp(bytes, digest.digest().joinToString("") { "%02x".format(it) },
+            last.lastModifiedTime().toMillis(), last.fileKey()?.toString())
+    }
+}

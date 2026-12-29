@@ -202,7 +202,7 @@ class MediaCreationService(
      */
     fun resumePending() {
         appScope.launch {
-            runCatching {
+            me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity { runCatching {
                 repository.getActiveRecords().forEach { record ->
                     if (jobs.containsKey(record.id)) return@forEach
                     if (record.taskId != null) {
@@ -218,7 +218,7 @@ class MediaCreationService(
                 }
             }.onFailure {
                 Log.e(TAG, "resumePending failed", it)
-            }
+            } }
         }
     }
 
@@ -227,7 +227,7 @@ class MediaCreationService(
         val job = appScope.launch(start = CoroutineStart.LAZY) {
             val foreground = MediaCreationForegroundService.acquire(context, recordId, sessionId)
             try {
-                run(recordId)
+                me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity { run(recordId) }
             } finally {
                 jobs.remove(recordId, coroutineContext.job)
                 if (foreground) MediaCreationForegroundService.release(context, recordId)
@@ -519,7 +519,7 @@ class MediaCreationService(
         }
     }
 
-    private suspend fun <T> inAppScope(block: suspend () -> T): T = appScope.async { block() }.await()
+    private suspend fun <T> inAppScope(block: suspend () -> T): T = appScope.async { me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity { block() } }.await()
 
     companion object {
         private const val OUTPUT_PREFIX = "out_"

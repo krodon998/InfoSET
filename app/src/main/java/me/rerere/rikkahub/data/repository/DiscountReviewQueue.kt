@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.repository
 
+import me.rerere.rikkahub.data.sync.withMigrationGuard
 import android.content.Context
 import androidx.work.*
 import java.io.File
@@ -111,7 +112,7 @@ internal object DiscountReviewQueue {
 
 /** No project override, redirect, alternate URL, generic interceptors or replayable create body. */
 internal object WindowWire {
-    private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+    private val client = OkHttpClient.Builder().withMigrationGuard().followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).callTimeout(40,TimeUnit.SECONDS).build()
     fun call(key: String, op: WindowOp, j: WindowReview, input: String, http: Call.Factory = client): Pair<Int, JsonObject?> {
         val base = "https://api.openai.com/v1/responses"
@@ -139,7 +140,9 @@ internal object WindowWire {
 class DiscountTaskReviewWorker(c: Context, params: WorkerParameters): CoroutineWorker(c,params), KoinComponent {
     private val settings by inject<SettingsStore>()
     private val database by inject<AppDatabase>()
-    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+    override suspend fun doWork(): Result = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity { doGuardedWork() }
+
+    private suspend fun doGuardedWork(): Result = withContext(Dispatchers.IO) {
         val c = applicationContext
         val id = inputData.getString("job") ?: return@withContext Result.failure()
         val j = DiscountReviewQueue.current(c,id,inputData.getInt("cycle",-1)) ?: return@withContext Result.success()

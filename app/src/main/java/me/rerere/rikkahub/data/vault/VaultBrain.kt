@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.vault
 
+import me.rerere.rikkahub.data.sync.withMigrationGuard
 import me.rerere.rikkahub.data.ai.prompts.TaskPrompt
 
 import kotlinx.coroutines.Dispatchers
@@ -42,7 +43,7 @@ internal interface VaultBrain {
     suspend fun run(instruction: String, input: String): String
 }
 
-private val privateHttp = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+private val privateHttp = OkHttpClient.Builder().withMigrationGuard().followRedirects(false).followSslRedirects(false)
     .retryOnConnectionFailure(false).callTimeout(90, TimeUnit.SECONDS).build()
 
 internal enum class PrivateApi(val label: String) {

@@ -216,13 +216,14 @@ class SettingsStore internal constructor(
         val SPONSOR_ALERT_DISMISSED_AT = intPreferencesKey("sponsor_alert_dismissed_at")
 
         // Uses the same DataStore singleton without starting settings flows or requiring Koin.
-        internal suspend fun restoreBeforeInitialization(context: Context, settings: Settings, launchCount: Int) {
+        internal suspend fun restoreBeforeInitialization(context: Context, settings: Settings, launchCount: Int): Unit = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
             require(!settings.init) { "Cannot restore uninitialized settings" }
             // 启动次数和设置在同一次写入里落盘
             context.settingsStore.edit { preferences ->
                 preferences[LAUNCH_COUNT] = launchCount
                 preferences.putSettings(settings.normalized())
             }
+            Unit
         }
     }
 
@@ -282,7 +283,7 @@ class SettingsStore internal constructor(
      *
      * 没有「传入整份设置」的版本：界面手里的那份可能已经过时，整份写回会盖掉这期间别处的修改。
      */
-    suspend fun update(fn: (Settings) -> Settings) {
+    suspend fun update(fn: (Settings) -> Settings): Unit = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
         // 加载完成前的修改等真实设置出来再应用。已加载时这里不能挂起：输入框、slider 依赖修改同步生效
         if (state.value.init) awaitLoaded()
         synchronized(stateLock) {
@@ -335,17 +336,18 @@ class SettingsStore internal constructor(
     }
 
     // 只原子地修改单个 key，不经过 Settings
-    suspend fun incrementLaunchCount(): Int {
+    suspend fun incrementLaunchCount(): Int = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
         var count = 0
         dataStore.edit { preferences ->
             count = (preferences[LAUNCH_COUNT] ?: 0) + 1
             preferences[LAUNCH_COUNT] = count
         }
-        return count
+        count
     }
 
-    suspend fun setLaunchCount(count: Int) {
+    suspend fun setLaunchCount(count: Int): Unit = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
         dataStore.edit { preferences -> preferences[LAUNCH_COUNT] = count }
+        Unit
     }
 
     /** 切换当前选中的助手。 */

@@ -374,7 +374,9 @@ class ScheduledLocalActionWorker(context: Context, parameters: WorkerParameters)
     private val chat by inject<ChatService>()
     private val mcpManager by inject<McpManager>()
 
-    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+    override suspend fun doWork(): Result = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity { doGuardedWork() }
+
+    private suspend fun doGuardedWork(): Result = withContext(Dispatchers.IO) {
         val key = inputData.getString("key") ?: return@withContext Result.failure()
         val revision = inputData.getString("revision") ?: return@withContext Result.failure()
         val occurrence = inputData.getLong("occurrence", -1)

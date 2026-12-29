@@ -206,7 +206,7 @@ class MemoryConsolidationScheduler(
         }
     }
     internal suspend fun <T> withLedgerConfirmation(memoryId: String, block: suspend () -> T): T =
-        synchronized(lock) { runLocks.getOrPut(memoryId) { Mutex() } }.withLock { block() }
+        me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity { synchronized(lock) { runLocks.getOrPut(memoryId) { Mutex() } }.withLock { block() } }
 
     private val fullReadGroups = mutableMapOf<String, MemoryReviewReadCohort>()
 
@@ -225,14 +225,14 @@ class MemoryConsolidationScheduler(
     }
 
     private suspend fun publish(memoryId: String, actor: Uuid, galaxyId: String?, decide: Boolean): Int =
-        synchronized(lock) { runLocks.getOrPut(memoryId) { Mutex() } }.withLock {
+        me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity { synchronized(lock) { runLocks.getOrPut(memoryId) { Mutex() } }.withLock {
             updateStatus(memoryId) { it.copy(active = MemoryLaneProgress(if (decide) MemoryWorkLane.DECISION else MemoryWorkLane.LEDGER, "处理中", actor.toString())) }
             try {
                 keepAlive.acquire().use { worker.publishLedger(memoryId, actor, galaxyId, decide) }
             } finally {
                 updateStatus(memoryId) { it.copy(active = null) }
             }
-        }
+        } }
 
     internal suspend fun afterAtomBatch(memoryId: String, selection: Set<String>, owner: Uuid): MemoryConsolidationRun? {
         if (selection.isEmpty()) return null
@@ -267,7 +267,7 @@ class MemoryConsolidationScheduler(
     // Only read-only plans for two distinct frozen galaxy selections of the same actor
     // may share the outer library mutex. All mutations, whole reviews and ledgers stay exclusive.
     internal suspend fun <T> withDisjointGalaxyAnalysis(memoryId: String, actor: Uuid, ids: Set<String>,
-        step: suspend () -> T): T {
+        step: suspend () -> T): T = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
         val gate = synchronized(lock) {
             fullReadGroups.getOrPut(memoryId) {
                 MemoryReviewReadCohort(runLocks.getOrPut(memoryId) { Mutex() }, onBusy = { busy ->
@@ -276,10 +276,10 @@ class MemoryConsolidationScheduler(
                 })
             }
         }
-        return gate.read(actor.toString(), ids) { keepAlive.acquire().use { step() } }
+        gate.read(actor.toString(), ids) { keepAlive.acquire().use { step() } }
     }
 
-    private suspend fun <T> reviewTurn(memoryId: String, limitStep: Boolean = true, step: suspend () -> T): T {
+    private suspend fun <T> reviewTurn(memoryId: String, limitStep: Boolean = true, step: suspend () -> T): T = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
         val mutex = synchronized(lock) { runLocks.getOrPut(memoryId) { Mutex() } }
         var acquired = false
         try {
@@ -456,7 +456,7 @@ class MemoryConsolidationScheduler(
         driftOnly: Boolean = false,
         selection: Set<String>? = null,
         owner: Uuid? = null,
-    ): MemoryConsolidationRun? = synchronized(lock) { runLocks.getOrPut(memoryId) { Mutex() } }.withLock {
+    ): MemoryConsolidationRun? = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity { synchronized(lock) { runLocks.getOrPut(memoryId) { Mutex() } }.withLock {
         // 失败后不自动重试，免得模型一直出错时每次切走应用、离开对话都再调用一遍；
         // 待整理的内容留着，等下一轮对话结束或用户手动触发
         if (!manual && selection == null && synchronized(lock) { memoryId in failed }) return null
@@ -504,7 +504,7 @@ class MemoryConsolidationScheduler(
             } }
         }
         run
-    }
+    } }
 
     // 整理一批，失败时记下来并返回带 error 的结果；整理完的对话从待整理列表里拿掉，有剩下的由调用方重新找
     private suspend fun runOnce(
