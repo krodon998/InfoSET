@@ -13,6 +13,24 @@ class AtomEvidenceTest {
         assertNull(semanticInterpretationSafe("隐喜欢蓝莓", "我室友喜欢蓝莓", emptyList(), "隐"))
         assertEquals("隐下班会去河边喝姜茶", semanticInterpretationSafe("隐下班会去河边喝姜茶", "我收工就绕到河边喝姜茶", emptyList(), "隐"))
     }
+    @Test fun topicalizedObjectsAndImplicitActorsDoNotBecomeInventedNames() {
+        val good = listOf(
+            "下次补纸我还买棉纸" to "隐补木刻用纸会继续买棉纸",
+            "版画封套我喜欢粗纹纸" to "隐做版画封套偏爱粗纹纸",
+            "内页我喜欢薄棉纸" to "隐偏爱用薄棉纸做内页",
+            "之前说有雨去工作坊拿版子，还算数。平时南门书店代收，不用每回问我。" to
+                "给隐寄版子，平时由南门书店代收，下雨由隐去工作坊自取",
+            "木刻以后改用竹纸，棉纸太吃墨" to "隐做木刻改用竹纸，因为棉纸太吃墨",
+        )
+        for ((original, proposal) in good) {
+            assertEquals(original, proposal, semanticInterpretationSafe(proposal, original, emptyList(), "隐"))
+        }
+        assertEquals(AtomStoryScope.REAL, atomStoryScope(
+            "昨晚看她排剧本看到凌晨。版画封套我喜欢粗纹纸。", "版画封套我喜欢粗纹纸"))
+        assertNull(semanticInterpretationSafe("隐下班会去河边喝姜茶", "阿葵收工就绕到河边喝姜茶", emptyList(), "隐"))
+        assertNull(semanticInterpretationSafe("隐买棉纸", "林岚买棉纸", emptyList(), "隐"))
+        assertNull(semanticInterpretationSafe("Aire偏爱用薄棉纸做内页", "内页我喜欢薄棉纸", emptyList(), "隐"))
+    }
     @Test fun realAndFictionalFactsInOneTurnKeepTheirOwnScope() {
         val real = "我喜欢长篇小说"
         val workshop = "工作坊以后用粗纹纸"
