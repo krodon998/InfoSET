@@ -14,6 +14,7 @@ import java.security.MessageDigest
 internal object MigrationLegacyFileDraft {
     const val FORMAT = "OLD-FILE-DRAFT-1"
     private const val CHUNK_BYTES = 32L * 1024 * 1024
+    internal val oldAttachmentRoots = (BackupManager.ATTACHMENT_FOLDERS + listOf("images", "generated-speech")).distinct()
 
     data class CapturedFile(
         val sourceRoot: String,
@@ -30,7 +31,7 @@ internal object MigrationLegacyFileDraft {
         require(privateStaging.canonicalFile.toPath().startsWith(context.cacheDir.canonicalFile.toPath()) &&
             privateStaging.isDirectory && !Files.isSymbolicLink(privateStaging.toPath()))
         val result = mutableListOf<CapturedFile>()
-        for (rootName in BackupManager.ATTACHMENT_FOLDERS.sorted()) {
+        for (rootName in oldAttachmentRoots.sorted()) {
             val root = File(context.filesDir, rootName)
             if (!root.exists()) continue
             require(root.isDirectory && !Files.isSymbolicLink(root.toPath()))

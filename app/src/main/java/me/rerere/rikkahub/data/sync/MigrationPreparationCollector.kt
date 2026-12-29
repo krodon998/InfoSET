@@ -88,6 +88,7 @@ internal class MigrationPreparationCollector(
                         blockers += "TRUSTED_DESTINATION_NATIVE_PROJECTION_REQUIRED"
                     }
                     val settings = settingsStore.awaitLoaded()
+                    val (oldLaunchCount, oldDataVersion) = settingsStore.migrationOriginMetadata()
                     val prefs = MigrationPreferenceFacts.capture(context)
                     inventory += prefs.inventory.map { source ->
                         if (!inspection.safeForOrdinarySnapshot && source.state == MigrationCaptureState.CAPTURED)
@@ -133,15 +134,25 @@ internal class MigrationPreparationCollector(
                         })
                     })
                     progress("保存配置与墓碑")
-                    val projected = migrationSettings(json.encodeToJsonElement(settings).jsonObject)
+                    val completeSettingsJson = Json(json) { encodeDefaults = true }
+                    val projected = migrationSettings(completeSettingsJson.encodeToJsonElement(settings).jsonObject)
                     if (inspection.safeForOrdinarySnapshot) {
                         stageJson("settings/portable", projected)
+                        stageJson("settings/origin-metadata", buildJsonObject {
+                            put("launchCount", oldLaunchCount)
+                            put("sourceDataVersion", oldDataVersion?.let(::JsonPrimitive) ?: JsonNull)
+                            put("historicalWebServerEnabled", settings.webServerEnabled)
+                            put("activeAuthority", false)
+                        })
                         stageJson("preferences/historical-only", prefs.facts)
                     }
                     inventory += MigrationSourceInventory("settings/portable",
                         if (inspection.safeForOrdinarySnapshot) MigrationCaptureState.CAPTURED else MigrationCaptureState.INVENTORIED_ONLY,
                         projected.size.toLong(),
                         reason = if (inspection.safeForOrdinarySnapshot) null else "DESTINATION_ONLY_PROJECTION_REQUIRED")
+                    inventory += MigrationSourceInventory("settings/origin-metadata",
+                        if (inspection.safeForOrdinarySnapshot) MigrationCaptureState.CAPTURED else MigrationCaptureState.INVENTORIED_ONLY,
+                        3, reason = if (inspection.safeForOrdinarySnapshot) null else "DESTINATION_ONLY_PROJECTION_REQUIRED")
                     progress("封装各主体私密日记")
                     val privateRoot = File(context.noBackupFilesDir, "private-journal-v1")
                     val configured = settings.assistants.map { it.id.toString() }.toSet()
@@ -326,8 +337,8 @@ internal class MigrationPreparationCollector(
         }
 
         internal val publicRoots = setOf("upload", "moment_images", "moment_videos", "avatars", "wallpapers",
-            "stickers", "skills", "builtin_skills", "fonts", "media_creation", "generated-speech",
-            "tool_outputs", "memory-universe", "models_dev", "simple_dict")
+            "stickers", "skills", "builtin_skills", "fonts", "media_creation", "images", "generated-speech",
+            "workspaces", "tool_outputs", "memory-universe", "models_dev", "simple_dict")
         internal val independentRoots = setOf("private-journal-v1", "vault-source-links", "local-vault-write-receipts-v1",
             "removed-windows", "archive-rollback", "chat-outbox-v1", "compression-leases-v1", "runtime",
             "cache-keepalive-consent-v1", "grants", "memory-meter", "atom-queue", "galaxy-reviews",

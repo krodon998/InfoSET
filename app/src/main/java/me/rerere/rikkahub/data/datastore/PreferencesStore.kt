@@ -275,6 +275,12 @@ class SettingsStore internal constructor(
         .map { preferences -> preferences[LAUNCH_COUNT] ?: 0 }
         .distinctUntilChanged()
 
+    /** Old source metadata only, not a new installation's schema or launch history. */
+    internal suspend fun migrationOriginMetadata(): Pair<Int, Int?> {
+        val preferences = preferencesFlow.first()
+        return (preferences[LAUNCH_COUNT] ?: 0) to preferences[VERSION]
+    }
+
     /**
      * 基于最新的设置做修改，返回时修改已经落盘。
      *

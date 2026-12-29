@@ -202,7 +202,7 @@ class BackupManagerTest {
                         zip.getInputStream(zip.getEntry(MigrationPreparationManifest.ENTRY)).bufferedReader().use { it.readText() })
                     assertFalse(manifest.migrationReady)
                     assertTrue("SEALED_MAIL_AND_SOURCE_PARTITION_NOT_VERIFIED" in manifest.blockers)
-                    assertFalse(manifest.parts.any { it.domain in setOf("settings/portable", "preferences/historical-only") })
+                    assertFalse(manifest.parts.any { it.domain in setOf("settings/portable", "settings/origin-metadata", "preferences/historical-only") })
                     for (entry in zip.entries().toList()) {
                         assertFalse(zip.getInputStream(entry).use { it.readBytes() }.decodeToString().contains(marker))
                     }

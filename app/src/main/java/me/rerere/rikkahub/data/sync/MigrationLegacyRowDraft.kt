@@ -163,7 +163,7 @@ internal object MigrationLegacyRowDraft {
         require(!out.exists() && out.parentFile?.isDirectory == true &&
             out.canonicalFile.toPath().startsWith(cache) && !Files.isSymbolicLink(out.toPath()))
         require(attachments.all { file ->
-            file.sourceRoot in BackupManager.ATTACHMENT_FOLDERS &&
+            file.sourceRoot in MigrationLegacyFileDraft.oldAttachmentRoots &&
                 file.staged.canonicalFile.toPath().startsWith(cache) && !Files.isSymbolicLink(file.staged.toPath()) &&
                 file.relativePath.isNotBlank() && '\\' !in file.relativePath &&
                 file.relativePath.split('/').none { it.isBlank() || it == "." || it == ".." } &&
