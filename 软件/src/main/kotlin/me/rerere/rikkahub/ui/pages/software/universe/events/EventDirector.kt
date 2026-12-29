@@ -14,6 +14,10 @@ data class EventDirectorInput(
     val activeEventId: String? = null,
     val blockedStructuralGalaxyIds: Set<String> = emptySet(),
     val galaxyByAtomId: Map<String, String> = emptyMap(),
+    // Production supplies the painter's own marker and full-animation evidence.
+    // Null retains direct model-only callers; an empty frame explicitly means none.
+    val renderedMarkerIds: Set<String>? = null,
+    val renderableEventIds: Set<String>? = null,
 )
 
 data class EventDirectorPlan(
@@ -51,7 +55,8 @@ object EventDirector {
 
         val visible =
             recent.filter {
-                it.isVisible(input.visibleAtomIds, input.visibleGalaxyIds) &&
+                (input.renderedMarkerIds?.contains(it.id)
+                    ?: it.isVisible(input.visibleAtomIds, input.visibleGalaxyIds)) &&
                     it.mainMapEligible(input.blockedStructuralGalaxyIds)
             }
         val staticVisible =
@@ -81,6 +86,7 @@ object EventDirector {
             visible
                 .asSequence()
                 .filter { it.seenAt == null }
+                .filter { input.renderableEventIds?.contains(it.id) != false }
                 .filter { it.id !in input.playedEventIds }
                 .filter { it.id !in expiredIds }
                 .mapNotNull { event -> event.kindOrNull()?.let { kind -> kind to event } }
@@ -126,6 +132,7 @@ object EventDirector {
             staticMarkers = markers,
             // An explicit viewing has no effect on the unread queue or its session limits.
             replayable = visible.filter { event ->
+                input.renderableEventIds?.let { return@filter event.id in it }
                 when (event.kindOrNull()) {
                     UniverseEventKind.STARBURST -> event.relatedAtomIds().any { it in input.visibleAtomIds }
                     UniverseEventKind.COMET, UniverseEventKind.FLARE, UniverseEventKind.IGNITE ->

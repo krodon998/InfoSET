@@ -25,6 +25,7 @@ import me.rerere.rikkahub.ui.pages.memory.universe.UniverseEvent
 import me.rerere.rikkahub.ui.pages.software.universe.events.ExtinguishVisual
 import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaHitIndex
 import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaRenderer
+import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaFrameVisibility
 import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaStaticMarker
 import me.rerere.rikkahub.ui.pages.software.universe.events.drawExtinguish
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetPalette
@@ -75,6 +76,9 @@ fun Modifier.universeRenderer(
     activePhenomenon: UniverseEvent? = null,
     eventProgress: () -> Float = { 1f },
     staticPhenomena: List<UniverseEvent> = emptyList(),
+    phenomenonCandidates: List<UniverseEvent> = emptyList(),
+    onPhenomenaVisibility: ((PhenomenaFrameVisibility) -> Unit)? = null,
+    onPhenomenonPainted: ((String, Float) -> Unit)? = null,
     nebulae: List<NebulaVisual> = emptyList(),
     extinguishVisuals: () -> List<ExtinguishVisual> = { emptyList() },
     shaders: ShaderFactory? = null,
@@ -179,6 +183,65 @@ fun Modifier.universeRenderer(
         } else null
         val neighbourScratch = ProjectionScratch()
         val phenomenonMarkers = ArrayList<PhenomenaStaticMarker>(24)
+        val projectedEventStars = PhenomenaRenderer.referencedStarIndices(
+            (phenomenonCandidates + staticPhenomena + listOfNotNull(activePhenomenon)).distinctBy { it.id },
+            scene,
+        )
+
+        // Eligibility only changes when a referenced point enters/leaves the
+        // projected view. Reuse the checked event set during continuous motion.
+        val priorStars = ByteArray(projectedEventStars.size) { -1 }
+        val priorGalaxies = ByteArray(scene.galaxyIds.size) { -1 }
+        var checkedFrame: PhenomenaFrameVisibility? = null
+        fun frameVisibility(projection: ProjectionBuffer): PhenomenaFrameVisibility {
+            var changed = checkedFrame == null
+            projectedEventStars.forEachIndexed { i, index ->
+                val visible = projection.starVisible[index]
+                if (priorStars[i] != visible) changed = true
+                priorStars[i] = visible
+            }
+            projection.galaxyVisible.forEachIndexed { i, visible ->
+                if (priorGalaxies[i] != visible) changed = true
+                priorGalaxies[i] = visible
+            }
+            if (changed) {
+                val markerIds = linkedSetOf<String>()
+                val renderableIds = linkedSetOf<String>()
+                phenomenonCandidates.forEach { event ->
+                    if (PhenomenaRenderer.staticMarker(event, scene, projection) != null) markerIds += event.id
+                    if (PhenomenaRenderer.animationReady(event, scene, projection)) renderableIds += event.id
+                }
+                checkedFrame = PhenomenaFrameVisibility(scene, phenomenonCandidates, markerIds, renderableIds)
+            }
+            return checkNotNull(checkedFrame)
+        }
+
+        fun DrawScope.drawPhenomena(projection: ProjectionBuffer, catalogueMode: Boolean) {
+            // Catalogue and local disc share the same overlay. Only the local
+            // disc gives these markers separate hit targets; the overview remains
+            // a galaxy picker, with the full history reachable from Recent.
+            phenomenonMarkers.clear()
+            staticPhenomena.forEach { event ->
+                if (catalogueMode) {
+                    // Do not reintroduce a persistent layer of visible atoms.
+                    // A galaxy-level sign is appropriate even with reduced motion.
+                    if (!event.subjectKind.equals("GALAXY", ignoreCase = true)) return@forEach
+                }
+                with(PhenomenaRenderer) {
+                    drawStaticMarker(event, scene, projection, budget, palette, lowGpu)
+                }?.let(phenomenonMarkers::add)
+            }
+            activePhenomenon?.let { event ->
+                val progress = eventProgress()
+                with(PhenomenaRenderer) {
+                    if (render(event, progress, scene, projection, budget, palette, lowGpu)) {
+                        onPhenomenonPainted?.invoke(event.id, progress)
+                        staticMarker(event, scene, projection)?.let(phenomenonMarkers::add)
+                    }
+                }
+            }
+            phenomenaHitIndex?.rebuild(if (catalogueMode) emptyList() else phenomenonMarkers)
+        }
 
         onDrawBehind {
             val yaw = camera.yaw
@@ -201,7 +264,9 @@ fun Modifier.universeRenderer(
                     targetY = targetY,
                     targetZ = targetZ,
                     shiftX = opticalShift.x, shiftY = opticalShift.y,
+                    phenomenaStarIndices = projectedEventStars,
                 )
+            onPhenomenaVisibility?.invoke(frameVisibility(projection))
 
             val selected = selectedAtomId()?.let { scene.starAtomIds.indexOf(it) } ?: -1
             val seconds = if (lowGpu) 0f else lightClock?.value ?: 0f
@@ -226,6 +291,8 @@ fun Modifier.universeRenderer(
                     // the matched flight, never paint another layer of full-sized atom discs.
                     drawTidalBridges(seconds, scene, projection, palette, relationStroke, lowGpu)
                     catalogue.draw(this, camera, projection, skyDepth.backToFront(projection.galaxyDepth), seconds)
+                    // The old early return discarded even scheduled galaxy events.
+                    drawPhenomena(projection, catalogueMode = true)
                     return@translate
                 }
                 if (scene.localDisc) {
@@ -324,37 +391,10 @@ fun Modifier.universeRenderer(
                     lowGpu = lowGpu,
                 )
                 if (scene.localDisc) instrument?.invoke(this, camera, true)
-                phenomenonMarkers.clear()
-                staticPhenomena.forEach { event ->
-                    with(PhenomenaRenderer) {
-                        drawStaticMarker(
-                            event = event,
-                            scene = scene,
-                            projection = projection,
-                            budget = budget,
-                            palette = palette,
-                            lowGpu = lowGpu,
-                        )
-                    }?.let(phenomenonMarkers::add)
-                }
-                activePhenomenon?.let { event ->
-                    with(PhenomenaRenderer) {
-                        render(
-                            event = event,
-                            progress = eventProgress(),
-                            scene = scene,
-                            projection = projection,
-                            budget = budget,
-                            palette = palette,
-                            lowGpu = lowGpu,
-                        )
-                        staticMarker(event, scene, projection)
-                    }?.let(phenomenonMarkers::add)
-                }
+                drawPhenomena(projection, catalogueMode = false)
                 extinguishVisuals().forEach { visual ->
                     drawExtinguish(visual, palette)
                 }
-                phenomenaHitIndex?.rebuild(phenomenonMarkers)
             }
         }
     }

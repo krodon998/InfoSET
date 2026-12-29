@@ -25,6 +25,7 @@ internal class UniverseFrameProjector(
         targetZ: Float,
         shiftX: Float = 0f,
         shiftY: Float = 0f,
+        phenomenaStarIndices: IntArray = intArrayOf(),
     ): ProjectionBuffer {
         UniverseProjection.project(
             scene = scene,
@@ -39,6 +40,7 @@ internal class UniverseFrameProjector(
             out = projection,
             shiftX = shiftX, shiftY = shiftY,
             galaxiesOnly = scene.mode == UniverseSceneMode.OVERVIEW && passage == null,
+            phenomenaStarIndices = phenomenaStarIndices,
         )
         passage?.project(scene, width, height, projection)
         hitIndex.rebuild(

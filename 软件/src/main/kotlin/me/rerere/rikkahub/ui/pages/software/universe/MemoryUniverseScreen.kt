@@ -61,6 +61,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -74,6 +75,7 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.MutableStateFlow
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
@@ -108,6 +110,11 @@ import me.rerere.rikkahub.ui.pages.software.universe.events.ExtinguishSessionTra
 import me.rerere.rikkahub.ui.pages.software.universe.events.ExtinguishVisual
 import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaAnimationSpec
 import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaFramePolicy
+import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaFrameVisibility
+import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaPlaybackReceipt
+import me.rerere.rikkahub.ui.pages.software.universe.events.SkyPhenomenonKind
+import me.rerere.rikkahub.ui.pages.software.universe.events.SkyPhenomenonProgress
+import me.rerere.rikkahub.ui.pages.software.universe.events.SkyIdleMotionAllowed
 import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaHitIndex
 import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaReadModel
 import me.rerere.rikkahub.ui.pages.software.universe.events.RecentPhenomenaSheet
@@ -292,8 +299,9 @@ fun MemoryUniverseScreen(
             var overlappingStars by remember(memoryId, focused) { mutableStateOf<List<String>>(emptyList()) }
             var phenomenaSheetOpen by remember(memoryId) { mutableStateOf(false) }
             var selectedNebulaFingerprint by remember(memoryId) { mutableStateOf<String?>(null) }
-            var visibleEventAtomIds by remember(memoryId) { mutableStateOf<Set<String>>(emptySet()) }
-            var visibleEventGalaxyIds by remember(memoryId) { mutableStateOf<Set<String>>(emptySet()) }
+            val phenomenonFrames = remember(memoryId) { MutableStateFlow<PhenomenaFrameVisibility?>(null) }
+            val phenomenonFrame by phenomenonFrames.collectAsStateWithLifecycle()
+            val playbackReceipt = remember(memoryId) { PhenomenaPlaybackReceipt() }
 
             val selected =
                 remember(snapshot.atoms, selectedId) {
@@ -538,36 +546,10 @@ fun MemoryUniverseScreen(
                     )
                 }
 
-            LaunchedEffect(scene, width, height, labelEpoch) {
-                val current = scene
-                if (current == null || width <= 0 || height <= 0) {
-                    visibleEventAtomIds = emptySet()
-                    visibleEventGalaxyIds = emptySet()
-                } else {
-                    val projection = ProjectionBuffer()
-                    withContext(Dispatchers.Default) {
-                        UniverseProjection.project(
-                            scene = current,
-                            width = width.toFloat(),
-                            height = height.toFloat(),
-                            yaw = camera.yaw,
-                            pitch = camera.pitch,
-                            zoom = camera.zoom,
-                            targetX = camera.targetX,
-                            targetY = camera.targetY,
-                            targetZ = camera.targetZ,
-                            out = projection,
-                        )
-                    }
-                    visibleEventAtomIds =
-                        current.starAtomIds.indices
-                            .filter { projection.starVisible[it].toInt() != 0 }
-                            .mapTo(linkedSetOf()) { current.starAtomIds[it] }
-                    visibleEventGalaxyIds =
-                        current.galaxyIds.indices
-                            .filter { projection.galaxyVisible[it].toInt() != 0 }
-                            .mapTo(linkedSetOf()) { current.galaxyIds[it] }
-                }
+            // A frame is valid only for the current scene and event revision.
+            // This includes the actual optical shift, catalogue path and camera.
+            val currentEventFrame = phenomenonFrame?.takeIf {
+                it.scene === scene && it.events == snapshot.events
             }
 
             val nebulaVisuals =
@@ -587,8 +569,7 @@ fun MemoryUniverseScreen(
                 remember(
                     snapshot.events,
                     snapshot.version,
-                    visibleEventAtomIds,
-                    visibleEventGalaxyIds,
+                    currentEventFrame,
                     eventMotionDisabled,
                     memoryPolicy.eventsEnabled,
                     playedEventIds,
@@ -598,8 +579,10 @@ fun MemoryUniverseScreen(
                     EventDirector.plan(
                         EventDirectorInput(
                             events = snapshot.events,
-                            visibleAtomIds = visibleEventAtomIds,
-                            visibleGalaxyIds = visibleEventGalaxyIds,
+                            visibleAtomIds = emptySet(),
+                            visibleGalaxyIds = emptySet(),
+                            renderedMarkerIds = currentEventFrame?.markerIds.orEmpty(),
+                            renderableEventIds = currentEventFrame?.renderableIds.orEmpty(),
                             now = System.currentTimeMillis(),
                             reducedMotion = eventMotionDisabled,
                             eventsEnabled = memoryPolicy.eventsEnabled,
@@ -641,6 +624,7 @@ fun MemoryUniverseScreen(
                 mode,
                 selectedId,
                 playing?.id,
+                scene,
                 clearSky,
                 motion.moving,
                 phenomenaSheetOpen,
@@ -667,20 +651,45 @@ fun MemoryUniverseScreen(
                     activeEventId = null
                     return@LaunchedEffect
                 }
+                val currentScene = scene ?: return@LaunchedEffect
+                fun readyOnCurrentFrame(): Boolean = phenomenonFrames.value?.let {
+                    it.scene === currentScene && it.events == snapshot.events && event.id in it.renderableIds
+                } == true
+                if (!readyOnCurrentFrame()) return@LaunchedEffect
+
+                playbackReceipt.begin(event.id)
                 activeEventId = event.id
                 eventProgressState.floatValue = 0f
                 val duration = PhenomenaAnimationSpec.durationMillis(event).coerceAtLeast(1L) * 2L
-                val startNanos = withFrameNanos { it }
-                while (activeEventId == event.id && !motion.moving) {
-                    val nowNanos = withFrameNanos { it }
-                    val elapsedMs = (nowNanos - startNanos) / 1_000_000L
-                    val progress = (elapsedMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
-                    eventProgressState.floatValue = progress
-                    if (progress >= 1f) {
-                        playedEventIds = playedEventIds + event.id
-                        vm.markSeen(event.id)
+                try {
+                    var previousFrame = withFrameNanos { it }
+                    var lastPaint = previousFrame
+                    while (activeEventId == event.id && !motion.moving && readyOnCurrentFrame()) {
+                        val frame = withFrameNanos { it }
+                        if (activeEventId != event.id || motion.moving || !readyOnCurrentFrame()) break
+                        val progress = eventProgressState.floatValue
+                        if (playbackReceipt.acknowledged(event.id, progress)) {
+                            lastPaint = frame
+                            if (progress >= 1f) {
+                                if (playbackReceipt.completed(event.id)) {
+                                    playedEventIds = playedEventIds + event.id
+                                    vm.markSeen(event.id)
+                                }
+                                break
+                            }
+                            // Advance only after a real draw. A stalled renderer
+                            // must neither skip the effect nor spend the quota.
+                            val elapsedMs = ((frame - previousFrame) / 1_000_000L).coerceIn(1L, 80L)
+                            eventProgressState.floatValue = (progress + elapsedMs.toFloat() / duration).coerceAtMost(1f)
+                        } else if (frame - lastPaint > 400_000_000L) {
+                            break
+                        }
+                        previousFrame = frame
+                    }
+                } finally {
+                    if (activeEventId == event.id) {
                         activeEventId = null
-                        break
+                        playbackReceipt.cancel()
                     }
                 }
             }
@@ -743,6 +752,7 @@ fun MemoryUniverseScreen(
             fun interruptEventForCamera() {
                 // Interruptions leave the event unread and do not spend a session slot.
                 activeEventId = null
+                playbackReceipt.cancel()
                 eventProgressState.floatValue = 1f
             }
 
@@ -1247,6 +1257,11 @@ fun MemoryUniverseScreen(
                             .then(fallbackTransition)
                             // The optical centre moves; the sky raster and touch surface stay full-bleed.
                             .testTag("memory.galaxy.canvas")
+                            .semantics {
+                                this[SkyPhenomenonKind] = playing?.takeIf { it.id == activeEventId }?.kind.orEmpty()
+                                this[SkyPhenomenonProgress] = eventProgressState.floatValue
+                                this[SkyIdleMotionAllowed] = animateSky
+                            }
                             .universePointerInput(
                                 camera = camera,
                                 hitIndex = hitIndex,
@@ -1346,6 +1361,13 @@ fun MemoryUniverseScreen(
                                 activePhenomenon = playing?.takeIf { it.id == activeEventId },
                                 eventProgress = { eventProgressState.floatValue },
                                 staticPhenomena = eventPlan.staticMarkers,
+                                phenomenonCandidates = snapshot.events,
+                                onPhenomenaVisibility = { frame ->
+                                    if (transfer == null && specimen == null && outgoing == null && sky) {
+                                        phenomenonFrames.value = frame
+                                    }
+                                },
+                                onPhenomenonPainted = playbackReceipt::painted,
                                 nebulae = nebulaVisuals,
                                 extinguishVisuals = { extinguishState.value },
                                 shaders = env.shaders,

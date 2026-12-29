@@ -15,6 +15,10 @@ import me.rerere.rikkahub.ui.pages.software.universe.ProjectionBuffer
 import me.rerere.rikkahub.ui.pages.software.universe.RenderBudget
 import me.rerere.rikkahub.ui.pages.software.universe.Scene
 import me.rerere.rikkahub.ui.pages.software.universe.UniverseRenderPalette
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.max
@@ -31,6 +35,44 @@ data class PhenomenaStaticMarker(
 )
 
 object PhenomenaRenderer {
+    // One contract for both scheduler and painter. Static marks can survive a
+    // missing secondary anchor, but they are not permission to animate.
+    fun animationReady(event: UniverseEvent, scene: Scene, projection: ProjectionBuffer): Boolean {
+        val related = event.relatedIds()
+        fun star(id: String) = starAnchor(id, scene, projection) != null
+        fun galaxy(id: String) = galaxyAnchor(id, scene, projection) != null
+        return when (event.kindOrNull()) {
+            UniverseEventKind.IGNITE, UniverseEventKind.COMET, UniverseEventKind.FLARE,
+            UniverseEventKind.ANNIVERSARY -> star(event.subjectId)
+            UniverseEventKind.STARBURST -> related.any(::star)
+            UniverseEventKind.GALAXY_BORN -> galaxy(event.subjectId)
+            UniverseEventKind.CAPTURE -> captureDestinations(event, scene, projection).isNotEmpty()
+            UniverseEventKind.LENS -> star(event.subjectId) &&
+                related.firstOrNull()?.let { it != event.subjectId && star(it) } == true
+            UniverseEventKind.GALAXY_MERGE, UniverseEventKind.GALAXY_UNMERGE,
+            UniverseEventKind.GALAXY_SPLIT, UniverseEventKind.GALAXY_UNSPLIT ->
+                galaxy(event.subjectId) || related.any(::galaxy)
+            UniverseEventKind.ATOM_SPLIT, UniverseEventKind.ATOM_MERGE ->
+                star(event.subjectId) || related.any(::star)
+            null -> false
+        }
+    }
+
+    fun referencedStarIndices(events: List<UniverseEvent>, scene: Scene): IntArray {
+        if (events.isEmpty()) return intArrayOf()
+        val ids = buildSet {
+            events.forEach { event ->
+                if (event.subjectKind.equals("ATOM", ignoreCase = true)) add(event.subjectId)
+                when (event.kindOrNull()) {
+                    UniverseEventKind.STARBURST, UniverseEventKind.CAPTURE, UniverseEventKind.LENS,
+                    UniverseEventKind.ATOM_SPLIT, UniverseEventKind.ATOM_MERGE -> addAll(event.relatedIds())
+                    else -> Unit
+                }
+            }
+        }
+        return scene.starAtomIds.indices.filter { scene.starAtomIds[it] in ids }.toIntArray()
+    }
+
     fun DrawScope.render(
         event: UniverseEvent,
         progress: Float,
@@ -39,8 +81,9 @@ object PhenomenaRenderer {
         budget: RenderBudget,
         palette: UniverseRenderPalette,
         lowGpu: Boolean = false,
-    ) {
-        val kind = event.kindOrNull() ?: return
+    ): Boolean {
+        val kind = event.kindOrNull() ?: return false
+        if (!animationReady(event, scene, projection)) return false
         val t = progress.coerceIn(0f, 1f)
         val simple = lowGpu || budget.particleTrailDetail <= 0 || budget.simplifiedForJank
         when (kind) {
@@ -91,6 +134,7 @@ object PhenomenaRenderer {
             UniverseEventKind.ATOM_MERGE -> drawAtomMerge(event, t, scene, projection, palette, simple)
             UniverseEventKind.ANNIVERSARY -> drawAnniversary(event, t, scene, projection, palette, simple)
         }
+        return true
     }
 
     fun DrawScope.drawStaticMarker(
@@ -276,7 +320,7 @@ object PhenomenaRenderer {
             when (kind) {
                 UniverseEventKind.STARBURST -> centroid(event.relatedIds(), scene, projection)
                 UniverseEventKind.CAPTURE ->
-                    event.relatedIds().firstNotNullOfOrNull { starAnchor(it, scene, projection) }
+                    captureDestinations(event, scene, projection).firstOrNull()?.destination
                         ?: galaxyAnchor(event.subjectId, scene, projection)
                 UniverseEventKind.GALAXY_MERGE,
                 UniverseEventKind.GALAXY_UNMERGE ->
@@ -415,7 +459,13 @@ object PhenomenaRenderer {
                 center = point,
             )
         }
-        if (!simple) {
+        if (simple) {
+            val pulse = sin(t * PI.toFloat()).coerceAtLeast(0f)
+            visible.take(8).forEach { point ->
+                drawCircle(palette.accent, radius = (5f + 12f * t) * density,
+                    center = point, alpha = .65f * pulse, style = Stroke(density))
+            }
+        } else {
             val extent =
                 visible.maxOfOrNull { point -> (point - center).getDistance() }
                     ?.coerceAtLeast(16f)
@@ -488,6 +538,30 @@ object PhenomenaRenderer {
         }
     }
 
+    private data class CaptureDestination(val atomId: String, val destination: Offset, val galaxyIndex: Int)
+
+    private fun captureDestinations(
+        event: UniverseEvent,
+        scene: Scene,
+        projection: ProjectionBuffer,
+    ): List<CaptureDestination> {
+        val targets = buildSet {
+            add(event.subjectId)
+            runCatching {
+                Json.parseToJsonElement(event.payloadJson).jsonObject["galaxyIds"]?.jsonArray
+                    ?.map { it.jsonPrimitive.content }.orEmpty()
+            }.getOrDefault(emptyList()).let { addAll(it) }
+        }
+        return event.relatedIds().take(6).mapNotNull { atomId ->
+            val point = starAnchor(atomId, scene, projection) ?: return@mapNotNull null
+            val index = scene.starAtomIds.indexOf(atomId)
+            val galaxyIndex = scene.starGalaxyIndex.getOrNull(index) ?: return@mapNotNull null
+            val galaxyId = scene.galaxyIds.getOrNull(galaxyIndex) ?: return@mapNotNull null
+            if (galaxyId !in targets || galaxyAnchor(galaxyId, scene, projection) == null) return@mapNotNull null
+            CaptureDestination(atomId, point, galaxyIndex)
+        }
+    }
+
     private fun DrawScope.drawCapture(
         event: UniverseEvent,
         t: Float,
@@ -496,16 +570,10 @@ object PhenomenaRenderer {
         palette: UniverseRenderPalette,
         simple: Boolean,
     ) {
-        val target = galaxyAnchor(event.subjectId, scene, projection) ?: return
-        val galaxyIndex = scene.galaxyIds.indexOf(event.subjectId)
-        val halo =
-            if (galaxyIndex >= 0) {
-                projection.galaxyHitRadius[galaxyIndex].coerceAtLeast(36f)
-            } else {
-                48f
-            }
-        event.relatedIds().take(6).forEachIndexed { order, atomId ->
-            val destination = starAnchor(atomId, scene, projection) ?: return@forEachIndexed
+        captureDestinations(event, scene, projection).forEachIndexed { order, destinationInfo ->
+            val (atomId, destination, targetIndex) = destinationInfo
+            val target = Offset(projection.galaxyX[targetIndex], projection.galaxyY[targetIndex])
+            val halo = projection.galaxyHitRadius[targetIndex].coerceAtLeast(36f)
             val delayed = ((t * 1.18f) - order * 0.04f).coerceIn(0f, 1f)
             val angle = stableAngle(atomId)
             val start = target + Offset(cos(angle) * halo, sin(angle) * halo * 0.72f)
@@ -522,17 +590,17 @@ object PhenomenaRenderer {
                 }
             drawCircle(
                 color = palette.ink.copy(alpha = 0.55f + delayed * 0.4f),
-                radius = 2.2f,
+                radius = max(2.2f, 1.85f * density),
                 center = point,
             )
-            if (!simple) {
-                drawLine(
-                    color = palette.steel.copy(alpha = 0.16f * (1f - delayed)),
-                    start = start,
-                    end = point,
-                    strokeWidth = 0.8f,
-                )
-            }
+            // The economical path must be a visible transfer too, not an
+            // almost invisible dot. Keep the same source-to-destination travel.
+            drawLine(
+                color = palette.steel.copy(alpha = (if (simple) 0.44f else 0.28f) * (1f - delayed)),
+                start = start,
+                end = point,
+                strokeWidth = if (simple) density else .8f * density,
+            )
         }
     }
 
@@ -985,7 +1053,7 @@ object PhenomenaRenderer {
     ): Offset? {
         val index = scene.starAtomIds.indexOf(atomId)
         if (index < 0 || projection.starVisible.getOrNull(index) != 1.toByte()) return null
-        return Offset(projection.starX[index], projection.starY[index])
+        return Offset(projection.starX[index], projection.starY[index]).takeIf { it.x.isFinite() && it.y.isFinite() }
     }
 
     private fun galaxyAnchor(
@@ -995,7 +1063,7 @@ object PhenomenaRenderer {
     ): Offset? {
         val index = scene.galaxyIds.indexOf(galaxyId)
         if (index < 0 || projection.galaxyVisible.getOrNull(index) != 1.toByte()) return null
-        return Offset(projection.galaxyX[index], projection.galaxyY[index])
+        return Offset(projection.galaxyX[index], projection.galaxyY[index]).takeIf { it.x.isFinite() && it.y.isFinite() }
     }
 
     private fun UniverseEvent.kindOrNull(): UniverseEventKind? =

@@ -119,6 +119,7 @@ object UniverseProjection {
         galaxiesOnly: Boolean = false,
         shiftX: Float = 0f,
         shiftY: Float = 0f,
+        phenomenaStarIndices: IntArray = intArrayOf(),
     ) {
         out.ensure(scene)
         val minDimension = min(width, height)
@@ -156,8 +157,14 @@ object UniverseProjection {
 
         // The stationary catalogue has its own optical samples. Avoid projecting and
         // sorting every archived atom while the camera or the lighting is in motion.
-        if (galaxiesOnly) return
-        for (index in 0 until scene.starWorldX.size) {
+        // Only transient event evidence needs an atom projection in the catalogue.
+        // Clear stale slots even when this frame has no events; never sort the
+        // catalogue's whole archive or add these points to its navigation index.
+        if (galaxiesOnly) out.starVisible.fill(0)
+        if (galaxiesOnly && phenomenaStarIndices.isEmpty()) return
+        val starIndices = if (galaxiesOnly) phenomenaStarIndices.asIterable() else scene.starWorldX.indices
+        for (index in starIndices) {
+            if (index !in scene.starWorldX.indices) continue
             projectPoint(
                 x = scene.starWorldX[index] - targetX,
                 y = scene.starWorldY[index] - targetY,
@@ -181,10 +188,12 @@ object UniverseProjection {
             out.starDepth[index] = scratch.depth
             out.starRadius[index] = radius
             out.starVisible[index] = if (scene.mode == UniverseSceneMode.OVERVIEW &&
-                scene.starFlags[index] and SceneStarFlags.DRIFTING != 0
+                (scene.starFlags[index] and SceneStarFlags.REVIEW_ONLY != 0 ||
+                    !galaxiesOnly && scene.starFlags[index] and SceneStarFlags.DRIFTING != 0)
             ) 0 else visible(scratch.x + shiftX, scratch.y + shiftY, radius * 5f, width, height)
             out.starOrder[index] = index
         }
+        if (galaxiesOnly) return
         sortByDepth(out.starOrder, out.starDepth)
 
         for (index in 0 until scene.dustWorldX.size) {
