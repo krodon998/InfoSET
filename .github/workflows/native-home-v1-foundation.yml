@@ -39,7 +39,7 @@ jobs:
             for i,key in enumerate(('tests','failures','errors','skipped')):
               totals[i]+=int(r.attrib[key])
           print(totals)
-          assert totals==[9,0,0,0],totals
+          assert totals==[10,0,0,0],totals
           PY
       - name: Enable emulator acceleration
         run: |

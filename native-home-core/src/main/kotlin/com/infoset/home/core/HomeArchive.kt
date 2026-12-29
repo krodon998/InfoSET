@@ -26,6 +26,8 @@ object HomeArchive {
     private const val MAX_ARCHIVE=96L*1024*1024
     private const val MAX_ENTRY=HomeCodec.MAX_REALM+8192
     private const val MAGIC="infoset.home"
+    private const val PUBLICATION_LOCK=".infoset-native-archive-publish.lock"
+    private val publicationMutex=Any()
     private val uuid=Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
     private val digest=Regex("[0-9a-f]{64}")
     private val slotPattern=Regex("s/[0-9]{8}\\.bin")
@@ -149,13 +151,48 @@ object HomeArchive {
             RandomAccessFile(temp,"rw").use{it.fd.sync()};require(temp.length()<=MAX_ARCHIVE)
             // Re-read and fully authenticate the actual staged archive before publication.
             val verified=read(temp,recovery,crypto);require(verified.receipt.logicalRoot==root && verified.snapshot==snapshot.copy(records=HomeCodec.sorted(snapshot.records)))
-            // Publish with CREATE_NEW semantics: a same-volume hard link atomically exposes
-            // the completed, fsynced file and fails if the destination exists.
-            Files.createLink(output.toPath(),temp.toPath())
-            java.nio.channels.FileChannel.open(output.parentFile.toPath(),java.nio.file.StandardOpenOption.READ).use { it.force(true) }
-            require(output.length()==verified.receipt.bytes && sha(output)==verified.receipt.sha256)
+            publishVerified(temp,output,verified.receipt)
             return verified.receipt
         } finally { dataKey.fill(0);directory.fill(0);keys.values.forEach{it.fill(0)};temp.delete() }
+    }
+
+    /** All publishers cooperate in a private, caller-owned directory. Android
+     * SELinux can deny hard links; use same-directory atomic rename instead.
+     * Java ATOMIC_MOVE may overwrite a destination, so a stable cross-process
+     * lock plus an absence check immediately before rename are mandatory.
+     * Never use this protocol in a shared/untrusted SAF or external directory.
+     * If a post-publication sync fails, leave the complete file for explicit
+     * readback (commit uncertain), rather than deleting a possible success. */
+    internal fun publishVerified(staged:File, output:File, receipt:HomeArchiveReceipt) {
+        synchronized(publicationMutex) {
+            val parent=requireNotNull(output.parentFile).canonicalFile
+            require(parent.isDirectory && !Files.isSymbolicLink(output.parentFile.toPath()))
+            require(staged.parentFile?.canonicalFile==parent && staged.name!=output.name &&
+                output.name!=PUBLICATION_LOCK && staged.name!=PUBLICATION_LOCK)
+            val source=File(parent,staged.name).toPath()
+            val dest=File(parent,output.name).toPath()
+            val lock=File(parent,PUBLICATION_LOCK).toPath()
+            val noFollow=java.nio.file.LinkOption.NOFOLLOW_LINKS
+            // Keep this lock inode for the lifetime of the private namespace.
+            // Deleting/recreating it could split concurrent processes' locks.
+            java.nio.channels.FileChannel.open(lock,java.nio.file.StandardOpenOption.CREATE,
+                java.nio.file.StandardOpenOption.WRITE,noFollow).use { channel ->
+                channel.lock().use {
+                    require(Files.isRegularFile(source,noFollow) &&
+                        Files.notExists(dest,noFollow)) { "ARCHIVE_DESTINATION_OCCUPIED" }
+                    val tempFile=source.toFile()
+                    require(tempFile.length()==receipt.bytes && sha(tempFile)==receipt.sha256) { "ARCHIVE_STAGE_CHANGED" }
+                    // The lock spans the final check, move, directory sync and
+                    // readback. No copy/move fallback may expose a partial ZIP.
+                    require(Files.notExists(dest,noFollow)) { "ARCHIVE_DESTINATION_OCCUPIED" }
+                    Files.move(source,dest,java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+                    java.nio.channels.FileChannel.open(parent.toPath(),java.nio.file.StandardOpenOption.READ).use { it.force(true) }
+                    val committed=dest.toFile()
+                    require(Files.isRegularFile(dest,noFollow) &&
+                        committed.length()==receipt.bytes && sha(committed)==receipt.sha256) { "ARCHIVE_COMMIT_UNCERTAIN" }
+                }
+            }
+        }
     }
 
     private fun readZip(input:File, expectedSha:String):Map<String,ByteArray> {

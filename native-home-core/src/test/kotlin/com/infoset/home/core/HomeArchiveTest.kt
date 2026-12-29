@@ -29,6 +29,41 @@ class HomeArchiveTest {
         assertTrue(runCatching{HomeCodec.validate(snapshot().copy(records=listOf(r1,r2,r1.copy(seq=3))))}.isFailure)
     }
 
+    @Test fun privatePublicationNeverOverwritesConcurrentWinnerAndRejectsChangedStaging() {
+        val root=Files.createTempDirectory("home-archive-publish").toFile()
+        try { secrets().use { rec ->
+            val target=File(root,"same.zip")
+            val start=java.util.concurrent.CountDownLatch(2)
+            val gate=java.util.concurrent.CountDownLatch(1)
+            val pool=java.util.concurrent.Executors.newFixedThreadPool(2)
+            try {
+                val results=List(2) {
+                    pool.submit<Result<HomeArchiveReceipt>> {
+                        start.countDown()
+                        check(gate.await(10,java.util.concurrent.TimeUnit.SECONDS))
+                        runCatching { HomeArchive.write(snapshot(),HomeProfile.FULL,rec,target) }
+                    }
+                }
+                assertTrue(start.await(10,java.util.concurrent.TimeUnit.SECONDS));gate.countDown()
+                val completed=results.map { it.get(30,java.util.concurrent.TimeUnit.SECONDS) }
+                assertEquals(1,completed.count{it.isSuccess})
+                val winner=completed.single{it.isSuccess}.getOrThrow()
+                assertEquals(winner,HomeArchive.read(target,rec).receipt)
+                val unchanged=target.readBytes()
+                assertTrue(runCatching{HomeArchive.write(snapshot(),HomeProfile.FULL,rec,target)}.isFailure)
+                assertArrayEquals(unchanged,target.readBytes())
+                assertFalse(root.listFiles().orEmpty().any{it.name.startsWith("home-archive-") && it.name.endsWith(".partial")})
+
+                val altered=File(root,"tampered.partial").apply { writeBytes(unchanged+byteArrayOf(1)) }
+                val absent=File(root,"absent.zip")
+                assertTrue(runCatching{HomeArchive.publishVerified(altered,absent,winner)}.isFailure)
+                assertFalse(absent.exists())
+                assertArrayEquals(unchanged,target.readBytes())
+                altered.delete()
+            } finally { pool.shutdownNow() }
+        } } finally {root.deleteRecursively()}
+    }
+
     @Test fun fullTwiceIndependentCiphertextsWithIdenticalLogicalRootAndNoAuthorityLeak() {
         val root=Files.createTempDirectory("home-archive-test").toFile()
         try { secrets().use { rec ->

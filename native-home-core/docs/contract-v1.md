@@ -121,9 +121,15 @@ active pointer and index, real fsync, verify staged ciphertext and full domain
 root before pointer CAS rename. Temp or staged failure leaves old active
 root; retains predecessor encrypted, no automatic fallback/resurrection.
 Publication of FULL ZIP uses a fully readback-verified, fsynced staging file
-and create-new hard link in same private volume. Never overwrite earlier
-successful archive. A failure after publication may be commit-uncertain,
-must re-verify path; actual SAF provider needs separate commit receipt.
+and same-directory atomic rename under a persistent process and filesystem lock.
+The Android emulator denied hard links, so the app-private cooperative directory
+has an explicit destination-absent check under lock immediately before rename;
+there is no copy/non-atomic fallback. Every native publisher shares the same
+lock inode; an existing archive is rejected and never replaced by another
+cooperating publisher. This is deliberately NOT a guarantee against arbitrary
+non-cooperative processes in shared/untrusted directories, nor a SAF writer.
+A failure after publication may be commit-uncertain, must re-verify the
+completed file; actual SAF provider needs separate commit receipt.
 No hardware rollback guarantee, physical erasure, power-cut or live remote
 writer proof. Full restoration only accepts verified decoded native records
 and requires all independent authorized realm keys.
