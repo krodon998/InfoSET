@@ -1,7 +1,7 @@
 name: InfoSET · 1253 visible phenomena and idle sky (no release)
 on:
   push:
-    branches: [fix/v1253-phenomena-visible-gyro]
+    branches: [fix/v1253-phenomena-visible-gyro, fix/tool-efficiency-reliability]
     paths-ignore: ['.github/workflows/migration-recovery.yml']
 permissions:
   contents: read
