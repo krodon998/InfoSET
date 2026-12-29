@@ -116,7 +116,18 @@ internal object MigrationWorkspaceDraft {
     /** Only a structured local tool output with the exact writer's marker can
      * associate a file. Even this is a historical association, not permission. */
     internal fun scanReferences(json: String, conversation: String, assistant: String, node: String): List<Reference> {
-        val messages = Json.parseToJsonElement(json) as? JsonArray ?: error("MIGRATION_NODE_FORMAT")
+        // ConversationRepository.encodeMessageNodePayload writes the current
+        // {messages,reactions} envelope; old archives stored an array directly.
+        // Inspect exact JSON rather than round-tripping typed objects (which
+        // could assign defaults or silently discard future structured fields).
+        val messages = when (val payload = Json.parseToJsonElement(json)) {
+            is JsonArray -> payload
+            is JsonObject -> {
+                require(payload["reactions"] == null || payload["reactions"] is JsonArray) { "MIGRATION_NODE_FORMAT" }
+                payload["messages"] as? JsonArray ?: error("MIGRATION_NODE_FORMAT")
+            }
+            else -> error("MIGRATION_NODE_FORMAT")
+        }
         return buildList {
             for (messageElement in messages) {
                 val message = messageElement as? JsonObject ?: error("MIGRATION_MESSAGE_FORMAT")
@@ -126,7 +137,12 @@ internal object MigrationWorkspaceDraft {
                     val part = partElement as? JsonObject ?: error("MIGRATION_PART_FORMAT")
                     if (part.text("type") != "tool") continue
                     val call = part.text("toolCallId") ?: error("MIGRATION_TOOL_ID")
-                    for ((oi, out) in ((part["output"] as? JsonArray) ?: JsonArray(emptyList())).withIndex()) {
+                    val outputs = when (val value = part["output"]) {
+                        null -> JsonArray(emptyList())
+                        is JsonArray -> value
+                        else -> error("MIGRATION_TOOL_OUTPUT_FORMAT")
+                    }
+                    for ((oi, out) in outputs.withIndex()) {
                         val obj = out as? JsonObject ?: continue
                         if (obj.text("type") != "text") continue
                         val value = obj.text("text") ?: continue

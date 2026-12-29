@@ -1,6 +1,10 @@
 package me.rerere.rikkahub.data.sync
 
 import kotlinx.serialization.json.*
+import me.rerere.ai.core.MessageRole
+import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.repository.encodeMessageNodePayload
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
@@ -66,6 +70,23 @@ class MigrationWorkspaceDraftTest {
         try { file.writeText(preview + " more"); assertTrue(MigrationWorkspaceDraft.previewMatches(file, refs.single())); file.writeText("changed"); assertFalse(MigrationWorkspaceDraft.previewMatches(file, refs.single())); assertFalse(MigrationWorkspaceDraft.previewMatches(File(file.parentFile,"nonexistent"), refs.single())) }
         finally { file.delete() }
         assertFalse(MigrationWorkspaceDraft.validOutput("../$name"))
+    }
+
+    @Test fun realPersistedNodeEnvelopePreservesReferencesAcrossMessageAlternatives() {
+        val name = "${UUID.randomUUID()}.txt"
+        val marker = "[Tool output truncated: 40000 characters total]\nFull output saved to: /tool_outputs/$name\nUse shell to read: `cat /tool_outputs/$name`\nUse shell to search: `grep \"pattern\" /tool_outputs/$name`\n\nactual persisted preview"
+        val first = UIMessage(role = MessageRole.USER, parts = listOf(UIMessagePart.Text(marker)))
+        val second = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(UIMessagePart.Tool(
+            toolCallId = "actual-call", toolName = "shell", input = "{}", output = listOf(UIMessagePart.Text(marker)),
+        )))
+        val persisted = encodeMessageNodePayload(listOf(first, second), emptyList())
+        assertTrue(Json.parseToJsonElement(persisted) is JsonObject)
+        val references = MigrationWorkspaceDraft.scanReferences(persisted, "conversation", "assistant", "node")
+        assertEquals(1, references.size)
+        assertEquals(name, references.single().filename)
+        assertEquals(second.id.toString(), references.single().message)
+        assertEquals("actual-call", references.single().call)
+        assertTrue(runCatching { MigrationWorkspaceDraft.scanReferences("{\"messages\":{},\"reactions\":[]}", "c", "a", "n") }.isFailure)
     }
 
     @Test fun protectedPayloadSealedAndStagedMutationRejected() {
