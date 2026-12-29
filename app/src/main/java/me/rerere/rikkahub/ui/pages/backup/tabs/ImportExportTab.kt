@@ -157,7 +157,11 @@ fun ImportExportTab(
                     migrationJob = null
                 }
             }
-            migrationJob?.start()
+            if (migrationJob?.start() != true) {
+                pass.fill('\u0000')
+                migrationExporting = false
+                migrationJob = null
+            }
         }
     }
 

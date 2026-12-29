@@ -74,6 +74,7 @@ import me.rerere.rikkahub.ui.pages.chat.writeMarkdownExport
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.web.dto.toDto
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -243,7 +244,7 @@ class BackupManagerTest {
         val file = manager.createBackup(BackupSelection.all())
         val archiveMs = android.os.SystemClock.elapsedRealtime() - started
         try {
-            readBackup(file) { zip ->
+            readBackup<Unit>(file) { zip ->
                 val payload = zip.getInputStream(requireNotNull(zip.getEntry(DatabaseBackup.ARCHIVE_DATABASE))).use { it.readBytes() }
                 assertFalse(payload.toString(Charsets.ISO_8859_1).contains(marker))
                 val copy = File(directory, "perf-restored.db").apply { writeBytes(payload) }
