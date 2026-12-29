@@ -53,6 +53,7 @@ private fun explicitSubject(value: String): String? {
 internal fun semanticSubjectSafe(value: String, primary: String, author: String): Boolean {
     val source = explicitSubject(primary) ?: return true
     if (source == author || source in setOf("我", "我们", "我们俩", "咱", "咱们", "咱俩")) return true
+    if (listOf("我把", "我将", "我在", "我和", "我与", "我对", "我跟").any(source::startsWith)) return true
     if (source.startsWith("我") && source.length > 1 &&
         value.startsWith(author + "的" + source.removePrefix("我").removePrefix("的"))) return true
     // Preserve the same explicit subject, even if another person's action is

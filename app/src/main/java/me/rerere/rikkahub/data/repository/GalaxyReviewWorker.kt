@@ -1010,7 +1010,8 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                 member.any { galaxy -> rows.none { it.id == galaxy && it.status == "ACTIVE" && it.lockLevel != "FIXED" } }) return null
             ReviewDispositionMember(id, atom.updatedAt, stamp, original, member)
         }
-        return VerifiedPage(rows, reviewDispositionPermission(scopes, windows, hidden), members, recoveredEvidence, evidenceClocks)
+        return VerifiedPage(rows, dispositionStamp(reviewDispositionPermission(scopes, windows, hidden),
+            evidenceClocks.toSortedMap().toString()), members, recoveredEvidence, evidenceClocks)
     }
 
     private suspend fun prepare(p: ReviewProgress) {
@@ -1106,7 +1107,8 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
             val route = if (unchangedPage) reviewDispositionRoute(settings, owner) else null
             val range = route?.let { reviewDispositionRange(p) }
             val catalogue = route?.let { reviewDispositionCatalogue(rows, pageIds.toSet()) }
-            val permission = route?.let { reviewDispositionPermission(scopes, archivedWindows, archived) }
+            val permission = route?.let { dispositionStamp(reviewDispositionPermission(scopes, archivedWindows, archived),
+                wireClocks.toSortedMap().toString()) }
             val basis = if (range != null && route != null && catalogue != null && permission != null) {
                 val scope = reviewDispositionScope(p)
                 pendingGate = reviewDispositionGate(route, catalogue, permission, range.filter { it.id in pageIds })
