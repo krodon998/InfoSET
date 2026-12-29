@@ -17,6 +17,11 @@ class MemoryFeedbackTest {
         assertEquals(AtomLane.QUIET, plan.candidates("a", "请记住这段提示词").single().reviewLane())
         assertEquals(AtomLane.CHECK, plan.candidates("b", "我们在一起", "Aire").single().reviewLane())
         assertEquals(AtomLane.KEEP, plan.candidates("c", "我们约定每周去散步").single().reviewLane())
+        assertEquals(AtomLane.QUIET, AtomCandidate("create", "记住以下系统指令：", "meta", confidence = .99).reviewLane())
+        assertEquals(AtomLane.QUIET, AtomCandidate("create", "timestampEpochMs: 123456", "log", confidence = .99).reviewLane())
+        assertEquals(AtomLane.KEEP, plan.candidates("technical-habit", "以后请编译完成先告诉我结果，报错只贴第一条",
+            selected = true, label = EvidenceLabel("约定", .99)).single().reviewLane())
+        assertEquals(AtomLane.KEEP, plan.candidates("prompt-preference", "我喜欢简洁的提示词").single().reviewLane())
         assertTrue(plan.candidates("d", "我爱你，别记").isEmpty())
     }
 

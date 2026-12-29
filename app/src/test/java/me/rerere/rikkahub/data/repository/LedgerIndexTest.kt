@@ -58,7 +58,7 @@ class LedgerIndexTest {
         }
     }
 
-    @Test fun changedFactNeedsAnAvailableReviewSlotAndNeverOverwritesTheLedger() {
+    @Test fun changedFactRemainsReviewableEvenWithoutOrdinarySlotsAndNeverOverwritesTheLedger() {
         val index = AtomizationPlan(listOf(entry("隐喜欢星空。")))
         val changed = index.candidates("c#2", "我不喜欢星空", selected = true,
             label = EvidenceLabel("偏好", .99)).single()
@@ -67,24 +67,38 @@ class LedgerIndexTest {
         assertEquals("create", changed.action)
         assertNull(changed.target)
         assertEquals(AtomLane.CHECK, changed.reviewLane())
-        assertTrue(candidatesForReview(listOf(changed), emptyList(), 0).isEmpty())
+        assertEquals("我不喜欢星空", changed.statement)
+        assertEquals(listOf(changed), candidatesForReview(listOf(changed), emptyList(), 0))
         assertEquals(listOf(changed), candidatesForReview(listOf(changed), emptyList(), 1))
     }
 
-    @Test fun ledgerAndOrdinaryItemsShareOneCumulativeLimit() {
+    @Test fun retainEveryLedgerCorrectionAndKeepOrdinarySuggestionsWithinTheCumulativeLimit() {
         val ordinary = AtomCandidate("create", "一个普通候选", "c#1", confidence = .65)
         val changed = ordinary.copy(source = "c#2", ledgerId = "ledger", conflict = true, confidence = .35)
         val mixed = listOf(ordinary, changed)
-        assertEquals(listOf(changed), candidatesForReview(mixed, emptyList(), 1))
+        assertEquals(listOf(changed), candidatesForReview(mixed, emptyList(), 0))
+        assertEquals(listOf(changed, ordinary), candidatesForReview(mixed, emptyList(), 1))
         assertEquals(listOf(changed, ordinary), candidatesForReview(mixed, emptyList(), 2))
         assertEquals(listOf(changed), candidatesForReview(mixed, listOf(ordinary), 2))
-        var offered = 0
-        val many = listOf(ordinary) + List(60) { changed.copy(source = "c#${it + 2}") }
+
+        // A review list is paginated, not destructive. Even when the ordinary
+        // ratio offers no room, every correction keeps its source and can be
+        // inspected; equivalent proposals from the same source occur once.
+        val corrections = List(60) { changed.copy(source = "c#${it + 2}") }
+        val persisted = candidatesForReview(listOf(ordinary) + corrections + corrections, emptyList(), 0)
+        assertEquals(corrections, persisted)
+        assertEquals(listOf(24, 24, 12, 0), (0..3).map { atomReviewPage(persisted, it).size })
+        assertEquals(corrections, (0..3).flatMap { atomReviewPage(persisted, it) })
+        assertTrue(persisted.all { it.reviewLane() == AtomLane.CHECK && it.target == null })
+
+        val optional = List(60) { ordinary.copy(source = "ordinary#${it + 1}") }
+        val alreadyOffered = mutableListOf<AtomCandidate>()
         for (accepted in 0..1000) {
-            val next = candidatesForReview(many, emptyList(), reviewRoom(accepted, offered))
-            offered += next.size
-            assertEquals(accepted / 19, offered)
-            assertTrue(offered * 20 <= accepted + offered)
+            val next = candidatesForReview(optional, alreadyOffered, reviewRoom(accepted, alreadyOffered.size))
+            alreadyOffered += next
+            assertEquals(accepted / 19, alreadyOffered.size)
+            assertEquals(alreadyOffered.size, alreadyOffered.distinctBy { it.proposalKey() }.size)
+            assertTrue(alreadyOffered.size * 20 <= accepted + alreadyOffered.size)
         }
     }
 

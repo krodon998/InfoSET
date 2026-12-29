@@ -58,9 +58,15 @@ internal enum class AtomLane(val label: String) { KEEP("建议"), CHECK("待判�
 private val diagnosticMaterial = Regex(
     """(?im)^\s*(?:\x60{3}|at\s+[\w.$]+\(|Caused by:|Exception in thread|[\w.$]+Exception:|HTTP/\d|> Task :|BUILD FAILED|Request (?:Details|Headers)|Response Headers|timestampEpochMs:|diagnosticId:|(?:fun|class|import|package)\s+[\w.]+|你是一个|以下指令|系统消息)""",
 )
+// A bare pointer to a prompt or instructions is not a lasting personal fact.
+// Keep genuine collaboration preferences, including technical terms, outside
+// this exact non-memory command filter.
+private val instructionOnly = Regex(
+    """^(?:请)?记住(?:这段|这个|这些|上述|下列|以下)?(?:提示词|系统提示|系统指令|指令)[。！!：:\s]*$"""
+)
 private val lasting = Regex("约定|答应|说好|纪念|偏好|喜欢|习惯|决定|计划|打算|记住|我叫|住在|我来自|生日|讨厌|以后请|偏爱|我爱你|我也爱你")
 internal fun AtomCandidate.reviewLane(): AtomLane = when {
-    diagnosticMaterial.containsMatchIn(statement) -> AtomLane.QUIET
+    diagnosticMaterial.containsMatchIn(statement) || instructionOnly.matches(statement.trim()) -> AtomLane.QUIET
     needsInterpretation || conflict || action == "update" -> AtomLane.CHECK
     speaker != null || confidence < .7 -> AtomLane.CHECK
     action == "merge" || lasting.containsMatchIn(statement) || confidence >= .95 -> AtomLane.KEEP

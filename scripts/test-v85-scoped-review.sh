@@ -11,6 +11,18 @@ adb install -r -t "$apk"
 adb install -r -t "$testapk"
 adb shell wm size 720x1560
 adb shell wm density 320
+# On freshly provisioned Android, PackageManager may still be resolving
+# application providers after installation. Prove the real launcher starts,
+# wait for the startup broadcasts, then instrument in the background. Preserve
+# any actual crash evidence rather than retrying a failed test.
+trap 'adb logcat -b crash -d > "$dir/crashes.txt" || true; adb shell dumpsys activity exit-info "$app" > "$dir/exit-info.txt" || true' EXIT
+component=$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER "$app" | tr -d '\r' | tail -1)
+test -n "$component"
+adb shell am start -W -n "$component" | tr -d '\r' | tee "$dir/launcher.txt"
+grep -Fx 'Status: ok' "$dir/launcher.txt"
+adb shell input keyevent KEYCODE_HOME
+adb shell am wait-for-broadcast-idle > "$dir/broadcast-idle.txt"
+sleep 2
 failures=()
 run_test () {
   local name="$1"
