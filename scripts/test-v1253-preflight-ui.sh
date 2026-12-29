@@ -9,7 +9,20 @@ testapk=$(find app/build/outputs/apk/androidTest/github/debug -iname '*.apk' | h
 test -s "$apk" && test -s "$testapk"
 # A newly booted Launcher can still be doing package/display initialization.
 # Capture diagnostics even when instrumentation or a screenshot fails.
-trap 'adb logcat -b crash -d > "$dir/crashes.txt" || true; adb logcat -d -s ActivityManager WindowManager AndroidRuntime > "$dir/system-window.txt" || true; adb shell dumpsys activity exit-info "$app" > "$dir/exit-info.txt" || true; adb shell dumpsys window windows > "$dir/windows.txt" || true; adb exec-out screencap -p > "$dir/final-screen.png" || true' EXIT
+collect_diagnostics() {
+  adb logcat -b crash -d > "$dir/crashes.txt" || true
+  adb logcat -d -s ActivityManager WindowManager AndroidRuntime PreflightUsage > "$dir/system-window.txt" || true
+  adb shell dumpsys activity exit-info "$app" > "$dir/exit-info.txt" || true
+  adb shell dumpsys window windows > "$dir/windows.txt" || true
+  adb exec-out screencap -p > "$dir/final-screen.png" || true
+  for shot in usage-line usage-wire-detail review-scope usage-failure-detail; do
+    if [[ ! -s "$dir/$shot.png" ]] && adb shell test -s "/sdcard/Download/InfoSET-native-preview/v1253-$shot.png"; then
+      adb pull "/sdcard/Download/InfoSET-native-preview/v1253-$shot.png" "$dir/$shot.png" || true
+    fi
+  done
+}
+trap collect_diagnostics EXIT
+printf '%s\n' "${GITHUB_SHA:?}" > "$dir/source-head.txt"
 adb shell am wait-for-broadcast-idle > "$dir/boot-idle.txt"
 adb install -r -t "$apk"
 adb install -r -t "$testapk"

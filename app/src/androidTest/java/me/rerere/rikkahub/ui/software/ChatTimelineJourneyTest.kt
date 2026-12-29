@@ -1784,8 +1784,41 @@ class ChatTimelineJourneyTest {
                     facts.finishAttempt(id, me.rerere.rikkahub.data.runtime.ModelAttemptStatus.SUCCEEDED, null, start + 3000)
                 }
             }
+            // Verify the persisted source of truth before driving the real sheet. A missing
+            // insert/usage join must fail distinctly, not look like an offscreen Compose row.
+            runBlocking {
+                val persisted = requireNotNull(facts.taskDetail(taskId))
+                assertEquals(attemptIds, persisted.attempts.map { it.id })
+                assertEquals(2, persisted.attempts.count { it.usage != null })
+            }
             withPrimaryChat(chat) {
                 val usage = hasTestTag("chat.message.usage/${original.id}")
+                val calls = hasTestTag("chat.message.detail.calls")
+                fun reachReceiptRow(matcher: SemanticsMatcher) {
+                    // The production scroll container clips its children on short screens.
+                    // Search by scrolling, as a user must, even when an offscreen merged
+                    // semantics node is not exposed yet. Wait only for real UI/data, never
+                    // inject a synthetic row into the sheet or accept a missing receipt.
+                    var lastFailure: Throwable? = null
+                    try {
+                        compose.waitUntil(25_000) {
+                            try {
+                                compose.onNode(calls).performScrollToNode(matcher)
+                                compose.onNode(matcher).isDisplayed()
+                            } catch (failure: AssertionError) {
+                                lastFailure = failure
+                                false
+                            }
+                        }
+                        compose.onNode(matcher).assertIsDisplayed()
+                    } catch (failure: Throwable) {
+                        // Retain the still-visible real detail before ActivityScenario closes;
+                        // only synthetic fixture content can be present in this journey.
+                        Log.e("PreflightUsage", "Cannot reach real attempt row", lastFailure ?: failure)
+                        runCatching { captureJourneyWindow("v1253-usage-failure-detail.png") }
+                        throw failure
+                    }
+                }
                 awaitNode(usage)
                 compose.onNode(usage).performScrollTo()
                 val row = compose.onNode(usage).fetchSemanticsNode().boundsInRoot
@@ -1799,13 +1832,15 @@ class ChatTimelineJourneyTest {
                 assertTrue(values.all { kotlin.math.abs(it.boundsInRoot.center.y - row.center.y) < 4f })
                 captureJourneyWindow("v1253-usage-line.png")
                 compose.onNode(usage).performClick()
-                awaitNode(hasTestTag("chat.message.detail.calls"))
+                awaitNode(calls)
                 compose.onNode(hasText("消息详情")).assertIsDisplayed()
                 compose.onNode(hasText("用量")).assertIsDisplayed()
+                val attempt1 = hasTestTag("chat.usage.attempt/${attemptIds[0]}")
                 val attempt2 = hasTestTag("chat.usage.attempt/${attemptIds[1]}")
-                awaitNode(attempt2)
+                reachReceiptRow(attempt1)
+                reachReceiptRow(attempt2)
                 compose.onNode(hasText("首次差异")).assertDoesNotExist()
-                compose.onNode(attempt2).performScrollTo().performClick()
+                compose.onNode(attempt2).performClick()
                 val prefix = hasText("实际请求相同文本前缀")
                 compose.onNode(prefix).performScrollTo().assertIsDisplayed()
                 val fmt = java.text.NumberFormat.getIntegerInstance()
@@ -1818,7 +1853,8 @@ class ChatTimelineJourneyTest {
                 compose.onNode(hasText("显式 12 小时（已发送；非命中回执）")).assertExists()
                 compose.onNode(prefix).performScrollTo()
                 captureJourneyWindow("v1253-usage-wire-detail.png")
-                compose.onNode(attempt2).performScrollTo().performClick()
+                reachReceiptRow(attempt2)
+                compose.onNode(attempt2).performClick()
                 compose.onNode(prefix).assertDoesNotExist()
                 // Existing raw and original-content paths are still the same sheet.
                 compose.onNode(hasContentDescription("关闭消息详情")).performClick()
@@ -1827,7 +1863,8 @@ class ChatTimelineJourneyTest {
                 compose.onNode(bubble).performTouchInput { doubleClick() }
                 awaitNode(hasText("原始内容"))
                 compose.onNode(hasContentDescription("查看调用详情和原始结构")).performClick()
-                awaitNode(attempt2)
+                awaitNode(calls)
+                reachReceiptRow(attempt2)
                 compose.onNode(hasText("原始结构")).performClick()
                 awaitNode(hasText("复制 JSON"))
             }
