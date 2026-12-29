@@ -130,7 +130,8 @@ class V1253ChatWireJourneyTest {
                     assertTrue(clean.all { !it.toString().contains("Keep headings compact.") && !it.toString().contains(profile) })
                     val inputName = if (route == "deepseek") "messages" else "input"
                     val rows = clean.map { it.getValue(inputName).jsonArray }
-                    assertTrue(rows.all { it.toString().contains("Stable identity fixture.") })
+                    assertTrue(clean.all { it.toString().contains("Stable identity fixture.") })
+                    assertTrue(clean.all { it["instructions"] == clean.first()["instructions"] })
                     assertTrue(rows.all { it.toString().contains("<runtime_state>") && it.toString().contains("<time_reminder>") })
                     assertTrue(rows.last().toString().contains("Discuss fixture typography in the reading room."))
                     assertTrue(rows.last().toString().contains("Consecutive second actual user message."))
@@ -145,6 +146,17 @@ class V1253ChatWireJourneyTest {
                     }
                     assertEquals(toolRows(rows[1]), toolRows(rows[2]).take(toolRows(rows[1]).size))
                     assertEquals(toolRows(rows[2]), toolRows(rows[5]))
+                    // Time/runtime is intentionally recalculated and not persisted only for cache.
+                    // With that explicitly identified tail removed, verify actual unchanged dialogue
+                    // bytes/items (including earlier sequential tool results), not a hand-built input.
+                    fun withoutLiveRuntime(row: JsonArray) = row.filterNot { "<runtime_state>" in it.toString() }
+                    for ((index, pair) in rows.zipWithNext().withIndex()) {
+                        val (a,b) = pair
+                        val stableA = withoutLiveRuntime(a)
+                        val stableB = withoutLiveRuntime(b)
+                        assertEquals("stable raw prefix route=$route request=$index", stableA,
+                            stableB.take(stableA.size))
+                    }
                     // Tool schema must stay stable when permissions and advertised tools do not change.
                     assertTrue(clean.all { it["tools"] == clean.first()["tools"] })
                     actor = actor.copy(recallPolicy = actor.recallPolicy.change(actor.recallPolicy.revision, enableSegments)); saveActor()
