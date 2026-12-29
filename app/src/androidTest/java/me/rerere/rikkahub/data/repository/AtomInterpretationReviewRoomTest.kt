@@ -1,6 +1,21 @@
 package me.rerere.rikkahub.data.repository
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.compose.ui.test.*
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.ui.toast.rememberToasterState
+import me.rerere.ui.toast.Toaster
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.graphics.asAndroidBitmap
+import android.graphics.Bitmap
+import me.rerere.rikkahub.ui.pages.assistant.detail.AtomQueueSettings
+import me.rerere.rikkahub.ui.pages.software.visual.InfosetVisualTheme
+import java.io.File
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.work.WorkManager
 import androidx.work.await
@@ -26,13 +41,16 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.runtime.MemoryMeter
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.koin.core.context.GlobalContext
 
 @RunWith(AndroidJUnit4::class)
 class AtomInterpretationReviewRoomTest {
-    @Test(timeout = 120_000) fun noAutomaticAcceptanceStillPreservesSuggestionAndExplicitRawReview() = runBlocking<Unit> {
+    @get:Rule val compose = createComposeRule()
+
+    @Test(timeout = 180_000) fun noAutomaticAcceptanceStillPreservesSuggestionAndExplicitRawReview() = runBlocking<Unit> {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val koin = GlobalContext.get()
         val settings = koin.get<SettingsStore>()
@@ -148,6 +166,55 @@ class AtomInterpretationReviewRoomTest {
             assertEquals(original, atom.statement)
             assertTrue(atom.sourceExcerpt.orEmpty().contains(original))
             assertFalse(atom.statement.contains(suggestion))
+            // Now exercise the production factory screen using the remaining encrypted queue.
+            val uiSettings = settings.awaitLoaded()
+            compose.setContent { InfosetVisualTheme(night = true) {
+                val toastState = rememberToasterState()
+                CompositionLocalProvider(LocalToaster provides toastState) {
+                    Box(Modifier.fillMaxSize()) {
+                        AtomQueueSettings(actor, "windows", {}, uiSettings, {})
+                        Toaster(state = toastState, modifier = Modifier.align(Alignment.TopCenter))
+                    }
+                }
+            } }
+            compose.waitUntil(15_000) {
+                compose.onAllNodesWithTag("memory.atom.window/$id").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithTag("memory.atom.window/$id").performClick()
+            compose.onNodeWithText("待审 26  ›", useUnmergedTree = true).performClick()
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithTag("memory.candidate.select/0").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("全选").assertIsDisplayed()
+            compose.onNodeWithTag("memory.candidate.select/0").performClick()
+            compose.onNodeWithText("提交本页 1 条").assertIsEnabled()
+            compose.onNodeWithTag("memory.candidate.select-all").performClick()
+            compose.onNodeWithText("取消全选").assertIsDisplayed()
+            compose.onNodeWithText("提交本页 24 条").assertIsEnabled()
+            val frames = File(context.cacheDir, "v1253-drift-factory")
+            check(frames.exists() || frames.mkdirs())
+            File(frames, "factory-selected.png").outputStream().use {
+                check(compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it))
+            }
+            compose.onNodeWithTag("memory.candidate.select-all").performClick()
+            compose.onNodeWithText("全选").assertIsDisplayed()
+            compose.onNodeWithText("提交本页 0 条").assertIsNotEnabled()
+            compose.onNodeWithTag("memory.candidate.reject/0").performScrollTo().performClick()
+            compose.waitUntil(10_000) { runBlocking { AtomQueue.read(context, actor, id).pending.size == 25 } }
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("memory.candidate.edit/0").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("memory.candidate.edit/0").performScrollTo().performClick()
+            compose.onNodeWithText("保留编辑").performClick()
+            compose.onNodeWithText("提交本页 1 条").assertIsEnabled()
+            compose.onNodeWithTag("memory.candidate.submit").performClick()
+            compose.waitUntil(15_000) { runBlocking { AtomQueue.read(context, actor, id).pending.size == 24 && AtomQueue.read(context, actor, id).writing.isEmpty() } }
+            val reopened = AtomQueue.read(context, actor, id)
+            assertEquals(24, reopened.pending.size)
+            assertEquals(1, reopened.skipped)
+            assertEquals(2, reopened.receipts.size)
+            assertTrue(reopened.writing.isEmpty())
+            assertEquals(2, atoms.getAtoms(actor.memoryId).size)
+            assertEquals(3, calls.get()); assertEquals(3, semanticCalls.get())
+
         } finally {
             try {
                 WorkManager.getInstance(context).cancelUniqueWork("atomize/$id").await()

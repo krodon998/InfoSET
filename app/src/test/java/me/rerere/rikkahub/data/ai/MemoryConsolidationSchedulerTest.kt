@@ -43,11 +43,13 @@ class MemoryConsolidationSchedulerTest {
         }
 
         val requesters = mutableListOf<Uuid?>()
+        var driftFixture = Triple(1, 3, 42)
 
         override suspend fun organizeDrifters(memoryId: String, requestedBy: Uuid?): MemoryConsolidationRun {
             requesters += requestedBy
+            val (done, total, count) = driftFixture
             kotlin.coroutines.coroutineContext[MemoryLaneReporter]?.update?.invoke(
-                MemoryLaneProgress(MemoryWorkLane.DRIFT, "处理第 2 批", requestedBy?.toString(), "run-for-drift", 1, 3, 42))
+                MemoryLaneProgress(MemoryWorkLane.DRIFT, "处理第 ${done + 1} 批", requestedBy?.toString(), "run-for-drift", done, total, count))
             gate?.await()
             failure?.let { throw it }
             return MemoryConsolidationRun(memoryId, 1L, false, reviewedDrifters = 42, placedDrifters = 37)
@@ -177,8 +179,44 @@ class MemoryConsolidationSchedulerTest {
         assertNull(ended.progress(MemoryWorkLane.DREAM))
         assertEquals("未完成，可重试", ended.lastDrift?.phase)
         assertEquals(1, ended.lastDrift?.completed)
-        assertEquals("fixture failure", ended.lastRun?.error)
+        assertEquals("本批归类执行失败；已有写入保留。请检查任务模型与记忆用量，不自动重发。", ended.lastRun?.error)
+        assertEquals(ended.lastRun?.error, ended.lastDrift?.stopReason)
+        assertTrue(requireNotNull(ended.lastDrift).label().contains("不自动重发"))
+        assertFalse(requireNotNull(ended.lastDrift).label().contains("fixture failure"))
         assertEquals(listOf(owner), worker.requesters)
+    }
+
+    @Test fun invalidToolReceiptsStopBeforeAnotherModelRequest() {
+        assertNull(driftToolFailure("""{"status":"assigned"}"""))
+        assertTrue(requireNotNull(driftToolFailure("""{"status":"stale"}""")).contains("版本"))
+        assertTrue(requireNotNull(driftToolFailure("""{"status":"locked_by_user"}""")).contains("权限"))
+        assertFalse(requireNotNull(driftToolFailure("""{"error":"synthetic private source"}""")).contains("private"))
+        assertTrue(driftToolFailure(null) != null)
+    }
+
+    @Test fun firstPageBudgetStopFor320StarsRequiresExplicitRetry() = runTest {
+        val scheduler = scheduler()
+        val owner = chat.assistantId
+        worker.driftFixture = Triple(0, 30, 320)
+        worker.failure = me.rerere.rikkahub.data.runtime.MemoryBudgetStop("有未定价请求，请先核对本机记忆用量")
+        scheduler.organize(memoryId, driftOnly = true, requestedBy = owner)
+        runCurrent()
+        val blocked = scheduler.statusOf(memoryId).first()
+        assertEquals(0, blocked.lastDrift?.completed)
+        assertEquals(30, blocked.lastDrift?.total)
+        assertEquals(320, blocked.lastDrift?.atoms)
+        assertEquals("有未定价请求，请先核对本机记忆用量", blocked.lastDrift?.stopReason)
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(listOf(owner), worker.requesters)
+        worker.failure = null
+        worker.driftFixture = Triple(1, 30, 320)
+        scheduler.organize(memoryId, driftOnly = true, requestedBy = owner)
+        runCurrent()
+        val done = scheduler.statusOf(memoryId).first()
+        assertEquals(listOf(owner, owner), worker.requesters)
+        assertNull(done.lastDrift?.stopReason)
+        assertEquals("已结束", done.lastDrift?.phase)
     }
 
     @Test fun scopedLedgerCheckpointVerifiesWithoutGenericModelCall() = runTest {

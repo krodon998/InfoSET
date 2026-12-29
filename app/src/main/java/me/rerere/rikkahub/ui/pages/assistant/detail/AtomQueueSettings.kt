@@ -58,6 +58,23 @@ import org.koin.compose.koinInject
 import java.util.UUID
 import kotlin.math.roundToInt
 
+/** Selection of a displayed interpretation is the same human-review path as
+ * explicitly confirming the edit dialog; no model suggestion becomes automatically verified. */
+internal fun confirmedCandidateSelection(original: AtomCandidate, draft: AtomCandidate?): AtomCandidate? {
+    val current = draft ?: original
+    if (!current.needsInterpretation) return current
+    val suggestion = original.suggestedInterpretation?.takeIf { it.isNotBlank() } ?: return null
+    val supported = if (original.stamp != null) semanticTextClean(suggestion)
+        else supportedInterpretation(suggestion, original.statement, original.context.map { it.quote }, original.speaker ?: "隐")
+    return supported?.let {
+        if (original.stamp != null) current.withLocalInterpretation(it, "confirmed_user")
+        else current.copy(interpretation = it, needsInterpretation = false, semanticAuthority = null, semanticProof = null)
+    }
+}
+
+internal fun retainedCandidateOriginal(candidate: AtomCandidate) = candidate.copy(interpretation = null,
+    needsInterpretation = false, semanticAuthority = null, semanticProof = null)
+
 @Composable
 internal fun AtomQueueSettings(
     actor: Assistant,
@@ -405,7 +422,7 @@ internal fun AtomQueueSettings(
                                 Surface(
                                     onClick = { selected = id; pendingOnly = false },
                                     color = MaterialTheme.colorScheme.surfaceContainer, shape = shape,
-                                    modifier = Modifier.fillMaxWidth().runningLight(!cursor.paused && "atomize/$id" in running)
+                                    modifier = Modifier.fillMaxWidth().testTag("memory.atom.window/$id").runningLight(!cursor.paused && "atomize/$id" in running)
                                 ) {
                                     Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                                         Text((page + number + 1).toString().padStart(2, '0') + "    " + (if (window.id == mainWindow) "主时间线" else window.title.ifBlank { actor.name.ifBlank { "Aire" } }),
@@ -677,17 +694,32 @@ internal fun AtomQueueSettings(
                                     TextButton({ reviewPage++ }, enabled = visiblePage < lastPage && !busy) { Text("下一页") }
                                 }
                                 if (choices.size < visibleRows.size) Text("本页来源待核验或已失效的候选不会显示，也不会提交。")
-                                val actionable = choices.filter { !it.needsInterpretation || candidateDrafts[it]?.needsInterpretation == false }
-                                val selectedRows = actionable.filter { it in approved }
-                                val editedRows = selectedRows.map { candidateDrafts[it] ?: it }
+                                // Every visible verified candidate can be selected. For an
+                                // unreviewed interpretation, selecting explicitly means preserve
+                                // the original wording, never accept the model suggestion.
+                                val selectable = choices.mapNotNull { item -> confirmedCandidateSelection(item, candidateDrafts[item])?.let { item to it } }.toMap()
+                                val selectedRows = choices.filter { it in approved && it in selectable }
+                                val editedRows = selectedRows.map { selectable.getValue(it) }
                                 val updates = editedRows.filter { it.action == "update" }.map { it.target }
                                 val unique = updates.all { target -> editedRows.count { it.target == target } == 1 }
                                 if (!unique) Text("同一条记忆有多个更新，请只选择一个版本。")
+                                Text("勾选即人工确认当前可见候选总结；保留原话请点专用按钮。", style = MaterialTheme.typography.bodySmall)
+                                var selectAllOpen by remember(id, visiblePage) { mutableStateOf(false) }
+                                val unresolved = choices.filterNot { it in selectable }
+                                if (unresolved.isNotEmpty()) Text("另有 ${unresolved.size} 条须编辑或明确保留原话。", style = MaterialTheme.typography.bodySmall)
+                                val allSelected = choices.isNotEmpty() && selectedRows.size == choices.size
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
                                     verticalAlignment = Alignment.CenterVertically) {
                                     TextButton({
-                                        approved = if (selectedRows.size == actionable.size) approved - actionable.toSet() else approved + actionable
-                                    }, enabled = !busy && actionable.isNotEmpty()) { Text(if (selectedRows.size == actionable.size) "取消本页全选" else "全选本页") }
+                                        if (allSelected) approved -= choices.toSet()
+                                        else if (unresolved.isNotEmpty()) selectAllOpen = true
+                                        else {
+                                            candidateDrafts += selectable
+                                            approved += choices
+                                        }
+                                    }, enabled = !busy && choices.isNotEmpty(), modifier = Modifier.testTag("memory.candidate.select-all")) {
+                                        Text(if (allSelected) "取消全选" else "全选")
+                                    }
                                     Button({
                                         // Approve the complete selected set; write each related group at its
                                         // own durable checkpoint. No unselected source becomes editable.
@@ -749,10 +781,23 @@ internal fun AtomQueueSettings(
                                             "已提交 $submitted 条" + (if (failures > 0) "；$failures 条未提交，保留后可重试" else "") +
                                                 (if (uncertain) "；有一批回执待核对，可继续回填，未再提交其余候选。" else "")
                                         }
-                                    }, enabled = enabled && unique && selectedRows.isNotEmpty()) {
+                                    }, enabled = enabled && unique && selectedRows.isNotEmpty(), modifier = Modifier.testTag("memory.candidate.submit")) {
                                         Text("提交本页 ${selectedRows.size} 条")
                                     }
                                 }
+                                if (selectAllOpen) SoftwareAlertDialog(onDismissRequest = { selectAllOpen = false },
+                                    title = { Text("确认本页候选") },
+                                    text = { Text("可人工确认的 ${selectable.size} 条采用当前候选；其余 ${unresolved.size} 条需要编辑或明确保留原话。全选时是否保留这些条目的原话？") },
+                                    confirmButton = { TextButton({
+                                        candidateDrafts += selectable + unresolved.associateWith { retainedCandidateOriginal(candidateDrafts[it] ?: it) }
+                                        approved += choices
+                                        selectAllOpen = false
+                                    }) { Text("确认全选（其余保留原话）") } },
+                                    dismissButton = { TextButton({
+                                        candidateDrafts += selectable
+                                        approved += selectable.keys
+                                        selectAllOpen = false
+                                    }) { Text("仅选择可确认总结") } })
                                 val appeared = remember(id) { mutableSetOf<AtomCandidate>() }
                                 androidx.compose.foundation.lazy.LazyColumn(
                                     modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -782,10 +827,24 @@ internal fun AtomQueueSettings(
                                                     else -> "合并来源"
                                                 }
                                                 HorizontalDivider(color = colors.outlineVariant.copy(alpha = .48f))
+                                                var interpretationOpen by remember(item) { mutableStateOf(false) }
+                                                var interpretation by remember(item) { mutableStateOf("") }
                                                 Row(Modifier.fillMaxWidth().background(
                                                     if (item in approved) colors.primary.copy(alpha = .065f) else Color.Transparent,
                                                     RoundedCornerShape(16.dp),
-                                                ).clickable(enabled = !busy) { approved = if (item in approved) approved - item else approved + item }, verticalAlignment = Alignment.CenterVertically) {
+                                                ).testTag("memory.candidate.select/$index").clickable(enabled = !busy) {
+                                                    if (item in approved) approved -= item
+                                                    else {
+                                                        val picked = confirmedCandidateSelection(item, candidateDrafts[item])
+                                                        if (picked == null) {
+                                                            interpretation = draft.interpretation ?: item.suggestedInterpretation.orEmpty()
+                                                            interpretationOpen = true
+                                                        } else {
+                                                            candidateDrafts += item to picked
+                                                            approved += item
+                                                        }
+                                                    }
+                                                }, verticalAlignment = Alignment.CenterVertically) {
                                                     Checkbox(item in approved, onCheckedChange = null, enabled = !busy)
                                                     Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
                                                         item.ledgerId?.let { ledgerId ->
@@ -805,12 +864,13 @@ internal fun AtomQueueSettings(
                                                                     .format(java.util.Date(it)) + " · "
                                                             }.orEmpty()
                                                             day + "另存原话，保留账本"
-                                                        } else if (item.needsInterpretation) "未提炼 · 原话待核" else if (item.conflict) "冲突 · $action" else action
+                                                        } else if (item.needsInterpretation && !draft.needsInterpretation) if (draft.interpretation == null) "已人工选择 · 保留原话" else "已人工确认候选总结"
+                                                        else if (item.needsInterpretation) "未提炼 · 原话待核" else if (item.conflict) "冲突 · $action" else action
                                                         Text(label,
                                                             style = MaterialTheme.typography.labelMedium,
                                                             color = if (item.conflict) colors.error else colors.primary)
                                                         Text(draft.fact, style = MaterialTheme.typography.bodyMedium)
-                                                        item.suggestedInterpretation?.takeIf { item.needsInterpretation }?.let { suggestion ->
+                                                        item.suggestedInterpretation?.takeIf { draft.needsInterpretation }?.let { suggestion ->
                                                             Text("模型建议 · 尚未核验", color = colors.error, style = MaterialTheme.typography.labelSmall)
                                                             Text(suggestion, modifier = Modifier.testTag("memory.candidate.suggestion"),
                                                                 color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
@@ -832,18 +892,25 @@ internal fun AtomQueueSettings(
                                                 } else TextButton({ editing = true }, enabled = !busy) {
                                                     Text(draft.tags.joinToString("  ") { "#$it" }.ifBlank { "添加标签" } + "  ›")
                                                 }
-                                                var interpretationOpen by remember(item) { mutableStateOf(false) }
-                                                var interpretation by remember(item) { mutableStateOf("") }
-                                                if (item.needsInterpretation) Row {
+                                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                                     TextButton({
-                                                        candidateDrafts = candidateDrafts + (item to draft.copy(interpretation = null, needsInterpretation = false, semanticAuthority = null, semanticProof = null))
+                                                        candidateDrafts = candidateDrafts + (item to retainedCandidateOriginal(draft))
                                                         approved = approved + item
-                                                    }, enabled = !busy) { Text("保留原话") }
-                                                    TextButton({ change { current -> current.copy(pending = current.pending - item,
-                                                        skipped = current.skipped + 1) } }, enabled = !busy) { Text("拒绝") }
+                                                    }, enabled = !busy, modifier = Modifier.weight(1f).testTag("memory.candidate.keep-raw/$index"),
+                                                        contentPadding = PaddingValues(horizontal = 2.dp)) {
+                                                        Text("保留原话", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    }
+                                                    TextButton({ interpretation = draft.interpretation ?: item.suggestedInterpretation.orEmpty(); interpretationOpen = true },
+                                                        enabled = !busy, modifier = Modifier.weight(1.3f).testTag("memory.candidate.edit/$index"),
+                                                        contentPadding = PaddingValues(horizontal = 2.dp)) {
+                                                        Text("编辑候选总结", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    }
+                                                    IconButton({ change { current -> current.copy(pending = current.pending - item,
+                                                        skipped = current.skipped + 1) } }, enabled = !busy,
+                                                        modifier = Modifier.testTag("memory.candidate.reject/$index")) {
+                                                        Icon(HugeIcons.Cancel01, contentDescription = "拒绝此候选（保留原始消息）", tint = colors.error)
+                                                    }
                                                 }
-                                                TextButton({ interpretation = draft.interpretation ?: item.suggestedInterpretation.orEmpty(); interpretationOpen = true },
-                                                    enabled = !busy) { Text("编辑候选总结") }
                                                 if (interpretationOpen) {
                                                     val supported = if (item.stamp != null) semanticTextClean(interpretation)
                                                         else supportedInterpretation(interpretation, item.statement, item.context.map { it.quote }, item.speaker ?: "隐")
