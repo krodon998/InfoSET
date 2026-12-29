@@ -1,7 +1,7 @@
 name: InfoSET · 1253 migration preparation evidence (no release)
 on:
   push:
-    branches: [fix/v1253-preflight-export]
+    branches: [fix/v1253-preflight-export, fix/v1253-preflight-export-integration]
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,7 +38,8 @@ jobs:
           chmod +x gradlew
           bash scripts/verify-tool-recovery.sh :app:testGithubDebugUnitTest \
             --tests '*MigrationPreparationProtocolTest' --tests '*BackupDocumentWriterTest' \
-            --tests '*JournalMoveTest' --tests '*LocalJournalTest' \
+            --tests '*JournalMoveTest' --tests '*LocalJournalTest' --tests '*MigrationLegacyFileDraftTest' \
+            --tests '*MigrationWriteFenceTest' --tests '*MigrationMailSealCodecTest' \
             :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
       - name: Enable emulator acceleration
         run: |

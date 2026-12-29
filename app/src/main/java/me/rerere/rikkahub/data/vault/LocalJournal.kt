@@ -16,10 +16,13 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
         private val lock = Any()
     }
 
+    private inline fun <T> mutate(block: () -> T): T =
+        me.rerere.rikkahub.data.sync.MigrationActivityGate.withLocalMutation { synchronized(lock) { block() } }
+
     private fun target(id: UUID) = File(root, "$id.a1")
     private fun aad(id: UUID) = "InfoSET/local/1/${root.name}/$id".toByteArray()
 
-    fun merge(incoming: List<JsonObject>) = synchronized(lock) {
+    fun merge(incoming: List<JsonObject>) = mutate {
         val rows = incoming.map { it.withDiaryDefaults() }
         rows.filter { it.field("kind") == "JRN" }.forEach {
             val entry = DiaryEntry(it)
@@ -34,7 +37,7 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
         rows.forEach { accept(it) }
     }
 
-    fun accept(raw: JsonObject) = synchronized(lock) {
+    fun accept(raw: JsonObject) = mutate {
         val row = raw.withDiaryDefaults()
         val id = UUID.fromString(row.field("id"))
         if (!target(id).exists()) {
@@ -54,7 +57,7 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
     private val pending get() = File(root, "legacy.progress")
     private val checkpointId = UUID.nameUUIDFromBytes("legacy-prefix-v1".toByteArray())
 
-    fun checkpoint(manifest: String, count: Int, ids: Set<String>) = synchronized(lock) {
+    fun checkpoint(manifest: String, count: Int, ids: Set<String>) = mutate {
         save(
             checkpointId,
             buildJsonObject {
@@ -131,7 +134,7 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
         body
     }
 
-    fun finishMigration(manifest: String, count: Int) = synchronized(lock) {
+    fun finishMigration(manifest: String, count: Int) = mutate {
         check(root.isDirectory || root.mkdirs())
         File(root, "legacy.receipt").writeText("$manifest/$count")
         if (count > 0 && pending.exists()) {
@@ -200,7 +203,7 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
         }
     }
 
-    fun append(request: UUID, prefix: String, body: String): UUID = synchronized(lock) {
+    fun append(request: UUID, prefix: String, body: String): UUID = mutate {
         require(prefix in setOf("JRN", "HOF", "INT") && body.isNotBlank() && body.length <= 80000)
         val id = UUID.nameUUIDFromBytes("local-v1/$request".toByteArray())
         if (target(id).exists()) {
@@ -245,36 +248,39 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
 
     // Use the device key for staging so even an interrupted restore leaves no plaintext on disk.
     fun restoreStaged(receive: (LocalJournal) -> Int): Int {
-        check(root.isDirectory || root.mkdirs())
-        val staging = Files.createTempDirectory(root.toPath(), "incoming-").toFile()
+        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.beginLocalMutation()
         try {
-            val other = LocalJournal(staging, key)
-            val count = receive(other)
-            synchronized(lock) {
-                val incoming = other.storedIds(Int.MAX_VALUE)
-                check(incoming.size == count)
-                val known = legacyIdentities().toMutableMap()
-                val enrich = hashSetOf<UUID>()
-                incoming.forEach { id ->
-                    val row = other.load(id)
-                    check(known.put(row.field("source_tag"), id.toString())?.let { it == id.toString() } != false)
-                    if (target(id).exists()) {
-                        val existing = load(id)
-                        if (existing != row) {
-                            check(isSharedProjection(existing, row))
-                            enrich.add(id)
+            check(root.isDirectory || root.mkdirs())
+            val staging = Files.createTempDirectory(root.toPath(), "incoming-").toFile()
+            try {
+                val other = LocalJournal(staging, key)
+                val count = receive(other)
+                synchronized(lock) {
+                    val incoming = other.storedIds(Int.MAX_VALUE)
+                    check(incoming.size == count)
+                    val known = legacyIdentities().toMutableMap()
+                    val enrich = hashSetOf<UUID>()
+                    incoming.forEach { id ->
+                        val row = other.load(id)
+                        check(known.put(row.field("source_tag"), id.toString())?.let { it == id.toString() } != false)
+                        if (target(id).exists()) {
+                            val existing = load(id)
+                            if (existing != row) {
+                                check(isSharedProjection(existing, row))
+                                enrich.add(id)
+                            }
                         }
                     }
+                    incoming.forEach { id ->
+                        val row = other.load(id)
+                        if (id in enrich) save(id, row) else accept(row)
+                    }
                 }
-                incoming.forEach { id ->
-                    val row = other.load(id)
-                    if (id in enrich) save(id, row) else accept(row)
-                }
+                return count
+            } finally {
+                staging.deleteRecursively()
             }
-            return count
-        } finally {
-            staging.deleteRecursively()
-        }
+        } finally { migrationLease.close() }
     }
 
     fun exportRows(diaryOnly: Boolean, begin: (Int) -> Unit, emit: (JsonObject) -> Unit): Int =
@@ -320,7 +326,7 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
     fun page(id: UUID, viewer: DiaryOwner, now: Long = System.currentTimeMillis()) =
         DiaryEntry(load(id)).view(viewer, now)
 
-    fun importShared(row: JsonObject) = synchronized(lock) {
+    fun importShared(row: JsonObject) = mutate {
         val incoming = DiaryEntry(row)
         check(!incoming.privatePage && !incoming.trashed)
         if (!target(incoming.id).exists()) accept(row)
@@ -330,7 +336,7 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
     }
 
     fun writePage(actor: DiaryOwner, visibility: DiaryVisibility, body: String, tags: List<String>, files: List<DiaryFile>,
-        id: UUID? = null, version: Long? = null): UUID = synchronized(lock) {
+        id: UUID? = null, version: Long? = null): UUID = mutate {
         if (id == null) {
             val row = newDiary(actor, visibility, body, tags, files)
             accept(row)
@@ -344,7 +350,7 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
     }
 
     fun share(id: UUID, version: Long, actor: DiaryOwner, action: DiaryAction, now: Long = System.currentTimeMillis()) =
-        synchronized(lock) {
+        mutate {
             val current = DiaryEntry(load(id))
             if (current.version != version) throw DiaryVersionChanged()
             val next = current.change(actor, action, now)
@@ -355,9 +361,9 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
             DiaryEntry(stored).view(actor, now)
         }
 
-    fun deletePage(id: UUID, version: Long, actor: DiaryOwner): DiaryReceipt? = synchronized(lock) {
+    fun deletePage(id: UUID, version: Long, actor: DiaryOwner): DiaryReceipt? = mutate {
         val entry = DiaryEntry(load(id))
-        if (!entry.privatePage) return@synchronized recyclePage(id, version, actor)
+        if (!entry.privatePage) return@mutate recyclePage(id, version, actor)
         check(entry.owner == actor && entry.version == version && !entry.imported)
         check(target(id).delete())
         null
@@ -365,7 +371,7 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
 
     fun recyclePage(
         id: UUID, version: Long, actor: DiaryOwner, restoring: UUID? = null, now: Long = System.currentTimeMillis(),
-    ): DiaryReceipt = synchronized(lock) {
+    ): DiaryReceipt = mutate {
         val entry = DiaryEntry(load(id))
         val record = entry.recycleChange(actor, version, restoring, now)
         if (record != entry.recycle) {
@@ -378,7 +384,7 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
     }
 
     /** The precise deletion cycle shown in the confirmation must still be current. */
-    fun purgeRecycled(record: DiaryReceipt, actor: DiaryOwner) = synchronized(lock) {
+    fun purgeRecycled(record: DiaryReceipt, actor: DiaryOwner) = mutate {
         val entry = DiaryEntry(load(record.id))
         check(entry.owner == actor && !entry.privatePage && !entry.imported)
         if (!record.trashed || entry.recycle != record) throw DiaryReceiptMismatch()
@@ -411,7 +417,7 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
     }
 
     /** One follow-up per source. Leave the handoff intact even when the new work is already linked. */
-    fun followHandoff(actor: String, source: JsonObject, body: String): IntentRecord = synchronized(lock) {
+    fun followHandoff(actor: String, source: JsonObject, body: String): IntentRecord = mutate {
         val id = UUID.fromString(source.field("id"))
         if (intentSource(actor, id, true) != source || source.handoffArchived())
             throw IntentReviewFailure("STALE_VERSION")
@@ -420,7 +426,7 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
     }
 
     /** Enumerate every handoff independently of metadata search limits. No plaintext is projected. */
-    fun handoffs(actor: String, args: JsonObject): JsonObject = synchronized(lock) {
+    fun handoffs(actor: String, args: JsonObject): JsonObject = mutate {
         check(root.name == actor)
         require(me.rerere.ai.core.validIntentArguments(args))
         val action = args.field("action")
@@ -446,7 +452,7 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
             }.filter { "archived" !in args || it["archived"] == args["archived"] }
                 .sortedBy { it.field("ref") }.toList()
             val page = all.asSequence().filter { it.field("ref") > after }.take(limit + 1).toList()
-            return@synchronized buildJsonObject {
+            return@mutate buildJsonObject {
                 put("items", JsonArray(page.take(limit)))
                 put("total", all.size)
                 put("hasMore", page.size > limit)
@@ -462,9 +468,9 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
         val expected = args.field("version").toLong()
         if (expected != revision && !(same && expected == revision - 1L &&
                 row["handoffRevision"] == row["version"] && "handoffReceipt" in row)) {
-            return@synchronized buildJsonObject { put("ref", args.field("ref")); put("code", "STALE_VERSION") }
+            return@mutate buildJsonObject { put("ref", args.field("ref")); put("code", "STALE_VERSION") }
         }
-        if (same) return@synchronized project(row)
+        if (same) return@mutate project(row)
         val next = JsonPrimitive(Math.addExact(revision, 1L))
         val changed = JsonObject(row + mapOf(
             "version" to next, "handoffRevision" to next, "handoffArchived" to JsonPrimitive(wanted),
@@ -498,7 +504,7 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
         }
     }
 
-    fun reserveIntent(actor: String, before: IntentRecord, promotion: IntentPromotion) = synchronized(lock) {
+    fun reserveIntent(actor: String, before: IntentRecord, promotion: IntentPromotion) = mutate {
         val row = intentRow(actor, before.id)
         check(row.asIntent(actor) == before && before.target == null && before.reservation == null)
         val next = JsonObject(row + ("intentReservation" to promotion.encode()))
@@ -509,7 +515,7 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
     fun commitIntent(
         actor: String, before: IntentRecord, plan: JsonObject, target: IntentTaskTarget?,
         operation: String, undo: Boolean = false, duplicateOf: IntentRecord? = null,
-    ): IntentRecord = synchronized(lock) {
+    ): IntentRecord = mutate {
         val row = intentRow(actor, before.id)
         check(row.asIntent(actor, before.bodyKey != null) == before)
         if (duplicateOf != null) {
@@ -517,7 +523,7 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
             check(intent(actor, duplicateOf.id, true) == duplicateOf)
         }
         if (!undo && before.target == target && before.plan == plan && before.reservation == null) {
-            return@synchronized before.copy(bodyKey = null)
+            return@mutate before.copy(bodyKey = null)
         }
         val version = Math.addExact(before.version, 1L)
         val next = buildJsonObject {
@@ -536,7 +542,7 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
         intentRow(actor, before.id).also { check(it == next) }.asIntent(actor)
     }
 
-    fun remove(id: UUID) = synchronized(lock) {
+    fun remove(id: UUID) = mutate {
         aireRecord(id)
         check(target(id).delete())
     }
@@ -555,7 +561,7 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
             .sortedByDescending { it.lastModified() }.take(limit).map { UUID.fromString(it.nameWithoutExtension) }
     }
 
-    fun revise(id: UUID, version: String, patch: JsonObject?) = synchronized(lock) {
+    fun revise(id: UUID, version: String, patch: JsonObject?) = mutate {
         val old = aireRecord(id)
         check("intentReservation" !in old)
         check(old.getValue("version").jsonPrimitive.content == version)

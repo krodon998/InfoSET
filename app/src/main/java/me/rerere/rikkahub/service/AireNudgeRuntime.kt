@@ -286,7 +286,9 @@ class AireNudgeWorker(
 ) : CoroutineWorker(context, params), KoinComponent {
     private val runtime: AireNudgeRuntime by inject()
 
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity { doGuardedWork() }
+
+    private suspend fun doGuardedWork(): Result {
         val assistantId = inputData.getString(AIRE_NUDGE_INPUT_ASSISTANT_ID)
             ?: return Result.failure()
         return try {

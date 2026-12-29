@@ -33,57 +33,113 @@ internal class MigrationPreparationCollector(
     private val json: Json,
     private val recoveryCode: String,
 ) {
+    private data class StagedPart(val domain: String, val file: File, val hash: String, val opaque: Boolean)
+    private data class Staged(
+        val version: Int,
+        val inventory: MutableList<MigrationSourceInventory>,
+        val blockers: MutableList<String>,
+        val parts: MutableList<StagedPart>,
+    )
+
     suspend fun create(privatePass: CharArray, progress: (String) -> Unit = {}): MigrationPreparationResult =
         withContext(Dispatchers.IO) {
-            require(privatePass.size >= 12 && !privatePass.contentEquals(recoveryCode.toCharArray())) {
-                "私密分区必须使用不同于全家备份恢复码的独立口令"
-            }
-            val generation = UUID.randomUUID().toString()
+            val recoveryChars = recoveryCode.toCharArray()
+            try {
+                require(privatePass.size >= 12 && !privatePass.contentEquals(recoveryChars)) {
+                    "私密分区必须使用不同于全家备份恢复码的独立口令"
+                }
+            } finally { recoveryChars.fill('\u0000') }
             val staging = Files.createTempDirectory(context.cacheDir.toPath(), "migration-preflight-").toFile()
             val archive = File.createTempFile("migration-preparation-", ".zip", context.cacheDir)
-            val started = System.currentTimeMillis()
-            val checkCancellation = currentCoroutineContext()
+            val cancellation = currentCoroutineContext()
             try {
-                progress("盘点数据库")
-                val snapshot = File(staging, "inventory.db")
-                DatabaseBackup.createSnapshot(database.openHelper.writableDatabase, snapshot)
-                val (version, tableInventory) = databaseInventory(snapshot)
-                // Even a full ordinary database export contains raw sealed source
-                // records. Do NOT add the snapshot to this preflight archive.
-                val inventory = tableInventory.toMutableList()
-                val blockers = mutableListOf(
-                    "NATIVE_RESTORE_CONTRACT_NOT_VERIFIED",
-                    "GLOBAL_CUTOFF_NOT_VERIFIED",
-                    "SEALED_MAIL_AND_SOURCE_PARTITION_NOT_VERIFIED",
-                    "EXTERNAL_SOURCE_CUTOFF_NOT_VERIFIED",
-                    "CROSS_DOMAIN_REFERENCES_AND_HISTORICAL_REVISIONS_NOT_VERIFIED",
-                    "HISTORICAL_TASK_NO_REPLAY_NOT_VERIFIED",
-                )
-                val settings = settingsStore.awaitLoaded()
-                val prefs = MigrationPreferenceFacts.capture(context)
-                inventory += prefs.inventory
-                inventory += inventoryRoots(context.filesDir, "files", publicRoots)
-                inventory += inventoryRoots(context.noBackupFilesDir, "independent", independentRoots)
-                val userData = File(context.applicationInfo.dataDir, "shared_prefs")
-                inventory += inventoryRoots(userData, "shared-preferences-files", emptySet())
-                // Credential/JVM/device secret roots are never copied into the ZIP.
-                inventory += MigrationSourceInventory("provider-credentials", MigrationCaptureState.REAUTH_REQUIRED, 0,
-                    reason = "DEVICE_BOUND_AUTHORITY_NOT_TRANSFERRED")
-                inventory += MigrationSourceInventory("external-unique-objects", MigrationCaptureState.BLOCKED, 0,
-                    reason = "REMOTE_NOT_QUERIED_DURING_OFFLINE_CAPTURE")
-                progress("保存配置与墓碑")
-                MigrationPartWriter(ProtectedBackupArchive.output(archive, recoveryCode)).use { writer ->
-                    fun jsonPart(domain: String, payload: JsonElement) {
-                        writer.part(domain, payload.toString().toByteArray(Charsets.UTF_8).inputStream()) {
-                            checkCancellation.ensureActive()
-                        }
+                progress("检查家中正在运行的任务")
+                val captured = MigrationWriteFence.withFrozenSnapshot(context, database, settingsStore) { scope ->
+                    val captureCancellation = currentCoroutineContext()
+                    val snapshot = File(staging, "inventory.db")
+                    progress("盘点数据库")
+                    // Reserved SQLite writer lives on the dedicated fence thread. Read
+                    // on a separate read-only connection, not Room's writer pool.
+                    scope.stageDatabaseSnapshot(snapshot)
+                    val (version, tableInventory) = databaseInventory(snapshot)
+                    val inspection = MigrationMailSeal.analyze(context, snapshot)
+                    val copyReport = MigrationMailSeal.inspectCopies(context, snapshot)
+                    scope.checkpoint()
+                    val inventory = tableInventory.toMutableList()
+                    val blockers = mutableListOf(
+                        "NATIVE_RESTORE_CONTRACT_NOT_VERIFIED",
+                        "GLOBAL_CUTOFF_NOT_VERIFIED",
+                        "EXTERNAL_SOURCE_CUTOFF_NOT_VERIFIED",
+                        "CROSS_DOMAIN_REFERENCES_AND_HISTORICAL_REVISIONS_NOT_VERIFIED",
+                        "HISTORICAL_TASK_NO_REPLAY_NOT_VERIFIED",
+                    )
+                    val parts = mutableListOf<StagedPart>()
+                    inventory += MigrationSourceInventory("mailbox/protected-partition",
+                        if (inspection.safeForOrdinarySnapshot) MigrationCaptureState.ABSENT else MigrationCaptureState.BLOCKED,
+                        inspection.protectedLetters.toLong(),
+                        reason = inspection.blockedReasons.sortedBy { it.name }.joinToString(",").ifBlank { null })
+                    if (!inspection.safeForOrdinarySnapshot) {
+                        blockers += "SEALED_MAIL_AND_SOURCE_PARTITION_NOT_VERIFIED"
+                        // The preparation action is not a paired destination transfer.
+                        // Do not publish unclassified settings or preferences as ordinary
+                        // content when protected provenance could be present elsewhere.
+                        blockers += "TRUSTED_DESTINATION_NATIVE_PROJECTION_REQUIRED"
                     }
-                    // Same existing tested projection, but explicit reauthentication
-                    // of lockscreen and vault-model authority in the new app.
+                    val settings = settingsStore.awaitLoaded()
+                    val prefs = MigrationPreferenceFacts.capture(context)
+                    inventory += prefs.inventory.map { source ->
+                        if (!inspection.safeForOrdinarySnapshot && source.state == MigrationCaptureState.CAPTURED)
+                            source.copy(state = MigrationCaptureState.INVENTORIED_ONLY,
+                                reason = "DESTINATION_ONLY_PROJECTION_REQUIRED")
+                        else source
+                    }
+                    inventory += inventoryRoots(context.filesDir, "files", publicRoots, scope)
+                    inventory += inventoryRoots(context.noBackupFilesDir, "independent", independentRoots, scope)
+                    inventory += inventoryRoots(File(context.dataDir, "shared_prefs"), "shared-preferences-files", emptySet())
+                    inventory += MigrationSourceInventory("provider-credentials", MigrationCaptureState.REAUTH_REQUIRED, 0,
+                        reason = "DEVICE_BOUND_AUTHORITY_NOT_TRANSFERRED")
+                    inventory += MigrationSourceInventory("external-unique-objects", MigrationCaptureState.BLOCKED, 0,
+                        reason = "REMOTE_NOT_QUERIED_DURING_OFFLINE_CAPTURE")
+                    fun stageJson(domain: String, payload: JsonElement) {
+                        val file = File(staging, "fragment-${parts.size}.json")
+                        FileOutputStream(file).use { stream ->
+                            stream.write(payload.toString().toByteArray(Charsets.UTF_8))
+                            stream.fd.sync()
+                        }
+                        parts += StagedPart(domain, file, MigrationMailSealCodec.fileDigest(file), false)
+                    }
+                    // Counts-only evidence, never authority to publish data; direct
+                    // matches cannot prove all transformed/semantic copies.
+                    stageJson("mailbox/copy-inventory", buildJsonObject {
+                        put("protectedPayloadSignatures", copyReport.protectedPayloadSignatures)
+                        put("derivedTablesToOmitAndRebuild", copyReport.derivedTablesToOmitAndRebuild)
+                        put("inspectedFileCount", copyReport.inspectedFileCount)
+                        put("ordinaryPayloadAuthorised", false)
+                        put("limits", JsonArray(copyReport.limits.sortedBy { it.name }.map { JsonPrimitive(it.name) }))
+                        put("surfaces", buildJsonArray {
+                            for (surface in copyReport.surfaces) add(buildJsonObject {
+                                put("surface", surface.surface.name)
+                                put("tablesOrFiles", surface.tablesOrFiles)
+                                put("rowsOrFiles", surface.rowsOrFiles)
+                                put("examinedPayloadCells", surface.examinedPayloadCells)
+                                put("examinedBytes", surface.examinedBytes)
+                                put("exactProtectedCellMatches", surface.exactProtectedCellMatches)
+                                put("containingProtectedTextMatches", surface.containingProtectedTextMatches)
+                                put("protectedReferenceMentions", surface.protectedReferenceMentions)
+                                put("unclassifiedPayloadCells", surface.unclassifiedPayloadCells)
+                            })
+                        })
+                    })
+                    progress("保存配置与墓碑")
                     val projected = migrationSettings(json.encodeToJsonElement(settings).jsonObject)
-                    jsonPart("settings/portable", projected)
-                    jsonPart("preferences/historical-only", prefs.facts)
-                    inventory += MigrationSourceInventory("settings/portable", MigrationCaptureState.CAPTURED, projected.size.toLong())
+                    if (inspection.safeForOrdinarySnapshot) {
+                        stageJson("settings/portable", projected)
+                        stageJson("preferences/historical-only", prefs.facts)
+                    }
+                    inventory += MigrationSourceInventory("settings/portable",
+                        if (inspection.safeForOrdinarySnapshot) MigrationCaptureState.CAPTURED else MigrationCaptureState.INVENTORIED_ONLY,
+                        projected.size.toLong(),
+                        reason = if (inspection.safeForOrdinarySnapshot) null else "DESTINATION_ONLY_PROJECTION_REQUIRED")
                     progress("封装各主体私密日记")
                     val privateRoot = File(context.noBackupFilesDir, "private-journal-v1")
                     val configured = settings.assistants.map { it.id.toString() }.toSet()
@@ -94,7 +150,7 @@ internal class MigrationPreparationCollector(
                     var privateBlocked = false
                     for ((index, actorDir) in actorDirs.filter { it.isDirectory && !Files.isSymbolicLink(it.toPath()) }
                         .sortedBy { it.name }.withIndex()) {
-                        checkCancellation.ensureActive()
+                        scope.checkpoint()
                         val actor = actorDir.name
                         if (actor !in configured) {
                             privateBlocked = true
@@ -104,17 +160,13 @@ internal class MigrationPreparationCollector(
                         val count = FileOutputStream(packet).use { output ->
                             JournalPack.write(
                                 DeviceJournal.open(context, VaultBrainBinding(Uuid.parse(actor), Uuid.random(), "local", "device")),
-                                privatePass, output, diaryOnly = false, actor = actor, generation = generation,
+                                privatePass, output, diaryOnly = false, actor = actor, generation = scope.generation,
+                                checkpoint = { captureCancellation.ensureActive() },
                             ).also { output.fd.sync() }
                         }
-                        // The converter receives only authenticated ciphertext. Actor
-                        // binding and exact count are in the sealed manifest.
-                        writer.part("journals/actor-$index", packet.inputStream(), opaque = true) {
-                            checkCancellation.ensureActive()
-                        }
+                        parts += StagedPart("journals/actor-$index", packet, MigrationMailSealCodec.fileDigest(packet), true)
                         privateCount += count
                         privateBytes += packet.length()
-                        check(packet.delete())
                     }
                     if (actorDirs.any { Files.isSymbolicLink(it.toPath()) || !it.isDirectory }) privateBlocked = true
                     inventory += MigrationSourceInventory("private-journal/portable", when {
@@ -126,16 +178,46 @@ internal class MigrationPreparationCollector(
                     if (prefs.inventory.any { it.state == MigrationCaptureState.BLOCKED }) blockers += "UNCLASSIFIED_PREFERENCES"
                     if (inventory.any { it.state == MigrationCaptureState.INVENTORIED_ONLY ||
                         it.state == MigrationCaptureState.BLOCKED }) blockers += "SOURCE_CONTENT_NEEDS_DOMAIN_SPECIFIC_CAPTURE"
+                    // This detached DB was used for inventory only. Never publish
+                    // its raw bytes, regardless of mailbox classification.
+                    // Fence still needs this exact snapshot to hash-verify it
+                    // during final local-input coverage validation.
+                    scope.checkpoint()
+                    Staged(version, inventory, blockers, parts)
+                }
+                val proof = captured.proof
+                val stage = captured.value
+                check(File(staging, "inventory.db").delete())
+                if (!proof.localInputs.scopeComplete) stage.blockers += "DECLARED_LOCAL_INPUTS_INCOMPLETE"
+                // Fence has safely released. Only immutable cache fragments are
+                // read in the potentially long archive compression and save path.
+                progress("核对准备包内容")
+                MigrationPartWriter(ProtectedBackupArchive.output(archive, recoveryCode)).use { writer ->
+                    for (part in stage.parts) {
+                        val receipt = writer.part(part.domain, part.file.inputStream(), part.opaque) {
+                            cancellation.ensureActive()
+                        }
+                        check(receipt.sha256 == part.hash) { "准备包暂存内容变化" }
+                        check(part.file.delete())
+                    }
+                    // Count-only proof needs no disclosure of old task ids or raw
+                    // receipts; the engine must never interpret this as a replay list.
+                    writer.part("cutoff/count-only", json.encodeToString(MigrationCutoffReceipt(
+                        proof.generation, proof.startedAt, proof.validatedAt, proof.monitoredPaths,
+                        proof.stagedFiles, proof.dispositions.size, proof.dispositions.count { it.needsManualReconciliation },
+                        proof.allWritersProven, proof.limitations, proof.localInputs,
+                    )).toByteArray(Charsets.UTF_8).inputStream()) { cancellation.ensureActive() }
                     progress("写入准备包清单")
                     writer.finish { parts ->
                         json.encodeToString(MigrationPreparationManifest(
-                            generation = generation, capturedAt = started, databaseSchema = version,
-                            inventory = inventory, parts = parts, blockers = blockers.distinct(),
+                            generation = proof.generation, capturedAt = proof.startedAt,
+                            databaseSchema = stage.version, inventory = stage.inventory,
+                            parts = parts, blockers = stage.blockers.distinct(),
                         )).toByteArray(Charsets.UTF_8)
                     }
                 }
                 FileOutputStream(archive, true).use { it.fd.sync() }
-                MigrationPreparationResult(archive, blockers.distinct().size)
+                MigrationPreparationResult(archive, stage.blockers.distinct().size)
             } catch (failure: Throwable) {
                 archive.delete()
                 throw failure
@@ -167,16 +249,20 @@ internal class MigrationPreparationCollector(
         }
     }
 
-    private suspend fun inventoryRoots(root: File, domain: String, recognized: Set<String>): List<MigrationSourceInventory> {
+    private suspend fun inventoryRoots(root: File, domain: String, recognized: Set<String>,
+        scope: MigrationWriteFence.Scope? = null): List<MigrationSourceInventory> {
         if (!root.exists()) return emptyList()
         require(!Files.isSymbolicLink(root.toPath()) && root.isDirectory)
         val coroutine = currentCoroutineContext()
-        return checkNotNull(root.listFiles()).sortedBy { it.name }.mapIndexed { i, top ->
+        return checkNotNull(root.listFiles()).filterNot { domain == "independent" && it.name == "migration-write-fence" }.sortedBy { it.name }.mapIndexed { i, top ->
             currentCoroutineContext().ensureActive()
             val label = top.name.takeIf { it in recognized } ?: "unclassified-$i"
             var count = 0L
             var bytes = 0L
             var unsafe = false
+            val expectedRaw = mutableListOf<File>()
+            val declare = scope != null && top.name in recognized &&
+                (domain == "files" || (domain == "independent" && top.name in historicalRawRoots))
             // Never follow symlinks. Count unknown storage without exporting its
             // paths, filenames, contents, secrets or transient execution tickets.
             Files.walkFileTree(top.toPath(), object : java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
@@ -185,6 +271,7 @@ internal class MigrationPreparationCollector(
                     coroutine.ensureActive()
                     if (attrs.isSymbolicLink || !attrs.isRegularFile) unsafe = true else {
                         count++; bytes = Math.addExact(bytes, attrs.size())
+                        if (declare) expectedRaw += file.toFile()
                     }
                     return java.nio.file.FileVisitResult.CONTINUE
                 }
@@ -194,6 +281,7 @@ internal class MigrationPreparationCollector(
                     return java.nio.file.FileVisitResult.CONTINUE
                 }
             })
+            if (scope != null) for (file in expectedRaw) scope.declareRawInput(file)
             MigrationSourceInventory("$domain/$label", if (unsafe) MigrationCaptureState.BLOCKED
                 else MigrationCaptureState.INVENTORIED_ONLY, count, bytes,
                 if (unsafe) "UNREADABLE_OR_NONREGULAR" else "SOURCE_REQUIRES_EXPLICIT_DOMAIN_CAPTURE")
@@ -212,10 +300,10 @@ internal class MigrationPreparationCollector(
             return JsonObject(portable)
         }
 
-        private val publicRoots = setOf("upload", "moment_images", "moment_videos", "avatars", "wallpapers",
+        internal val publicRoots = setOf("upload", "moment_images", "moment_videos", "avatars", "wallpapers",
             "stickers", "skills", "builtin_skills", "fonts", "media_creation", "generated-speech",
             "tool_outputs", "memory-universe", "models_dev", "simple_dict")
-        private val independentRoots = setOf("private-journal-v1", "vault-source-links", "local-vault-write-receipts-v1",
+        internal val independentRoots = setOf("private-journal-v1", "vault-source-links", "local-vault-write-receipts-v1",
             "removed-windows", "archive-rollback", "chat-outbox-v1", "compression-leases-v1", "runtime",
             "cache-keepalive-consent-v1", "grants", "memory-meter", "atom-queue", "galaxy-reviews",
             "memory-ledger-cursors", "semantic-recall", "official-reviews", "fixed-local-actions",
@@ -225,7 +313,13 @@ internal class MigrationPreparationCollector(
             "graph-edge-revisions", "safe-settings-revisions", "github-binding-revisions", "github-file-revisions",
             "now-revisions", "favorite-revisions", "task-revisions", "activity-policy-revisions", "project-revisions",
             "routing-revisions", "workspace-text-batches")
-        private val derivedTables = setOf("room_master_table", "android_metadata", "sqlite_sequence",
+        // Explicit known raw historical stores, never live executable replay.
+        // Devices' secret/auth/keystore files and private journal ciphertext
+        // have separate encrypted/re-authentication contracts.
+        internal val historicalRawRoots = independentRoots - setOf("private-journal-v1", "provider-accounts",
+            "github-account", "infoset-backup-key.enc", "grants", "backup-restore", "cache-keepalive-consent-v1",
+            "local-vault-write-receipts-v1", "vault-source-links")
+        internal val derivedTables = setOf("room_master_table", "android_metadata", "sqlite_sequence",
             "message_fts", "message_fts_rowid", "message_fts_pending_vault_v1", "message_fts_data",
             "message_fts_idx", "message_fts_content", "message_fts_docsize", "message_fts_config")
         // Frozen Room v64 catalog from the signed 1252 source and its audit matrix.

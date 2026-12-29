@@ -40,7 +40,7 @@ internal object JournalPack {
     /** The portable mover requires a stable actor binding. Existing v1/v2 packs
      * remain readable as legacy disaster recovery, but cannot prove that binding. */
     fun write(journal: LocalJournal, pass: CharArray, output: OutputStream, diaryOnly: Boolean = false,
-        actor: String? = null, generation: String? = null): Int {
+        actor: String? = null, generation: String? = null, checkpoint: () -> Unit = {}): Int {
         require((actor == null) == (generation == null))
         require(actor == null || runCatching { java.util.UUID.fromString(actor).toString() == actor }.getOrDefault(false))
         require(generation == null || runCatching { java.util.UUID.fromString(generation).toString() == generation }.getOrDefault(false))
@@ -50,6 +50,7 @@ internal object JournalPack {
         out.write(header)
         var index = 0
         fun seal(value: JsonObject) {
+            checkpoint()
             val clear = value.toString().toByteArray()
             try {
                 require(clear.size <= MAX_FRAME - 16) { "Journal frame too large" }

@@ -605,7 +605,9 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
         check(actor.enableMemory && actor.atomizationModelEnabled && actor.memoryId == library)
     }
 
-    override suspend fun doWork(): Result = withContext(Dispatchers.IO +
+    override suspend fun doWork(): Result = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity { doGuardedWork() }
+
+    private suspend fun doGuardedWork(): Result = withContext(Dispatchers.IO +
         me.rerere.rikkahub.data.runtime.MemoryWork("review/" + inputData.getString("run"))) {
         var key: String? = null
         var decisionStart: ReviewProgress? = null

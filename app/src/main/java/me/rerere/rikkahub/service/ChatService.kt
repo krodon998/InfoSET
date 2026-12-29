@@ -331,6 +331,10 @@ class ChatService(
     fun cleanup() = runCatching { sessionManager.cleanup() }
 
     init {
+        val migrationInspector = me.rerere.rikkahub.data.sync.MigrationActivityGate.registerQuiescence {
+            sessionManager.snapshot().all(ConversationSession::migrationReady)
+        }
+        appScope.coroutineContext[Job]?.invokeOnCompletion { migrationInspector.close() }
         appScope.launch(Dispatchers.IO) {
             runtimeModelExecutor.state.collect { state ->
                 state.tasks
@@ -915,7 +919,7 @@ class ChatService(
         conversationId: Uuid,
         block: suspend (ConversationSession) -> Unit,
     ): Deferred<Boolean> = appScope.async(start = CoroutineStart.UNDISPATCHED) {
-        try {
+        me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity { try {
             sessionManager.withSession(conversationId) { session ->
                 session.deliveryMutex.withLock {
                     withContext(Dispatchers.IO) {
@@ -942,7 +946,7 @@ class ChatService(
             addError(IllegalStateException("待发消息保存或恢复失败，原记录已保留"), conversationId,
                 title = context.getString(R.string.error_title_send_message))
             false
-        }
+        } }
     }
 
     fun getInboxFlow(conversationId: Uuid): StateFlow<InboxState> {
@@ -1648,7 +1652,7 @@ class ChatService(
         regenerateNodeId: Uuid? = null,
         runtimeTaskIdOverride: String? = null,
         approvedMessage: Uuid? = null,
-    ): TurnResult {
+    ): TurnResult = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
         val conversationId = session.id
         // 先清理上一轮状态；确定历史后，仅为真正的续写恢复消息 ID。
         session.replyMessageId.value = null

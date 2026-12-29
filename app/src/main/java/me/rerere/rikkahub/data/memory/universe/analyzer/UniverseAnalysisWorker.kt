@@ -61,7 +61,9 @@ class UniverseAnalysisWorker(
     private val runner: UniverseAnalysisRunner by inject()
     private val settingsStore: SettingsStore by inject()
 
-    override suspend fun doWork(): Result =
+    override suspend fun doWork(): Result = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity { doGuardedWork() }
+
+    private suspend fun doGuardedWork(): Result =
         withContext(Dispatchers.IO) {
             val policies = settingsStore.awaitLoaded().memoryUniversePolicies
             var failed = false

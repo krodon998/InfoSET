@@ -67,11 +67,6 @@ class BackupVM(
     val localBackupCategories = MutableStateFlow(BackupCategory.entries.toList())
     val localBackupApps = MutableStateFlow(InfoSetBackupApp.entries.toList())
 
-    init {
-        loadBackupFileItems()
-        loadS3BackupFileItems()
-    }
-
     fun updateSettings(fn: (Settings) -> Settings) {
         viewModelScope.launch {
             runCatching { settingsStore.update(fn) }
@@ -106,7 +101,7 @@ class BackupVM(
                 webDavBackupItems.emit(
                     value = UiState.Success(
                         data = webDavSync.listBackupFiles(
-                            config = settings.value.webDavConfig
+                            config = settingsStore.awaitLoaded().webDavConfig
                         ).sortedByDescending { it.lastModified }
                     )
                 )

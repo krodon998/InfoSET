@@ -37,6 +37,8 @@ class GitHubCredentialVault internal constructor(
     }
 
     fun write(credential: GitHubAccountCredential) {
+        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.beginLocalMutation()
+        try {
         directory.mkdirs()
         check(directory.isDirectory) { "Unable to create GitHub credential directory" }
         val encrypted = encryptor.encrypt(
@@ -61,12 +63,16 @@ class GitHubCredentialVault internal constructor(
                 StandardCopyOption.REPLACE_EXISTING,
             )
         }
+        } finally { migrationLease.close() }
     }
 
     fun clear() {
+        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.beginLocalMutation()
+        try {
         if (credentialFile.exists()) {
             check(credentialFile.delete()) { "Unable to remove GitHub credential" }
         }
+        } finally { migrationLease.close() }
     }
 
     internal fun storageFile(): File = credentialFile

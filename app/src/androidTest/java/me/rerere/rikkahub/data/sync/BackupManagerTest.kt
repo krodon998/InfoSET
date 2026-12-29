@@ -103,6 +103,10 @@ class BackupManagerTest {
         directory = Files.createTempDirectory(app.cacheDir.toPath(), "backup-manager-test-").toFile()
         context = object : ContextWrapper(app) {
             override fun getApplicationContext(): Context = this
+            override fun getDataDir(): File = directory
+            override fun getCodeCacheDir(): File = File(directory, "code-cache").apply { mkdirs() }
+            override fun getExternalFilesDirs(type: String?): Array<File> = emptyArray()
+            override fun getExternalMediaDirs(): Array<File> = emptyArray()
             override fun getFilesDir() = File(directory, "files").apply { mkdirs() }
             override fun getCacheDir() = File(directory, "cache").apply { mkdirs() }
             override fun getNoBackupFilesDir() = File(directory, "no-backup").apply { mkdirs() }
@@ -208,6 +212,67 @@ class BackupManagerTest {
             println("MIGRATION_PERF_SYNTHETIC_20000_NODES_8MIB archiveMs=$archiveMs verifyMs=" +
                 (android.os.SystemClock.elapsedRealtime() - verifyStart) + " bytes=" + file.length())
         } finally { file.delete() }
+    }
+
+    @Test fun oldSideDraftPreservesTypedCellsAndRejectsAnUnknownTable() = runBlocking {
+        val db = liveDatabase.openHelper.writableDatabase
+        val blob = byteArrayOf(0, 1, -1, 42)
+        // Fixture includes NULL vs empty, UTF-8 text containing U+0000, BLOB,
+        // i64 beyond JavaScript precision and an exact floating point value.
+        db.execSQL("INSERT INTO memory_atom (id,memory_id,statement,importance,occurred_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?)",
+            arrayOf<Any>("fixture-atom", "", "海豹\u0000星光", 0.125, 9007199254740993L, 0L, -5L))
+        db.execSQL("INSERT INTO source_document_version (object_id,document_version,source_binding_id,source_repo,source_path,git_commit,blob_sha,content_sha256,source_kind,target_kind,bytes,byte_count,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            arrayOf<Any>("fixture-source", 1, "none", "fixture", "fixture.txt", "", "", "", "test", "test", blob, 4L, 0L))
+        val invalid = File(context.cacheDir, "unknown-draft.db")
+        val valid = File(context.cacheDir, "supported-draft.db")
+        DatabaseBackup.createSnapshot(db, invalid)
+        val generation = java.util.UUID.randomUUID().toString()
+        assertTrue(runCatching { MigrationLegacyRowDraft.withGroups(context, invalid, generation) { _, _ -> Unit } }.isFailure)
+        // Test probe is synthetic only. The production draft rejects unknown
+        // tables and never deletes them; remove it only in this test fixture.
+        db.execSQL("DROP TABLE backup_probe")
+        DatabaseBackup.createSnapshot(db, valid)
+        MigrationLegacyRowDraft.withGroups(context, valid, generation) { groups, counts ->
+            assertEquals(70, counts.size)
+            assertEquals(1L, counts["memory_atom"])
+            assertEquals(1L, counts["source_document_version"])
+            var decoded = 0
+            for (group in groups) {
+                val output = java.io.ByteArrayOutputStream()
+                group(java.io.DataOutputStream(output))
+                java.io.DataInputStream(output.toByteArray().inputStream()).use { input ->
+                    assertEquals(MigrationLegacyRowDraft.FORMAT, input.readUTF())
+                    assertEquals(generation, input.readUTF())
+                    assertEquals(64, input.readInt())
+                    val table = input.readUTF()
+                    val columns = List(input.readInt()) { input.readUTF() }
+                    val rows = input.readInt()
+                    if (table != "memory_atom" && table != "source_document_version") return@use
+                    assertEquals(1, rows)
+                    input.readLong() // Rowid is evidence, not product identity.
+                    val cells = columns.associateWith {
+                        when (input.readUnsignedByte()) {
+                            0 -> null
+                            1 -> input.readLong()
+                            2 -> java.lang.Double.longBitsToDouble(input.readLong())
+                            3, 4 -> ByteArray(input.readInt()).also(input::readFully)
+                            else -> error("Unknown typed draft cell")
+                        }
+                    }
+                    if (table == "memory_atom") {
+                        assertArrayEquals("海豹\u0000星光".toByteArray(), cells["statement"] as ByteArray)
+                        assertArrayEquals(byteArrayOf(), cells["memory_id"] as ByteArray)
+                        assertNull(cells["place"])
+                        assertEquals(0.125, cells["importance"])
+                        assertEquals(9007199254740993L, cells["occurred_at"])
+                        assertEquals(-5L, cells["updated_at"])
+                    } else assertArrayEquals(blob, cells["bytes"] as ByteArray)
+                    assertEquals(-1, input.read())
+                    decoded++
+                }
+            }
+            assertEquals(2, decoded)
+        }
     }
 
     @Test fun skillsRoundTripAndPruneMissingNames() = runBlocking {

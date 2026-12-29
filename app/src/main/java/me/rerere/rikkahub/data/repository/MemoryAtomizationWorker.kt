@@ -547,7 +547,9 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
         return Result.success()
     }
 
-    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+    override suspend fun doWork(): Result = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity { doGuardedWork() }
+
+    private suspend fun doGuardedWork(): Result = withContext(Dispatchers.IO) {
         val id = inputData.getString("window") ?: return@withContext Result.failure()
         val flush = inputData.getBoolean("flush", false)
         val trigger = inputData.getString("trigger").orEmpty()

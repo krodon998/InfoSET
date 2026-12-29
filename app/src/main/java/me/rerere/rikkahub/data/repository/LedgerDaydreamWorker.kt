@@ -34,7 +34,9 @@ class LedgerDaydreamWorker(context: Context, params: WorkerParameters) :
     private val galaxies by inject<MemoryGalaxyRepository>()
     private val scheduler by inject<MemoryConsolidationScheduler>()
 
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity { doGuardedWork() }
+
+    private suspend fun doGuardedWork(): Result {
         val library = inputData.getString("library") ?: return Result.failure()
         val owner = inputData.getString("owner") ?: return Result.failure()
         val id = runCatching { Uuid.parse(owner) }.getOrNull() ?: return Result.failure()

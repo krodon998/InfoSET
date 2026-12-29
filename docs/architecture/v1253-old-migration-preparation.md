@@ -31,3 +31,15 @@
 实际 BackupManager 入口 synthetic 测试：70 表覆盖、未知探针不读取、回读 SHA-256、旧 restore 拒绝、旧数据库不变；JVM 校验协议/路径/未完成状态、权限历史投影、私密包错密码/错 actor/错 generation/截断与旧兼容。性能以 20,000 合成 Node、每五条含验证用虚拟私密工具回执、8MiB 已压缩类附件标称、真实 BackupManager + SAF 等式校验路径为样本；记录耗时、大小，不能声称是真机或用户实库性能。原审计 Python SQLite 模拟中 20k 单行查询 20,001 次 vs 256 批次 80 次（本机 Android 实际采用64行+1Mi字符界限）；不把原审计模拟当作当前 Android 测量。
 
 下一阶段需要完成上述所有阻断项后才有另一个经过验证的 format/manifest 激活协议。清点包 UI 状态必须保持明确；不得发布仅这部分让用户认为能进行变换或卸载。
+
+## 集成候选补充（仍不激活）
+
+本次候选实际通过 `MigrationWriteFence.withFrozenSnapshot` 在本机缓存生成同代 DB 快照（独立读连接）、记录设置/历史偏好/各主体私密档案的同代证据；封装加密 ZIP 前释放写闸，不在长压缩/外部文档保存期间阻塞旧家。Guard 最终重读并哈希验证所有实拍快照/复制物；准备包中 `cutoff/count-only` 只保留代号、时点、监视规模、声明/验证/缺失源数、历史任务需要复核的数量，绝非执行任务列表。若没有完整声明的 raw source coverage，即使本机全目录前后稳定也不算整家迁完。未知/未分类源保持阻断。外部/系统写者尚未统一冻结；当前无法证明全部写者，证据强度以 proof 的 scope/limitations 为准。
+
+`MigrationMailSeal.analyze` 检查全部密封/迁入引用权威，`inspectCopies` 提供 CHAT/MEMORY/SOURCE/READING/LIFE 等跨域直接副本及未分类数量与受限扫描证据。0 个直接副本绝对不证明所有语义副本不存在。若门槛未通过，普通准备包不含未分类设置与偏好文本，更不能含原始数据库、附件或工具输出。真实新家接收器尚不存在；准备操作没有试图凭密码绕开密封边界，用户控制的 v3 私密日记迁移密码不等于收件人授予的新信件权限。
+
+另有不向准备包 UI 暴露的旧端 typed source draft：
+- `OLD-ROW-DRAFT-1`：只认 1252 Room schema 64 的精确 70 业务表，衍生 FTS 不输出，未知表立即拒绝。按稳定 rowid 顺序读取（rowid 仅证据，业务 ID 在字段内）、分页列名与 NULL/Int64/IEEE754 位/UTF8 原始存储字节/BLOB 分帧。保持空值、空串、空表、长整数、原始 BLOB；超限大记录阻断。绝不产生完整明文旧表文件给转换器，不写 SQL 脚本，不以 legacy 表名作为新家持久架构。
+- `OLD-FILE-DRAFT-1`：独立列出已知旧端附件根，拒绝符号链接/路径逃逸/未完成临时下载。经过 scope verified raw stage 后用 32MiB 分片输出逻辑根、Unicode 相对名字、整体长度、整体 SHA、片偏移长度与原始字节；空文件独立存在。源名/字段只在受权接收方密封信封内，任何转换器只能复制密文。已知附件仍存在未做业务对象 ID/版本/引用映射的阻断，不因文件完整就认为全产品附件关系完成。
+- 这两种 draft 的唯一生产密封接口需 `VerifiedMigrationMailRecipient`（旧新独立包、同受信签名、不同 UID、Binder 与 nonce、持钥期及一次性使用）。沿用现有跨包 AES-GCM/RSA-OAEP/ECDSA 封装，待新家准备 receiver 并共同确认 schema 后，从这类旧端源素材直接投影为 native record contract，然后才可加密转移。**新家不能永久保留 draft/旧 DB reader，converter 不能拿密钥解密旧数据供自己加工。** 当前没有本地化最终包的 activation path。
+- 另修复：进入普通本地备份页不应立刻列出 WebDAV/S3（原 VM 构造即查询）；现在用户实际切换云备份 tab 才读取外部列表，独立本地操作不自动联外。新增真实 Compose 入口截图与独立密码确认验证，安全对话框不截图。

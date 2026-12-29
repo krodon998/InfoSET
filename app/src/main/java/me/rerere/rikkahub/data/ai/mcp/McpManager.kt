@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.ai.mcp
 
+import me.rerere.rikkahub.data.sync.withMigrationGuard
 import me.rerere.ai.core.ToolUnavailableException
 import me.rerere.ai.core.isPrivateVaultTool
 import android.content.Context
@@ -56,7 +57,7 @@ class McpManager(
     private val diagnosticCenter: AppDiagnosticCenter,
 ) {
     private val githubCallGuard = GitHubMcpCallGuard(githubAccountManager, daddyHomeRepository)
-    private val okHttpClient = OkHttpClient.Builder()
+    private val okHttpClient = OkHttpClient.Builder().withMigrationGuard()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.MINUTES)
         .writeTimeout(120, TimeUnit.SECONDS)

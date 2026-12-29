@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.vault
 
+import me.rerere.rikkahub.data.sync.withMigrationGuard
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -29,7 +30,7 @@ internal object AireVaultGateway {
     private const val ARCHIVE = "$BASE/archive"
     private const val DELETE = "$BASE/delete"
     private const val LIST = "$BASE/list"
-    private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+    private val http = OkHttpClient.Builder().withMigrationGuard().followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).callTimeout(25, TimeUnit.SECONDS).build()
     private val oauth = OAuthHttpClient(http)
     // Registration binding only. Native consent returns the 303 directly to this client.

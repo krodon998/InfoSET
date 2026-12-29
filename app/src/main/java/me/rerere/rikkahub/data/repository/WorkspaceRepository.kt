@@ -96,6 +96,8 @@ class WorkspaceRepository(
     suspend fun getById(id: String): WorkspaceEntity? = dao.getById(id)
 
     suspend fun create(name: String): WorkspaceEntity {
+        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.beginLocalMutation()
+        try {
         val id = Uuid.random().toString()
         val now = System.currentTimeMillis()
         val finalName = name.trim().ifBlank { "Workspace" }
@@ -113,6 +115,7 @@ class WorkspaceRepository(
         manager.ensureWorkspace(workspace.root)
         dao.upsert(workspace)
         return workspace
+        } finally { migrationLease.close() }
     }
 
     /** 用一条临时连接测试 SSH 配置; [id] 不为空时, 表单里留空的凭据沿用该工作区已保存的值 */
@@ -125,6 +128,8 @@ class WorkspaceRepository(
 
     /** 新建 ([id] 为 null) 或更新 SSH 工作区 */
     suspend fun saveSsh(id: String?, draft: SshWorkspaceDraft): WorkspaceEntity {
+        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.beginLocalMutation()
+        try {
         val existing = id?.let { dao.getById(it) ?: error("Workspace not found: $it") }
         require(existing == null || existing.isSsh()) { "Not an SSH workspace: $id" }
         val finalName = draft.name.trim().ifBlank { "Workspace" }
@@ -153,9 +158,12 @@ class WorkspaceRepository(
         dao.upsert(workspace)
         withContext(Dispatchers.IO) { sshPool.close(workspace.id) }
         return workspace
+        } finally { migrationLease.close() }
     }
 
     suspend fun rename(id: String, name: String): Boolean {
+        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.beginLocalMutation()
+        try {
         val workspace = dao.getById(id) ?: return false
         val finalName = name.trim().ifBlank { workspace.name }
         require(!isNameTaken(finalName, excludeId = id)) {
@@ -168,6 +176,7 @@ class WorkspaceRepository(
             )
         )
         return true
+        } finally { migrationLease.close() }
     }
 
     /** 名字是否已被其他 workspace 占用（trim 后精确匹配，排除 [excludeId] 自身） */
@@ -342,7 +351,7 @@ class WorkspaceRepository(
         path: String,
         text: String,
         overwrite: Boolean,
-    ): WorkspaceFileEntry = withBackend(id) { it.writeText(path, text, overwrite) }
+    ): WorkspaceFileEntry = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity { withBackend(id) { it.writeText(path, text, overwrite) } }
 
     suspend fun inventoryFiles(
         id: String,
@@ -439,7 +448,7 @@ class WorkspaceRepository(
         destinationPath: String,
         fileName: String,
         inputStream: InputStream,
-    ): WorkspaceFileEntry = withBackend(id) { it.importFile(area, destinationPath, fileName, inputStream) }
+    ): WorkspaceFileEntry = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity { withBackend(id) { it.importFile(area, destinationPath, fileName, inputStream) } }
 
     /** 宿主机上可直接访问的文件; 没有本地落点的工作区返回 null */
     suspend fun resolveFile(
@@ -482,10 +491,13 @@ class WorkspaceRepository(
         text: String,
         overwrite: Boolean,
     ): WorkspaceFileEntry {
+        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.beginLocalMutation()
+        try {
         val workspace = dao.getById(id) ?: error("Workspace not found: $id")
         return runInterruptible(Dispatchers.IO) {
             backendOf(workspace).writeAbsoluteText(path, text, overwrite)
         }
+        } finally { migrationLease.close() }
     }
 
     /** 按环境内绝对路径导出文件内容, 本地工作区支持 /workspace、bind mount 与 Rootfs 内部路径 */
@@ -501,8 +513,10 @@ class WorkspaceRepository(
         path: String,
         recursive: Boolean,
     ): Boolean = withContext(Dispatchers.IO) {
+        me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
         val workspace = dao.getById(id) ?: return@withContext false
         backendOf(workspace).deleteFile(area, path, recursive)
+        }
     }
 
     suspend fun moveFile(
@@ -512,8 +526,10 @@ class WorkspaceRepository(
         target: String,
         overwrite: Boolean = false,
     ): WorkspaceFileEntry = withContext(Dispatchers.IO) {
+        me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
         val workspace = dao.getById(id) ?: error("Workspace not found: $id")
         backendOf(workspace).moveFile(area, source, target, overwrite)
+        }
     }
 
     suspend fun executeCommand(
@@ -523,11 +539,14 @@ class WorkspaceRepository(
         timeoutMillis: Long = WorkspaceManager.DEFAULT_COMMAND_TIMEOUT_MS,
         stdin: ByteArray? = null,
     ): WorkspaceCommandResult {
+        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.beginLocalMutation()
+        try {
         val workspace = dao.getById(id) ?: error("Workspace not found: $id")
         // runInterruptible 让协程取消转化为线程中断，从而打断阻塞的 Process.waitFor 并杀掉进程
         return runInterruptible(Dispatchers.IO) {
             backendOf(workspace).executeCommand(command, cwd, timeoutMillis, stdin)
         }
+        } finally { migrationLease.close() }
     }
 
     /** 在后台启动命令并立即返回, 进程的生命周期由调用方管理 */
@@ -539,6 +558,8 @@ class WorkspaceRepository(
     ): WorkspaceBackgroundCommand = withBackend(id) { it.startBackgroundCommand(command, cwd, taskId) }
 
     suspend fun delete(id: String): Boolean {
+        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.beginLocalMutation()
+        try {
         val workspace = dao.getById(id) ?: return false
         dao.deleteById(id)
         withContext(Dispatchers.IO) {
@@ -547,6 +568,7 @@ class WorkspaceRepository(
         }
         cleanupAssistantReferences(id)
         return true
+        } finally { migrationLease.close() }
     }
 
     private suspend fun cleanupAssistantReferences(workspaceId: String) {

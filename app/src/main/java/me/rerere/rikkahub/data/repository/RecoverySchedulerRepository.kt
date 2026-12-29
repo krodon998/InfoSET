@@ -209,7 +209,7 @@ class RecoverySchedulerRepository(
     suspend fun reconcile(
         reason: RecoveryReconcileReason,
         now: Long = Clock.System.now().toEpochMilliseconds(),
-    ): RecoveryReconcileResult {
+    ): RecoveryReconcileResult = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
         var pending = 0
         var waitingPermission = 0
         var waitingDependency = 0
