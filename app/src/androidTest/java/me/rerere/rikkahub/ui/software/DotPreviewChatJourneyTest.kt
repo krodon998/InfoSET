@@ -151,6 +151,47 @@ class DotPreviewChatJourneyTest {
             runBlocking { store.update { prior } }
         }
     }
+    @Test fun chatPickerUsesLocalTaskAndPersistsSelection() = fixture(configurePicker = true) { chat ->
+        val store = GlobalContext.get().get<SettingsStore>()
+        val provider = store.settingsFlow.value.providers.single()
+        val a = provider.models.first()
+        val b = provider.models.last()
+        val shared = listOf(ModelCandidateRef(provider.id, a.id))
+        val local = listOf(ModelCandidateRef(provider.id, b.id))
+        runBlocking {
+            store.update { settings ->
+                settings.copy(favoriteModels = listOf(a.id))
+                    .withOrderedPool(ModelOperation.CHAT, shared, shared)
+                    .withAssistantPool(chat.assistantId, ModelOperation.CHAT, local)
+                    .withTaskProfilePool(chat.assistantId, TaskModelKey.CHAT, local)
+            }
+        }
+        withPrimaryChat(chat) {
+            awaitNode(hasText("把今夜的星光留在记忆里。", substring = true))
+            val picker = compose.onNode(hasTestTag("chat.modelPicker"), useUnmergedTree = true)
+            picker.assertIsDisplayed().performClick()
+            try {
+                awaitNode(hasText(b.displayName))
+                compose.onNode(hasText(a.displayName)).assertDoesNotExist()
+                screenshot("local-picker")
+                open(hasText(b.displayName))
+                compose.waitUntil(10_000) {
+                    runBlocking { GlobalContext.get().get<ConversationRepository>().getConversationById(chat.id) }
+                        ?.config?.chatModelId == b.id
+                }
+                check(store.settingsFlow.value.favoriteModels == listOf(a.id))
+                check(store.settingsFlow.value.resolveModelCandidates(ModelOperation.CHAT).map { it.ref } == shared)
+                compose.waitUntil(10_000) { compose.onAllNodes(hasText(b.displayName)).fetchSemanticsNodes().isEmpty() }
+                compose.onNode(hasTestTag("chat.modelPicker"), useUnmergedTree = true).assertIsDisplayed().performClick()
+                awaitNode(hasText(b.displayName))
+                screenshot("local-picked")
+            } catch (failure: Throwable) {
+                runCatching { screenshot("local-diagnostic") }
+                throw failure
+            }
+        }
+    }
+
     @Test fun narrationAndModelPicker() = fixture(configurePicker = true) { chat ->
         withPrimaryChat(chat) {
             val bubble = hasText("把今夜的星光留在记忆里。", substring = true)
