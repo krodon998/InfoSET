@@ -1,0 +1,186 @@
+{
+  "type": "object",
+  "properties": {
+    "homeId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "archiveId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "generation": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,18})$"
+    },
+    "handle": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "realm": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "authority": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "policyRev": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,18})$"
+    },
+    "domains": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "counts": {
+            "type": "object",
+            "properties": {
+              "live": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,18})$"
+              },
+              "history": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,18})$"
+              },
+              "trash": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,18})$"
+              },
+              "purged": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,18})$"
+              },
+              "unrestored": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,18})$"
+              },
+              "conflict": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,18})$"
+              },
+              "edges": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,18})$"
+              },
+              "assets": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,18})$"
+              }
+            },
+            "required": [
+              "live",
+              "history",
+              "trash",
+              "purged",
+              "unrestored",
+              "conflict",
+              "edges",
+              "assets"
+            ],
+            "additionalProperties": false
+          },
+          "logicalRoot": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "domain",
+          "version",
+          "required",
+          "counts",
+          "logicalRoot"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "requiredFeatures": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9.-]{1,63}$"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "streams": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "type": {
+            "enum": [
+              "RECORDS",
+              "ASSET",
+              "EXTENSION"
+            ]
+          },
+          "length": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "length",
+          "sha256"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "logicalRoot": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  },
+  "required": [
+    "homeId",
+    "archiveId",
+    "generation",
+    "handle",
+    "realm",
+    "authority",
+    "policyRev",
+    "domains",
+    "requiredFeatures",
+    "streams",
+    "logicalRoot"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

@@ -1,0 +1,205 @@
+{
+  "type": "object",
+  "properties": {
+    "format": {
+      "const": "infoset.home"
+    },
+    "major": {
+      "const": 1
+    },
+    "minor": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "archiveId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "homeId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "profile": {
+      "enum": [
+        "MOVE",
+        "FULL",
+        "SCOPE"
+      ]
+    },
+    "generation": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,18})$"
+    },
+    "parent": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "lineage": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "cutoff": {
+      "type": "object",
+      "properties": {
+        "sequence": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$"
+        },
+        "utcMs": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$"
+        },
+        "zone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "authorityEpoch": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$"
+        }
+      },
+      "required": [
+        "sequence",
+        "utcMs",
+        "zone",
+        "authorityEpoch"
+      ],
+      "additionalProperties": false
+    },
+    "requiredFeatures": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9.-]{1,63}$"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "partitions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "handle": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "codec": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "chunks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "slot": {
+                  "type": "string",
+                  "pattern": "^s/[0-9]{8}\\.bin$"
+                },
+                "size": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]{0,18})$"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              },
+              "required": [
+                "slot",
+                "size",
+                "sha256"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "keyWrap": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          }
+        },
+        "required": [
+          "handle",
+          "codec",
+          "required",
+          "chunks",
+          "keyWrap"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "operations": {
+      "const": "HISTORY_ONLY"
+    },
+    "inputProof": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "format",
+    "major",
+    "minor",
+    "archiveId",
+    "homeId",
+    "profile",
+    "generation",
+    "parent",
+    "lineage",
+    "cutoff",
+    "requiredFeatures",
+    "partitions",
+    "operations",
+    "inputProof"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "profile": {
+            "const": "MOVE"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "inputProof": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      }
+    }
+  ],
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

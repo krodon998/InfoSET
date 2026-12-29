@@ -1,0 +1,12 @@
+<resources>
+    <style name="Theme.NativeHome" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:statusBarColor">#101C19</item>
+        <item name="android:navigationBarColor">#101C19</item>
+        <item name="android:windowBackground">#101C19</item>
+        <item name="android:colorAccent">#A4DBBD</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+    <string name="app_name">InfoSET · 新家试验</string>
+</resources>

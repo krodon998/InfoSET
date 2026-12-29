@@ -1,0 +1,68 @@
+name: InfoSET · native home foundation (no release)
+on:
+  push:
+    branches: [feature/native-home-v1-foundation]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: infoset-native-foundation-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  INFOSET_CENTRAL_MIRROR: google
+jobs:
+  foundation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: |
+            17
+            21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compile isolated core and app; execute JVM gates
+        run: |
+          chmod +x gradlew
+          ./gradlew -p native-home-build :native-home-core:test :native-home-app:assembleDebug :native-home-app:assembleDebugAndroidTest
+          mkdir -p build/native-home-foundation
+          git rev-parse HEAD > build/native-home-foundation/source-head.txt
+          python3 - <<'PY'
+          import glob,xml.etree.ElementTree as E
+          totals=[0,0,0,0]
+          for p in glob.glob('native-home-core/build/test-results/test/TEST-*.xml'):
+            r=E.parse(p).getroot()
+            for i,key in enumerate(('tests','failures','errors','skipped')):
+              totals[i]+=int(r.attrib[key])
+          print(totals)
+          assert totals==[9,0,0,0],totals
+          PY
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: ReactiveCircus/android-emulator-runner@v2
+        with:
+          emulator-build: 13610412
+          api-level: 35
+          target: default
+          cores: 2
+          ram-size: 4096
+          emulator-options: -no-snapshot -no-window -memory 4096 -skin 720x1560 -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          arch: x86_64
+          profile: pixel_6
+          script: bash scripts/test-native-home-foundation.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-home-foundation-evidence
+          path: |
+            native-home-core/build/test-results/test/TEST-*.xml
+            build/native-home-foundation
+          retention-days: 7
+          if-no-files-found: error

@@ -1,0 +1,136 @@
+{
+  "type": "object",
+  "properties": {
+    "format": {
+      "const": "infoset.transfer"
+    },
+    "major": {
+      "const": 1
+    },
+    "minor": {
+      "const": 0
+    },
+    "homeId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "snapshot": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "cutoff": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,18})$"
+    },
+    "dbVersion": {
+      "const": 64
+    },
+    "adapterVersion": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "writerFence": {
+      "const": "CLOSED"
+    },
+    "coverage": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^M[0-9]{3}$"
+          },
+          "state": {
+            "enum": [
+              "CAPTURED",
+              "OPAQUE",
+              "VERIFIED_EMPTY",
+              "REAUTH_REQUIRED",
+              "REBUILD",
+              "ASSERTED"
+            ]
+          },
+          "proof": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "proof"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "blockers": {
+      "type": "array",
+      "maxItems": 0
+    },
+    "parts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "slot": {
+            "type": "string",
+            "pattern": "^s/[0-9]{8}\\.bin$"
+          },
+          "size": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "slot",
+          "size",
+          "sha256"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "requiredFeatures": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9.-]{1,63}$"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "sealGroupBinding": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  },
+  "required": [
+    "format",
+    "major",
+    "minor",
+    "homeId",
+    "snapshot",
+    "cutoff",
+    "dbVersion",
+    "adapterVersion",
+    "writerFence",
+    "coverage",
+    "blockers",
+    "parts",
+    "requiredFeatures",
+    "sealGroupBinding"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

@@ -1,0 +1,15 @@
+{
+  "designBundleSha256": "90ca23a3cff3f65cea0d46b7c3a1d2ff284379718074615b8d9626ab0848bd2b",
+  "mappingFiles": {
+    "01-migration.csv": "abf77c903ad122c2e553e29a4f3eb9161683ee191189b0b8a4ee42a236a9e675",
+    "02-room-fields.csv": "2c59a601feab27cfd947c17c0ae67765a910edaf85f2ff34dc592a55f1c0ff16",
+    "03-features.csv": "e024a3ce4e540dc1b98a83b47c012bcc5e5a2e14c397e790dd36b379df669d52",
+    "04-acceptance.csv": "341731683ebec755bd9251d722346961610127c6a2a2e6fcab843862cb8e4353"
+  },
+  "migrationRows": 389,
+  "roomFieldRows": 721,
+  "featureRows": 600,
+  "acceptanceGroups": 24,
+  "installedDeviceReceipts": "NONE",
+  "activation": "BLOCKED"
+}
