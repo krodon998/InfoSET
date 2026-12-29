@@ -35,6 +35,34 @@ interface DaddyHomeDAO {
         AND execution_source = 'DREAM' ORDER BY occurred_at DESC, id DESC LIMIT 100""")
     fun dreamReceipts(library: String, actor: String): Flow<List<ActorAuditEventEntity>>
 
+    @Query("""SELECT * FROM actor_audit_event WHERE source_ref = :library AND actor_id = :actor
+        AND id = :id AND execution_source = 'DREAM' LIMIT 1""")
+    suspend fun dreamReceiptById(library: String, actor: String, id: String): ActorAuditEventEntity?
+
+
+    @Query("""SELECT DISTINCT detail FROM actor_audit_event WHERE actor_id = :actor AND source_ref = :library
+        AND execution_source = 'CROSS_GALAXY_REVIEW_UI' AND action = 'cross_galaxy_retain'
+        AND result = 'SUCCEEDED' AND target_ref NOT LIKE 'pair-v2/%' AND detail IS NOT NULL""")
+    suspend fun crossGalaxyLegacyRetainedGroups(library: String, actor: String): List<String>
+
+    @Query("""SELECT target_ref FROM actor_audit_event WHERE actor_id = :actor AND source_ref = :library
+        AND execution_source = 'CROSS_GALAXY_REVIEW_UI' AND action = 'cross_galaxy_retain'
+        AND result = 'SUCCEEDED' AND target_ref IS NOT NULL""")
+    suspend fun crossGalaxyRetainedKeys(library: String, actor: String): List<String>
+
+    @Query("""SELECT target_ref FROM actor_audit_event WHERE actor_id = :actor AND source_ref = :library
+        AND execution_source = 'CROSS_GALAXY_REVIEW_UI' AND action = 'cross_galaxy_retain'
+        AND result = 'SUCCEEDED' AND target_ref IN (:keys)""")
+    suspend fun crossGalaxyRetainedKeysByIds(library: String, actor: String, keys: List<String>): List<String>
+
+    @Query("""SELECT * FROM actor_audit_event WHERE actor_id = :actor AND source_ref = :library
+        AND execution_source = 'CROSS_GALAXY_REVIEW_UI' AND action = 'cross_galaxy_merge'
+        ORDER BY occurred_at DESC, id DESC LIMIT 100""")
+    suspend fun crossGalaxyMergeHistory(library: String, actor: String): List<ActorAuditEventEntity>
+
+    @Query("""SELECT * FROM actor_audit_event WHERE actor_id = :actor AND source_ref = :library AND id = :id
+        AND execution_source = 'CROSS_GALAXY_REVIEW_UI' AND action = 'cross_galaxy_merge' LIMIT 1""")
+    suspend fun crossGalaxyMergeReceipt(library: String, actor: String, id: String): ActorAuditEventEntity?
 
     @Query("""SELECT * FROM actor_audit_event WHERE id = :id AND actor_id = :actor
         AND action = 'life_import_commit' AND result = 'SUCCEEDED'""")

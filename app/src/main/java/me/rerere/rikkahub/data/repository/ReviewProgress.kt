@@ -18,8 +18,15 @@ internal data class ReviewNote(
     val mergeSummary: String? = null,
     val mergeKind: String? = null,
     val extraDonors: Map<String, Long> = emptyMap(),
+    val moveFromId: String? = null,
+    val moveFromRevision: Int? = null,
+    val splitPieces: List<AtomSplitPart> = emptyList(),
+    // A structurally valid suggestion that failed local semantic verification.
+    // It is not an executable plan or a conclusion until explicitly rewritten.
+    val unverifiedSynthesis: Boolean = false,
 ) {
     val allIds: List<String> get() = listOfNotNull(id, merge) + extraDonors.keys
+    fun retentionKey(): String = me.rerere.rikkahub.data.ai.memoryStamp(kotlinx.serialization.json.Json.encodeToString(serializer(), this))
 }
 
 @Serializable
@@ -37,9 +44,31 @@ internal data class ReviewChange(
     val contributors: Map<String, Long?> = emptyMap(),
     val sourceCount: Int = 0,
     val sourceEvidence: Map<String, List<String>> = emptyMap(),
+    // The actual original-message fingerprint before a single-atom edit. It
+    // protects restoration against later hiding, source edits and revoked grants.
+    val originalProof: String? = null,
+    // Per-operation live originals, including every incoming relation changed by a merge.
+    val priorProofs: Map<String, String> = emptyMap(),
+    val splitChildIds: List<String> = emptyList(),
+    val compoundActions: Set<String> = emptySet(),
 ) {
     val undoAction: String? get() = operation ?: if (action == "已合并") "memory_atom_merge" else null
     val canUndo: Boolean get() = undo == null && undoAction != null
+    val isAtomEdit: Boolean get() = operation == "memory_atom_batch" &&
+        action in setOf("已改写", "已移除", "已更新标签")
+}
+
+/** Observed completed preparation times only, never queue wait or an estimated provider charge. */
+@Serializable
+internal data class ReviewRunArchive(val runs: List<String> = emptyList())
+
+@Serializable
+internal data class ReviewBatchTiming(val batches: Int = 0, val totalMillis: Long = 0, val lastMillis: Long = 0) {
+    fun record(millis: Long): ReviewBatchTiming {
+        require(millis >= 0)
+        return ReviewBatchTiming(batches + 1, totalMillis + millis, millis)
+    }
+    val averageMillis: Long get() = if (batches > 0) totalMillis / batches else 0
 }
 
 /** Stable ordered IDs plus a bounded carry in the encrypted resumable snapshot. */
@@ -88,6 +117,8 @@ internal data class ReviewProgress(
     val tailAttempts: Map<String, Int> = emptyMap(),
     // null = a legacy in-flight review without a recorded scope; never guess its receipts.
     val affectedGalaxyIds: Set<String>? = null,
+    // Only names of destinations disclosed when starting this run. Never a grant to inspect their contents.
+    val transferCatalog: Map<String, String>? = null,
     val globalDecisionDeferred: Boolean = false,
     val ledgerVerifiedCount: Int = 0,
     val fullReview: Boolean = false,
@@ -103,8 +134,40 @@ internal data class ReviewProgress(
     val stayedIndependent: Int = 0,
     // One local, bounded reason code per member; no raw model text, human quotes or new instructions.
     val retainedReasons: Map<String, String> = emptyMap(),
+    val pendingPreparationMillis: Long? = null,
+    val batchTiming: ReviewBatchTiming = ReviewBatchTiming(),
+    // Promote only after the immutable page advances and its live gate still matches.
+    val pendingNoChange: ReviewNoChangeDisposition? = null,
+    val humanPages: List<ReviewHumanPage> = emptyList(),
+    val userRetained: Set<String> = emptySet(),
+    val retainedProposalKeys: Set<String> = emptySet(),
+    val oversizedIds: Set<String> = emptySet(),
+    val pendingNoChangeGate: String? = null,
+    val pendingNoChangeReused: Boolean = false,
+    val reuseMissReasons: Map<String, Int> = emptyMap(),
+    // A failed output is not a verified fact or a successful independent disposition.
+    val outputRecoveryAttempts: Int = 0,
+    val outputDeferredIds: Set<String> = emptySet(),
+    // The encrypted checkpoint crosses external effects. This is a conservative
+    // uncertainty fence, not a provider idempotency or atomic database receipt.
+    val uncertainWork: ReviewUncertainWork? = null,
+    val scopedLedgerHold: me.rerere.rikkahub.data.ai.ScopedLedgerHold? = null,
+    val uncertainRoomIds: Set<String> = emptySet(),
+    // One bounded cross-page discovery after existing merge-driven regrouping.
+    val bridgePlanned: Boolean = false,
+    val bridgeCandidatePairs: Int = 0,
+    val bridgeScheduledPairs: Int = 0,
+    val bridgeExtraPages: Int = 0,
+    val startBreakdown: ReviewStartBreakdown = ReviewStartBreakdown(),
+    val noModelResult: Boolean = false,
+    val legacyLocatorOnlyCount: Int = 0,
+    // Prior-run undo changed part of this frozen review; no stale receipt grants reuse.
+    val historyInvalidatedIds: Set<String> = emptySet(),
 ) {
     /** Explicit whole-library consent does not follow new atoms or a later membership change. */
+    fun allowsTransferTarget(id: String, currentName: String): Boolean =
+        !fullReview || (transferCatalog?.let { it[id] == currentName } ?: (wholeLibrary && id in affectedGalaxyIds.orEmpty()))
+
     fun ownsReviewMember(id: String, live: Collection<String>): Boolean =
         if (fullReview) frozenMembers[id] == live.toSet() && (wholeLibrary || source in live)
         else source in live
@@ -119,15 +182,20 @@ internal data class ReviewProgress(
 
     fun dismiss(ids: Set<String>): ReviewProgress {
         val remaining = notes.filterNot { it.id in ids }
-        return copy(notes = remaining, skipped = skipped + notes.size - remaining.size,
-            mergeSkipped = mergeSkipped + notes.count { it.id in ids && it.merge != null },
-            ledgerIds = ledgerIds.take(ledgerCursor) + ledgerIds.drop(ledgerCursor).filterNot { it in ids })
+        val held = notes.filter { it.id in ids && it.unverifiedSynthesis }.flatMapTo(hashSetOf()) { it.allIds }
+        return copy(notes = remaining, retainedProposalKeys = retainedProposalKeys + notes.filter { it.id in ids }.map { it.retentionKey() },
+            userRetained = userRetained + notes.filter { it.id in ids }.map { it.id }, skipped = skipped + notes.size - remaining.size,
+            mergeSkipped = mergeSkipped + notes.count { it.id in ids && it.merge != null }, verified = verified - held,
+            ledgerIds = ledgerIds.take(ledgerCursor) + ledgerIds.drop(ledgerCursor).filterNot { it in ids || it in held })
     }
 
     val processedStart: Int get() = (processedCursor ?: completed * 16).coerceAtMost(ids.size)
     // Snapshot queue entries may repeat a changed atom. This is work performed, not membership.
     val workCountLabel: String get() =
-        (if (done) "上轮复核" else "本轮复核") + " · ${processedStart}/${ids.size} 项"
+        (if (done) "上轮复核" else "本轮复核") + " · ${processedStart}/${ids.size} 项" +
+            (if (fullReview && startBreakdown.requested > 0) " · 原范围 ${startBreakdown.requested} 颗" else "") +
+            (if (bridgePlanned && bridgeCandidatePairs > 0)
+                " · 跨页补审 $bridgeScheduledPairs 对（本机有界筛选 $bridgeCandidatePairs 对）" else "")
     val total: Int get() = if (fullReview) pageEnds.size else completed + (ids.size - processedStart + 15) / 16
     val readyForDecision: Boolean get() = completed >= total && ledgerCursor >= ledgerIds.size && pendingDecision
     val done: Boolean get() = completed >= total && ledgerCursor >= ledgerIds.size && !pendingDecision
@@ -135,12 +203,35 @@ internal data class ReviewProgress(
     val ledgerBatch: List<String> get() = ledgerIds.drop(ledgerCursor).take(16)
     val batch: List<String> get() = if (fullReview) ids.subList(processedStart, pageEnds.getOrNull(completed) ?: processedStart)
         else ids.drop(processedStart).take(16)
+    val reuseReceiptLabel: String? get() = if (!fullReview || (reused == 0 && reuseMissReasons.isEmpty())) null
+    else "本轮免请求复用 $reused 项" +
+        (if (reuseMissReasons.isNotEmpty()) " · 未免请求：" + reuseMissReasons.entries.sortedBy { it.key }.joinToString("、") { (reason, count) ->
+            val label = when (reason) {
+                "missing" -> "无相同凭据"
+                "changed" -> "本页输入或授权已变"
+                "unreadable" -> "旧凭据不可读取"
+                "route" -> "模型路线无法证明一致"
+                "proof" -> "本页证明不完整"
+                "scope" -> "存在操作或待审语境"
+                "supplement" -> "新候选补审"
+                "result" -> "输出或模型回执不具复用条件"
+                else -> "未能证明一致"
+            }
+            "$label $count 页次"
+        } else "")
     val summary: String get() = "合并 $merged · 归类 $placed · 补标签 $tagged" +
-        (if (reused > 0) " · 复用 $reused" else "") +
+        (reuseReceiptLabel?.let { " · $it" } ?: if (reused > 0) " · 复用 $reused" else "") +
         (if (rewritten + retired == 0) "" else " · 改写 $rewritten · 移除 $retired") +
-        " · 待确认 ${notes.size}" +
+        " · 待确认 ${notes.size}" + (if (userRetained.isEmpty()) "" else " · 已选择保留 ${userRetained.size} 项") +
         (if (fullReview && unverifiableOriginals > 0) " · $unverifiableOriginals 颗缺少可核对的原话，保持原样" else "") +
+        (if (fullReview && legacyLocatorOnlyCount > 0) " · $legacyLocatorOnlyCount 颗来源可定位、旧摘录不足以证实正文，未进入模型" else "") +
+        (if (fullReview && startBreakdown.excluded > 0) " · 初始不进入模型 ${startBreakdown.excluded} 颗（范围外 ${startBreakdown.outsideScope}、无权 ${startBreakdown.unauthorized}、保护 ${startBreakdown.protectedCount}、其他 ${startBreakdown.ineligible}）" else "") +
         (if (fullReview && stayedIndependent > 0) " · 未提出可执行改动 ${stayedIndependent} 项次" else "") +
+        (if (outputDeferredIds.isNotEmpty()) " · ${outputDeferredIds.size} 项待再次复核" else "") +
+        (if (uncertainRoomIds.isNotEmpty()) " · ${uncertainRoomIds.size} 项可能已写入，回执待核对" else "") +
+        (if (historyInvalidatedIds.isNotEmpty()) " · 旧记录撤回后 ${historyInvalidatedIds.size} 项待核" else "") +
+        (if (bridgePlanned && bridgeCandidatePairs > 0)
+            " · 一次跨页补审 $bridgeScheduledPairs 对、$bridgeExtraPages 页（有界筛选 $bridgeCandidatePairs 对，非全量语义证明）" else "") +
         (if (ledgerIds.isNotEmpty()) if (affectedGalaxyIds != null) " · 已核验 $ledgerVerifiedCount 颗" else " · 账本更新 $ledgerWrites" else "") +
         if (skipped == 0) "" else " · 跳过 $skipped"
     val stageIndex: Int get() = when {
@@ -149,7 +240,38 @@ internal data class ReviewProgress(
         bindingLedger -> 1
         else -> 0
     }
+    /** Display the outcome of the stages, not just the worker position. A
+     * finished scoped job may deliberately leave the global decision unissued. */
+    val stageLabels: List<String> get() {
+        val reviewUnresolved = notes.isNotEmpty() || outputDeferredIds.isNotEmpty() ||
+            uncertainRoomIds.isNotEmpty() || historyInvalidatedIds.isNotEmpty() || unverifiableOriginals > 0 || legacyLocatorOnlyCount > 0 || startBreakdown.excluded > 0 || noModelResult
+        val first = when {
+            stageIndex < 1 -> "1  整理原子"
+            notes.isNotEmpty() -> "原子待确认"
+            reviewUnresolved -> "原子待核"
+            else -> "✓ 整理原子"
+        }
+        val second = when {
+            stageIndex < 2 -> "2  核对账本"
+            outputDeferredIds.isNotEmpty() || uncertainRoomIds.isNotEmpty() || historyInvalidatedIds.isNotEmpty() -> "账本待核"
+            affectedGalaxyIds != null && ledgerVerifiedCount < ledgerIds.size -> "账本尚待核对"
+            fullReview && !done -> "✓ 核对账本"
+            fullReview && ledgerIds.isEmpty() -> "无账本待核"
+            else -> "✓ 核对账本"
+        }
+        val third = when {
+            done && (globalDecisionDeferred || reviewUnresolved || decisionSteps == 0) -> "另行更新决策"
+            done -> "✓ 更新决策"
+            fullReview && readyForDecision -> "汇总星系账本"
+            fullReview -> "另行更新决策"
+            else -> "3  更新决策"
+        }
+        return listOf(first, second, third)
+    }
     val label: String get() = when {
+        historyInvalidatedIds.isNotEmpty() -> "旧记录已撤回 · ${historyInvalidatedIds.size} 项原子及结论待重新核对"
+        noModelResult -> "没有可核对的授权原子 · 未发送模型、未改动任何记忆"
+        done && outputDeferredIds.isNotEmpty() -> "部分复核完成 · ${outputDeferredIds.size} 项待复核 · 账本/总决策保留"
         done -> if (globalDecisionDeferred) (if (fullReview) "复核已完成 · 部分账本或总决策留待完整授权" else "星系账本已更新 · 总决策待其他星系整理") else "复核完成 · $total 批"
         readyForDecision -> (if (paused) "已暂停 · " else "") + "汇总星系账本 · 已处理 $decisionSteps 批"
         bindingLedger -> (if (paused) "已暂停 · " else "") + "核对原子 $ledgerCursor / ${ledgerIds.size} 颗"
@@ -174,9 +296,10 @@ internal data class ReviewProgress(
         check((done || paused) && item in changes && item.canUndo && receipt.isNotBlank())
         return copy(
             merged = if (item.action == "已合并") (merged - 1).coerceAtLeast(0) else merged,
-            rewritten = if (item.action == "已改写") (rewritten - 1).coerceAtLeast(0) else rewritten,
+            rewritten = if (item.action == "已改写" || "rewrite" in item.compoundActions) (rewritten - 1).coerceAtLeast(0) else rewritten,
             retired = if (item.action == "已移除") (retired - 1).coerceAtLeast(0) else retired,
-            placed = if (item.action.startsWith("移到「")) (placed - 1).coerceAtLeast(0) else placed,
+            tagged = if (item.action == "已更新标签" || "retag" in item.compoundActions) (tagged - 1).coerceAtLeast(0) else tagged,
+            placed = if (item.action.startsWith("移到「") || "move" in item.compoundActions) (placed - 1).coerceAtLeast(0) else placed,
             receipts = receipts + receipt,
             changes = changes.map { if (it == item) it.copy(undo = receipt) else it },
         )
@@ -188,7 +311,20 @@ internal data class ReviewProgress(
         val touched = additions.flatMap { it.allIds }
         require(missed in 0..current.size && touched.all { it in current } && touched.distinct().size == touched.size)
         return copy(completed = completed + 1, processedCursor = processedStart + current.size,
-            prepared = null, notes = notes + additions, skipped = skipped + missed)
+            prepared = null, notes = notes + additions, skipped = skipped + missed,
+            pendingPreparationMillis = null,
+            pendingNoChange = null, pendingNoChangeGate = null, pendingNoChangeReused = false,
+            batchTiming = pendingPreparationMillis?.let(batchTiming::record) ?: batchTiming)
+    }
+
+    fun invalidatePendingNoChange(): ReviewProgress {
+        val proof = pendingNoChange ?: return this
+        val invalid = proof.retained.keys
+        return copy(prepared = null, pendingNoChange = null, pendingNoChangeGate = null,
+            pendingNoChangeReused = false, pendingPreparationMillis = null, carryIds = emptyList(),
+            verified = verified - invalid, retainedReasons = retainedReasons - invalid,
+            stayedIndependent = (stayedIndependent - invalid.size).coerceAtLeast(0),
+            reused = (reused - if (pendingNoChangeReused) invalid.size else 0).coerceAtLeast(0))
     }
 }
 
@@ -225,19 +361,16 @@ internal fun ReviewProgress.followTail(
 internal fun memoryReferences(
     atoms: List<MemoryAtom>, scopes: Map<String, String>, permitted: Set<String>,
     query: String, exclude: Set<String> = emptySet(),
-): String {
+): String =
+    memoryReferenceAtoms(atoms, scopes, permitted, query, exclude).joinToString("\n") { it.statement.take(160).trim() }
+
+internal fun memoryReferenceAtoms(
+    atoms: List<MemoryAtom>, scopes: Map<String, String>, permitted: Set<String>,
+    query: String, exclude: Set<String> = emptySet(),
+): List<MemoryAtom> {
     // A 5,000-star library should not allocate 800,000 substrings just to rank one request.
-    fun grams(input: String, emit: (Long) -> Unit) {
-        val text = input.lowercase()
-        for (i in 2 until text.length) {
-            val a = text[i - 2]; val b = text[i - 1]; val c = text[i]
-            if (a.isLetterOrDigit() && b.isLetterOrDigit() && c.isLetterOrDigit()) {
-                emit((a.code.toLong() shl 32) or (b.code.toLong() shl 16) or c.code.toLong())
-            }
-        }
-    }
     val words = hashSetOf<Long>()
-    grams(query.take(6000)) { words.add(it) }
+    memoryReferenceGrams(query.take(6000)) { words.add(it) }
     val guard = me.rerere.rikkahub.data.ai.RecallIntent("")
     val matched = hashSetOf<Long>()
     val eligible = atoms.asSequence().filter {
@@ -247,15 +380,29 @@ internal fun memoryReferences(
         val text = atom.statement.take(160).trim()
         if (text.isEmpty()) return@mapNotNull null
         matched.clear()
-        grams(text) { if (it in words) matched.add(it) }
+        memoryReferenceGrams(text) { if (it in words) matched.add(it) }
         val score = matched.size
         if ((!atom.pinned && score < 2) || !extractableMemory(atom.statement) || guard.personal(atom)) return@mapNotNull null
         Triple(atom, text, score)
     }.sortedWith(compareByDescending<Triple<MemoryAtom, String, Int>> { it.third }
         .thenByDescending { it.first.pinned }.thenBy { it.first.id }).toList()
+    return selectMemoryReferences(eligible)
+}
+
+internal fun selectMemoryReferences(eligible: List<Triple<MemoryAtom, String, Int>>): List<MemoryAtom> {
     val pins = eligible.filter { it.first.pinned }
     val related = eligible.filter { !it.first.pinned }.take(4)
-    return (pins.take(4) + related + pins.drop(4)).distinctBy { it.second }.take(8).joinToString("\n") { it.second }
+    return (pins.take(4) + related + pins.drop(4)).distinctBy { it.second }.take(8).map { it.first }
+}
+
+internal inline fun memoryReferenceGrams(input: String, emit: (Long) -> Unit) {
+    val text = input.lowercase()
+    for (i in 2 until text.length) {
+        val a = text[i - 2]; val b = text[i - 1]; val c = text[i]
+        if (a.isLetterOrDigit() && b.isLetterOrDigit() && c.isLetterOrDigit()) {
+            emit((a.code.toLong() shl 32) or (b.code.toLong() shl 16) or c.code.toLong())
+        }
+    }
 }
 
 private val spaces = Regex("\\s+")
@@ -328,7 +475,7 @@ internal fun reviewOrder(selected: List<MemoryAtom>): List<MemoryAtom> {
     collect({ reviewMatchKey(it.statement) }) { a, b -> canCoalesce(a, b) || repeatedLedgerPreference(a, b) }
     // The review model must see complementary material, not only near-identical strings.
     // This stays inside the already selected changed rows and their bounded neighbours.
-    collect({ it.topic?.trim()?.lowercase().orEmpty() }, ::themeEligible)
+    collect({ it.reviewTopic()?.trim()?.lowercase().orEmpty() }, ::themeEligible)
     selected.filterTo(result) { it.id !in paired }
     return result
 }
@@ -366,11 +513,23 @@ internal fun mergeText(a: MemoryAtom, b: MemoryAtom): String? {
  * Different mention dates are permitted only for explicitly stable, eventless preferences,
  * and the worker requires individual confirmation for those and any evolution.
  */
+internal fun MemoryAtom.reviewTopic(): String? {
+    topic?.takeIf { it.isNotBlank() }?.let { return it }
+    // Legacy extraction kept the exact primary quote but discarded the topic
+    // field. Recover only a narrow literal, source-backed stable preference;
+    // never infer from free-form tags or a stored interpretation alone.
+    if (sourceKind != AtomicMemoryRepository.CHAT_SOURCE || sourceRef.isNullOrBlank() ||
+        event != null || place != null) return null
+    val literal = Regex("""^隐：「([^\r\n「」]+)」$""").matchEntire(sourceExcerpt.orEmpty())?.groupValues?.get(1) ?: return null
+    if (statement.trim() != literal.trim()) return null
+    return "偏好".takeIf { Regex("""^我(?:喜欢|偏爱|偏好|习惯)[^，。！？；\r\n]{2,80}$""").matches(literal.trim()) }
+}
+
 internal fun themeEligible(a: MemoryAtom, b: MemoryAtom): Boolean {
     if (a.sourceKind != "CHAT" || b.sourceKind != "CHAT" ||
         a.sourceRef.isNullOrBlank() || b.sourceRef.isNullOrBlank() ||
         a.sourceExcerpt.isNullOrBlank() || b.sourceExcerpt.isNullOrBlank() ||
-        a.topic.isNullOrBlank() || a.topic != b.topic) return false
+        a.reviewTopic().isNullOrBlank() || a.reviewTopic() != b.reviewTopic()) return false
     if (canCoalesce(a, b)) return true
     val stable = listOf(a, b).all {
         it.event == null && it.place == null &&
@@ -389,6 +548,7 @@ internal fun synthesisText(a: MemoryAtom, b: MemoryAtom, summary: String, kind: 
     if (!themeEligible(a, b) || kind !in setOf("theme", "evolution")) return null
     val text = summary.trim()
     if (text.length !in 1..1200 || !extractableMemory(text)) return null
+    if (stableSchemaSynthesis(listOf(a,b), text, kind)) return text
     fun words(s: String) = s.lowercase().filter(Char::isLetterOrDigit)
     val first = words(a.statement)
     val second = words(b.statement)
@@ -401,6 +561,14 @@ internal fun synthesisText(a: MemoryAtom, b: MemoryAtom, summary: String, kind: 
         return if (keys.size < 4) text.contains(s.trim()) else (keys intersect grams(text)).size * 5 >= keys.size
     }
     if (!containsEvidence(a.statement) || !containsEvidence(b.statement)) return null
+    // The shared subject/location/date must not conceal a dropped unique predicate.
+    // This remains a proposal screen, not authorization to automatically write.
+    val proposed = grams(text)
+    val aKeys = grams(a.statement)
+    val bKeys = grams(b.statement)
+    for (unique in listOf(aKeys - bKeys, bKeys - aKeys)) {
+        if (unique.isNotEmpty() && (unique intersect proposed).size * 3 < unique.size) return null
+    }
     val originalNumbers = (synthesisNumbers.findAll(a.statement) + synthesisNumbers.findAll(b.statement))
         .map { it.value }.toSet()
     if (synthesisNumbers.findAll(text).map { it.value }.toSet() != originalNumbers) return null
@@ -410,10 +578,15 @@ internal fun synthesisText(a: MemoryAtom, b: MemoryAtom, summary: String, kind: 
 /** Temporal evolution or distinct mention dates must remain an explicit review proposal.
  * Different polarity may describe a real preference change rather than a contradiction.
  */
-internal fun autoSynthesizable(a: MemoryAtom, b: MemoryAtom, summary: String, kind: String?): Boolean {
-    if (kind != "theme" || !canCoalesce(a, b) || synthesisText(a, b, summary, kind) == null) return false
+internal fun autoSynthesizable(a: MemoryAtom, b: MemoryAtom, summary: String, kind: String?,
+    actual: Map<String, ReviewClaimAttribution>? = null): Boolean {
+    if (!canCoalesce(a, b) || synthesisText(a, b, summary, kind) == null) return false
+    if (stableSchemaSynthesis(listOf(a,b), summary, kind) &&
+        (actual == null || sameVerifiedAuthor(listOf(a,b), actual) && listOf(a,b).all { actual[it.id]?.schemaGrounded == true })) return true
+    if (kind != "theme") return false
     fun cues(s: String) = synthesisChange.findAll(s).map { it.value.lowercase() }.toSet()
-    return cues(a.statement) == cues(b.statement) && cues(summary) == cues(a.statement)
+    return cues(a.statement) == cues(b.statement) && cues(summary) == cues(a.statement) &&
+        extractiveSynthesisVerified(listOf(a, b), summary)
 }
 
 /** Split beneath the normal material limit, but keep an eligible neighbouring pair together when possible. */
@@ -439,11 +612,11 @@ internal fun themeReviewPages(rows: List<MemoryAtom>): List<List<MemoryAtom>> = 
     if (page.isNotEmpty()) add(page)
 }
 
-internal fun exactPairs(batch: List<MemoryAtom>): List<ReviewNote> {
+internal fun exactPairs(batch: List<MemoryAtom>, claims: Map<String, ReviewClaimAttribution> = emptyMap()): List<ReviewNote> {
     val used = hashSetOf<String>()
     return batch.mapNotNull { a ->
         if (a.id in used) return@mapNotNull null
-        val b = batch.firstOrNull { it.id !in used && sameFact(a, it) } ?: return@mapNotNull null
+        val b = batch.firstOrNull { it.id !in used && verifiedSameFact(a, it, claims) } ?: return@mapNotNull null
         used.add(a.id)
         used.add(b.id)
         ReviewNote(a.id, a.updatedAt, merge = b.id, mergeVersion = b.updatedAt)

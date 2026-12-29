@@ -64,7 +64,7 @@ internal fun AtomWorkHandoffControl(owner: String, library: String, window: Stri
         }
     }
     val stable = c != null && c.paused && !c.pauseRequested && c.batchKey == null &&
-        c.writing.isEmpty() && c.idleBatch == null && !running
+        c.extractionDispatch == null && c.writing.isEmpty() && c.idleBatch == null && !running
     SoftwareAlertDialog(onDismissRequest = { open = false }, title = { Text("压缩工作交接") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("只带上批模型选出的几句完整原话，不再整段带上前情摘要。原消息、原摘要和记忆都保留。本机整理不另发模型请求。")
@@ -73,8 +73,8 @@ internal fun AtomWorkHandoffControl(owner: String, library: String, window: Stri
                 c.pauseRequested -> "等当前批次完成再压缩。"
                 !stable -> "请先暂停提取，已发出的请求不会改变。"
                 short == null -> "这批没有既能核验又比原摘要短的重点，保留原样。"
-                short.selected -> "已选短交接：${short.chars} 字（原 ${c.digest.length} 字）。"
-                else -> "原交接 ${c.digest.length} 字 → 短交接 ${short.chars} 字。"
+                short.selected -> "已选核验原话：${short.chars} 字；本地摘要不发送。"
+                else -> "本地摘要 ${c.digest.length} 字不发送；可选核验原话 ${short.chars} 字。"
             })
             if (c != null && !c.paused && c.idleBatch == null) TextButton(
                 onClick = { change(if (c.pauseRequested) AtomHandoffAction.CANCEL_PAUSE else AtomHandoffAction.PAUSE_AFTER) },

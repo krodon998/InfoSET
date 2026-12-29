@@ -58,7 +58,11 @@ class DreamRulesTest {
     @Test fun editsUseMultipleQuotesAndDoNotReverseMeaning() {
         val a = row("我喜欢这个")
         val lines = listOf("换成蓝色怎么样")
-        assertEquals("隐喜欢蓝色", evidenceEdit(a, a.statement, lines, "隐喜欢蓝色", null)?.text)
+        assertEquals("隐喜欢蓝色", evidenceEdit(a, a.statement, lines, "隐喜欢蓝色", null, "隐")?.text)
+        assertEquals("Aire喜欢蓝色", evidenceEdit(a, a.statement, lines, "Aire喜欢蓝色", null, "Aire")?.text)
+        assertNull(evidenceEdit(a, a.statement, lines, "隐喜欢蓝色", null, "Aire"))
+        assertNull(evidenceEdit(a, a.statement, lines, "Aire喜欢蓝色", null, "隐"))
+        assertNull(evidenceEdit(a, a.statement, lines, "隐喜欢蓝色", null))
         assertNull(evidenceEdit(a, a.statement, lines, "隐不喜欢蓝色", null))
         assertNull(evidenceEdit(a, a.statement, lines, "隐喜欢红色", null))
         assertNull(evidenceEdit(a, a.statement, lines, null, "找不到指代"))

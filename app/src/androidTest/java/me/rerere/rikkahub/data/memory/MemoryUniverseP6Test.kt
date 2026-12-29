@@ -12,6 +12,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import me.rerere.ai.core.InputSchema
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.tools.buildMemoryConsolidationAtomTools
 import me.rerere.rikkahub.data.db.AppDatabase
@@ -315,6 +316,12 @@ class MemoryUniverseP6Test {
                 database = db,
             )
         val write = tools.single { it.name == "memory_atom_consolidate" }
+        val schema = write.parameters() as InputSchema.Obj
+        val statementHelp = schema.properties.getValue("statement").jsonObject
+            .getValue("description").jsonPrimitive.content
+        assertTrue(statementHelp.contains("standalone durable fact"))
+        assertTrue(statementHelp.contains("paraphrase unless exact wording itself matters"))
+        assertTrue(statementHelp.contains("original evidence is linked separately"))
 
         val createdOutput =
             write.execute(

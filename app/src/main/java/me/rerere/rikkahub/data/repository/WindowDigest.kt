@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.repository
 
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 
 internal val storyMaterial = Regex(
@@ -32,17 +33,42 @@ internal fun evidencePieces(text: String): Sequence<String> = sequence {
 
 // A digest guides interpretation only. Every candidate still needs a verbatim
 // occurrence in the current slice. Older array-only responses remain usable.
+@Serializable
 internal data class EvidenceLabel(val topic: String, val confidence: Double)
 internal class WindowDigest(
     val summary: String, val quotes: Map<Int, List<String>>,
     val labels: Map<Pair<Int, String>, EvidenceLabel> = emptyMap(),
     val localOnly: Boolean = false,
     val bundles: Map<Pair<Int, String>, EvidenceBundle> = emptyMap(),
-)
+    val entries: List<WindowEvidenceEntry> = emptyList(),
+    val verifiedSemanticKeys: Set<String> = emptySet(),
+) {
+    fun evidenceEntries(n: Int): List<WindowEvidenceEntry> = if (entries.isNotEmpty()) entries.filter { it.n == n }
+        else quotes[n].orEmpty().map { WindowEvidenceEntry(n, it, labels[n to it], bundles[n to it]) }
+}
 internal val evidenceTopics = setOf("偏好", "约定", "共同经历", "计划", "个人资料", "日常", "聊天上下文", "创作设定", "助手", "其他人事物")
 internal fun contextQuote(text: String, previous: String): Boolean =
     storyMaterial.containsMatchIn(text) || (storyMaterial.containsMatchIn(previous) &&
         Regex("我叫|我是|你叫|扮演|角色|设定|我的名字|我的身份|我的职业|我的年龄").containsMatchIn(text))
+
+internal enum class AtomStoryScope { REAL, FICTION, UNCERTAIN }
+private val fictionFrame = Regex("(?i)(?:剧本|跑团|游戏|小说|故事|设定|虚构世界)(?:里|中|内)|(?:我的|你的|扮演的)角色|角色(?:说|叫|是)|(?:人设|角色卡|虚构剧情|小说设定|跑团|剧本|OC)\\s*[:：]|人机(?:互换|交换)|身份互换|交换身份|角色扮演")
+private val realityFrame = Regex("现实(?:中|里|生活|安排)|回到现实|说回(?:现实|正事)|(?:跑团|游戏|角色扮演)结束|剧本之外|退出角色")
+
+/** Scope the selected complete sentence, not a keyword anywhere in the turn.
+ * Unknown continuation of an explicit fiction frame is reviewable, never a
+ * real automatic fact. Generated digest text does not establish a frame. */
+internal fun atomStoryScope(text: String, quote: String, previous: String = "", support: List<String> = emptyList()): AtomStoryScope {
+    if (fictionFrame.containsMatchIn(quote)) return AtomStoryScope.FICTION
+    if (realityFrame.containsMatchIn(quote)) return AtomStoryScope.REAL
+    val position = text.indexOf(quote)
+    if (position < 0) return AtomStoryScope.UNCERTAIN
+    val preceding = previous + "\n" + text.substring(0, position)
+    val fiction = fictionFrame.findAll(preceding).lastOrNull()?.range?.first ?: -1
+    val reality = realityFrame.findAll(preceding).lastOrNull()?.range?.first ?: -1
+    if (fiction > reality || support.any { fictionFrame.containsMatchIn(it) }) return AtomStoryScope.UNCERTAIN
+    return AtomStoryScope.REAL
+}
 
 // Only accepted, independent creations can increase the review budget.
 internal fun reviewRoom(accepted: Int, offered: Int): Int = (accepted / 19 - offered).coerceAtLeast(0)
@@ -53,7 +79,7 @@ internal fun parseWindowDigest(answer: String, evidence: Map<Int, String>): Wind
     val rows = if (parsed is JsonArray) parsed else parsed.jsonObject.getValue("quotes").jsonArray
     val labels = mutableMapOf<Pair<Int, String>, EvidenceLabel>()
     val bundles = mutableMapOf<Pair<Int, String>, EvidenceBundle>()
-    val quotes = rows.asSequence().mapNotNull { element ->
+    val entries = rows.asSequence().mapNotNull { element ->
         val row = element as? JsonObject ?: return@mapNotNull null
         val i = (row["n"] as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
         if (i < 0) return@mapNotNull null // Prior turns can support this page, never become new anchors.
@@ -74,15 +100,16 @@ internal fun parseWindowDigest(answer: String, evidence: Map<Int, String>): Wind
         }.distinct()
         val interpretation = (row["interpretation"] as? JsonPrimitive)?.takeIf { it.isString }?.content
         val topic = (row["topic"] as? JsonPrimitive)?.contentOrNull?.takeIf { it in evidenceTopics }
-        if (storyMaterial.containsMatchIn(text) && topic !in setOf("聊天上下文", "创作设定")) return@mapNotNull null
+        if (storyMaterial.containsMatchIn(text) && !quoteContextIntact(text, quote)) return@mapNotNull null
         val score = (row["confidence"] as? JsonPrimitive)?.doubleOrNull
             ?.takeIf { it in 0.0..1.0 } ?: .0
-        if (context.any { storyMaterial.containsMatchIn(it.quote) } && topic !in setOf("聊天上下文", "创作设定")) return@mapNotNull null
         if (topic != null) labels[i to quote] = EvidenceLabel(topic, score)
         if (context.isNotEmpty() || interpretation != null) bundles[i to quote] = EvidenceBundle(context, interpretation)
-        i to quote
-    }.distinct().take(40).groupBy({ it.first }, { it.second })
-    return WindowDigest(summary, quotes, labels, bundles = bundles)
+        WindowEvidenceEntry(i, quote, topic?.let { EvidenceLabel(it, score) },
+            if (context.isNotEmpty() || interpretation != null) EvidenceBundle(context, interpretation) else null)
+    }.distinctBy { it.key }.toList()
+    val quotes = entries.groupBy({ it.n }, { it.quote }).mapValues { (_, values) -> values.distinct() }
+    return WindowDigest(summary, quotes, labels, bundles = bundles, entries = entries)
 }
 
 // Local ordinals are the only identifiers the reviewer receives. Each star can be changed once.
@@ -97,20 +124,33 @@ internal data class ReviewChoice(
     val mergeKind: String? = null,
     // Extra donors; duplicate remains the first donor for old callers.
     val donors: List<Int> = emptyList(),
+    val moveFrom: Int? = null,
+    val splitPieces: List<AtomSplitPart> = emptyList(),
 )
 
 internal fun parseGalaxyReview(reply: String, count: Int, destinations: Int): List<ReviewChoice> {
     val raw = Json.parseToJsonElement(reply.trim().removePrefix("```json").removeSuffix("```").trim()).jsonObject
     val used = mutableSetOf<Int>()
     return raw.getValue("changes").jsonArray.mapNotNull { element ->
-        val obj = element as? JsonObject ?: return@mapNotNull null
-        val index = (obj["n"] as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
-        if (index !in 0 until count || index in used || obj.size != 2) return@mapNotNull null
+        val envelope = element as? JsonObject ?: return@mapNotNull null
+        val index = (envelope["n"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull ?: return@mapNotNull null
+        if (index !in 0 until count || index in used || envelope.size != 2) return@mapNotNull null
+        val compound = "edit" in envelope
+        val obj = if (compound) (envelope["edit"] as? JsonObject)?.takeIf {
+            it.size in 2..3 && it.keys.all { key -> key in setOf("rewrite", "tags", "move") }
+        } ?: return@mapNotNull null else envelope
         fun safeText(key: String, limit: Int) = (obj[key] as? JsonPrimitive)?.takeIf { it.isString }
             ?.content?.trim()?.takeIf { it.length in 1..limit && extractableMemory(it) }
-        val rewrite = safeText("rewrite", 800)
+        // Accept the storage/editor's complete statement limit; never clip a
+        // trailing qualification or silently lose an otherwise reviewable edit.
+        val rewrite = safeText("rewrite", 2000)
         val retire = safeText("retire_reason", 160)
-        val dest = (obj["move"] as? JsonPrimitive)?.intOrNull
+        val transfer = obj["move"] as? JsonObject
+        val origin = (transfer?.get("from") as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
+        val dest = if (transfer == null) (obj["move"] as? JsonPrimitive)?.intOrNull else {
+            if (transfer.keys != setOf("from", "to") || origin == null || origin !in 0 until destinations) return@mapNotNull null
+            (transfer["to"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
+        }
         val other = (obj["merge"] as? JsonPrimitive)?.intOrNull
         val synth = obj["synthesize"] as? JsonObject
         val peer = (synth?.get("peer") as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
@@ -126,6 +166,16 @@ internal fun parseGalaxyReview(reply: String, count: Int, destinations: Int): Li
             text
         }?.distinct()
         val choice = when {
+            "split" in obj && !compound -> ReviewChoice(index, splitPieces = parseVerifiedSplitParts(obj["split"])
+                ?: return@mapNotNull null)
+            compound -> {
+                // Never silently apply only half of a compound proposal.
+                if (("rewrite" in obj && rewrite == null) ||
+                    ("tags" in obj && (tags == null || tags.size !in 1..12)) ||
+                    ("move" in obj && (dest == null || dest !in 0 until destinations || dest == origin)))
+                    return@mapNotNull null
+                ReviewChoice(index, destination = dest, tags = tags, rewrite = rewrite, moveFrom = origin)
+            }
             synth != null && synth.keys == setOf("members", "text", "kind") &&
                 members != null && members.isNotEmpty() && members.distinct().size == members.size &&
                 members.all { it in 0 until count && it != index && it !in used } &&
@@ -142,7 +192,7 @@ internal fun parseGalaxyReview(reply: String, count: Int, destinations: Int): Li
             }
             rewrite != null -> ReviewChoice(index, rewrite = rewrite)
             retire != null -> ReviewChoice(index, retireReason = retire)
-            dest != null && dest in 0 until destinations -> ReviewChoice(index, destination = dest)
+            dest != null && dest in 0 until destinations && dest != origin -> ReviewChoice(index, destination = dest, moveFrom = origin)
             other != null && other in 0 until count && other != index && other !in used -> {
                 used.add(other)
                 ReviewChoice(index, duplicate = other)

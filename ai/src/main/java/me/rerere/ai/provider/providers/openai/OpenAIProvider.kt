@@ -40,6 +40,7 @@ import me.rerere.common.http.await
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
+import me.rerere.ai.provider.MemorySingleDispatch
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
@@ -58,6 +59,7 @@ class OpenAIProvider(
 
     private val chatCompletionsAPI = ChatCompletionsAPI(client = client, keyRoulette = keyRoulette)
     private val responseAPI = ResponseAPI(client = client, keyRoulette = keyRoulette)
+    private val memoryTransport by lazy { MemorySingleDispatch.create(client) }
 
     override suspend fun listModels(providerSetting: ProviderSetting.OpenAI): List<Model> =
         withContext(Dispatchers.IO) {
@@ -179,7 +181,7 @@ class OpenAIProvider(
             .post(requestBody.toRequestBody("application/json".toMediaType()))
             .build()
 
-        val response = client.newCall(request).await()
+        val response = (if (params.singleDispatch) memoryTransport else client).newCall(request).await()
         if (!response.isSuccessful) {
             error("Failed to generate embedding: ${response.code} ${response.body?.string()}")
         }

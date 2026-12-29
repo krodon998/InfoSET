@@ -24,8 +24,9 @@ class MemoryAtomWorkHandoffTest {
         val compressed = requireNotNull(get())
         assertTrue(compressed.indexOf("周一") < compressed.indexOf("遮阳伞"))
         assertTrue(compressed.length < raw.length)
-        assertEquals(raw, atomHandoffPrior(raw,h,compressed))
-        assertEquals(compressed,atomExtractionInput("",atomHandoffPrior(raw,h.copy(selected=true),compressed),
+        assertEquals("", atomHandoffPrior(h,compressed))
+        assertEquals("", atomHandoffPrior(null,null))
+        assertEquals(compressed,atomExtractionInput("",atomHandoffPrior(h.copy(selected=true),compressed),
             buildJsonArray {}).getValue("previous").jsonPrimitive.content)
         assertNull(get(actor.copy(isSecretary=true)))
         assertNull(get(Assistant(enableMemory=true,atomizationEnabled=true,atomizationModelEnabled=true)))
@@ -33,7 +34,7 @@ class MemoryAtomWorkHandoffTest {
         assertNull(get(c=cursor.copy(inputEpoch="reset")))
         assertNull(get(c=cursor.copy(digest=raw+"!")))
         assertNull(get(keys=listOf("edited","second","next")))
-        assertEquals("",atomHandoffPrior(raw,h.copy(selected=true),null))
+        assertEquals("",atomHandoffPrior(h.copy(selected=true),null))
     }
 
     @Test fun clippedRevokedSensitiveAmbiguousOrNotActuallySelectedNeverCreateACompactRecord() {

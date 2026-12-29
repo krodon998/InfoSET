@@ -61,6 +61,8 @@ import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.NavigationOriginRepository
 import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
+import me.rerere.rikkahub.data.repository.sharedLetterIds
+import me.rerere.rikkahub.data.repository.ChatReferenceKind
 import me.rerere.rikkahub.data.repository.ReadingRepository
 import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
 import me.rerere.rikkahub.data.repository.SharedStateRepository
@@ -195,6 +197,7 @@ class ChatToolFactory internal constructor(
         runtimeTaskId: String? = null,
         projectId: String? = null,
         wakeNotice: UIMessagePart.Notice? = null,
+        sharedLetters: Set<String> = emptySet(),
     ): ChatToolRegistry {
         val selectedPartner = settingsStore.awaitLoaded().assistantId
         HomeToolAccess.initialize(context, selectedPartner.toString())
@@ -203,7 +206,14 @@ class ChatToolFactory internal constructor(
         if (ModelAbility.TOOL !in model.abilities) return ChatToolRegistry(wake = wake)
         val workspaceTools =
             createWorkspaceToolsIfReady(assistant.workspaceId?.toString(), workspaceCwd, conversationId)
-        val enabledLocalTools = localTools.getTools(assistant.localTools, mailboxRecipientId = assistant.id.toString())
+        val enabledLocalTools = localTools.getTools(assistant.localTools, mailboxRecipientId = assistant.id.toString()) {
+            // Re-read the active branch at execution time. Never let a background wake or secretary
+            // borrow an old share, or use a different assistant's conversation as authority.
+            if (wake != null || assistant.isSecretary || sharedLetters.isEmpty()) emptySet()
+            else conversationRepository.getConversationById(conversationId)
+                ?.takeIf { it.assistantId == assistant.id }
+                ?.currentMessages?.sharedLetterIds().orEmpty().intersect(sharedLetters)
+        }
         val questionnaireTools = buildQuestionnaireTools(settings, assistant, conversationRepository, conversationId)
         val joinTools = if (hasRelatedBranches) {
             listOf(branchJoinTool(conversationRepository, assistant.id, conversationId))
@@ -234,7 +244,7 @@ class ChatToolFactory internal constructor(
                         runtimeModels,
                         settingsStore,
                         daddyHome,
-                        me.rerere.rikkahub.data.ai.MemoryStageReader(memoryRepository, atomicMemoryRepository, conversationRepository),
+                        me.rerere.rikkahub.data.ai.MemoryStageReader(memoryRepository, atomicMemoryRepository, conversationRepository, context),
                     )
                 )
                 add(recallSettingsTool(assistant.id, settingsStore, daddyHome))
@@ -546,7 +556,11 @@ class ChatToolFactory internal constructor(
             ) {
                 settingsStore.settingsFlow.value
             }
-            add(diaryTool(assistant.id, DiaryStore(context, assistant.id, database.lifeDao()), daddyHome, vaultBrain))
+            add(diaryTool(assistant.id, DiaryStore(context, assistant.id, database.lifeDao()), daddyHome, vaultBrain) { id ->
+                val ref = me.rerere.rikkahub.data.repository.ObjectRef("infoset.diary", "segment", id)
+                objectReferenceRepository.resolve(ref, assistant.id.toString()).availability ==
+                    me.rerere.rikkahub.data.repository.ObjectAvailability.AVAILABLE
+            })
             add(vaultMetadataSearchTool(
                 daddyHome,
                 vaultBrain,
@@ -806,7 +820,7 @@ class ChatToolFactory internal constructor(
             when (tool) {
                 "infoset_reading" -> {
                     if (action !in setOf("shared_progress", "shared_annotations", "read_section", "read_original")) return false
-                    val itemId = (args["item_id"] as? JsonPrimitive)?.contentOrNull ?: return false
+                    val itemId = ChatReferenceKind.BOOK.id((args["item_id"] as? JsonPrimitive)?.contentOrNull ?: return false)
                     val version = (args["document_version"] as? JsonPrimitive)?.intOrNull ?: return false
                     val item = readingRepository.getItem(itemId) ?: return false
                     item.documentVersion == version &&
@@ -817,7 +831,7 @@ class ChatToolFactory internal constructor(
                     daddyHome.hasCapability(DaddyCapability.TASK_USER_MANAGE)
                 "infoset_now_manage" -> {
                     if (action != "read" || args["include_deleted"] == JsonPrimitive(true)) return false
-                    val itemId = (args["post_id"] as? JsonPrimitive)?.contentOrNull ?: return false
+                    val itemId = ChatReferenceKind.POST.id((args["post_id"] as? JsonPrimitive)?.contentOrNull ?: return false)
                     val row = dynamicPostRepository.readableNowPost(itemId, owner.toString()).post
                     row.status == me.rerere.rikkahub.data.db.entity.DynamicPostStatuses.PUBLISHED && row.deletedAt == null
                 }

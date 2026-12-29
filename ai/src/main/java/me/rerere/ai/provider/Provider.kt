@@ -87,6 +87,9 @@ data class TextGenerationParams(
     // A trusted assembly owner may supply a current permission/source revision. Missing = no
     // keepalive observation or refresh; never serialize this into requests or backups.
     @kotlinx.serialization.Transient val promptCacheAuthorizationVersion: String? = null,
+    /** The owner has a durable charge fence: one logical call may dispatch only one paid POST. */
+    @kotlinx.serialization.Transient val singleDispatch: Boolean = false,
+    @kotlinx.serialization.Transient val wirePrefixCapture: WirePrefixTracker.Capture? = null,
 )
 
 @Serializable
@@ -119,6 +122,7 @@ data class EmbeddingGenerationParams(
     val dimensions: Int? = null,
     val customHeaders: List<CustomHeader> = emptyList(),
     val customBody: List<CustomBody> = emptyList(),
+    @kotlinx.serialization.Transient val singleDispatch: Boolean = false,
 )
 
 @Serializable

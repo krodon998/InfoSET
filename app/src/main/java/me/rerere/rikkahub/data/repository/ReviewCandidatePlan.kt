@@ -1,12 +1,11 @@
 package me.rerere.rikkahub.data.repository
 
 import java.util.Locale
-import me.rerere.rikkahub.data.ai.MAX_ATOM_EVIDENCE
+import java.util.PriorityQueue
 import me.rerere.rikkahub.data.model.MemoryAtom
 
-private const val CANDIDATE_PAGE_SIZE = 16
-private const val CANDIDATE_PAGE_BUDGET = 12500
 private const val POSTING_WINDOW = 64
+private const val CANDIDATE_LINK_DEPTH = 2
 
 // Generic labels are poor retrieval signals. A shared label such as "生活" must not
 // turn the entire library into a single group or imply that separate events coincide.
@@ -76,10 +75,6 @@ internal fun candidateRetrievalKeys(atom: MemoryAtom): Set<String> = buildSet {
     atom.relations.take(32).forEach { add("relation/$it") }
 }
 
-private fun reviewCandidateWeight(atom: MemoryAtom): Int =
-    minOf(900, atom.statement.length) +
-        minOf(MAX_ATOM_EVIDENCE, atom.sourceExcerpt.orEmpty().length) + 640
-
 /** Whole-selection local retrieval before paging, with bounded postings and stable scoring.
  * Selection order breaks ties and unrelated rows retain their relative order. Each unique ID
  * occurs exactly once. Retrieval is not an identity check or a synthesis recommendation.
@@ -89,9 +84,16 @@ private fun reviewCandidateWeight(atom: MemoryAtom): Int =
 internal fun reviewCandidatePages(
     authorized: List<MemoryAtom>,
     semantic: Map<String, List<String>> = emptyMap(),
+    budget: ReviewPageBudget = ReviewPageBudget.legacy(),
+    recoveredEvidence: Map<String, String> = emptyMap(),
+    evidenceClocks: Map<String, kotlinx.serialization.json.JsonArray> = emptyMap(),
 ): List<List<String>> {
     val rows = authorized.distinctBy { it.id }
     if (rows.isEmpty()) return emptyList()
+    val costs = rows.map { reviewPageDemand(it, recoveredEvidence[it.id], evidenceClocks[it.id]) }
+    // Fail locally before returning any partial plan if even one frozen member
+    // cannot fit. The caller can preserve the selection for another route.
+    costs.forEach(budget::requireFits)
     val retrieval = rows.map(::candidateRetrievalKeys)
     val positions = rows.withIndex().associate { it.value.id to it.index }
     // Reverse a bounded number of incoming cached hints as well; the changed atom
@@ -118,14 +120,15 @@ internal fun reviewCandidatePages(
         }
     }
     val used = BooleanArray(rows.size)
-    val costs = rows.map(::reviewCandidateWeight)
     val result = ArrayList<List<String>>()
     var page = ArrayList<String>()
-    var cost = 0
+    var cost = ReviewPageDemand()
+    var pageLibrary: String? = null
     fun flush() {
         if (page.isNotEmpty()) result.add(page)
         page = ArrayList()
-        cost = 0
+        cost = ReviewPageDemand()
+        pageLibrary = null
     }
     fun signalWeight(key: String, frequency: Int): Int = when {
         key.startsWith("relation/") -> 8
@@ -135,7 +138,7 @@ internal fun reviewCandidatePages(
         frequency > POSTING_WINDOW -> 0
         else -> 2
     }
-    fun candidates(index: Int): List<Int> {
+    fun candidateScores(index: Int): Map<Int, Int> {
         val scores = HashMap<Int, Int>()
         // Cached semantic neighbours, if supplied, are local hints only. Never
         // expand to an ID outside the authorized selection (or another library).
@@ -156,24 +159,56 @@ internal fun reviewCandidatePages(
                 scores[candidate] = (scores[candidate] ?: 0) + weight
             }
         }
-        return scores.entries.asSequence()
-            .filter { it.value >= 4 }
-            .sortedWith(compareByDescending<Map.Entry<Int, Int>> { it.value }.thenBy { it.key })
-            .map { it.key }.toList()
+        return scores.filterValues { it >= 4 }
     }
     for (index in rows.indices) {
         if (used[index]) continue
         used[index] = true
         val group = arrayListOf(index)
         var groupCost = costs[index]
-        for (candidate in candidates(index)) {
-            if (group.size == CANDIDATE_PAGE_SIZE) break
-            if (groupCost + costs[candidate] > CANDIDATE_PAGE_BUDGET) continue
+        // A seed-only neighbourhood strands complementary statements when only an
+        // intermediate selected atom links them. Expand a bounded two-hop frontier
+        // inside this page, never enqueue a new ID or treat the path as equivalence.
+        // Each admitted row expands at most once; a candidate that cannot fit does
+        // not consume its ID and can still seed a later page.
+        data class Hint(val score: Int, val depth: Int)
+        val frontier = HashMap<Int, Hint>()
+        val rejected = HashSet<Int>()
+        data class RankedHint(val index: Int, val hint: Hint)
+        val ordered = PriorityQueue(compareByDescending<RankedHint> { it.hint.score }
+            .thenBy { it.hint.depth }.thenBy { it.index })
+        fun expand(member: Int, depth: Int) {
+            if (depth > CANDIDATE_LINK_DEPTH) return
+            for ((candidate, score) in candidateScores(member)) {
+                if (candidate in rejected) continue
+                val prior = frontier[candidate]
+                val next = Hint(maxOf(score, prior?.score ?: 0), minOf(depth, prior?.depth ?: depth))
+                if (prior != next) {
+                    frontier[candidate] = next
+                    ordered.add(RankedHint(candidate, next))
+                }
+            }
+        }
+        expand(index, 1)
+        while (group.size < budget.maxAtoms && ordered.isNotEmpty()) {
+            val (candidate, hint) = ordered.remove()
+            // An improved score/depth supersedes earlier heap entries.
+            if (frontier[candidate] != hint) continue
+            frontier.remove(candidate)
+            if (used[candidate]) continue
+            if (!budget.fits(groupCost + costs[candidate])) {
+                rejected.add(candidate)
+                continue
+            }
             group.add(candidate)
             groupCost += costs[candidate]
             used[candidate] = true
+            expand(candidate, hint.depth + 1)
         }
-        if (page.size + group.size > CANDIDATE_PAGE_SIZE || cost + groupCost > CANDIDATE_PAGE_BUDGET) flush()
+        // Even unrelated groups must never end up in the same model page if a
+        // caller accidentally supplies selections from multiple libraries.
+        if (pageLibrary != rows[index].memoryId || !budget.fits(cost + groupCost)) flush()
+        pageLibrary = rows[index].memoryId
         page.addAll(group.map { rows[it].id })
         cost += groupCost
     }

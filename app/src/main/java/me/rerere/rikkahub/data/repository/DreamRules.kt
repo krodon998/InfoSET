@@ -84,7 +84,10 @@ internal fun reviewDreamEdit(
         }
         return null
     }
-    val quote = replacement?.trim()?.takeIf { it.length in 4..800 && it in source && it != prior } ?: return null
+    val quote = replacement?.trim()?.takeIf { it.length in 4..2000 && it in source && it != prior } ?: return null
+    // For longer stored/proposed text only a complete source match can support
+    // literal repair. Never use a short excerpt to drop the long atom's tail.
+    if ((prior.length > 800 || quote.length > 800) && quote != source.trim()) return null
     decideDreamEdit(atom, source, quote)?.takeIf { it.text == quote }?.let { return it }
     // Remove an accidental duplicated span only when the corrected text exactly matches the full source.
     if (quote != source.trim() || prior.length <= quote.length || prior.length > quote.length * 2) return null
@@ -99,7 +102,7 @@ internal fun reviewDreamEdit(
 
 /** Model changes use the live source set. Local sweeps remain deliberately literal. */
 internal fun evidenceEdit(
-    atom: MemoryAtom, primary: String, other: List<String>, replacement: String?, reason: String?,
+    atom: MemoryAtom, primary: String, other: List<String>, replacement: String?, reason: String?, author: String? = null,
 ): DreamDecision? {
     if (!dreamEligible(atom) || primary.isBlank() || (other + primary).any { !extractableMemory(it) }) return null
     val original = atom.statement.trim()
@@ -113,10 +116,28 @@ internal fun evidenceEdit(
             return DreamDecision(DreamEdit.RETIRE)
         return null
     }
-    val text = supportedInterpretation(replacement, primary, other) ?: return null
+    val text = supportedInterpretation(replacement, primary, other, author) ?: return null
+    // Writing a replacement is stricter than extracting a supported subset.
+    // Re-prove both the source and the already stored meaning, so dropping a
+    // second preference is not accepted as a harmless abbreviated rewrite.
+    if (!predicateGrounded(text, primary, other, author, complete = true) ||
+        !predicateGrounded(text, original, other, author, complete = true)) return null
     if (text == original || storyMaterial.containsMatchIn(original) != storyMaterial.containsMatchIn(text)) return null
     if ((atom.people + listOfNotNull(atom.place, atom.event)).any { it in original && it !in text }) return null
     val dates = Regex("""\d+(?:[:./-]\d+)*|今天|明天|昨天|以前|后来|曾经|现在""")
     if (dates.findAll(original).any { it.value !in text && it.value in primary }) return null
     return DreamDecision(DreamEdit.REWRITE, text)
+}
+
+/** Do not reinterpret first-person statements across speakers. Related open
+ * questions provide referents, not affirmative facts. Ambiguous multi-source
+ * prose remains available for explicit inspection instead of auto-overwrite. */
+internal fun verifiedEvidenceRewrite(atom: MemoryAtom, primary: EvidenceLine, related: List<EvidenceLine>,
+    replacement: String?): DreamDecision? {
+    val author = primary.speaker ?: "隐"
+    val (questions, assertions) = related.partition { it.text.trimEnd().endsWith("?") || it.text.trimEnd().endsWith("？") }
+    if (assertions.any { (it.speaker ?: "隐") != author }) return null
+    val text = (listOf(primary.text) + assertions.map { it.text }).distinct()
+        .joinToString("；") { it.trim().trimEnd('。','；',';') }
+    return evidenceEdit(atom, text, questions.map { it.text }, replacement, null, author)
 }

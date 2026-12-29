@@ -202,6 +202,7 @@ internal fun BoxScope.GalaxyRecordSurface(
     overviewExtras: @Composable () -> Unit,
     interact: Boolean = true,
     camera: UniverseCamera? = null,
+    archiveProgress: Float? = null,
 ) {
     val palette = Infoset.palette
     val env = Infoset.env
@@ -237,8 +238,9 @@ internal fun BoxScope.GalaxyRecordSurface(
         }
     }
     val motion = env.atlasMotion
-    val spiral by animateFloatAsState(if (sky) 0f else 1f,
+    val localSpiral by animateFloatAsState(if (sky) 0f else 1f,
         if (motion) tween(420) else snap(), label = "星图与档案")
+    val spiral = archiveProgress ?: localSpiral
     if (focused == null && !searching) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val travel = (maxHeight - bottom - 56.dp).coerceAtLeast(0.dp)

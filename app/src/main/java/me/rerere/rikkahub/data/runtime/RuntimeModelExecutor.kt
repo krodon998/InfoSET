@@ -180,7 +180,7 @@ class RuntimeModelExecutor(
             bounded.model.requireOfficialProcessingProvider(providerSetting)
             val effective = policy.textParams(bounded, taskId)
             profile?.checkContextBudget(scoped, effective)
-            return scoped to effective
+            return scoped to if (usageTag.source == UsageSource.MEMORY) effective.copy(singleDispatch = true) else effective
         }
         val spending = meter?.takeIf { usageTag.source == UsageSource.MEMORY }
         val meterKey = "${providerSetting.id}/${model.id}/${model.modelId}"
@@ -196,7 +196,9 @@ class RuntimeModelExecutor(
             override suspend fun generateEmbedding(
                 providerSetting: ProviderSetting, params: me.rerere.ai.provider.EmbeddingGenerationParams,
             ): me.rerere.ai.provider.EmbeddingGenerationResult {
-                val input = policy.embeddingParams(params)
+                val input = policy.embeddingParams(params).let {
+                    if (usageTag.source == UsageSource.MEMORY) it.copy(singleDispatch = true) else it
+                }
                 val profile = settingsStore.settingsFlow.value.taskModelProfile(usageTag.assistantId, taskKey)
                 profile?.checkCandidate(ModelCandidateRef(providerSetting.id, model.id))
                 profile?.contextTokens?.let { cap ->
@@ -334,6 +336,7 @@ class RuntimeModelExecutor(
         preferredCandidate: ModelCandidateRef? = null,
         requiredAbilities: Set<ModelAbility> = emptySet(),
         requiredInputModalities: Set<Modality> = emptySet(),
+        allowFallbackAfterRequestFailure: Boolean = true,
         request: suspend (RuntimePreparedModelStep) -> T,
         commit: suspend (T) -> Unit = {},
     ): T {
@@ -363,6 +366,10 @@ class RuntimeModelExecutor(
                 }
                 if (e is MemoryBudgetStop) {
                     routingEngine.failTask(taskId, "memory_budget")
+                    throw e
+                }
+                if (!allowFallbackAfterRequestFailure) {
+                    routingEngine.failTask(taskId, "review_request_unconfirmed")
                     throw e
                 }
                 continue

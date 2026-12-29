@@ -37,6 +37,7 @@ internal fun DreamReceipts(library: String, actor: Assistant, atoms: List<Memory
                 withContext(Dispatchers.IO) { change() }
                 after()
             } catch (e: CancellationException) { throw e }
+            catch (e: me.rerere.rikkahub.data.repository.DreamUndoUnavailable) { status = e.explanation }
             catch (_: Exception) { status = "记录、授权或来源已变化，保留现状。" }
             finally { busy = false }
         }

@@ -677,6 +677,9 @@ class ChatService(
     internal fun getCompressionFlow(conversationId: Uuid): StateFlow<CompressionEvent?> =
         sessionManager.getOrCreate(conversationId).compressionSignal.state
 
+    internal fun getBackgroundCheckpointLandings(conversationId: Uuid): Flow<String> =
+        sessionManager.getOrCreate(conversationId).compressionSignal.backgroundLandings
+
     fun getProcessingStatusFlow(conversationId: Uuid): StateFlow<String?> =
         sessionManager.getProcessingStatusFlow(conversationId)
 
@@ -2513,6 +2516,7 @@ class ChatService(
         val sourceDigest = digest(endIndex, messages)
         val sources = messages.mapNotNullTo(hashSetOf()) { if (it.isContextCheckpoint) null else it.id.toString() }
         val summarize: suspend () -> String? = summarize@{
+            val foregroundToken = if (background) null else session.compressionSignal.state.value?.token
             val boundaryNodeId = nodes[endIndex - 1].id
             val prior = previousLease
             val action = compressionLeaseAction(prior, sourceDigest, automatic)
@@ -2598,7 +2602,9 @@ class ChatService(
                         if (checkpoint != null && saved != null && saved.id == checkpoint.id &&
                             saved.currentMessage.id == checkpoint.currentMessage.id && saved.currentMessage.isContextCheckpoint
                         ) {
-                            checkpointId = saved.currentMessage.id.toString()
+                            val stableId = saved.currentMessage.id.toString()
+                            checkpointId = stableId
+                            session.compressionSignal.checkpointCommitted(stableId, background, foregroundToken)
                             compressionLeases.clear(conversation.id, lease.id)
                         } else {
                             error(context.getString(R.string.chat_page_compress_conversation_changed))

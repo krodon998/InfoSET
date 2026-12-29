@@ -19,6 +19,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.*
 import kotlin.math.*
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.service.CompressionEvent
@@ -44,6 +50,8 @@ internal fun CompressionTimeline(
     estimatedLoad: Float? = null,
     tokenLabel: String? = null,
     defaultKeep: Int? = null,
+    backgroundLandings: Flow<String> = emptyFlow(),
+    viewportSignature: () -> Any? = { null },
     messages: @Composable (PaddingValues) -> Unit,
 ) {
     val env = Infoset.env
@@ -78,10 +86,47 @@ internal fun CompressionTimeline(
     BoxWithConstraints(
         Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }
     ) {
+        val quietBounds = with(density) {
+            Rect(0f, top.toPx(), maxWidth.toPx(), (maxHeight - bottom).coerceAtLeast(top).toPx())
+        }
+        val currentBounds by rememberUpdatedState(quietBounds)
+        val occupied by rememberUpdatedState(active || reading != null)
+        val viewSignature by rememberUpdatedState(viewportSignature)
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        var quietId by remember(field) { mutableStateOf<String?>(null) }
+        val drop = remember(field) { Animatable(0f) }
+        LaunchedEffect(field, orbits, backgroundLandings, lifecycle, still) {
+            if (still) return@LaunchedEffect
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                backgroundLandings.collectLatest { id ->
+                    if (occupied) return@collectLatest
+                    // The DB may publish the committed row one layout later. Never scroll to it,
+                    // queue it for later viewing, or use the newest bubble as a guessed target.
+                    val viewAtCommit = viewSignature()
+                    var found = orbits.landing(id, origin, currentBounds)
+                    // Two real layout frames at most. A user scroll, an offscreen historical
+                    // page, or the next visit may never resurrect a missed landing.
+                    repeat(2) {
+                        if (found == null && !occupied && viewAtCommit == viewSignature()) {
+                            withFrameNanos { }
+                            if (viewAtCommit == viewSignature()) found = orbits.landing(id, origin, currentBounds)
+                        }
+                    }
+                    if (found == null || occupied) return@collectLatest
+                    try {
+                        drop.snapTo(0f)
+                        quietId = id
+                        drop.animateTo(1f, tween(620, easing = FastOutSlowInEasing))
+                    } finally {
+                        quietId = null
+                    }
+                }
+            }
+        }
         CompositionLocalProvider(
             LocalInkRegistry provides sources,
             LocalCheckpointOrbits provides orbits,
-            LocalArrivingCheckpoint provides task?.checkpointId,
+            LocalArrivingCheckpoint provides (task?.checkpointId ?: quietId),
             LocalCheckpointEnabled provides !active,
         ) {
             val behind =
@@ -96,6 +141,24 @@ internal fun CompressionTimeline(
                                 renderEffect = BlurEffect(blur, blur, TileMode.Clamp)
                         }
             Box(Modifier.fillMaxSize().then(behind).gravityPage(field, page)) { messages(insets) }
+        }
+        val mark = quietId
+        if (mark != null && !active && reading == null && !still &&
+            orbits.landing(mark, origin, quietBounds) != null) {
+            val ink = MaterialTheme.colorScheme.onSurfaceVariant
+            // No full-screen touch/focus target. The icon joins the visible historical row in
+            // place, even when the user is typing or another reply has already appeared below.
+            Canvas(Modifier.fillMaxSize().testTag("chat.checkpoint.docking.$mark")) {
+                val end = orbits.landing(mark, origin, quietBounds) ?: return@Canvas
+                val radius = CheckpointRadius.toPx()
+                val travel = minOf(52.dp.toPx(), (end.y - quietBounds.top - radius).coerceAtLeast(0f))
+                val f = drop.value
+                val start = end - Offset(0f, travel)
+                clipRect(quietBounds.left, quietBounds.top, quietBounds.right, quietBounds.bottom) {
+                    accretion(orbitPoint(start, end, f), radius * (1.26f - .26f * f),
+                        (1f - f) * .65f, 0f, .5f + .5f * f, ink, small = true)
+                }
+            }
         }
         if (reading != null) {
             key(reading) {

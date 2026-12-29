@@ -16,6 +16,15 @@ import me.rerere.rikkahub.data.ai.tools.findForbiddenMemoryContent
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.repository.memoryId
 
+internal fun manualLedgerTaskKeys(owner: String, activeGalaxies: Iterable<String>): Set<String> {
+    fun ledger(path: String) = "ledger/$owner/$path"
+    return buildSet {
+        add(ledger(me.rerere.rikkahub.data.ai.MEMORY_TOTAL_PATH))
+        add(ledger(me.rerere.rikkahub.data.ai.MEMORY_DECISION_PATH))
+        activeGalaxies.forEach { add(ledger(me.rerere.rikkahub.data.ai.galaxyLedgerPath(it))) }
+    }
+}
+
 internal data class MemoryWorkKey(val owner: String, val library: String, val task: String)
 internal data class MemoryWorkText(val role: String, val body: String, val clipped: Boolean)
 internal enum class MemoryWorkPhase { REQUEST, STREAMING, RESPONSE, FAILED }

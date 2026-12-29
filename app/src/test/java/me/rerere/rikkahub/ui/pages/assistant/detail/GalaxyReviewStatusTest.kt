@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.pages.assistant.detail
 
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.repository.ReviewChange
+import me.rerere.rikkahub.data.repository.ReviewBatchTiming
 import me.rerere.rikkahub.data.repository.ReviewNote
 import me.rerere.rikkahub.data.repository.ReviewProgress
 import me.rerere.rikkahub.data.repository.StarReview
@@ -14,6 +15,28 @@ import org.junit.Test
 class GalaxyReviewStatusTest {
     private val report = ReviewReport("review/run/16", "整理账本 16 / 342", "", 0,
         done = false, paused = false, failed = false)
+
+    @Test fun aBusyLibraryBlocksWholeLibraryStartButNotIndependentGalaxyReviews() {
+        for (mode in GalaxyReviewMode.entries) {
+            assertTrue(mode.canStartWhileLibraryBusy(false))
+            assertEquals(!mode.whole, mode.canStartWhileLibraryBusy(true))
+        }
+    }
+
+    @Test fun timingOnlyCountsSuccessfullyAdvancedMeasuredBatchesAndNeverInventsLegacyTime() {
+        val initial = ReviewProgress("run", "g", 1, List(48) { "atom-$it" }, 0, 48)
+        assertEquals(null, initial.batchTiming.observedLabel())
+        val legacy = initial.advance(0, emptyList(), 0)
+        assertEquals(null, legacy.batchTiming.observedLabel())
+        val prepared = legacy.copy(pendingPreparationMillis = 3_000L)
+        assertEquals(null, prepared.batchTiming.observedLabel())
+        val advanced = prepared.advance(1, emptyList(), 0)
+        assertEquals(null, advanced.pendingPreparationMillis)
+        assertEquals(ReviewBatchTiming(1, 3_000L, 3_000L), advanced.batchTiming)
+        assertEquals("已计时 1 批 · 最近准备 3 秒", advanced.batchTiming.observedLabel())
+        val finished = advanced.copy(pendingPreparationMillis = 5_000L).advance(2, emptyList(), 0)
+        assertEquals("已计时 2 批 · 最近准备 5 秒 · 平均 4 秒", finished.batchTiming.observedLabel())
+    }
 
     @Test fun explainsContentionWithoutSuggestingAnotherStart() {
         assertTrue(report.signal("等待同库任务", ReviewQueue.RUNNING).title.reviewWaitReason()!!.contains("自动继续"))

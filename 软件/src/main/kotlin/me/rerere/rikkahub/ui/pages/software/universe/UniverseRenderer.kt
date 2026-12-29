@@ -88,6 +88,7 @@ fun Modifier.universeRenderer(
     skyCamera: UniverseCamera = camera,
     backgroundCompensationY: Float = 0f,
     backgroundCompensationX: Float = 0f,
+    opticalShift: Offset = Offset.Zero,
     recordAperture: Boolean = false,
     instrument: (DrawScope.(UniverseCamera, Boolean) -> Unit)? = null,
 ): Modifier =
@@ -199,6 +200,7 @@ fun Modifier.universeRenderer(
                     targetX = targetX,
                     targetY = targetY,
                     targetZ = targetZ,
+                    shiftX = opticalShift.x, shiftY = opticalShift.y,
                 )
 
             val selected = selectedAtomId()?.let { scene.starAtomIds.indexOf(it) } ?: -1
@@ -218,140 +220,142 @@ fun Modifier.universeRenderer(
                     drawCelestialMeridian(palette, yaw, pitch, seconds)
                 }
             }
-            if (catalogue != null) {
-                // The sky is a galaxy picker. Keep point evidence in the archive and in
-                // the matched flight, never paint another layer of full-sized atom discs.
-                drawTidalBridges(seconds, scene, projection, palette, relationStroke, lowGpu)
-                catalogue.draw(this, camera, projection, skyDepth.backToFront(projection.galaxyDepth), seconds)
-                return@onDrawBehind
-            }
-            if (scene.localDisc) {
-                drawNeighbours(neighbours, camera, neighbourScratch, sprites, palette)
-                instrument?.invoke(this, camera, false)
-            }
-            with(NebulaLayer) {
-                draw(
-                    nebulae = nebulae,
-                    scene = scene,
-                    projection = projection,
-                    budget = budget,
-                    palette = palette,
-                    shaders = shaders,
-                    night = night,
-                    lowGpu = lowGpu,
-                    hitIndex = nebulaHitIndex,
-                )
-            }
-            if (scene.localDisc && scene.starAtomIds.isNotEmpty()) {
-                starlight.draw(this, camera, scene.galaxyExtent[0], seconds)
-                atmosphere?.draw(this, camera, scene.galaxyExtent[0], seconds)
-            }
-            drawGalaxies(
-                seconds = seconds,
-                phases = galaxyPhases,
-                clouds = clouds,
-                scene = scene,
-                projection = projection,
-                palette = palette,
-                sprites = sprites,
-                planes = planes,
-                discs = discs,
-                depthOrder = skyDepth.backToFront(projection.galaxyDepth),
-                occultation = occultation,
-                frontRail = frontRail,
-                hairline = hairline,
-                rim = rim,
-                penumbra = penumbra,
-                lowGpu = lowGpu,
-                armPaths = armPaths,
-                railPaths = railPaths,
-                armRadius = armRadius,
-                armCos = armCos,
-                armSin = armSin,
-                yaw = yaw,
-                pitch = pitch,
-                zoom = zoom,
-                targetX = targetX,
-                targetY = targetY,
-                targetZ = targetZ,
-                thinStroke = thinStroke,
-                pointScratch = pointScratch,
-                worldScratch = worldScratch,
-            )
-            drawDust(
-                scene = scene,
-                projection = projection,
-                palette = palette,
-                buckets = dustBuckets,
-                maxDust = budget.maxDust,
-            )
-            val cameraMoving = moving()
-            if (scene.mode == UniverseSceneMode.FOCUSED) {
-                drawRelations(
-                    scene = scene,
-                    projection = projection,
-                    palette = palette,
-                    strokeWidth = relationStroke,
-                    maxLines = budget.maxLines,
-                    selectedStar = selected,
-                    moving = cameraMoving,
-                )
-            }
-            // Memberships stay in the data and archive labels; a star occupies its primary position.
-            if (galaxyPassage != null && galaxyPassage.incoming === scene && !lowGpu) {
-                galaxyPassage.forEachTrail { x0, y0, x1, y1, intensity ->
-                    val a = Offset(x0, y0)
-                    val b = Offset(x1, y1)
-                    drawLine(palette.accent, a, b, 2.dp.toPx(), alpha = intensity * .16f)
-                    drawLine(palette.ink, a, b, .65.dp.toPx(), alpha = intensity * .54f)
+            translate(opticalShift.x, opticalShift.y) {
+                if (catalogue != null) {
+                    // The sky is a galaxy picker. Keep point evidence in the archive and in
+                    // the matched flight, never paint another layer of full-sized atom discs.
+                    drawTidalBridges(seconds, scene, projection, palette, relationStroke, lowGpu)
+                    catalogue.draw(this, camera, projection, skyDepth.backToFront(projection.galaxyDepth), seconds)
+                    return@translate
                 }
-            }
-            drawStars(
-                carriedStar = carriedStar, scene = scene,
-                projection = projection,
-                palette = palette,
-                sprites = sprites,
-                buckets = starBuckets,
-                selectedStar = selected,
-                maxVisibleStars = budget.maxVisibleStars,
-                maxHalos = budget.maxHalos,
-                phases = phases,
-                seconds = seconds,
-                zoom = zoom,
-                lowGpu = lowGpu,
-            )
-            if (scene.localDisc) instrument?.invoke(this, camera, true)
-            phenomenonMarkers.clear()
-            staticPhenomena.forEach { event ->
-                with(PhenomenaRenderer) {
-                    drawStaticMarker(
-                        event = event,
+                if (scene.localDisc) {
+                    drawNeighbours(neighbours, camera, neighbourScratch, sprites, palette, opticalShift)
+                    instrument?.invoke(this, camera, false)
+                }
+                with(NebulaLayer) {
+                    draw(
+                        nebulae = nebulae,
                         scene = scene,
                         projection = projection,
                         budget = budget,
                         palette = palette,
+                        shaders = shaders,
+                        night = night,
                         lowGpu = lowGpu,
+                        hitIndex = nebulaHitIndex,
                     )
-                }?.let(phenomenonMarkers::add)
-            }
-            activePhenomenon?.let { event ->
-                with(PhenomenaRenderer) {
-                    render(
-                        event = event,
-                        progress = eventProgress(),
+                }
+                if (scene.localDisc && scene.starAtomIds.isNotEmpty()) {
+                    starlight.draw(this, camera, scene.galaxyExtent[0], seconds, opticalShift)
+                    atmosphere?.draw(this, camera, scene.galaxyExtent[0], seconds, opticalShift)
+                }
+                drawGalaxies(
+                    seconds = seconds,
+                    phases = galaxyPhases,
+                    clouds = clouds,
+                    scene = scene,
+                    projection = projection,
+                    palette = palette,
+                    sprites = sprites,
+                    planes = planes,
+                    discs = discs,
+                    depthOrder = skyDepth.backToFront(projection.galaxyDepth),
+                    occultation = occultation,
+                    frontRail = frontRail,
+                    hairline = hairline,
+                    rim = rim,
+                    penumbra = penumbra,
+                    lowGpu = lowGpu,
+                    armPaths = armPaths,
+                    railPaths = railPaths,
+                    armRadius = armRadius,
+                    armCos = armCos,
+                    armSin = armSin,
+                    yaw = yaw,
+                    pitch = pitch,
+                    zoom = zoom,
+                    targetX = targetX,
+                    targetY = targetY,
+                    targetZ = targetZ,
+                    thinStroke = thinStroke,
+                    pointScratch = pointScratch,
+                    worldScratch = worldScratch,
+                )
+                drawDust(
+                    scene = scene,
+                    projection = projection,
+                    palette = palette,
+                    buckets = dustBuckets,
+                    maxDust = budget.maxDust,
+                )
+                val cameraMoving = moving()
+                if (scene.mode == UniverseSceneMode.FOCUSED) {
+                    drawRelations(
                         scene = scene,
                         projection = projection,
-                        budget = budget,
                         palette = palette,
-                        lowGpu = lowGpu,
+                        strokeWidth = relationStroke,
+                        maxLines = budget.maxLines,
+                        selectedStar = selected,
+                        moving = cameraMoving,
                     )
-                    staticMarker(event, scene, projection)
-                }?.let(phenomenonMarkers::add)
+                }
+                // Memberships stay in the data and archive labels; a star occupies its primary position.
+                if (galaxyPassage != null && galaxyPassage.incoming === scene && !lowGpu) {
+                    galaxyPassage.forEachTrail { x0, y0, x1, y1, intensity ->
+                        val a = Offset(x0, y0)
+                        val b = Offset(x1, y1)
+                        drawLine(palette.accent, a, b, 2.dp.toPx(), alpha = intensity * .16f)
+                        drawLine(palette.ink, a, b, .65.dp.toPx(), alpha = intensity * .54f)
+                    }
+                }
+                drawStars(
+                    carriedStar = carriedStar, scene = scene,
+                    projection = projection,
+                    palette = palette,
+                    sprites = sprites,
+                    buckets = starBuckets,
+                    selectedStar = selected,
+                    maxVisibleStars = budget.maxVisibleStars,
+                    maxHalos = budget.maxHalos,
+                    phases = phases,
+                    seconds = seconds,
+                    zoom = zoom,
+                    lowGpu = lowGpu,
+                )
+                if (scene.localDisc) instrument?.invoke(this, camera, true)
+                phenomenonMarkers.clear()
+                staticPhenomena.forEach { event ->
+                    with(PhenomenaRenderer) {
+                        drawStaticMarker(
+                            event = event,
+                            scene = scene,
+                            projection = projection,
+                            budget = budget,
+                            palette = palette,
+                            lowGpu = lowGpu,
+                        )
+                    }?.let(phenomenonMarkers::add)
+                }
+                activePhenomenon?.let { event ->
+                    with(PhenomenaRenderer) {
+                        render(
+                            event = event,
+                            progress = eventProgress(),
+                            scene = scene,
+                            projection = projection,
+                            budget = budget,
+                            palette = palette,
+                            lowGpu = lowGpu,
+                        )
+                        staticMarker(event, scene, projection)
+                    }?.let(phenomenonMarkers::add)
+                }
+                extinguishVisuals().forEach { visual ->
+                    drawExtinguish(visual, palette)
+                }
+                phenomenaHitIndex?.rebuild(phenomenonMarkers)
             }
-            extinguishVisuals().forEach { visual ->
-                drawExtinguish(visual, palette)
-            }
-            phenomenaHitIndex?.rebuild(phenomenonMarkers)
         }
     }
 
@@ -385,6 +389,7 @@ private fun DrawScope.drawNeighbours(
     scratch: ProjectionScratch,
     sprites: StarSprites,
     palette: UniverseRenderPalette,
+    opticalShift: Offset,
 ) {
     for (other in neighbours) {
         UniverseProjection.projectPoint(
@@ -396,7 +401,7 @@ private fun DrawScope.drawNeighbours(
         )
         val x = scratch.x
         val y = scratch.y
-        if (scratch.depthScale <= 0f || x !in 0f..size.width || y !in 0f..size.height) continue
+        if (scratch.depthScale <= 0f || (x + opticalShift.x) !in 0f..size.width || (y + opticalShift.y) !in 0f..size.height) continue
         val point = Offset(x, y)
         val radius = (other.extent * size.minDimension * .15f * scratch.depthScale)
             .coerceIn(3.dp.toPx(), 30.dp.toPx())

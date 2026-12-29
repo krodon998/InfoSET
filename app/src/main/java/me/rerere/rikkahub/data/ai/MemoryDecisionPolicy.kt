@@ -22,7 +22,7 @@ internal fun memoryStamp(text: String): String =
     }
 
 private val lineBreaks = Regex("""\s+""")
-internal data class LedgerFact(val ref: String, val text: String, val context: String) {
+internal data class LedgerFact(val ref: String, val text: String, val context: String, val sourceProof: String? = null) {
     val cost get() = text.length + 3
 }
 
@@ -48,7 +48,7 @@ internal fun MemoryAtom.ledgerFact(sourceEdges: Set<Pair<String, String>> = empt
     return LedgerFact(key, summary, meta)
 }
 
-internal data class LedgerPage(val basis: String, val refs: List<String>, val coverage: String? = null) {
+internal data class LedgerPage(val basis: String, val refs: List<String>, val coverage: String? = null, val configuration: String? = null) {
     fun resolve(live: Map<String, LedgerFact>) = refs.mapNotNull(live::get).distinctBy { it.text }
 
     // A sibling's Markdown is not evidence. Only currently eligible members of that
@@ -73,7 +73,11 @@ internal fun parseLedger(content: String?): LedgerPage? {
     if (coverage.size > 1) return null
     val stamp = coverage.singleOrNull()?.removePrefix("coverage: ")
     if (stamp != null && (stamp.length != 64 || stamp.any { it !in "0123456789abcdef" })) return null
-    return LedgerPage(basis, refs, stamp)
+    val configLines = lines.filter { it.startsWith("configuration: ") }
+    if (configLines.size > 1) return null
+    val config = configLines.singleOrNull()?.removePrefix("configuration: ")
+    if (config != null && (config.length != 64 || config.any { it !in "0123456789abcdef" })) return null
+    return LedgerPage(basis, refs, stamp, config)
 }
 
 /** A content-only completeness proof, including unselected inputs. No personal text
@@ -99,12 +103,14 @@ internal fun hasCanonicalCoverage(total: LedgerPage, decision: LedgerPage, curre
     total.coverage == current && decision.coverage == current
 
 
-internal fun ledgerDocument(name: String, basis: String, facts: List<LedgerFact>, coverage: String? = null): String = buildString {
+internal fun ledgerDocument(name: String, basis: String, facts: List<LedgerFact>, coverage: String? = null,
+    configuration: String? = null): String = buildString {
     appendLine("---")
     appendLine("kind: memory_selection_v1")
     appendLine("title: " + JsonPrimitive(name.replace(lineBreaks, " ").take(96)))
     appendLine("basis: $basis")
     if (coverage != null) appendLine("coverage: $coverage")
+    if (configuration != null) appendLine("configuration: $configuration")
     appendLine("refs: " + facts.joinToString(",") { it.ref })
     appendLine("---")
     if (facts.isEmpty()) appendLine("本轮没有需要常驻的记录。")
@@ -114,10 +120,10 @@ internal fun ledgerDocument(name: String, basis: String, facts: List<LedgerFact>
 /** Text capacity is editable, but serialization must still fit the existing file limit.
  * Drop lower-priority complete facts instead of slicing evidence or UTF-8. */
 internal fun fitLedgerFile(name: String, basis: String, facts: List<LedgerFact>, budget: Int,
-    coverage: String? = null,
+    coverage: String? = null, configuration: String? = null,
 ): List<LedgerFact> {
     var left = budget
-    var bytes = ledgerDocument(name, basis, emptyList(), coverage).toByteArray().size
+    var bytes = ledgerDocument(name, basis, emptyList(), coverage, configuration).toByteArray().size
     return facts.filter {
         val extra = it.ref.length + 1 + "- ${it.text}\n".toByteArray().size
         if (left < it.cost || bytes + extra > me.rerere.rikkahub.data.model.MemoryFile.MAX_BYTES) false
@@ -140,12 +146,28 @@ internal fun selectedOrdinals(raw: String, count: Int): List<Int> {
 }
 
 @kotlinx.serialization.Serializable
-internal data class LedgerCursor(val basis: String, val through: Int, val refs: List<String>)
+internal data class LedgerCursor(val basis: String, val through: Int, val refs: List<String>, val configuration: String? = null)
+
+/** Opaque receipt for one exact ledger request. Null selection means the
+ * caller cannot know whether a provider accepted the request. No raw text saved. */
+@kotlinx.serialization.Serializable
+internal data class LedgerDispatchReceipt(val requestStamp: String, val selected: List<Int>? = null, val attemptId: String = "",
+    val configuration: String? = null)
+
+@kotlinx.serialization.Serializable
+internal data class ScopedLedgerHold(val key: String, val receipt: LedgerDispatchReceipt, val confirmed: Boolean = false)
+
+internal fun ledgerPageDispatchKey(key: String, basis: String, page: List<LedgerFact>): String =
+    "dispatch/" + memoryStamp(key + "\u0000" + basis + "\u0000" +
+        page.joinToString("\n") { it.ref + "\u0000" + it.context + "\u0000" + it.sourceProof.orEmpty() })
 
 internal interface LedgerResume {
     fun load(key: String): LedgerCursor?
     fun save(key: String, cursor: LedgerCursor)
     fun clear(key: String)
+    fun loadDispatch(key: String): LedgerDispatchReceipt? = null
+    fun saveDispatch(key: String, receipt: LedgerDispatchReceipt) = Unit
+    fun clearDispatch(key: String) = Unit
 }
 
 // A review turn owns one model page across *all* ledgers and the final decision.
@@ -234,4 +256,28 @@ internal fun List<MemoryAtom>.memoryPages(): List<List<MemoryAtom>> = buildList 
         page.add(atom)
     }
     if (page.isNotEmpty()) add(page)
+}
+
+/** Only the drift assignment stage may use this planner. Extraction, review, ledger
+ * and dream pages retain their established material boundaries and semantics. */
+internal fun List<MemoryAtom>.driftBatchPlan(
+    models: List<me.rerere.ai.provider.Model>, fixedInputTokens: Int = 12_000,
+): DriftBatchPlan<MemoryAtom> = planDriftBatches(
+    this, DriftBatchLimits.fromModels(models.map { it.contextLength to it.maxOutputTokens }, fixedInputTokens),
+) { atom ->
+    // Match the bounded projection in MemoryConsolidator; add conservative space
+    // for membership, time provenance, delimiters, and IDs in assignment arguments.
+    val statement = atom.statement.take(900)
+    val quote = atom.reviewEvidence().orEmpty()
+    val metadata = listOf(atom.id, atom.sourceRef.orEmpty().take(128), atom.topic.orEmpty().take(64),
+        atom.tags.joinToString().take(160)).sumOf(ContextComposer::estimateTextTokens)
+    val ids = ContextComposer.estimateTextTokens(atom.id)
+    DriftAtomDemand(
+        inputTokens = 160 + metadata + ContextComposer.estimateTextTokens(statement) +
+            ContextComposer.estimateTextTokens(quote),
+        outputTokens = 112 + ids * 2,
+        receiptTokens = 96 + ids,
+        legacyMaterial = minOf(900, atom.statement.length) +
+            minOf(MAX_ATOM_EVIDENCE, atom.sourceExcerpt.orEmpty().length) + 640,
+    )
 }

@@ -106,9 +106,13 @@ internal data class MemoryLimits(
     // Serialization compatibility: former task field is now a soft daily goal.
     val task: Long = 1_000_000,
     val prices: Map<String, MemoryPrice> = emptyMap(),
+    // Explicit local campaign for ALL memory stages, spanning midnight and restarts.
+    val roundId: String? = null,
+    val roundCeiling: Long = 2_000_000,
 ) {
+    val anyCeiling get() = enabled || roundId != null
     val dailyGoal get() = task.coerceAtMost(daily)
-    fun validate() { require(task in 0..daily && daily in 0..1_000_000_000_000L) { "每日目标不得超过停发上限" } }
+    fun validate() { require(roundCeiling in 0..1_000_000_000_000L); require(task in 0..daily && daily in 0..1_000_000_000_000L) { "每日目标不得超过停发上限" } }
 }
 
 @Serializable
@@ -120,7 +124,25 @@ internal data class MemoryCharge(
     val pricing: MemoryCostPolicy = MemoryCostPolicy(),
     val writes30m: Int? = null, val writes12h: Int? = null, val writeTotal: Int? = null,
     val serviceTier: String? = null, val cacheEvidenceComplete: Boolean? = null,
+    // Distinguish known zero cached input from an omitted provider read receipt.
+    val cacheReadReported: Boolean? = null,
+    val roundId: String? = null,
+    // Old "费率待核" could also describe a failed response. Do not infer completion.
+    val responseCompleted: Boolean? = null,
+    // User acknowledged the unpriced historical charge before a new round.
+    // Its real cost remains unknown, not zero, and the receipt stays intact.
+    val acknowledgedBeforeRound: String? = null,
 ) {
+    val eligibleHistoricalUnknown get() = acknowledgedBeforeRound == null && counted == null &&
+        (status == "未定价" && responseCompleted != false || status == "费率待核" && responseCompleted == true) &&
+        estimate == null && input != null && input > 0 && output != null && output > 0 &&
+        (hits == null || hits in 0..input) && (reasoning == null || reasoning in 0..output) &&
+        (writeTotal == null || writeTotal >= 0) && (writes30m == null || writes30m >= 0) &&
+        (writes12h == null || writes12h >= 0) && (hits ?: 0).toLong() + (writeTotal ?: 0) <= input &&
+        (hits ?: 0).toLong() + (writes30m ?: 0) + (writes12h ?: 0) <= input &&
+        (writeTotal == null || (writes30m ?: 0).toLong() + (writes12h ?: 0) <= writeTotal) &&
+        (writeTotal == null || writes30m == null || writes12h == null || writes30m.toLong() + writes12h == writeTotal.toLong())
+    val carriesBudgetHold get() = unresolved && acknowledgedBeforeRound == null
     val counted get() = when {
         status == "费率待核" -> null
         unresolved -> listOfNotNull(estimate, reserved).maxOrNull()
@@ -136,12 +158,28 @@ internal data class MemorySpending(
     val limits: MemoryLimits = MemoryLimits(),
     val charges: List<MemoryCharge> = emptyList(),
 ) {
+    fun dailyBudgetRows(day: String) = charges.filter { it.day == day || it.carriesBudgetHold }
+    fun roundBudgetRows(round: String) = charges.filter { it.roundId == round || it.carriesBudgetHold }
+
+    /** Only an explicitly chosen NEW round can separate eligible old unknown
+     * amounts. Same-day charges still count under an enabled daily cap. No
+     * existing round, pending charge, receipt, or real estimate is reset. */
+    fun startRoundAcknowledgingUnknown(ids: Set<String>, newRound: String): MemorySpending {
+        require(ids.isNotEmpty() && newRound.isNotBlank())
+        check(limits.roundId == null && charges.none { it.roundId == newRound || it.acknowledgedBeforeRound == newRound })
+        val rows = charges.filter { it.id in ids }
+        check(rows.size == ids.size && rows.all { it.eligibleHistoricalUnknown })
+        return copy(limits = limits.copy(roundId = newRound), charges = charges.map {
+            if (it.id in ids) it.copy(acknowledgedBeforeRound = newRound) else it
+        })
+    }
+
     fun reserve(request: MemoryCharge): MemorySpending {
         if (limits.paused) throw MemoryBudgetStop("记忆模型请求已暂停")
         check(charges.none { it.id == request.id })
         // Outstanding holds and unknown charges cannot disappear at a date rollover.
-        val today = charges.filter { it.day == request.day || it.unresolved }
-        if (limits.enabled) {
+        val today = dailyBudgetRows(request.day)
+        if (limits.anyCeiling) {
             val amount = request.reserved ?: throw MemoryBudgetStop("请先填写当前记忆模型的人民币单价")
             fun fits(rows: List<MemoryCharge>, ceiling: Long): Boolean {
                 var left = ceiling
@@ -152,9 +190,13 @@ internal data class MemorySpending(
                 }
                 return amount <= left
             }
-            if (!fits(today, limits.daily)) throw MemoryBudgetStop("本次预留将超过今日记忆预算")
+            if (limits.enabled && !fits(today, limits.daily)) throw MemoryBudgetStop("本次预留将超过今日记忆预算")
+            limits.roundId?.let { round ->
+                if (!fits(roundBudgetRows(round), limits.roundCeiling))
+                    throw MemoryBudgetStop("本次预留将超过这轮跨日总预算；进度保留，不发送。")
+            }
         }
-        return copy(charges = charges + request)
+        return copy(charges = charges + request.copy(roundId = limits.roundId))
     }
 
     /** Recover process-death reservations without releasing possibly billed work. */
@@ -166,7 +208,7 @@ internal data class MemorySpending(
     }
 
     fun retainSince(earliest: String): MemorySpending =
-        copy(charges = charges.filter { it.day >= earliest || it.unresolved })
+        copy(charges = charges.filter { it.day >= earliest || it.unresolved || it.acknowledgedBeforeRound != null || (limits.roundId != null && it.roundId == limits.roundId) })
 
     fun finish(id: String, prompt: Int?, output: Int?, hits: Int?, reasoning: Int?, failed: Boolean,
         writeTotal: Int? = null, writes30m: Int? = null, writes12h: Int? = null,
@@ -201,6 +243,7 @@ internal data class MemorySpending(
             row.copy(input = prompt, output = output, hits = hits, reasoning = reasoning, estimate = charge,
                 writes30m = writes30m, writes12h = writes12h, writeTotal = writeTotal, serviceTier = serviceTier,
                 cacheEvidenceComplete = readReported == true && (!policy.explicitWrite || verifiedTtl && writeReported == true),
+                cacheReadReported = readReported, responseCompleted = !failed,
                 status = when {
                     unknownRate -> "费率待核"
                     failed -> "失败待核"

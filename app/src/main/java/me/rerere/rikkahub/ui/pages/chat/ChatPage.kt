@@ -1350,6 +1350,11 @@ private fun ChatPageContent(
                     visible = compressionOpen,
                     insets = innerPadding,
                     event = compressionEvent,
+                    backgroundLandings = vm.backgroundCheckpointLandings,
+                    viewportSignature = {
+                        val first = chatListState.layoutInfo.visibleItemsInfo.firstOrNull()
+                        Triple(first?.key, first?.offset, chatListState.isScrollInProgress)
+                    },
                     reduceMotion = systemReducedMotion(),
                     composerWidth = composerWidth.value,
                     usage = used,

@@ -13,8 +13,15 @@ class RecallIntent internal constructor(query: String, val excludedWindows: Set<
     private val topics = concepts(phrases)
     val explicit = lookup.containsMatchIn(prompt) && !refusal.containsMatchIn(prompt)
     val declinesMemory = refusal.containsMatchIn(prompt)
+    // A two-character place/name in a direct follow-up is still a concrete
+    // search key, unlike a bare affectionate/distress cue. This exception only
+    // enables an exact local match with the ordinary short-query budget.
+    private val shortEntity = entityFollowup.matchEntire(prompt.trim())?.groupValues?.get(1)
+        ?.takeIf { entity -> phrases.singleOrNull() == entity && !genericKey.matches(entity) &&
+            !socialCue.matches(entity) && sensitivity(prompt) == 0 && !restricted(prompt) }
+    internal val localEntityOnly: Boolean get() = shortEntity != null
     val quiet = declinesMemory || keys.isEmpty() ||
-        (topics.isEmpty() && keys.size < 2 && !explicit && phrases.none { it.length >= 4 })
+        (topics.isEmpty() && keys.size < 2 && !explicit && shortEntity == null && phrases.none { it.length >= 4 })
     val short = prompt.count { it.isLetterOrDigit() } <= 10
     val limit = when { quiet -> 0; short -> 1; explicit -> 6; else -> 3 }
     val budget = when { quiet -> 0; short -> 192; explicit -> 1152; else -> 640 }
@@ -37,25 +44,40 @@ class RecallIntent internal constructor(query: String, val excludedWindows: Set<
 
     fun sensitive(text: String) = sensitivity(text) != 0 || restricted(text)
 
+    // A native CHAT source is exactly two opaque UUIDs. Some valid UUIDs
+    // happen to contain a Luhn-valid digit run; the locator is not a card
+    // quoted in the conversation. Free-form/imported references remain text.
+    // Actual archived-window and source permissions are separate checks.
+    private fun sourceText(atom: MemoryAtom): String? {
+        val ref = atom.sourceRef ?: return null
+        return if (atom.sourceKind == "CHAT" && nativeChatLocator.matches(ref)) null else ref
+    }
+
+    private fun blockedWindow(atom: MemoryAtom): Boolean =
+        atom.sourceRef?.substringBefore('#')?.lowercase() in excludedWindows
+
     fun accepts(atom: MemoryAtom): Boolean {
-        if (quiet || atom.sourceRef?.substringBefore('#') in excludedWindows) return false
-        val meta = listOfNotNull(atom.sourceKind, atom.sourceRef, atom.topic, atom.event, atom.reflection,
+        if (quiet || blockedWindow(atom)) return false
+        val meta = listOfNotNull(atom.sourceKind, sourceText(atom), atom.topic, atom.event, atom.reflection,
             atom.change, atom.tags.joinToString(" "), atom.sourceExcerpt, atom.place, atom.people.joinToString(" ")).joinToString(" ")
         return visible(atom.statement, meta) && (explicit || atom.negativeFeedbackCount <= atom.positiveFeedbackCount)
     }
 
     fun maintenanceRestricted(text: String) = restricted(text)
-    fun maintenanceRestricted(atom: MemoryAtom) = atom.sourceRef?.substringBefore('#') in excludedWindows ||
-        listOfNotNull(atom.statement, atom.sourceKind, atom.sourceRef, atom.place, atom.people.joinToString(" "),
+    fun maintenanceRestricted(atom: MemoryAtom) = blockedWindow(atom) ||
+        listOfNotNull(atom.statement, atom.sourceKind, sourceText(atom), atom.place, atom.people.joinToString(" "),
             atom.sourceExcerpt, atom.topic, atom.reflection, atom.change, atom.event, atom.tags.joinToString(" ")).any(::restricted)
 
-    fun personal(atom: MemoryAtom) = atom.sourceRef?.substringBefore('#') in excludedWindows ||
-        listOfNotNull(atom.statement, atom.sourceKind, atom.sourceRef, atom.place, atom.people.joinToString(" "),
+    fun personal(atom: MemoryAtom) = blockedWindow(atom) ||
+        listOfNotNull(atom.statement, atom.sourceKind, sourceText(atom), atom.place, atom.people.joinToString(" "),
         atom.sourceExcerpt, atom.topic, atom.reflection, atom.change, atom.event, atom.tags.joinToString(" ")).any(::sensitive)
 
     fun relevance(text: String): Double {
         if (quiet) return 0.0
         val parts = tokens(text.take(3200).lowercase())
+        if (shortEntity != null) return if (parts.any { part ->
+                if (shortEntity.first().code < 128) part == shortEntity else shortEntity in part
+            }) 1.0 else 0.0
         val evidence = grams(parts)
         if (evidence.isEmpty()) return 0.0
         val shared = keys.count { it in evidence }
@@ -85,7 +107,7 @@ class RecallIntent internal constructor(query: String, val excludedWindows: Set<
             atom.tags.joinToString(" ").takeIf { it.isNotBlank() },
         ).joinToString(" ")
         val structured = relevance(metadata)
-        return maxOf(statement, structured * .72)
+        return maxOf(statement, structured * (if (localEntityOnly) .85 else .72))
     }
 
     fun recency(time: Long?, now: Long): Double {
@@ -97,6 +119,8 @@ class RecallIntent internal constructor(query: String, val excludedWindows: Set<
 
     companion object {
         private val lookup = Regex("记得|回忆|还记|查找|查一查|查一下|以前|上次|之前|当初|原话|历史|当时|那次|曾经|哪天|上个窗|最早|recall|remember|previous")
+        private val entityFollowup = Regex("""^([\u3400-\u9fff]{2,7}?|[a-z0-9_]{2,7}?)(?:(?:呢|怎么样|如何)[？?。！!…\s]*|[？?]+)$""")
+        private val socialCue = Regex("抱抱|亲亲|啵啵|戳戳|谢谢|晚安|早安|你好|再见|哈哈|好呀|好吗|好吧")
         // Only explicit anaphoric follow-ups can borrow a nearby topic. Affection,
         // acknowledgments and bare distress cues must not inherit old topics.
         private val referent = Regex("^(?:那|这个|那个|这件事|那件事|这件|那件|它|那项|这项)(?:呢|怎么办|怎么样|是什么|如何|还有吗|怎么处理)?[？?。！!…\\s]*$")
@@ -116,11 +140,13 @@ class RecallIntent internal constructor(query: String, val excludedWindows: Set<
         private val refusal = Regex("不要.{0,4}(回忆|提起|召回|引用)|别.{0,3}(提起|回忆|召回)|只看(这条|当前)|不引用")
         private val archivedSummary = Regex("""(?i)已归档旁支|归档旁支摘要|旁支归档摘要|<archived_branch|<branch_join|archived_branch_summary""")
         private val windowId = Regex("""(?i)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}""")
+        private val nativeChatLocator = Regex("""(?i)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}#[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}""")
         private val secret = Regex("""(?i)private|vault|secret|password|api[_ -]?key|sk-[\w-]{10,}|私密|隐私|私藏|密钥|密码|身份证|验证码|仅自己|私有日记|隐藏日记""")
         private val intimate = Regex("(?i)成人|性欲|性行为|性事|做爱|性交|色情|性爱|亲热|调教|情趣|高潮|亲密行为|口交|自慰|阴茎|阴道|乳房|插入身体|操你|操我|湿了|裸照|床事|情欲|情色|色情|口交|做了爱|性癖|性幻想|性器官|私处|情趣玩具|调情记录|\\bsex\\b|nsfw|erotic|18\\+|r18")
         private val fragile = Regex("(?i)脆弱|崩溃|情绪低落|伤心|难过|痛苦|不安|绝望|抑郁|哭|委屈|自卑|自残|伤害自己|自杀|创伤|焦虑|吃醋|嫉妒|被抛弃|害怕失去|不爱我|反复确认爱|自我厌恶|嫌弃我|失去你|受伤经历|噩梦|失恋|想离开|安全感|呜呜|trauma|depress|grief")
+        private val technicalCrash = Regex("(?i)(?:应用程序|应用|软件|程序|客户端|进程|服务端|服务器|浏览器|操作系统|安卓|Android|App)(?:突然|意外|发生|频繁|反复)?崩溃")
         private fun sensitivity(s: String) = (if (intimate.containsMatchIn(s)) 1 else 0) or
-            (if (fragile.containsMatchIn(s)) 2 else 0)
+            (if (fragile.containsMatchIn(technicalCrash.replace(s, " "))) 2 else 0)
         private val filler = Regex("""这个|那个|这些|那些|这么|那么|现在|什么|怎么|为什么|如何|就是|还是|可以|是不是|真的|已经|一个|一下|一点|一些|有没有|我们|你们|他们|今天|昨天|觉得|知道|需要|想要|很差|好差|糟糕|东西|事情|有点|问题|老公|老婆|宝宝|亲爱|测试|哈哈+|呜+|嗯+|啊+|[的了吧呀吗呢嘛哦唔我你他她它还很又就也在和把是都]|(?:\b(?:the|and|this|that|test|you|your|what|have|with|about|please|from|are|our|was|how|for)\b)""")
         private val word = Regex("""[\u3400-\u9fff]{2,}|[a-z0-9_]{2,}""")
         private val genericKey = Regex("创建|新建|新增|添加|失败|报错|错误|异常|喜欢|偏好|爱好|喜爱|讨厌|合并|重复|去重|更新|修改|create|error|exception|merge")
@@ -183,7 +209,7 @@ internal fun vectorCandidates(
     query: String, rows: List<MemoryAtom>, excludedWindows: Set<String> = emptySet(),
 ): List<MemoryAtom> {
     val focus = RecallIntent(query, excludedWindows)
-    if (focus.quiet || focus.sensitive(query)) return emptyList()
+    if (focus.quiet || focus.localEntityOnly || focus.sensitive(query)) return emptyList()
     val candidates = rows.asSequence().filter {
         it.state != me.rerere.rikkahub.data.model.MemoryAtomState.TOMBSTONED &&
             it.statement.isNotBlank() && focus.accepts(it) && !focus.personal(it)

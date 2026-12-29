@@ -69,6 +69,7 @@ import me.rerere.common.http.jsonPrimitiveOrNull
 import me.rerere.common.http.sse.newEventSource
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
+import me.rerere.ai.provider.MemorySingleDispatch
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -97,6 +98,7 @@ class ResponseAPI(
     private val client: OkHttpClient,
     private val keyRoulette: KeyRoulette = KeyRoulette.default()
 ) : OpenAIImpl {
+    private val memoryTransport by lazy { MemorySingleDispatch.create(client) }
     override suspend fun generateText(
         providerSetting: ProviderSetting.OpenAI,
         messages: List<UIMessage>,
@@ -149,12 +151,13 @@ class ResponseAPI(
         // await() waits for the response headers; reading the body can still block.
         // Invalidate old evidence before a new real dispatch, including failures and misses.
         if (endpoint.cacheObservationProvider != null) params.sessionId?.let(PromptCacheReadObservations::clearWindow)
-        client.newCall(request).await().use { response ->
+        (if (params.singleDispatch) memoryTransport else client).newCall(request).await().use { response ->
             if (!response.isSuccessful) {
                 if (protectedPayload) throw java.io.IOException("Provider request failed (${response.code})")
                 throw Exception("Failed to get response: ${response.code} ${response.body.string()}")
             }
 
+            runCatching { params.wirePrefixCapture?.observe(requestBody, request, response.request) }
             val bodyStr = response.body.string()
             if (!suppressLogging) Log.i(TAG, "generateText: $bodyStr")
             val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
@@ -210,6 +213,10 @@ class ResponseAPI(
         }
 
         val listener = object : EventSourceListener() {
+            override fun onOpen(eventSource: EventSource, response: Response) {
+                runCatching { params.wirePrefixCapture?.observe(requestBody, request, response.request) }
+            }
+
             override fun onEvent(
                 eventSource: EventSource,
                 id: String?,
@@ -259,7 +266,7 @@ class ResponseAPI(
         }
 
         if (endpoint.cacheObservationProvider != null) params.sessionId?.let(PromptCacheReadObservations::clearWindow)
-        val eventSource = client.newEventSource(request, listener)
+        val eventSource = (if (params.singleDispatch) memoryTransport else client).newEventSource(request, listener)
 
         awaitClose {
             println("[awaitClose] 关闭eventSource ")

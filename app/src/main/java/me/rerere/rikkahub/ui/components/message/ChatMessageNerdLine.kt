@@ -185,8 +185,8 @@ private fun UsageDetails(stats: NerdStats, contextLength: Int?) {
         UsageDetailRow(scopeLabel + "输入", stats.lastUsage.promptTokens.exact())
         stats.lastUsage.cacheUsage()?.let { cache ->
             UsageDetailRow(scopeLabel + "缓存命中率", cache.hitRate ?: "未完整报告")
-            UsageDetailRow(scopeLabel + "缓存读取", if (cache.readReported == true) cache.read.exact() else cache.read.exact() + "（已知计数；完整性未知）")
-            UsageDetailRow(scopeLabel + "缓存写入", if (cache.writeReported == true) cache.written.exact() else cache.written.exact() + "（已知计数；完整性未知）")
+            UsageDetailRow(scopeLabel + "缓存读取", cacheCountLabel(cache.read, cache.readReported))
+            UsageDetailRow(scopeLabel + "缓存写入", cacheCountLabel(cache.written, cache.writeReported))
             cache.ordinary?.let { UsageDetailRow(scopeLabel + "普通输入", it.exact()) }
         }
         if (stats.lastUsage.cacheUsage() == null) UsageDetailRow(scopeLabel + "缓存", "无可确认回执")
@@ -204,8 +204,8 @@ private fun UsageDetails(stats: NerdStats, contextLength: Int?) {
             UsageDetailRow(stringResource(R.string.chat_message_usage_total_input), total.promptTokens.exact())
             total.cacheUsage()?.let { cache ->
                 UsageDetailRow("累计缓存命中率", cache.hitRate ?: "部分请求未报告")
-                UsageDetailRow(stringResource(R.string.chat_message_usage_total_cached), cache.read.exact() + if (cache.readReported == true) "" else "（已知计数）")
-                UsageDetailRow("累计缓存写入", cache.written.exact() + if (cache.writeReported == true) "" else "（已知计数）")
+                UsageDetailRow(stringResource(R.string.chat_message_usage_total_cached), cacheCountLabel(cache.read, cache.readReported))
+                UsageDetailRow("累计缓存写入", cacheCountLabel(cache.written, cache.writeReported))
                 cache.ordinary?.let { UsageDetailRow("累计普通输入", it.exact()) }
             }
             UsageDetailRow(stringResource(R.string.chat_message_usage_total_output), total.completionTokens.exact())
@@ -251,8 +251,8 @@ private fun AttemptDetails(index: Int, attempt: RuntimeModelAttemptDetail) {
         UsageDetailRow("输入 / 输出", "${usage.promptTokens.exact()} / ${usage.completionTokens.exact()}")
         usage.cacheUsage()?.let { receipt ->
             UsageDetailRow("缓存命中率", receipt.hitRate ?: "未完整报告")
-            UsageDetailRow("Cache read", receipt.read.exact() + if (receipt.readReported == true) "" else "（已知计数）")
-            UsageDetailRow("Cache write", receipt.written.exact() + if (receipt.writeReported == true) "" else "（已知计数）")
+            UsageDetailRow("Cache read", cacheCountLabel(receipt.read, receipt.readReported))
+            UsageDetailRow("Cache write", cacheCountLabel(receipt.written, receipt.writeReported))
         } ?: UsageDetailRow("缓存", "无可确认回执")
         UsageDetailRow("实际服务层级", usage.serviceTier ?: "未回传")
         usage.cacheWriteTtlUsage?.let { split ->
@@ -262,22 +262,49 @@ private fun AttemptDetails(index: Int, attempt: RuntimeModelAttemptDetail) {
     }
     if (attempt.usage == null) UsageDetailRow("用量回执", if (attempt.finishedAt == null) "等待" else "未回传；价格未知")
     attempt.usage?.let { fact ->
-        fact.prefixRelation?.let { relation ->
+        fact.prefixRelation?.let { encoded ->
+            val fields = encoded.split('/')
+            val wire = fields.size == 4 && fields[0] == "WIRE"
+            val relation = if (wire) fields[1] else encoded
+            if (wire) {
+                UsageDetailRow("实际接口", when (fields[2]) {
+                    "CHATGPT_RESPONSES" -> "ChatGPT 登录 · 官方 Responses API"
+                    "OPENAI_RESPONSES" -> "API Key · 官方 Responses API"
+                    "DEEPSEEK_CHAT" -> "DeepSeek 官方 Chat Completions"
+                    else -> "兼容或其他接口"
+                })
+                UsageDetailRow("实际发送缓存设置", when (fields[3]) {
+                    "EXPLICIT_12H_SENT" -> "显式 12 小时（已发送；非命中回执）"
+                    "EXPLICIT_30M_SENT" -> "显式 30 分钟（已发送；非命中回执）"
+                    "EXPLICIT_MIXED_SENT" -> "显式 30 分钟 + 12 小时（已发送）"
+                    "EXPLICIT_NO_BREAKPOINT_SENT" -> "显式模式（无写入断点）"
+                    "DEEPSEEK_AUTOMATIC" -> "DeepSeek 默认自动缓存"
+                    "API_DEFAULT" -> "官方 API 默认；服务端实际时长未回传"
+                    "OTHER_OPTIONS_SENT" -> "已发送其他缓存参数；能力/时长未确认"
+                    else -> "未发送可核验的显式时长；此线路默认时长未知"
+                })
+            }
             UsageDetailRow("前缀比较", when (relation) {
                 "FIRST_OR_PROCESS_RESTART" -> "首次或进程重启，暂无基线"
                 "SAME_TURN" -> "同轮请求"
                 "CROSS_TURN" -> "跨轮请求"
-                "ROUTE_CHANGED" -> "模型或 Provider 已变；不可直接比较"
+                "ROUTE_CHANGED" -> "实际模型、接口或凭据变更；不可比较"
+                "ACTUAL_MODEL_UNKNOWN" -> "实际模型未回传，不比较"
                 else -> "轮次不可确认"
             })
             fact.prefixSameSegment?.let { UsageDetailRow("Context segment 比较", if (it) "相同" else "不同") }
             fact.prefixCommonChars?.let { common ->
-                UsageDetailRow("本地相同前缀", "至少 " + common.exact() + " 字符 / 前次 " + (fact.prefixPreviousChars?.exact() ?: "未知"))
+                UsageDetailRow(if (wire) "实际请求相同文本前缀" else "本地相同前缀", "至少 " + common.exact() + " 字符 / 前次 " + (fact.prefixPreviousChars?.exact() ?: "未知"))
             }
             fact.prefixCurrentChars?.let { UsageDetailRow("本地请求文本字符数", it.exact()) }
             fact.prefixChangeKind?.let { UsageDetailRow("首次差异", it.prefixChangeLabel()) }
             fact.prefixSameTools?.let { UsageDetailRow("工具定义比较", if (it) "相同" else "已变") }
-            UsageDetailRow("比较边界", if (fact.prefixLimited == true) "仅限本地投影（有限采样或自定义请求体）" else "仅限本地投影；非供应商缓存 token")
+            UsageDetailRow("比较边界", when {
+                wire && fact.prefixLimited == true -> "实际序列化文本，达到采样上限；非供应商缓存 token"
+                wire -> "实际序列化文本字符，工具独立核对；非供应商缓存 token"
+                fact.prefixLimited == true -> "历史本地投影，仅有限采样"
+                else -> "历史本地投影；非实际请求"
+            })
         }
     }
     UsageDetailRow("Billing source", attempt.billingSource.displayName())
@@ -553,6 +580,8 @@ private fun String.contextBlockLabel(): String = when (this) {
 }
 
 private fun String.prefixChangeLabel(): String = when (this) {
+    "TOOLS_CHANGED" -> "工具定义变化（可能影响此前缀）"
+    "REQUEST_OPTIONS" -> "模型请求参数或缓存键变化"
     "SYSTEM" -> "系统前缀"
     "DEVELOPER" -> "开发规则"
     "CHECKPOINT" -> "压缩检查点"
@@ -565,7 +594,13 @@ private fun String.prefixChangeLabel(): String = when (this) {
     "RUNTIME_STATE" -> "运行状态"
     "APPENDED" -> "仅追加"
     "REMOVED_SUFFIX" -> "末尾缩短"
-    "IDENTICAL" -> "投影一致"
+    "IDENTICAL" -> "比较范围一致"
     "LIMIT_REACHED" -> "达到比较上限"
     else -> "其他内容"
+}
+
+private fun cacheCountLabel(count: Int, reported: Boolean?): String = when {
+    reported == true -> count.exact()
+    count > 0 -> count.exact() + "（已知部分；完整性未知）"
+    else -> "未回传"
 }

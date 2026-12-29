@@ -51,6 +51,11 @@ class MemoryMeter(context: Context) {
         it.reconcile(id, micros)
     }
 
+    internal suspend fun startRoundAcknowledgingUnknown(ids: Set<String>) = change {
+        check(ids.none(active::contains)) { "请求仍在进行" }
+        it.startRoundAcknowledgingUnknown(ids, UUID.randomUUID().toString())
+    }
+
     internal suspend fun before(
         task: String, stage: String, model: String, prompt: Int, max: Int,
         pricing: MemoryCostPolicy = MemoryCostPolicy(),
@@ -80,7 +85,7 @@ class MemoryMeter(context: Context) {
     }
 
     internal suspend fun bounded(params: TextGenerationParams, provider: ProviderSetting): TextGenerationParams {
-        if (!load().limits.enabled) return params
+        if (!load().limits.anyCeiling) return params
         val max = minOf(params.maxTokens?.takeIf { it > 0 } ?: 8192,
             params.model.maxOutputTokens?.takeIf { it > 0 } ?: 8192)
         val capped = params.enforceOutputTokenCap(provider, max, requireVerifiedTransport = true)

@@ -197,6 +197,8 @@ class ReadingRepository(
     /** Permission and edition existence only; do not open the book merely to share its pointer. */
     suspend fun canShareReference(id: String, version: Int, actorId: String): Boolean = db.withTransaction {
         if (id.isBlank() || version <= 0 || actorId.isBlank()) return@withTransaction false
+        if (db.objectReferenceDao().getSourceState(InfoSetObjectTypes.READING_APP,
+                InfoSetObjectTypes.READING_ITEM, id) != null) return@withTransaction false
         val row = dao.getItem(id) ?: return@withTransaction false
         if (listOf(INFOSET_USER_ACTOR_ID, actorId).distinct().any { actor ->
                 dao.groupMembers(removedReadingGroupId(actor)).any { it.readingItemId == id }

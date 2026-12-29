@@ -61,6 +61,7 @@ import me.rerere.common.http.jsonPrimitiveOrNull
 import me.rerere.common.http.sse.newEventSource
 import me.rerere.common.http.stringOrNull
 import okhttp3.MediaType.Companion.toMediaType
+import me.rerere.ai.provider.MemorySingleDispatch
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -96,6 +97,7 @@ internal class InteractionsAPI(
     private val client: OkHttpClient,
     private val authorize: suspend (ProviderSetting.Google, Request) -> Request = { _, request -> request },
 ) {
+    private val memoryTransport by lazy { MemorySingleDispatch.create(client) }
     suspend fun generateText(
         providerSetting: ProviderSetting.Google,
         messages: List<UIMessage>,
@@ -105,7 +107,7 @@ internal class InteractionsAPI(
         val request = buildRequest(providerSetting, params, requestBody)
 
         // await() waits for the response headers; reading the body can still block.
-        client.newCall(request).await().use { response ->
+        (if (params.singleDispatch) memoryTransport else client).newCall(request).await().use { response ->
             if (!response.isSuccessful) {
                 throw Exception("Failed to get response: ${response.code} ${response.body.string()}")
             }
@@ -175,7 +177,7 @@ internal class InteractionsAPI(
             }
         }
 
-        val eventSource = client.newEventSource(request, listener)
+        val eventSource = (if (params.singleDispatch) memoryTransport else client).newEventSource(request, listener)
 
         awaitClose {
             eventSource.cancel()

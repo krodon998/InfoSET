@@ -5,12 +5,15 @@ import me.rerere.rikkahub.data.ai.galaxyLedgerPath
 import me.rerere.rikkahub.data.ai.ledgerDocument
 import me.rerere.rikkahub.data.ai.ledgerFact
 import me.rerere.rikkahub.data.repository.MemoryRepository
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.isEnabled
 import android.content.Intent
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
@@ -438,6 +441,132 @@ class DotPreviewMemoryJourneyTest {
         open(hasTestTag("memory.record.face"))
         await(hasTestTag("memory.record.lyrics"))
         frame("v81-lyrics")
+    }
+
+    /** Both directions go through the player's actual mode control, not a mocked sky. */
+    @Test fun v1252OrbitAndArchive() = withMemory(recordDemo = true, isolate = true) { scenario, f ->
+        val canvas = compose.onNode(hasTestTag("memory.galaxy.canvas"))
+        compose.assertGalaxyOverview(f.galaxyCount)
+        compose.awaitUniverseFrame()
+        fun orbit(x: Float, y: Float) = canvas.performTouchInput {
+            val start = androidx.compose.ui.geometry.Offset(width * .50f, height * .30f)
+            swipe(start, start + androidx.compose.ui.geometry.Offset(width * x, height * y), 310L)
+        }
+        orbit(.18f, 0f)
+        orbit(0f, -.08f)
+        compose.assertGalaxyOverview(f.galaxyCount)
+        val galaxy = hasTestTag("memory.universe.semantic.galaxy/" + f.galaxy)
+        compose.onNode(galaxy).performSemanticsAction(SemanticsActions.OnClick)
+        val detail = hasTestTag("memory.galaxy.focused.name") and hasText(f.name)
+        await(detail)
+        settle()
+        // Even after the record moves left and up for the stylus, the view and drag
+        // surface must still reach the physical right edge.
+        val screen = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        val view = canvas.fetchSemanticsNode().boundsInRoot
+        check(kotlin.math.abs(view.right - screen.right) < 2f) { "clipped sky: view=$view root=$screen" }
+        // The nucleus itself is supposed to stay still. Follow the surrounding named
+        // stars instead (their concrete IDs are generated for this isolated test run).
+        val atoms = SemanticsMatcher("visible record stars") { node ->
+            node.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("memory.universe.semantic.atom/") == true
+        }
+        await(atoms)
+        fun stars() = compose.onAllNodes(atoms).fetchSemanticsNodes().associate {
+            it.config[SemanticsProperties.TestTag] to it.boundsInRoot.center
+        }
+        fun moved(a: Map<String, androidx.compose.ui.geometry.Offset>, b: Map<String, androidx.compose.ui.geometry.Offset>) =
+            a.any { (id, pos) -> b[id]?.let { (it - pos).getDistance() > 2f } == true }
+        val before = stars()
+        orbit(-.18f, 0f)
+        compose.awaitUniverseFrame()
+        val yawed = stars()
+        orbit(0f, .10f)
+        compose.awaitUniverseFrame()
+        check(moved(before, yawed) && moved(yawed, stars())) { "The surrounding stars did not respond to both axes" }
+        compose.onNode(detail).assertIsDisplayed()
+        frame("v1252-record-edge")
+        open(hasContentDescription("返回全部星系") and hasClickAction())
+        compose.assertGalaxyOverview(f.galaxyCount)
+        val toPaper = hasTestTag("memory.mode.archive") and hasClickAction()
+        val toSky = hasTestTag("memory.mode.sky") and hasClickAction()
+        fun position(tag: SemanticsMatcher) = compose.onNode(tag).fetchSemanticsNode().boundsInRoot.center.y
+        val bottom = position(toPaper)
+        compose.mainClock.autoAdvance = false
+        try {
+            fun sample(action: SemanticsMatcher, incoming: SemanticsMatcher, name: String): Float {
+                val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+                fun samplePixels(input: android.graphics.Bitmap): android.graphics.Bitmap {
+                    val small = android.graphics.Bitmap.createScaledBitmap(input, 90, 180, true)
+                    return try { small.copy(android.graphics.Bitmap.Config.ARGB_8888, false) }
+                    finally { if (small !== input) small.recycle() }
+                }
+                val initial = requireNotNull(automation.takeScreenshot())
+                val before = try { samplePixels(initial) } finally { initial.recycle() }
+                compose.onNode(action).performSemanticsAction(SemanticsActions.OnClick)
+                compose.mainClock.advanceTimeBy(208L)
+                compose.waitForIdle()
+                val mark = position(incoming)
+                // A Compose layout acknowledgement isn't a SurfaceFlinger presentation fence.
+                // Hold virtual animation time and ask for a completed Android app-window frame,
+                // not the old buffer UiAutomation can return immediately after a semantics update.
+                val frame = java.util.concurrent.CountDownLatch(1)
+                scenario.onActivity {
+                    val decor = it.window.decorView
+                    decor.viewTreeObserver.registerFrameCommitCallback { frame.countDown() }
+                    decor.invalidate()
+                    decor.findViewById<android.view.View>(android.R.id.content)?.postInvalidateOnAnimation()
+                }
+                frame.await(3, java.util.concurrent.TimeUnit.SECONDS)
+                try {
+                    fun distinct(bitmap: android.graphics.Bitmap): Boolean {
+                        if (bitmap.width != before.width || bitmap.height != before.height) return false
+                        var count = 0
+                        var changed = 0
+                        for (y in bitmap.height / 12 until bitmap.height * 11 / 12 step 2) {
+                            for (x in 0 until bitmap.width step 2) {
+                                val a = bitmap.getPixel(x, y)
+                                val b = before.getPixel(x, y)
+                                val distance = kotlin.math.abs(android.graphics.Color.red(a) - android.graphics.Color.red(b)) +
+                                    kotlin.math.abs(android.graphics.Color.green(a) - android.graphics.Color.green(b)) +
+                                    kotlin.math.abs(android.graphics.Color.blue(a) - android.graphics.Color.blue(b))
+                                count++
+                                if (distance >= 12) changed++
+                            }
+                        }
+                        return changed * 100 > count
+                    }
+                    val until = android.os.SystemClock.elapsedRealtime() + 6_000L
+                    var written = false
+                    while (!written && android.os.SystemClock.elapsedRealtime() < until) {
+                        val current = requireNotNull(automation.takeScreenshot())
+                        try {
+                            val pixels = samplePixels(current)
+                            val changed = try { distinct(pixels) } finally { pixels.recycle() }
+                            if (changed) {
+                                writeJourneyFrame("dot-memory-v1252-$name.png", current)
+                                written = true
+                            }
+                        } finally { current.recycle() }
+                        if (!written) Thread.sleep(120L)
+                    }
+                    check(written) { "Actual Android midpoint still showed the starting page: $name" }
+                } finally { before.recycle() }
+                compose.mainClock.advanceTimeBy(800L)
+                compose.waitForIdle()
+                return mark
+            }
+            val entering = sample(toPaper, toSky, "entering-archive")
+            val top = position(toSky)
+            check(entering > top + 6f && entering < bottom - 6f) { "Archive entrance jumped: $bottom/$entering/$top" }
+            await(hasTestTag("memory.archive.list"))
+            frame("v1252-archive")
+            val returning = sample(toSky, toPaper, "returning-sky")
+            check(returning > top + 6f && returning < bottom - 6f) { "Archive return jumped: $top/$returning/$bottom" }
+            compose.assertGalaxyOverview(f.galaxyCount)
+            frame("v1252-return-sky")
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
     }
 
     private fun withMemory(recordDemo: Boolean = false, isolate: Boolean = false, longTitle: Boolean = false, body: (ActivityScenario<RouteActivity>, Fixture) -> Unit) {

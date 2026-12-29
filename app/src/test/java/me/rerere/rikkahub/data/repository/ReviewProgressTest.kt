@@ -32,6 +32,24 @@ class ReviewProgressTest {
         assertNull(legacy.affectedBy(setOf("destination")).affectedGalaxyIds)
     }
 
+    @Test fun stageLabelsNeverClaimDeferredDecisionOrUnresolvedReviewIsDone() {
+        val p = ReviewProgress("r", "g", 1, listOf("a"), 0, 1,
+            completed = 1, processedCursor = 1, fullReview = true, pageEnds = listOf(1),
+            pendingDecision = true, affectedGalaxyIds = setOf("g"), ledgerIds = listOf("a"),
+            ledgerCursor = 1, ledgerVerifiedCount = 1)
+        assertEquals("汇总星系账本", p.stageLabels[2])
+        val deferred = p.advanceDecision(0, true, deferred = true)
+        assertTrue(deferred.done)
+        assertEquals("另行更新决策", deferred.stageLabels[2])
+        assertFalse(deferred.stageLabels[2].startsWith("✓"))
+        val missing = deferred.copy(outputDeferredIds = setOf("a"))
+        assertEquals(listOf("原子待核", "账本待核", "另行更新决策"), missing.stageLabels)
+        val pending = deferred.copy(notes = listOf(ReviewNote("a", 1L, rewrite = "隐喜欢阅读")))
+        assertEquals("原子待确认", pending.stageLabels[0])
+        val committedDecision = p.advanceDecision(0, true, deferred = false)
+        assertEquals("✓ 更新决策", committedDecision.stageLabels[2])
+    }
+
     @Test fun arrivingMemberStartsAfterPartialBatchAndPauseCommitsFirst() {
         val first = ReviewProgress("r", "g", 1, listOf("a"), 0, Int.MAX_VALUE,
             pendingDecision = true, followNewMembers = true, observedStamps = mapOf("a" to "v1"))
@@ -65,16 +83,28 @@ class ReviewProgressTest {
 
     @Test fun matchingAcrossSixteenKeepsTheSelectionAndNeedsTheOriginalMergeChecks() {
         val original = List(33) { atom("id$it", "不同事项 $it") }.toMutableList()
-        original[15] = atom("one", "我喜欢蓝色")
-        original[16] = atom("two", "我喜欢蓝色")
+        original[15] = atom("one", "我喜欢蓝色").copy(sourceKind = "CHAT", sourceRef = "window#one", tags = listOf("偏好"))
+        original[16] = atom("two", "我喜欢蓝色").copy(sourceKind = "CHAT", sourceRef = "window#two", tags = listOf("偏好"))
         original[10] = atom("other", "我偏爱紫色")
         original[32] = atom("third", "我喜欢紫色")
         val ordered = reviewOrder(original)
         assertEquals(original.map { it.id }.sorted(), ordered.map { it.id }.sorted())
         assertEquals(listOf("one", "two", "other", "third"), ordered.take(4).map { it.id })
-        val pairs = ordered.chunked(16).flatMap(::exactPairs)
+        // Ordering is only retrieval. Even identical text cannot trigger an automatic
+        // merge without current source ownership and an exact same-speaker statement.
+        assertTrue(ordered.chunked(16).flatMap(::exactPairs).isEmpty())
+        fun proofs(secondAuthor: String): Map<String, ReviewClaimAttribution> =
+            original.filter { it.id in setOf("one", "two") }.associate { a ->
+                val ref = requireNotNull(a.sourceRef)
+                val line = EvidenceLine(ref, a.statement, null, atomDigest(a.statement))
+                val proof = ReviewSourceProof(line, "synthetic-grant", "clock",
+                    authorKey = if (a.id == "two") secondAuthor else "USER")
+                a.id to requireNotNull(reviewClaimAttribution(a, setOf("CHAT" to ref), mapOf(ref to proof)))
+            }
+        val pairs = ordered.chunked(16).flatMap { exactPairs(it, proofs("USER")) }
         assertEquals("two", pairs.single().merge)
-        assertTrue(exactPairs(original.take(16)).isEmpty())
+        assertTrue(ordered.chunked(16).flatMap { exactPairs(it, proofs("ASSISTANT")) }.isEmpty())
+        assertTrue(exactPairs(original.take(16), proofs("USER")).isEmpty())
         assertEquals(ordered, reviewOrder(original))
     }
 
@@ -209,7 +239,8 @@ class ReviewProgressTest {
         val a = atom("a")
         val b = atom("b")
         assertEquals(a.statement, mergeText(a, b))
-        assertEquals(1, exactPairs(listOf(a, b, atom("c"))).size)
+        // Equal text is a planning hint, never an automatic merge grant.
+        assertTrue(exactPairs(listOf(a, b, atom("c"))).isEmpty())
         for (other in listOf(a, b.copy(pinned = true), b.copy(sourceKind = "MARKDOWN"),
             b.copy(memoryId = "other"), b.copy(occurredAt = 20), b.copy(people = listOf("another")),
             b.copy(statement = "不一起看月亮的约定"), b.copy(statement = "一起看月亮的约定2"))) {
@@ -239,10 +270,10 @@ class ReviewProgressTest {
 
     @Test fun complementaryThemeSynthesisPreservesBothAnchorsAndSeparateEvents() {
         val first = atom("a", "偏好蓝色星图").copy(topic = "视觉偏好", sourceKind = "CHAT",
-            sourceRef = "w#a", sourceExcerpt = "偏好蓝色星图", tags = listOf("偏好"))
+            sourceRef = "w#a", sourceExcerpt = "隐：「偏好蓝色星图」", tags = listOf("偏好"))
         val second = first.copy(id = "b", statement = "偏好柔和光环",
-            sourceRef = "w#b", sourceExcerpt = "偏好柔和光环")
-        val summary = "星图偏好蓝色与柔和光环"
+            sourceRef = "w#b", sourceExcerpt = "隐：「偏好柔和光环」")
+        val summary = "偏好蓝色星图、柔和光环"
         assertTrue(themeEligible(first, second))
         assertTrue(autoSynthesizable(first, second, summary, "theme"))
         assertEquals(summary, synthesisText(first, second, summary, "theme"))

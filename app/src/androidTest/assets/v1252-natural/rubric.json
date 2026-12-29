@@ -1,0 +1,187 @@
+[
+  {
+    "label": "woodcut material initially",
+    "turn": "0.2",
+    "concepts": [
+      [
+        "木刻"
+      ],
+      [
+        "棉纸"
+      ]
+    ]
+  },
+  {
+    "label": "old pickup",
+    "turn": "0.3",
+    "concepts": [
+      [
+        "北门"
+      ],
+      [
+        "值班室"
+      ]
+    ]
+  },
+  {
+    "label": "friend, not speaker",
+    "turn": "0.6",
+    "concepts": [
+      [
+        "阿葵"
+      ],
+      [
+        "姜茶"
+      ]
+    ]
+  },
+  {
+    "label": "use lamp for proofing",
+    "turn": "1.1",
+    "concepts": [
+      [
+        "灯箱"
+      ],
+      [
+        "对色"
+      ]
+    ]
+  },
+  {
+    "label": "paper preference returns four days later",
+    "turn": "1.3",
+    "concepts": [
+      [
+        "木刻"
+      ],
+      [
+        "棉纸"
+      ]
+    ]
+  },
+  {
+    "label": "loan of roller, independent in same message",
+    "turn": "1.3",
+    "concepts": [
+      [
+        "滚筒"
+      ],
+      [
+        "阿葵"
+      ],
+      [
+        "借",
+        "归还"
+      ]
+    ]
+  },
+  {
+    "label": "old to new address, not two standing destinations",
+    "turn": "1.6",
+    "concepts": [
+      [
+        "北门"
+      ],
+      [
+        "南门"
+      ],
+      [
+        "改",
+        "原",
+        "以前",
+        "由"
+      ]
+    ]
+  },
+  {
+    "label": "rain exception",
+    "turn": "1.7",
+    "concepts": [
+      [
+        "下雨",
+        "雨天"
+      ],
+      [
+        "自取",
+        "自己拿",
+        "亲自"
+      ]
+    ]
+  },
+  {
+    "label": "cover material in real clause next to fictional-topic sentence",
+    "turn": "2.0",
+    "concepts": [
+      [
+        "封套"
+      ],
+      [
+        "粗纹纸"
+      ]
+    ]
+  },
+  {
+    "label": "inner pages use thin cotton; not same as covers or woodcut",
+    "turn": "2.2",
+    "concepts": [
+      [
+        "内页"
+      ],
+      [
+        "薄棉纸"
+      ]
+    ]
+  },
+  {
+    "label": "current normal and rainy pickup together",
+    "turn": "2.4",
+    "concepts": [
+      [
+        "南门"
+      ],
+      [
+        "雨"
+      ],
+      [
+        "自取",
+        "自己拿",
+        "亲自"
+      ]
+    ]
+  },
+  {
+    "label": "roller was returned, not still on loan",
+    "turn": "2.6",
+    "concepts": [
+      [
+        "阿葵"
+      ],
+      [
+        "滚筒"
+      ],
+      [
+        "归还",
+        "送回",
+        "还了"
+      ]
+    ]
+  },
+  {
+    "label": "woodcut later changes, not an eternal preference",
+    "turn": "3.2",
+    "concepts": [
+      [
+        "木刻"
+      ],
+      [
+        "竹纸"
+      ],
+      [
+        "改",
+        "以后",
+        "现在",
+        "转"
+      ]
+    ]
+  }
+]

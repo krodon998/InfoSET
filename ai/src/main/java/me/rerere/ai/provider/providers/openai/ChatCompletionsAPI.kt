@@ -70,6 +70,7 @@ import me.rerere.common.http.jsonPrimitiveOrNull
 import me.rerere.common.http.sse.newEventSource
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
+import me.rerere.ai.provider.MemorySingleDispatch
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -91,6 +92,7 @@ class ChatCompletionsAPI(
     private val client: OkHttpClient,
     private val keyRoulette: KeyRoulette
 ) : OpenAIImpl {
+    private val memoryTransport by lazy { MemorySingleDispatch.create(client) }
     override suspend fun generateText(
         providerSetting: ProviderSetting.OpenAI,
         messages: List<UIMessage>,
@@ -121,7 +123,7 @@ class ChatCompletionsAPI(
         if (!suppressLogging) logRequestBody(TAG, "generateText") { json.encodeToString(requestBody) }
 
         try {
-            val response = client.newCall(request).await()
+            val response = (if (params.singleDispatch) memoryTransport else client).newCall(request).await()
             if (!response.isSuccessful) {
                 response.use {
                     if (privateTurn) throw IllegalStateException(VAULT_UNAVAILABLE)
@@ -129,6 +131,7 @@ class ChatCompletionsAPI(
                 }
             }
 
+            runCatching { params.wirePrefixCapture?.observe(requestBody, request, response.request) }
             val bodyStr = response.body?.string() ?: ""
             val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
 
@@ -203,6 +206,10 @@ class ChatCompletionsAPI(
         }
 
         val listener = object : EventSourceListener() {
+            override fun onOpen(eventSource: EventSource, response: Response) {
+                runCatching { params.wirePrefixCapture?.observe(requestBody, request, response.request) }
+            }
+
             override fun onEvent(
                 eventSource: EventSource,
                 id: String?,
@@ -252,7 +259,7 @@ class ChatCompletionsAPI(
             }
         }
 
-        val eventSource = client.newEventSource(request, listener)
+        val eventSource = (if (params.singleDispatch) memoryTransport else client).newEventSource(request, listener)
 
         awaitClose {
             println("[awaitClose] 关闭eventSource ")

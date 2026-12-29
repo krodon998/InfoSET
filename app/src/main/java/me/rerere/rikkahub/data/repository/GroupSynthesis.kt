@@ -82,6 +82,7 @@ internal fun groupSynthesisText(
     }
     val text = summary.trim()
     if (text.length !in 1..1200 || !extractableMemory(text)) return null
+    if (stableSchemaSynthesis(members, text, kind)) return text
     val normalizedText = normalized(text)
     val originals = members.map { normalized(it.statement) }.distinct()
     if (normalizedText in originals) return null
@@ -115,14 +116,92 @@ internal fun groupSynthesisText(
     return text
 }
 
+/** Lexical overlap can screen malformed proposals, but never proves entailment.
+ * Auto-apply is limited to a lossless, extractive coordination of independently
+ * evidenced affirmative facts sharing the exact same grammatical frame. This is
+ * deliberately narrower than a semantic paraphrase: uncertain summaries require
+ * individual review, not a model confidence score. */
+private val coordinationFrame = Regex(
+    """^[\p{L}\p{N} ]{0,120}?(?:偏好|喜欢|爱吃|习惯使用|习惯阅读|使用|\b(?:prefers?|likes?|uses?)\b)(?:[：:]| +)?""",
+    RegexOption.IGNORE_CASE
+)
+private val unsafeCoordination = Regex(
+    """不|没|无|未|否|别|禁|仅|只|最喜欢|最偏好|更喜欢|更偏好|唯一|相比|优先|首选|除非|如果|否则|或者|或是|可能|也许|必须|不过|但是|以前|现在|曾经|取消|停止|从未|\b(?:not|no|never|only|unless|if|or|maybe|but|before|after|used to)\b|[?？]""",
+    RegexOption.IGNORE_CASE
+)
+private val evidenceWrapper = Regex("""^([^：:\r\n]{1,40})[：:][「“](.*)[」”]$""")
+private val coordinationSeparators = listOf("、", "，", ", ", ",", "与", "和", "及", " and ")
+private fun exactClaim(value: String): String = value.trim().trimEnd('。', '！', '!', '.')
+
+internal fun extractiveSynthesisVerified(members: List<MemoryAtom>, summary: String): Boolean {
+    if (members.size < 2 || members.any { unsafeCoordination.containsMatchIn(it.statement) ||
+            unsafeCoordination.containsMatchIn(it.sourceExcerpt.orEmpty()) } ||
+        unsafeCoordination.containsMatchIn(summary)) return false
+    if (members.map { it.tags.filter { tag -> tag in attributionTags }.toSet() }.distinct().size != 1) return false
+    val statements = members.map { exactClaim(it.statement) }
+    val frame = coordinationFrame.find(statements.first())?.value ?: return false
+    if (frame.isBlank() || statements.any { coordinationFrame.find(it)?.value != frame }) return false
+    val tails = statements.map { it.removePrefix(frame) }
+    if (tails.any { it.isBlank() } || tails.distinct().size != tails.size) return false
+    // Verify each claim against its own actual quote, not just against another
+    // member's text. An already synthesized list may be reconstructed from its
+    // separate exact quotes, with no inference about a missing source.
+    var verifiedSpeaker: String? = null
+    for ((index, atom) in members.withIndex()) {
+        // Legacy bare excerpts do not establish who made the claim. The full
+        // review still allows them as an individual proposal, not auto-write.
+        val quotes = atom.sourceExcerpt.orEmpty().lineSequence().mapNotNull { raw ->
+            evidenceWrapper.matchEntire(raw.trim())?.let { match ->
+                exactClaim(match.groupValues[2]) to match.groupValues[1]
+            }
+        }.groupBy({ it.first }, { it.second })
+        val claim = statements[index]
+        val claims = if (claim in quotes) listOf(claim) else {
+            val items = tails[index].split('、')
+            if (items.size < 2 || items.any { it.isBlank() }) return false
+            items.map { frame + it }
+        }
+        for (original in claims) {
+            val speaker = quotes[original].orEmpty().toSet().singleOrNull() ?: return false
+            if (verifiedSpeaker != null && speaker != verifiedSpeaker) return false
+            verifiedSpeaker = speaker
+        }
+    }
+    val text = exactClaim(summary)
+    if (!text.startsWith(frame)) return false
+    var rest = text.removePrefix(frame)
+    val pending = tails.toMutableSet()
+    // Match the exact original object/predicate spans; the only inserted material
+    // may be a coordination separator. Reject ambiguity rather than guess which
+    // partial match the model meant. This retains every distinct donor once.
+    while (pending.isNotEmpty()) {
+        val matches = pending.filter { candidate -> rest.startsWith(candidate) &&
+            (rest.length == candidate.length || coordinationSeparators.any { rest.removePrefix(candidate).startsWith(it) }) }
+        if (matches.size != 1) return false
+        val found = matches.single()
+        pending.remove(found)
+        rest = rest.removePrefix(found)
+        if (pending.isEmpty()) return rest.isEmpty()
+        val separator = coordinationSeparators.firstOrNull { rest.startsWith(it) } ?: return false
+        rest = rest.removePrefix(separator)
+    }
+    return false
+}
+
 /** Do not automatically commit distinct dates, evolution, mismatched cues, or unrelated facts.
  * The separately retained source edges still make each original independently inspectable. */
 internal fun autoGroupSynthesis(
     anchor: MemoryAtom, donors: List<MemoryAtom>, summary: String, kind: String?,
+    actual: Map<String, ReviewClaimAttribution>? = null,
 ): Boolean {
-    if (donors.size == 1) return autoSynthesizable(anchor, donors.single(), summary, kind)
-    if (kind != "theme" || groupSynthesisText(anchor, donors, summary, kind) == null) return false
+    if (donors.size == 1) return autoSynthesizable(anchor, donors.single(), summary, kind, actual)
+    if (groupSynthesisText(anchor, donors, summary, kind) == null) return false
     val members = listOf(anchor) + donors
+    if (donors.all { canCoalesce(anchor, it) && themeEligible(anchor, it) } &&
+        stableSchemaSynthesis(members, summary, kind) &&
+        (actual == null || sameVerifiedAuthor(members, actual) && members.all { actual[it.id]?.schemaGrounded == true })) return true
+    if (kind != "theme") return false
+    if (!extractiveSynthesisVerified(members, summary)) return false
     val merged = normalized(summary)
     if (members.any { member -> (anchoredCues(member.statement, groupCues) +
             anchoredCues(member.statement, groupNumbers)).any { it !in merged } }) return false

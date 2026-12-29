@@ -1,0 +1,80 @@
+package me.rerere.rikkahub.data.ai
+
+import me.rerere.rikkahub.data.model.MemoryAtom
+import me.rerere.rikkahub.data.model.MemoryAtomState
+import me.rerere.rikkahub.data.repository.MemoryReferenceIndex
+import org.junit.Assert.*
+import org.junit.Test
+
+class DriftDisclosureTest {
+    private fun atom(id: String, text: String) =
+        MemoryAtom(id, "library", text, createdAt = 1, updatedAt = 1)
+
+    @Test fun chatPrimaryAndSupplementaryProofsCannotBeReplacedWhileNativeRowsStayIndependent() = kotlinx.coroutines.runBlocking {
+        val native = atom("native", "星空手写原子")
+        val stored = atom("old", "不能外发的摘录").copy(sourceKind = "CHAT", sourceRef = "win#msg")
+        val mixed = atom("import", "外部混合摘录").copy(sourceKind = "FILE", sourceRef = "file")
+        val all = listOf(native, stored, mixed)
+        val gate = DriftOriginals()
+        val links = mapOf(mixed.id to setOf("CHAT" to "win#msg"))
+        assertEquals(listOf(native, stored), gate.filter(all, links) { _, _ -> mapOf(stored.id to "old-hash") })
+        assertEquals(listOf(native), gate.filter(all, links) { _, _ -> mapOf(stored.id to "edited-hash") })
+        assertEquals(listOf(native), gate.filter(all, links) { _, _ -> emptyMap() })
+    }
+
+    @Test fun manualProofIsMandatoryForPrimaryAndSupplementaryEdges() = kotlinx.coroutines.runBlocking {
+        val valid = atom("valid-manual", "真实本地手写").copy(sourceKind = "MANUAL", sourceRef = "valid-manual")
+        val forged = atom("forged-manual", "仅伪造手写类别").copy(sourceKind = "MANUAL", sourceRef = "forged-manual")
+        val mixed = atom("mixed-manual", "混合来源").copy(sourceKind = "FILE", sourceRef = "file")
+        val native = atom("native-only", "独立原子")
+        val rows = listOf(valid, forged, mixed, native)
+        val edges = mapOf(mixed.id to setOf("MANUAL" to "forged-manual"))
+        val gate = DriftOriginals()
+        var calls = 0
+        assertEquals(listOf(valid, native), gate.filter(rows, edges) { supplied, _ ->
+            calls++
+            assertEquals(setOf(valid.id, forged.id, mixed.id), supplied.map { it.id }.toSet())
+            mapOf(valid.id to "verified")
+        })
+        assertEquals(1, calls)
+        assertEquals(listOf(native), gate.filter(rows, edges) { _, _ -> emptyMap() })
+    }
+
+    @Test fun emptyModelTextOrMentioningIdsDoesNotClaimDisposition() {
+        val ids = setOf("a", "b", "c")
+        assertEquals(emptySet<String>(), driftDispositions(ids, emptySet(), "我看完了 a b c"))
+        assertEquals(setOf("a", "b"), driftDispositions(ids, setOf("a", "other"),
+            """{"kept":[{"id":"b","reason":"no_match"},{"id":"c","reason":"anything"}]}"""))
+    }
+
+    @Test fun staleCandidatesNeverPassLiveGateForIndexOrOversizeFallback() {
+        for (size in listOf(5000, 5001)) {
+            val edited = atom("edited", "一起看蓝色星空的旧约定").copy(pinned = true)
+            val deleted = atom("deleted", "一起看红色星空的旧约定").copy(pinned = true)
+            val revoked = atom("revoked", "一起看白色星空的旧约定").copy(pinned = true)
+            val valid = atom("valid", "一起看绿色星空的有效约定").copy(pinned = true)
+            val archived = atom("archived", "一起看紫色星空的旧约定").copy(pinned = true, sourceRef = "archive#item")
+            val rows = listOf(edited, deleted, revoked, valid, archived) + List(size - 5) { atom("filler-$it", "乙") }
+            val index = MemoryReferenceIndex(rows, emptyMap(), emptySet())
+            val frozen = index.referenceAtoms("一起看星空的约定")
+            assertEquals(setOf("edited", "deleted", "revoked", "valid", "archived"), frozen.map { it.id }.toSet())
+            val current = listOf(edited.copy(statement = "已改写", updatedAt = 1), revoked, valid, archived)
+            val safe = unchangedDisclosureRows(frozen, current, "library", setOf("revoked"),
+                RecallIntent("", setOf("archive")))
+            assertEquals(listOf(valid), safe)
+            // A subsequent outbound step reads the live rows again: a second revocation cannot
+            // keep the background text in the conversation sent to the provider.
+            assertTrue(unchangedDisclosureRows(safe, listOf(valid.copy(state = MemoryAtomState.TOMBSTONED)),
+                "library", emptySet(), RecallIntent("")).isEmpty())
+        }
+    }
+
+    @Test fun matchingTextAndIdentityCannotBypassScopeOrMetadataChange() {
+        val row = atom("a", "星空绘画").copy(topic = "观测")
+        assertTrue(unchangedDisclosureRows(listOf(row), listOf(row.copy(topic = "改写主题")),
+            "library", emptySet(), RecallIntent("")).isEmpty())
+        assertTrue(unchangedDisclosureRows(listOf(row), listOf(row), "other-library", emptySet(), RecallIntent("")).isEmpty())
+        assertTrue(unchangedDisclosureRows(listOf(row), listOf(row), "library", setOf("a"), RecallIntent("")).isEmpty())
+        assertEquals(listOf(row), unchangedDisclosureRows(listOf(row), listOf(row), "library", emptySet(), RecallIntent("")))
+    }
+}

@@ -12,6 +12,20 @@ import org.junit.Test
 import java.util.UUID
 
 class MemoryWorkObserverTest {
+    @Test fun manuallyUpdatingAllLedgersAlsoExposesTheActiveSingleGalaxyRequest() {
+        val actor = Assistant(enableMemory = true, atomizationModelEnabled = true)
+        val settings = Settings(assistantId = actor.id, assistants = listOf(actor))
+        val g = UUID.randomUUID().toString()
+        val task = "ledger/${actor.id}/${me.rerere.rikkahub.data.ai.galaxyLedgerPath(g)}"
+        val real = MemoryWorkObserver.begin(settings, UsageTag(UsageSource.MEMORY, actor.id, memoryTask = task),
+            "test-ledger", "星系账本", "test", listOf(UIMessage.user("synthetic")), false)
+        val keys = manualLedgerTaskKeys(actor.id.toString(), listOf(g))
+        assertEquals("test-ledger",MemoryWorkObserver.current(MemoryWorkObserver.snapshots.value, settings,
+            actor.id.toString(), actor.memoryId, keys)?.attempt)
+        assertFalse(task in manualLedgerTaskKeys(actor.id.toString(), emptyList()))
+        MemoryWorkObserver.finish(real, settings)
+    }
+
     @Test fun exactScopeAndRealChunksOnly() {
         val actor = Assistant(enableMemory = true, atomizationModelEnabled = true)
         val other = Assistant(enableMemory = true, atomizationModelEnabled = true)

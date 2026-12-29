@@ -20,6 +20,7 @@ import me.rerere.rikkahub.data.memory.universe.events.EventWatermarkStore
 import me.rerere.rikkahub.data.memory.universe.events.SettingsEventWatermarkStore
 import me.rerere.rikkahub.data.repository.AtomMergeService
 import me.rerere.rikkahub.data.repository.AtomSnapshotStore
+import me.rerere.rikkahub.data.repository.memoryId
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.CrossAppOperationHandlerRegistry
@@ -115,7 +116,11 @@ val repositoryModule = module {
     }
 
     single {
-        AtomicMemoryRepository(get(), get())
+        AtomicMemoryRepository(get(), get(), mentionClocks = { library, refs ->
+            val owners = get<SettingsStore>().awaitLoaded().assistants
+                .filter { it.enableMemory && !it.isSecretary && it.memoryId == library }.mapTo(hashSetOf()) { it.id }
+            get<ConversationRepository>().sourceClocks(refs, owners)
+        }, clock = System::currentTimeMillis)
     }
 
     single {
@@ -136,7 +141,7 @@ val repositoryModule = module {
         GalaxyNamer(
             runtime = get(),
             settingsStore = get(),
-            background = me.rerere.rikkahub.data.ai.MemoryStageReader(get(), get(), get()),
+            background = me.rerere.rikkahub.data.ai.MemoryStageReader(get(), get(), get(), get<android.content.Context>()),
         )
     }
 
@@ -206,6 +211,14 @@ val repositoryModule = module {
             get(),
             get(),
             File(get<Context>().noBackupFilesDir, "atom-merges"),
+            candidateSettings = get<SettingsStore>()::awaitLoaded,
+            candidateArchive = get<ConversationRepository>(),
+        )
+    }
+
+    single {
+        me.rerere.rikkahub.data.repository.CrossGalaxyDecisionApplyService(
+            get<Context>(), get<AppDatabase>(), get(), get(), get(), get(),
         )
     }
 

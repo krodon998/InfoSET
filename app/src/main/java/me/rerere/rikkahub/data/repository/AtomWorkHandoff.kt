@@ -59,8 +59,8 @@ internal fun buildAtomHandoff(actor: Assistant, window: String, state: AtomCurso
     for (i in result.quotes.keys.sortedDescending()) {
         val line = lines[i] ?: continue
         if (i < 0 || line.source.substringBefore('#') != window ||
-            result.quotes[i].orEmpty().none { q -> q.isNotBlank() && q in line.text &&
-                buildEvidence(i, q, lines, result.bundles[i to q]) != null }) continue
+            result.evidenceEntries(i).none { e -> e.quote.isNotBlank() && e.quote in line.text &&
+                buildEvidence(i, e.quote, lines, e.bundle) != null }) continue
         val text = rendered(line) ?: continue
         val next = size + text.length + if (refs.isEmpty()) 0 else 1
         if (next > LIMIT || next >= state.digest.length) continue
@@ -98,10 +98,11 @@ internal suspend fun ConversationRepository.resolveAtomHandoff(actor: Assistant,
     }
 }
 
-/** Exactly the previous field sent on the wire, not an observer-only display. Missing
- * evidence after opt-in fails closed rather than exposing the old long digest. */
-internal fun atomHandoffPrior(original: String, short: AtomWorkHandoff?, validated: String?): String =
-    if (short?.selected == true) validated.orEmpty() else original
+/** The old free-form digest can contain any previous page, profile or reference.
+ * No per-sentence source dependency exists; never put that opaque prose on the wire.
+ * Only explicitly chosen, freshly resolved exact source excerpts may be sent. */
+internal fun atomHandoffPrior(short: AtomWorkHandoff?, validated: String?): String =
+    if (short?.selected == true) validated.orEmpty() else ""
 
 internal fun atomExtractionInput(reference: String, previous: String, data: JsonArray) =
     buildJsonObject { put("reference", reference); put("previous", previous); put("messages", data) }
@@ -136,7 +137,8 @@ internal suspend fun changeAtomHandoff(context: Context, currentSettings: () -> 
                 AtomQueue.save(context, actor, window, c.copy(pauseRequested = stop))
             }
             AtomHandoffAction.APPLY, AtomHandoffAction.UNDO -> {
-                check(c.paused && !c.pauseRequested && c.writing.isEmpty() && c.batchKey == null && c.idleBatch == null)
+                check(c.paused && !c.pauseRequested && c.extractionDispatch == null &&
+                    c.writing.isEmpty() && c.batchKey == null && c.idleBatch == null)
                 val short = requireNotNull(c.workHandoff)
                 val use = action == AtomHandoffAction.APPLY
                 check(use != short.selected)
@@ -149,7 +151,8 @@ internal suspend fun changeAtomHandoff(context: Context, currentSettings: () -> 
                     suppressPrior = !valid, status = if (use) "已暂停 · 已选择短交接" else "已暂停 · 短交接已撤回"))
             }
             AtomHandoffAction.CONTINUE -> {
-                check(c.paused && !c.pauseRequested && c.writing.isEmpty() && c.batchKey == null && c.idleBatch == null)
+                check(c.paused && !c.pauseRequested && c.extractionDispatch == null &&
+                    c.writing.isEmpty() && c.batchKey == null && c.idleBatch == null)
                 check(archive.withAtomMessages(id) { chat, keys, _ ->
                     chat.assistantId == ownerId && resumePosition(keys, c.position, c.anchor) < keys.size
                 } == true)

@@ -1,6 +1,9 @@
 package me.rerere.rikkahub.service
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
@@ -13,6 +16,40 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CompressionSignalTest {
+    @Test
+    fun durableBackgroundDeliveryIsLiveOnlyAndNeverOwnsForeground() = runBlocking {
+        val signal = CompressionSignal()
+        signal.checkpointCommitted("before-visit", background = true)
+        assertNull(withTimeoutOrNull(60L) { signal.backgroundLandings.first() })
+        val socket = async(start = CoroutineStart.UNDISPATCHED) { signal.backgroundLandings.first() }
+        val waiter = CompletableDeferred<String?>()
+        val foreground = launch(start = CoroutineStart.UNDISPATCHED) {
+            signal.track(setOf("new-messages")) { waiter.await() }
+        }
+        val front = signal.state.value
+        signal.checkpointCommitted("persisted-old-boundary", background = true)
+        assertEquals("persisted-old-boundary", socket.await())
+        assertEquals(front, signal.state.value)
+        signal.checkpointCommitted("superseded-manual", false, (front?.token ?: 0L) - 1)
+        assertEquals(front, signal.state.value)
+        waiter.complete(null)
+        foreground.join()
+        assertNull(withTimeoutOrNull(60L) { signal.backgroundLandings.first() })
+    }
+
+    @Test
+    fun durableManualSuccessKeepsItsRealIdDespiteLaterBookkeepingFailure() = runBlocking {
+        val signal = CompressionSignal()
+        runCatching {
+            signal.track(setOf("old")) {
+                signal.checkpointCommitted("verified-row-id", false, signal.state.value?.token)
+                error("subsequent runtime bookkeeping, not checkpoint storage")
+            }
+        }
+        assertEquals("verified-row-id", signal.state.value?.checkpointId)
+        assertEquals(true, signal.state.value?.success)
+    }
+
     @Test
     fun successfulReturnClearsSourceIds() = runBlocking {
         val signal = CompressionSignal()

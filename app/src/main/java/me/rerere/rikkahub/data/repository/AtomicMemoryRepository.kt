@@ -37,6 +37,13 @@ class AtomicMemoryRepository(
     private val objectReferenceDao: ObjectReferenceDAO,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
+    private var recallClocks: (suspend (String,List<String>) -> Map<String,me.rerere.rikkahub.data.archive.ChatMessageTime>)? = null
+
+    internal constructor(dao: MemoryAtomDAO, references: ObjectReferenceDAO,
+        mentionClocks: suspend (String,List<String>) -> Map<String,me.rerere.rikkahub.data.archive.ChatMessageTime>,
+        clock: () -> Long
+    ) : this(dao, references, clock) { recallClocks = mentionClocks }
+
     fun observeAtoms(memoryId: String): Flow<List<MemoryAtom>> =
         dao.observeAtoms(memoryId).map { atoms -> atoms.map(MemoryAtomEntity::toModel) }
 
@@ -156,9 +163,33 @@ class AtomicMemoryRepository(
     internal suspend fun recallScopes(library: String) =
         objectReferenceDao.atomRecallScopes(library).associate { it.ownerObjectId to it.sourceObjectId }
 
+    internal suspend fun recallScopes(library: String, ids: Set<String>) =
+        ids.chunked(400).flatMap { objectReferenceDao.atomRecallScopesByIds(library, it) }
+            .associate { it.ownerObjectId to it.sourceObjectId }
+
+    internal suspend fun incomingRelationIds(library: String, ids: Set<String>): Set<String> =
+        dao.relationMetadata(library).flatMap { it.relationsJson.toStringList().filter(ids::contains) }.toSet()
+
+    internal suspend fun incomingRelationOwners(library: String, ids: Set<String>): Set<String> =
+        dao.relationMetadata(library).filter { it.relationsJson.toStringList().any(ids::contains) }
+            .mapTo(hashSetOf()) { it.id }
+
     /** A single local read of the library's source edges, not an N+1 query per ledger fact. */
     internal suspend fun ledgerSourceEdges(library: String): Map<String, Set<Pair<String, String>>> =
         ledgerEdges(objectReferenceDao.libraryAtomSourceEdges(library))
+
+    /** Revalidation of a known ledger page/galaxy needs every source edge of
+     * those exact members, never the bodies or edges of unrelated galaxies. */
+    internal suspend fun ledgerSourceEdges(library: String, ids: Set<String>): Map<String, Set<Pair<String, String>>> {
+        val edges = ArrayList<ObjectReferenceEdgeEntity>()
+        for (chunk in ids.chunked(100)) edges += objectReferenceDao.libraryAtomSourceEdgesByIds(library, chunk)
+        return ledgerEdges(edges)
+    }
+
+    /** Canonical source membership can grow or shrink independently of any
+     * galaxy. Recheck that exact local source, not every atom in the library. */
+    internal suspend fun atomsBySource(library: String, kind: String, ref: String): List<MemoryAtom> =
+        dao.getAtomsBySource(library, kind, ref).map(MemoryAtomEntity::toModel)
 
     internal fun observeLedgerEvidence(library: String): Flow<LedgerEvidenceSnapshot> =
         objectReferenceDao.observeLibraryAtomLedgerEdges(library).map { rows ->
@@ -693,7 +724,7 @@ class AtomicMemoryRepository(
         }.toMap()
         val sources = ledgers?.sources(live.orEmpty(), scopes.keys, edges, semantic.keys).orEmpty()
         val traceId = traceKey?.let {
-            val policyStamp = if (intent == null) "" else digest("intent-v3|" + query + "|" + tokenBudget +
+            val policyStamp = if (intent == null) "" else digest((if (me.rerere.rikkahub.data.ai.RecallStateQuestion.parse(query) == null) "intent-v4|" else "state-intent-v1|") + query + "|" + tokenBudget +
                 "|" + intent.excludedWindows.sorted().joinToString())
             val ledgerStamp = when {
                 ledgers != null -> digest("ledger-v1|$includeAtoms|$standingDecision|" +
@@ -709,7 +740,18 @@ class AtomicMemoryRepository(
         val pool = if (ledgers == null) eligible else eligible.filter { atom ->
             if (atom.id in sources) !atom.repeatsDecision(standingDecision) else includeAtoms
         }
+        // Metadata only: no full conversations, no vectors, no clock access for ordinary queries.
+        // Do not bias an oversized candidate set towards arbitrary first-read windows.
+        val stateQuestion = intent?.takeUnless { it.quiet || it.localEntityOnly || it.sensitive(query) }
+            ?.let { me.rerere.rikkahub.data.ai.RecallStateQuestion.parse(query) }
+        val clockRefs = if (stateQuestion != null) pool.asSequence().filter { a ->
+            a.sourceKind == CHAT_SOURCE && a.state != MemoryAtomState.TOMBSTONED &&
+                intent != null && intent.accepts(a) && stateQuestion.match(a.statement).grounded
+        }.mapNotNull { it.sourceRef }.distinct().take(25).toList() else emptyList()
+        val clocks = if (clockRefs.size in 2..24 && clockRefs.distinctBy { it.substringBefore('#') }.size <= 8)
+            recallClocks?.invoke(memoryId, clockRefs).orEmpty() else emptyMap()
         val ranked = AtomicMemoryRecallEngine.recall(
+            mentionClocks = clocks,
             intent = intent,
             semanticScores = semantic, semanticThreshold = semanticThreshold,
             atoms = pool,

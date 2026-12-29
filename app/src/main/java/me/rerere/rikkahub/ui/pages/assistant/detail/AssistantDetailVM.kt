@@ -283,7 +283,8 @@ class AssistantDetailVM internal constructor(
             .onFailure { diagnosticCenter.report(it, title = "漂流星整理启动失败") }
     }
 
-    internal data class StepState(val library: String, val running: Boolean, val message: String)
+    internal data class StepState(val library: String, val running: Boolean, val message: String,
+        val confirmLedgerRetry: (() -> Unit)? = null)
     private val _step = MutableStateFlow<StepState?>(null)
     internal val step = _step.asStateFlow()
 
@@ -305,11 +306,34 @@ class AssistantDetailVM internal constructor(
         _step.value = StepState(library, true, "正在更新$label")
         viewModelScope.launch {
             try {
-                val count = kotlinx.coroutines.withContext(Dispatchers.IO) { task(library) }
-                _step.value = StepState(library, false, "$label · 已更新 $count 条")
+                val observation = me.rerere.rikkahub.data.ai.MemoryStepObservation()
+                val count = kotlinx.coroutines.withContext(Dispatchers.IO + observation) { task(library) }
+                _step.value = StepState(library, false, observation.completedLabel(label, count))
             } catch (e: CancellationException) {
                 _step.value = null
                 throw e
+            } catch (e: me.rerere.rikkahub.data.ai.LedgerDispatchUnconfirmed) {
+                // A separate explicit confirmation is necessary. Dismissing the
+                // dialog keeps the encrypted hold and must not resend the page.
+                _step.value = StepState(library, false, e.message.orEmpty(), confirmLedgerRetry = {
+                    if (memoryId == library && _step.value?.running != true && assistant.value.enableMemory) {
+                        _step.value = StepState(library, true, "正在核对待重试账本")
+                        viewModelScope.launch {
+                            try {
+                                kotlinx.coroutines.withContext(Dispatchers.IO) {
+                                    memoryConsolidationScheduler.reconcileLedgerDispatch(library, e)
+                                }
+                                _step.value = null
+                                if (memoryId == library) runMemoryStep(label, task)
+                            } catch (cancel: CancellationException) {
+                                _step.value = null
+                                throw cancel
+                            } catch (failure: Exception) {
+                                _step.value = StepState(library, false, "账本重试未启动，请重新检查")
+                            }
+                        }
+                    }
+                })
             } catch (e: Exception) {
                 diagnosticCenter.report(e, title = "$label 更新失败")
                 _step.value = StepState(library, false, "$label 更新失败，请检查模型与授权后重试")

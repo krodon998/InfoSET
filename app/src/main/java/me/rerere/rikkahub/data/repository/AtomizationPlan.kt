@@ -22,14 +22,27 @@ internal data class AtomCandidate(
     val context: List<AtomQuote> = emptyList(),
     val interpretation: String? = null,
     val stamp: String? = null,
+    val needsInterpretation: Boolean = false,
+    // Unverified model wording is shown only in the encrypted review queue.
+    // Never use it as fact, evidence, ledger material, or an automatic edit.
+    val suggestedInterpretation: String? = null,
+    val modelInterpretationReview: Boolean = false,
+    val semanticAuthority: String? = null,
+    val semanticProof: String? = null,
+    // Existing encrypted queues deserialize without the new optional field.
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val topic: String? = null,
 ) {
     val evidence: List<AtomQuote> get() = context.filterNot { it.after } +
         AtomQuote(source, statement, speaker, stamp = stamp) + context.filter { it.after }
     val sources: Set<String> get() = evidence.mapTo(linkedSetOf()) { it.source }
-    val sourceExcerpt: String? get() = if (context.isEmpty() && interpretation == null) null
-        else evidence.joinToString("\n") { it.rendered() }
+    // Persist the verified primary quote in the evidence layer even if no contextual
+    // spans or valid interpretation were returned. Older/custom models can safely
+    // fall back to the original wording without losing a reviewable source link.
+    val sourceExcerpt: String? get() = evidence.joinToString("\n") { it.rendered() }
     val fact: String get() {
-        val quote = interpretation ?: sourceExcerpt ?: if (speaker == null) statement.trim() else "$speaker 说「$statement」"
+        val quote = interpretation ?: (if (context.isNotEmpty()) sourceExcerpt else null)
+            ?: if (speaker == null) statement.trim() else "$speaker 说「$statement」"
         return when {
             "聊天上下文" in tags -> "聊天上下文（游戏或扮演）「$quote」"
             "创作设定" in tags -> "创作设定「$quote」"
@@ -40,14 +53,15 @@ internal data class AtomCandidate(
 
 internal enum class AtomLane(val label: String) { KEEP("建议"), CHECK("待判断"), QUIET("低优先") }
 
-private val technical = Regex(
-    """提示词|代码分析|编译|堆栈|报错|日志输出|你是一个|请扮演|以下指令|系统消息|\x60{3}|\b(?:prompt|gradle|fun|class|import|package|return|override|diff|commit)\b|[{}]|=>""",
-    RegexOption.IGNORE_CASE
+// Discard actual diagnostics or machine instructions, not a person's
+// long-term development habits merely because they mention builds or errors.
+private val diagnosticMaterial = Regex(
+    """(?im)^\s*(?:\x60{3}|at\s+[\w.$]+\(|Caused by:|Exception in thread|[\w.$]+Exception:|HTTP/\d|> Task :|BUILD FAILED|Request (?:Details|Headers)|Response Headers|timestampEpochMs:|diagnosticId:|(?:fun|class|import|package)\s+[\w.]+|你是一个|以下指令|系统消息)""",
 )
 private val lasting = Regex("约定|答应|说好|纪念|偏好|喜欢|习惯|决定|计划|打算|记住|我叫|住在|我来自|生日|讨厌|以后请|偏爱|我爱你|我也爱你")
 internal fun AtomCandidate.reviewLane(): AtomLane = when {
-    conflict || action == "update" -> AtomLane.CHECK
-    technical.containsMatchIn(statement) -> AtomLane.QUIET
+    diagnosticMaterial.containsMatchIn(statement) -> AtomLane.QUIET
+    needsInterpretation || conflict || action == "update" -> AtomLane.CHECK
     speaker != null || confidence < .7 -> AtomLane.CHECK
     action == "merge" || lasting.containsMatchIn(statement) || confidence >= .95 -> AtomLane.KEEP
     else -> AtomLane.CHECK
@@ -83,6 +97,9 @@ private fun meaning(s: String) = s.lowercase().replace(spaces, "").removePrefix(
     .replace("我爱吃", "我喜欢吃").replace("我不爱吃", "我不喜欢吃")
 private val exclusive = listOf("我叫", "我来自", "我住在", "我的生日是", "我的专业是", "我的生日在", "ilivein", "mynameis")
 internal fun reviewMatchKey(statement: String): String = meaning(statement)
+/** One proposition per source; identical full quotes can support distinct facts. */
+internal fun AtomCandidate.proposalKey(): String =
+    atomDigest(source + "\u0000" + meaning(interpretation ?: suggestedInterpretation ?: fact))
 private fun polarity(s: String) = s.replace("不喜欢", "喜欢").replace("ihate", "ilike")
 
 internal fun identifyConflicts(rows: List<AtomCandidate>): List<AtomCandidate> {
@@ -97,12 +114,27 @@ internal fun identifyConflicts(rows: List<AtomCandidate>): List<AtomCandidate> {
 internal fun candidatesForReview(
     fresh: List<AtomCandidate>, auto: List<AtomCandidate>, room: Int,
 ): List<AtomCandidate> {
-    if (room <= 0) return emptyList()
-    // Give ledger differences first choice of the same review slots. Overflow stays in the chat.
-    val (ledger, ordinary) = fresh.filter { it !in auto }.partition { it.ledgerId != null }
-    if (ledger.size >= room) return ledger.take(room)
-    return ledger + ordinary.filter { it.confidence >= .4 }.sortedByDescending { it.conflict }.take(room - ledger.size)
+    val available = fresh.filter { it !in auto }.distinctBy { it.proposalKey() }
+    // Real conflicts/corrections, ledger differences and supported model proposals
+    // are never silently dropped by the presentation quota. Bounded UI pages
+    // are independent of this durable evidence queue.
+    val important = available.filter { it.conflict || it.action == "update" || it.ledgerId != null ||
+        it.explicitInterpretationCandidate() || it.confidence >= .95 && it.stamp != null && it.interpretation != null ||
+        it.needsInterpretation && it.modelInterpretationReview &&
+            it.suggestedInterpretation != null && it.confidence >= .4 }
+    return important + available.filter { it !in important && it.confidence >= .4 }
+        .sortedByDescending { it.confidence }.take(room.coerceAtLeast(0))
 }
+
+// UI presentation is bounded, never persistence of a verified paid response.
+internal const val ATOM_REVIEW_PAGE_SIZE = 24
+internal fun atomReviewPage(rows: List<AtomCandidate>, page: Int): List<AtomCandidate> {
+    val from = (page.coerceAtLeast(0).toLong() * ATOM_REVIEW_PAGE_SIZE).coerceAtMost(rows.size.toLong()).toInt()
+    return rows.subList(from, (from + ATOM_REVIEW_PAGE_SIZE).coerceAtMost(rows.size))
+}
+
+internal fun AtomCandidate.explicitInterpretationCandidate(): Boolean = needsInterpretation && modelInterpretationReview && action == "create" &&
+    !conflict && ledgerId == null && confidence >= .95 && stamp != null
 
 // A pair of UTF-16 code units fits losslessly in one Int. Keep the original windowed(2)
 // set semantics (including emoji and repeated pairs) without a String and hash entry per pair.
@@ -166,6 +198,7 @@ internal class AtomizationPlan(atoms: List<MemoryAtom>) {
     fun candidates(
         source: String, text: String, speaker: String? = null, selected: Boolean = false, label: EvidenceLabel? = null,
         context: List<AtomQuote> = emptyList(), interpretation: String? = null, stamp: String? = null,
+        semanticVerified: Boolean = false, suggestion: String? = null,
     ): List<AtomCandidate> {
         val tags = buildList {
             if (speaker != null) add("助手")
@@ -188,17 +221,27 @@ internal class AtomizationPlan(atoms: List<MemoryAtom>) {
                 return@mapNotNull null
             }
             if (context.isEmpty() && (needsAntecedent(value) || shortPreference(value))) return@mapNotNull null
-            val proposed = AtomCandidate("create", value, source, speaker = speaker, tags = tags, context = context,
-                interpretation = supportedInterpretation(interpretation, value, context.map { it.quote }), stamp = stamp)
+            val literal = supportedInterpretation(interpretation, value, context.map { it.quote }, speaker ?: "隐")
+            val base = AtomCandidate("create", value, source, speaker = speaker, tags = tags, context = context,
+                interpretation = literal, stamp = stamp, suggestedInterpretation = suggestion.takeIf { literal == null && !semanticVerified },
+                topic = label?.topic?.takeIf { it in evidenceTopics })
+            val proposed = if (semanticVerified && interpretation != null)
+                base.withLocalInterpretation(interpretation, "verified_model") else base
             if (shortPreference(value) && (!selected || proposed.interpretation == null)) return@mapNotNull null
             if (proposed.fact.length > 2000 || proposed.sourceExcerpt?.let { !extractableMemory(it) } == true) return@mapNotNull null
-            // The same primary evidence can receive a different paraphrase after a reset or a page overlap.
-            if (proposed.sourceExcerpt != null && excerpts[source].orEmpty().any { existing ->
+            // A complete source may express multiple independent facts. Match
+            // the semantic proposition, never discard every item sharing its quote.
+            val proposal = proposed.interpretation ?: proposed.suggestedInterpretation ?: proposed.fact
+            val key = meaning(proposal)
+            if (excerpts[source].orEmpty().any { existing ->
+                    meaning(existing.statement) == key &&
                     existing.sourceExcerpt?.contains(AtomQuote(source, value, speaker).rendered()) == true
                 }) return@mapNotNull null
-            val key = meaning(proposed.fact)
             if (key.isBlank()) return@mapNotNull null
             if (key.length < 3 || !seen.add("$source\u0000$key")) return@mapNotNull AtomCandidate("skip", value, source)
+            if (proposed.interpretation == null && proposed.suggestedInterpretation != null)
+                return@mapNotNull proposed.copy(confidence = label?.confidence ?: .0, needsInterpretation = true,
+                    modelInterpretationReview = label != null)
             if (label?.topic in setOf("聊天上下文", "创作设定")) {
                 if (indexed.any { it.first == key && it.second.sourceRef == source }) return@mapNotNull null
                 return@mapNotNull proposed.copy(confidence = label?.confidence ?: 0.0)

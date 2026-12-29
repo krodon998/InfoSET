@@ -500,7 +500,7 @@ fun buildMemoryConsolidationAtomTools(
                     put("atom_id", stringSchema("Existing stable atom id to update; omit to create."))
                     put("source_message_id", stringSchema("Primary exact message_id shown in <new_turns>."))
                     put("source_message_ids", stringArraySchema("Up to 7 additional exact message_ids in this batch; cite contextual evidence when one message is ambiguous."))
-                    put("statement", stringSchema("Concise durable statement in the user's wording."))
+                    put("statement", stringSchema("Concise standalone durable fact, paraphrase unless exact wording itself matters; original evidence is linked separately."))
                     put("topic", stringSchema("Optional short topic."))
                     put("occurred_at_ms", buildJsonObject {
                         put("type", "integer")

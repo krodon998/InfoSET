@@ -5,6 +5,7 @@ import android.content.Context
 import me.rerere.rikkahub.data.ai.tools.HomeToolAccess
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.*
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
@@ -17,6 +18,8 @@ import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
 import me.rerere.rikkahub.data.memory.universe.UniverseActor
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
+
+internal class DreamUndoUnavailable(val explanation: String) : IllegalStateException(explanation)
 
 /** All writes go through the same versioned operation store as manual maintenance. */
 class DreamMaintenance internal constructor(
@@ -90,12 +93,28 @@ class DreamMaintenance internal constructor(
         check(a.enableMemory && a.memoryId == library)
     }
 
-    private suspend fun original(library: String, ref: String): String? {
+    private suspend fun originalEvidence(library: String, ref: String): EvidenceLine? {
         val window = runCatching { Uuid.parse(ref.substringBefore('#')) }.getOrNull() ?: return null
         val chat = archive.getConversationById(window) ?: return null
         val actor = settings.awaitLoaded().getAssistantById(chat.assistantId) ?: return null
         if (!actor.enableMemory || actor.memoryId != library) return null
-        return AtomQueue.sourceText(chat, ref)
+        return chat.currentMessages.firstOrNull { it.id.toString() == ref.substringAfter('#') }
+            ?.evidenceLine(window.toString(), actor)?.takeIf { it.source == ref }
+    }
+
+    private suspend fun original(library: String, ref: String): String? = originalEvidence(library, ref)?.text
+
+    private suspend fun claimAuthors(library: String, actor: Uuid, rows: List<MemoryAtom>): Map<String, ReviewClaimAttribution> {
+        val current = settings.awaitLoaded()
+        val owner = current.getAssistantById(actor)?.takeIf { it.memoryId == library } ?: return emptyMap()
+        val windows = current.assistants.filter { it.memoryId == library }.flatMap { a ->
+            archive.observeBranchMetadata(a.id).first().mapNotNull { it.join?.archiveId?.toString() }
+        }.toSet()
+        val edges = rows.associate { it.id to atoms.sourcesOf(library, it.id).toSet() }
+        val verified = mutableMapOf<String, ReviewClaimAttribution>()
+        liveReviewSourceFingerprints(archive, current, owner, rows, edges,
+            atoms.recallScopes(library), windows, claimAuthors = verified)
+        return verified
     }
 
     private suspend fun checked(library: String, expected: MemoryAtom, movingFrom: String? = null): MemoryAtom {
@@ -121,11 +140,33 @@ class DreamMaintenance internal constructor(
         check(atoms.getAtoms(library).none { it.state != MemoryAtomState.TOMBSTONED && a.id in it.relations })
     }
 
-    private suspend fun record(library: String, operation: String, edit: DreamEdit, target: String) {
+    // Store only opaque proof fingerprints and IDs. The actual source stays in its
+    // own protected store; an unchanged edge alone is not an unchanged source.
+    private suspend fun dreamUndoProofs(library: String, actor: Uuid, rows: List<AtomRevision>): Map<String,String> {
+        val prefs = settings.awaitLoaded()
+        val owner = prefs.getAssistantById(actor)?.takeIf { it.memoryId == library && !it.isSecretary && it.enableMemory }
+            ?: return emptyMap()
+        val archived = prefs.assistants.filter { it.memoryId == library }.flatMap {
+            archive.observeBranchMetadata(it.id).first().mapNotNull { branch -> branch.join?.archiveId?.toString() }
+        }.toSet()
+        val eligible = rows.filter { it.scope == "library" && it.sources.isNotEmpty() && it.atom.memoryId == library }
+        // Some early records used the complete original as their statement and
+        // had no excerpt; prove that remembered wording, never substitute a new source.
+        return liveReviewSourceFingerprints(archive, prefs, owner, eligible.map {
+            it.atom.takeUnless { a -> a.sourceExcerpt.isNullOrBlank() } ?: it.atom.copy(sourceExcerpt = it.atom.statement)
+        }, eligible.associate { it.atom.id to it.sources }, atoms.recallScopes(library), archived,
+            requireModelEnabled = false)
+    }
+
+    private suspend fun record(library: String, operation: String, edit: DreamEdit, target: String,
+        actor: Uuid, proofs: Map<String,String>) {
         dao.upsertAuditEvent(ActorAuditEventEntity(
             id = "dream/$operation", actorId = DADDY_ACTOR_ID, action = edit.name,
             capability = DaddyCapability.MEMORY_WRITE.name, executionSource = "DREAM",
-            sourceRef = library, targetRef = target, result = "SUCCEEDED", detail = operation,
+            sourceRef = library, targetRef = target, result = "SUCCEEDED", detail = operation + "\n" +
+                buildJsonObject { put("owner", actor.toString())
+                    put("sources", buildJsonObject { proofs.forEach { (id, proof) -> put(id, proof) } })
+                }.toString(),
             occurredAt = System.currentTimeMillis(),
         ))
     }
@@ -133,10 +174,28 @@ class DreamMaintenance internal constructor(
     internal suspend fun undo(library: String, actor: Uuid, event: ActorAuditEventEntity): String = db.withTransaction {
         live(library, actor)
         check(event.sourceRef == library && event.actorId == DADDY_ACTOR_ID && event.executionSource == "DREAM")
-        val reference = requireNotNull(event.detail)
-        val action = if (event.action == DreamEdit.MERGE.name) "memory_atom_merge" else "memory_atom_batch"
-        val result = merge.undo(library, reference, action) { kind, ref ->
-            check(kind == AtomicMemoryRepository.CHAT_SOURCE && original(library, ref) != null)
+        val saved = requireNotNull(dao.dreamReceiptById(library, DADDY_ACTOR_ID, event.id))
+        check(saved == event && saved.result == "SUCCEEDED") { "整理回执已变化，请重新打开" }
+        val detail = saved.detail.orEmpty()
+        val reference = detail.substringBefore('\n')
+        val proof = runCatching { Json.parseToJsonElement(detail.substringAfter('\n', "")).jsonObject }.getOrNull()
+        if (proof == null || proof["owner"]?.jsonPrimitive?.content != actor.toString())
+            throw DreamUndoUnavailable("这份回执没有可核对的原话或不属于当前 Agent，未恢复旧正文。")
+        val expected = requireNotNull(proof["sources"]?.jsonObject)
+        val action = if (saved.action == DreamEdit.MERGE.name) "memory_atom_merge" else "memory_atom_batch"
+        val result = merge.undoDreamChange(library, reference, action) { before ->
+            val atom = before.revision.atom
+            check(atom.memoryId == library && before.revision.scope == "library")
+            val affectedHomes = (before.memberships + db.memoryGalaxyDao().getMembershipsForAtom(atom.id))
+            for (home in affectedHomes) {
+                val g = db.memoryGalaxyDao().getGalaxy(home.galaxyId)
+                check(!home.locked && g?.let { it.memoryId == library && it.status == "ACTIVE" && it.lockLevel != "FIXED" } == true) {
+                    "归属或权限已经变化，不能恢复旧记忆"
+                }
+            }
+            val actual = dreamUndoProofs(library, actor, listOf(before.revision))[atom.id]
+            if (actual == null || expected[atom.id]?.jsonPrimitive?.content != actual)
+                throw DreamUndoUnavailable("原话或读取权限已变化，未恢复旧记忆。")
         }
         dao.upsertAuditEvent(event.copy(result = "UNDONE"))
         result
@@ -148,6 +207,28 @@ class DreamMaintenance internal constructor(
         require(note.id == expected.id && note.version == expected.updatedAt)
         return apply(library, actor, expected, op = if (note.retireReason != null) "retire" else "rewrite",
             requested = note.rewrite, reviewRun = run, reason = note.retireReason)
+    }
+
+    /** Read-only gate for compound edits. The caller must hold the outer Room
+     * transaction and commit all validated effects through one compound receipt. */
+    internal suspend fun reviewVerifiedRewrite(library: String, actor: Uuid, expected: MemoryAtom,
+        run: String, requested: String): String? = attempt {
+        live(library, actor)
+        check(dao.findActiveGrant(DADDY_ACTOR_ID, DaddyCapability.MEMORY_WRITE.name,
+            "GALAXY_REVIEW", run, System.currentTimeMillis()) != null)
+        if (!operationEnabled(library, "rewrite")) return@attempt null
+        val atom = checked(library, expected)
+        val revision = atoms.revision(library, atom.id)
+        if (atom.id !in dreamUndoProofs(library, actor, listOf(revision))) return@attempt null
+        val primary = originalEvidence(library, requireNotNull(atom.sourceRef)) ?: return@attempt null
+        val related = revision.sources.mapNotNull { (_, ref) ->
+            if (ref == atom.sourceRef) null else originalEvidence(library, ref) ?: return@attempt null
+        }
+        val literal = if (related.isEmpty() && (atom.statement.length > 800 || requested.length > 800) &&
+            requested == primary.text.trim()) reviewDreamEdit(atom, primary.text, requested, retire = false)
+                ?.takeIf { it.edit == DreamEdit.COMPACT } else null
+        val action = literal ?: verifiedEvidenceRewrite(atom, primary, related, requested) ?: return@attempt null
+        action.text.takeIf { action.edit in setOf(DreamEdit.REWRITE, DreamEdit.COMPACT, DreamEdit.CORRECT) && it == requested }
     }
 
     private suspend fun apply(
@@ -165,19 +246,25 @@ class DreamMaintenance internal constructor(
         }
         if (!operationEnabled(library, op)) return@withTransaction null
         val a = checked(library, expected, movingFrom = from.takeIf { op == "move" })
-        val source = original(library, requireNotNull(a.sourceRef)) ?: return@withTransaction null
-        val related = atoms.sourcesOf(library, a.id).mapNotNull { (_, ref) ->
-            if (ref == a.sourceRef) null else original(library, ref) ?: return@withTransaction null
+        val proofRows = if (reviewRun == null) listOfNotNull(a, peer).distinctBy { it.id } else emptyList()
+        val beforeProofs = if (proofRows.isEmpty()) emptyMap() else dreamUndoProofs(library, actor,
+            proofRows.map { atoms.revision(library, it.id) })
+        if (beforeProofs.size != proofRows.size) return@withTransaction null
+        val primary = originalEvidence(library, requireNotNull(a.sourceRef)) ?: return@withTransaction null
+        val source = primary.text
+        val relatedLines = atoms.sourcesOf(library, a.id).mapNotNull { (_, ref) ->
+            if (ref == a.sourceRef) null else originalEvidence(library, ref) ?: return@withTransaction null
         }
+        val related = relatedLines.map { it.text }
         if (op == "local" && related.isNotEmpty()) return@withTransaction null
         val id: String
         val edit: DreamEdit
         when (op) {
             "exact", "merge" -> {
                 val b = checked(library, requireNotNull(peer))
-                if (a.occurredAt == null && a.sourceRef?.substringBefore('#') != b.sourceRef?.substringBefore('#'))
-                    return@withTransaction null
-                if (op == "exact" && !sameFact(a, b)) return@withTransaction null
+                // Both deterministic sweep and model-proposed merge are automatic
+                // writes. Independently re-prove the same factual speaker/claim.
+                if (!verifiedSameFact(a, b, claimAuthors(library, actor, listOf(a, b)))) return@withTransaction null
                 val text = mergeText(a, b) ?: return@withTransaction null
                 if (original(library, requireNotNull(b.sourceRef)) == null) return@withTransaction null
                 guardRemoval(library, b)
@@ -214,20 +301,23 @@ class DreamMaintenance internal constructor(
                 val action = when {
                     op == "rewrite" || op == "retire" -> {
                         val literal = if (related.isEmpty()) reviewDreamEdit(a, source, requested, op == "retire") else null
-                        literal ?: evidenceEdit(a, source, related, requested, reason.takeIf { op == "retire" })
+                        literal ?: if (op == "retire") evidenceEdit(a, source, related, null, reason, primary.speaker ?: "隐")
+                        else verifiedEvidenceRewrite(a, primary, relatedLines, requested)
                     }
                     op == "local" -> localDreamEdit(a, source)
                     op in setOf("compact", "correct") && requested != null ->
                         reviewDreamEdit(a, source, requested, false)
                     else -> decideDreamEdit(a, source, requested)
                 } ?: return@withTransaction null
+                if (relatedLines.isNotEmpty() && action.edit in setOf(DreamEdit.COMPACT, DreamEdit.CORRECT) &&
+                    verifiedEvidenceRewrite(a, primary, relatedLines, action.text) == null) return@withTransaction null
                 if (op == "retire" && action.edit != DreamEdit.RETIRE) return@withTransaction null
                 if (op == "rewrite" && action.edit == DreamEdit.RETIRE) return@withTransaction null
                 if (reviewRun == null && op !in setOf("local", "rewrite") && !action.edit.name.equals(op, true))
                     return@withTransaction null
                 edit = action.edit
                 if (edit == DreamEdit.RETIRE) {
-                    if (!deleteEnabled(library) || galaxies.memberships(library, a.id).size > 1) return@withTransaction null
+                    if (!deleteEnabled(library) || galaxies.memberships(library, a.id).let { it.size > 1 || it.any { home -> home.locked } }) return@withTransaction null
                     guardRemoval(library, a)
                 }
                 id = merge.editSelection(library, listOf(a.id)) {
@@ -239,7 +329,7 @@ class DreamMaintenance internal constructor(
                 }
             }
         }
-        if (reviewRun == null) record(library, id, edit, a.id)
+        if (reviewRun == null) record(library, id, edit, a.id, actor, beforeProofs)
         id
     }
 
@@ -254,7 +344,7 @@ class DreamMaintenance internal constructor(
         if (!allowed(library, actor)) return emptySet()
         val accepted = linkedSetOf<String>()
         val editable = rows.filter(::dreamEligible)
-        for (pair in exactPairs(editable)) {
+        for (pair in exactPairs(editable, claimAuthors(library, actor, editable))) {
             val a = editable.first { it.id == pair.id }
             val b = editable.first { it.id == pair.merge }
             if (attempt { apply(library, actor, a, b, op = "exact") } != null) accepted += listOf(a.id, b.id)
@@ -302,8 +392,11 @@ class DreamMaintenance internal constructor(
     )
 
     /** Selection is captured by this closure. Model input cannot choose the actor or a different library. */
-    internal fun tool(library: String, actor: Uuid, rows: List<MemoryAtom>, touched: MutableSet<String>): Tool {
-        require(rows.size <= 16)
+    internal fun tool(library: String, actor: Uuid, rows: List<MemoryAtom>, touched: MutableSet<String>,
+        assignmentPage: Boolean = false): Tool {
+        // Assignment may present more selected atoms, but each invocation still
+        // performs at most sixteen already-authorized edits and cannot escape byId.
+        require(rows.size <= if (assignmentPage) 64 else 16)
         val byId = rows.associateBy { it.id }
         return Tool(
             name = "memory_dream_tidy",

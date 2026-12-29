@@ -38,6 +38,7 @@ fun Modifier.universePointerInput(
     damped: Boolean = true,
     onStarPress: (starIndex: Int) -> Unit = {},
     onInstrument: (Offset) -> Boolean = { false },
+    opticalShift: Offset = Offset.Zero,
     gestureTopPx: Float = 0f,
     gestureBottomPx: Float = Float.MAX_VALUE,
 ): Modifier {
@@ -58,6 +59,7 @@ fun Modifier.universePointerInput(
     val gestureStartState = rememberUpdatedState(onGestureStart)
     val gestureEndState = rememberUpdatedState(onGestureEnd)
     val instrument = rememberUpdatedState(onInstrument)
+    val sceneOrigin = rememberUpdatedState(opticalShift)
     val touchTop = rememberUpdatedState(gestureTopPx)
     val touchBottom = rememberUpdatedState(gestureBottomPx)
     val runtime = remember(camera, focusedGalaxyId) { GestureRuntime() }
@@ -213,11 +215,12 @@ fun Modifier.universePointerInput(
                         if (overlapping.size > 1 && show != null) show(overlapping) else starHitState.value(star)
                         return@detectTapGestures
                     }
-                    phenomenaHitIndex?.hit(point.x, point.y)?.let { eventId ->
+                    val local = point - sceneOrigin.value
+                    phenomenaHitIndex?.hit(local.x, local.y)?.let { eventId ->
                         phenomenaHitState.value(eventId)
                         return@detectTapGestures
                     }
-                    nebulaHitIndex?.hit(point.x, point.y)?.let { fingerprint ->
+                    nebulaHitIndex?.hit(local.x, local.y)?.let { fingerprint ->
                         nebulaHitState.value(fingerprint)
                         return@detectTapGestures
                     }

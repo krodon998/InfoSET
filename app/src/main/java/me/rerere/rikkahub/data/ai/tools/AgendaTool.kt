@@ -11,7 +11,7 @@ import me.rerere.rikkahub.data.repository.*
 
 internal fun agendaTool(actor:String, db:AppDatabase, scheduler:RecoverySchedulerRepository, home:DaddyHomeRepository) = Tool(
     name="infoset_agenda",
-    description="内部日历，独立于设备系统日历。list 默认按日程原始开始月份列目录；传 month (YYYY-MM)、day (YYYY-MM-DD，含该日重复发生的日程)、id（精确详情）或 view=all 查看有界分页，目录续页用 view=directory，固定筛选与 next_offset。create/edit 用 title、dateTime (YYYY-MM-DDTHH:mm)、zone、details、allDay、repeatDays、remindMinutes（-1 取消）。edit/delete 传 id，delete 直接删除日程并取消关联提醒。complete/reopen 传 id 和 day，重复日程完成本次后进入下次。color 传 swatch 0..4，set_notice 传 dateTime、noticeDays(0 仅一次，1 每天，7 每周)、alarmTone(bool)，clear_notice 关闭。后三种操作传 id 和 kind=event/task。scope 默认 self，user 需另行授权。",
+    description="内部日历，独立于设备系统日历。list 默认按日程原始开始月份列目录；传 month (YYYY-MM)、day (YYYY-MM-DD，含该日重复发生的日程)、id（精确详情，支持完整 infoset.calendar/event/ 引用）或 view=all 查看有界分页，目录续页用 view=directory，固定筛选与 next_offset。create/edit 用 title、dateTime (YYYY-MM-DDTHH:mm)、zone、details、allDay、repeatDays、remindMinutes（-1 取消）。edit/delete 传 id，delete 直接删除日程并取消关联提醒。complete/reopen 传 id 和 day，重复日程完成本次后进入下次。color 传 swatch 0..4，set_notice 传 dateTime、noticeDays(0 仅一次，1 每天，7 每周)、alarmTone(bool)，clear_notice 关闭。后三种操作传 id 和 kind=event/task。scope 默认 self，user 需另行授权。",
     needsApproval={true},
     parameters={InputSchema.Obj(buildJsonObject {
         for(k in listOf("scope","action","id","dateTime","day","month","view","zone","title","details","kind"))
@@ -35,7 +35,7 @@ internal fun agendaTool(actor:String, db:AppDatabase, scheduler:RecoverySchedule
             "list" -> {
                 val day=arg("day")?.let(LocalDate::parse)
                 val month=arg("month")?.let(YearMonth::parse)
-                val id=arg("id")
+                val id=arg("id")?.let { ChatReferenceKind.EVENT.id(it) }
                 val offset=arg("offset")?.toInt()
                 val limit=arg("limit")?.toInt()
                 val view=arg("view") ?: if(day!=null || month!=null || id!=null || offset!=null || limit!=null) "all" else "directory"
