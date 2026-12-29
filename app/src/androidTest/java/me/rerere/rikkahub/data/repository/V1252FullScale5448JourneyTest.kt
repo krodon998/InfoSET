@@ -426,10 +426,12 @@ class V1252FullScale5448JourneyTest {
         fun localOnlyClient(): OkHttpClient = OkHttpClient.Builder()
             .proxy(Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false)
             .retryOnConnectionFailure(false).readTimeout(100, TimeUnit.SECONDS)
-            .dns { host ->
-                if (host != "127.0.0.1") throw UnknownHostException("External DNS is disabled for this fixture")
-                listOf(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
-            }
+            .dns(object : okhttp3.Dns {
+                override fun lookup(hostname: String): List<InetAddress> {
+                    if (hostname != "127.0.0.1") throw UnknownHostException("External DNS is disabled for this fixture")
+                    return listOf(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
+                }
+            })
             .addInterceptor { chain ->
                 val request = chain.request()
                 check(request.method == "POST" && request.url.toString() == "https://api.deepseek.com/v1/chat/completions")
