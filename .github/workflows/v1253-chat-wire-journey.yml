@@ -1,7 +1,7 @@
 name: InfoSET · full chat wire journey
 on:
   push:
-    branches: [fix/v1253-chat-cache-integrity]
+    branches: [fix/v1253-chat-cache-integrity, fix/v1253-phase0-integration]
     paths-ignore: ['.github/workflows/migration-recovery.yml']
 permissions:
   contents: read
