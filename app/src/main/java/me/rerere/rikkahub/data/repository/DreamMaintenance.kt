@@ -317,7 +317,7 @@ class DreamMaintenance internal constructor(
                     return@withTransaction null
                 edit = action.edit
                 if (edit == DreamEdit.RETIRE) {
-                    if (!deleteEnabled(library) || galaxies.memberships(library, a.id).size > 1) return@withTransaction null
+                    if (!deleteEnabled(library) || galaxies.memberships(library, a.id).let { it.size > 1 || it.any { home -> home.locked } }) return@withTransaction null
                     guardRemoval(library, a)
                 }
                 id = merge.editSelection(library, listOf(a.id)) {

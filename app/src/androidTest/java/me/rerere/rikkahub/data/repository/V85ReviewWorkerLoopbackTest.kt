@@ -81,7 +81,9 @@ class V85ReviewWorkerLoopbackTest {
         val actor = Assistant(name = "V85 synthetic reviewer", enableMemory = true,
             atomizationEnabled = true, atomizationModelEnabled = true, autoConsolidateMemory = false)
         val library = actor.memoryId
-        val server = ScriptedReviewProvider()
+        val server = ScriptedReviewProvider(budgetOnly)
+        val providers = koin.get<me.rerere.ai.provider.ProviderManager>()
+        val originalProvider = providers.getProvider("openai")
         var session: GalaxyReviews? = null
         var queuedSession: GalaxyReviews? = null
         val time = 1_720_000_000_000L
@@ -120,6 +122,8 @@ class V85ReviewWorkerLoopbackTest {
         }
 
         try {
+            if (budgetOnly) providers.registerProvider("openai",
+                me.rerere.ai.provider.providers.openai.OpenAIProvider(budgetFixtureClient(server.port), context))
             // Only one test-only provider is configured, and it binds localhost.
             settings.update { current -> current.copy(
                 providers = listOf(server.provider),
@@ -512,15 +516,17 @@ class V85ReviewWorkerLoopbackTest {
             } finally {
                 previousLimits?.let { limits -> meter.configure { limits } }
                 settings.update { previous }
+                if (budgetOnly) providers.registerProvider("openai", originalProvider)
             }
         }
     }
 
-    private class ScriptedReviewProvider : Closeable {
+    private class ScriptedReviewProvider(budgetOnly: Boolean = false) : Closeable {
         private val listener = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
+        val port get() = listener.localPort
         val model = Model(modelId = "v85-local-review")
         val provider = ProviderSetting.OpenAI(name = "V85 loopback only", models = listOf(model),
-            baseUrl = "http://127.0.0.1:${listener.localPort}/v1", apiKey = "synthetic-fixture")
+            baseUrl = if (budgetOnly) "https://api.deepseek.com/v1" else "http://127.0.0.1:${listener.localPort}/v1", apiKey = "synthetic-fixture")
         val waiting = ConcurrentLinkedQueue<CountDownLatch>()
         val requests = ConcurrentLinkedQueue<List<String>>()
         val ledgerCalls = java.util.concurrent.atomic.AtomicInteger()

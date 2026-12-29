@@ -1285,8 +1285,10 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                 if (groupSynthesisText(a, peers, note.mergeSummary, note.mergeKind) == null) return skip()
                 if (!autoGroupSynthesis(a, peers, note.mergeSummary, note.mergeKind, claimAuthors)) return ask()
             } else {
-                if (peers.size != 1 || (a.occurredAt != b.occurredAt && !repeatedLedgerPreference(a, b))) return skip()
-                if (a.occurredAt != b.occurredAt) return ask()
+                if (peers.size != 1) return skip()
+                val timelessDuplicate = verifiedTimelessDuplicate(a, b, claimAuthors)
+                if (a.occurredAt != b.occurredAt && !timelessDuplicate && !repeatedLedgerPreference(a, b)) return skip()
+                if (a.occurredAt != b.occurredAt && !timelessDuplicate) return ask()
                 if (!sameFact(a, b) && (a.statement.length > 800 || b.statement.length > 800)) return skip()
                 if (!verifiedSameFact(a, b, claimAuthors)) return ask()
             }
@@ -1354,7 +1356,9 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                 val donorIds = peers.map { it.id }.toSet()
                 val text = if (note.mergeSummary != null)
                     groupSynthesisText(a, peers, note.mergeSummary, note.mergeKind) ?: return ask()
-                else mergeText(a, peers.single()) ?: return ask()
+                // This branch already verified the full same-fact proof above;
+                // keep an existing wording even when observation times differ.
+                else mergeText(a, peers.single()) ?: a.statement
                 val linked = atoms.getAtoms(library).filter { it.id !in affected && it.state != MemoryAtomState.TOMBSTONED &&
                     it.relations.any(donorIds::contains) }
                 // A merge may rewrite other atoms' incoming edges. The projection isn't
@@ -1375,7 +1379,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                 }
                 // Both model and local duplicate paths end at the same reversible Room transaction.
                 val undoProofs = reviewHistoryProofs(session, atoms, library, listOf(a) + peers + linked)
-                val receipt = merge.merge(library, a.id, peers.map { it.id }, text)
+                val receipt = merge.merge(library, a.id, peers.map { it.id }, text, preserveReviewLocks = true)
                 val ledger = if (p.fullReview || donorIds.any { it in p.ledgerIds })
                     (p.ledgerIds.filterNot { it in donorIds } + a.id).distinct() else p.ledgerIds
                 val updated = logged(p.copy(merged = p.merged + 1, ledgerIds = ledger), "已合并", receipt)
@@ -1391,7 +1395,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                 // Reuse the review history's existing atom snapshot undo, so the
                 // visible "撤回" action restores both memberships in one operation.
                 val undoProofs = reviewHistoryProofs(session, atoms, library, listOf(a))
-                val receipt = merge.editSelection(library, listOf(a.id)) {
+                val receipt = merge.editReviewSelection(library, listOf(a.id)) {
                     service.transferMemberships(library, actor, listOf(a.id), from.id, dest.id,
                         from.revision, dest.revision, "星系复核归类")
                 }

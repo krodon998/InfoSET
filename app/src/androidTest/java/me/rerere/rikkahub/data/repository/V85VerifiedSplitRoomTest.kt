@@ -50,7 +50,7 @@ class V85VerifiedSplitRoomTest {
             val revision = AtomRevision(parent, setOf("CHAT" to ref))
             atoms.insertRevision(revision)
             val galaxy = galaxies.create(library, "阅读", "split test")
-            assertTrue(galaxies.addAtomToGalaxy(id, galaxy.id, "synthetic"))
+            assertTrue(assignReviewFixture(service, galaxies, library, owner.id.toString(), id, galaxy.id, "synthetic"))
             val row = galaxies.observeAll(library).first().single { it.id == galaxy.id }
             val session = GalaxyReviews(context, owner.id, library, row.id)
             val proposal = StarReview(parent, splitPieces = listOf(

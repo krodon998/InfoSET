@@ -44,4 +44,21 @@ class CrossGalaxyDecisionPlannerTest {
         assertNull(crossThemeText(a,b,evidence - a.id))
         assertNull(crossThemeText(a,b,evidence+(b.id to evidence.getValue(b.id).copy(authorKey="ASSISTANT:other"))))
     }
+    @Test fun aRefusedPartnerDoesNotHideAnotherPartnerAndAnUnverifiedParaphraseIsInspectionOnly() {
+        fun row(id:String, text:String) = me.rerere.rikkahub.data.model.MemoryAtom(id,"fixture",text,topic="工作坊用纸",
+            tags=listOf("约定"),sourceKind="CHAT",sourceRef="source-$id",sourceExcerpt="工作坊用粗纹纸做贺卡。",createdAt=1,updatedAt=1)
+        val a=row("a","隐希望工作坊以粗纹纸制卡"); val b=row("b","隐希望工作坊以粗纹纸做明信片")
+        val c=row("c","隐希望工作坊以粗纹纸做书签")
+        val rows=listOf(a,b,c)
+        val claims=rows.associate { r -> r.id to ReviewClaimAttribution("USER",requireNotNull(r.sourceRef),false,atomDigest(r.statement)) }
+        val reports=rows.associate { r -> r.id to setOf("home-"+r.id) }
+        assertTrue(executableCrossPairs(rows,reports,claims).isEmpty())
+        assertTrue(complementaryCrossPairs(rows,reports,claims,emptySet(),8).isEmpty())
+        assertTrue(relatedCrossHint(a,b,claims))
+        val proposals=complementaryCrossPairs(rows,reports,claims,emptySet(),8,
+            allowPair={ x,y -> setOf(x.id,y.id)!=setOf("a","b") },hintsOnly=true)
+        assertEquals(setOf("a","c"),proposals.single().mapTo(hashSetOf()) { it.id })
+        assertFalse(relatedCrossHint(a,b,claims+("b" to claims.getValue("b").copy(authorKey="another"))))
+    }
+
 }

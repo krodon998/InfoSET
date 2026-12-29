@@ -55,7 +55,7 @@ class V85ReviewMergeMoveUndoTest {
             }
             val source = galaxies.create(library, "阅读", "merge move origin")
             val target = galaxies.create(library, "目录", "merge move destination")
-            ids.forEach { assertTrue(galaxies.addAtomToGalaxy(it, source.id, "synthetic")) }
+            ids.forEach { assertTrue(assignReviewFixture(service, galaxies, library, owner.id.toString(), it, source.id, "synthetic")) }
             val session = GalaxyReviews(context, owner.id, library, source.id)
             fun progress() = ReviewProgress(UUID.randomUUID().toString(), source.id, source.revision, ids,
                 0, 3, paused = true, completed = 1)
@@ -70,7 +70,7 @@ class V85ReviewMergeMoveUndoTest {
             val before = ids.associateWith { atoms.revision(library, it) }
             val proof = reviewHistoryProofs(session, atoms, library, rows)
             assertEquals(ids.toSet(), proof.keys)
-            val mergedReceipt = merge.merge(library, ids[0], listOf(ids[1]), "喜欢纸质阅读")
+            val mergedReceipt = merge.merge(library, ids[0], listOf(ids[1]), "喜欢纸质阅读", preserveReviewLocks = true)
             val merged = progress().copy(merged = 1, receipts = listOf(mergedReceipt),
                 changes = listOf(ReviewChange(ids[0], "已合并", mergedReceipt, priorProofs = proof)))
             val afterMerge = ids.associateWith { atoms.revision(library, it) }
@@ -91,7 +91,7 @@ class V85ReviewMergeMoveUndoTest {
             val moving = requireNotNull(atoms.getAtom(library, ids[0]))
             val moveProof = reviewHistoryProofs(session, atoms, library, listOf(moving))
             val current = galaxies.observeAll(library).first().associateBy { it.id }
-            val moveReceipt = merge.editSelection(library, listOf(moving.id)) {
+            val moveReceipt = merge.editReviewSelection(library, listOf(moving.id)) {
                 service.transferMemberships(library, UniverseActor.User, listOf(moving.id), source.id, target.id,
                     current.getValue(source.id).revision, current.getValue(target.id).revision, "synthetic move")
             }

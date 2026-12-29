@@ -138,7 +138,9 @@ internal fun unrefinedLiteralEcho(summary: String, primary: String, author: Stri
     // Long narration or unrelated multi-fact echo is not proven distilled.
     val alreadyAtomic = claim != null && claim.subject.isNotBlank() &&
         claim.target !in setOf("", "@reference") && raw.length <= 16
-    return !((alreadyAtomic || contrast) && noPadding && !reported.containsMatchIn(primary))
+    // The parsed subject already rejects reported speech. A report verb in
+    // the object (e.g. 小说) does not make an ordinary preference narration.
+    return !((alreadyAtomic || contrast) && noPadding)
 }
 
 internal fun predicateGrounded(summary: String, primary: String, context: List<String>, author: String? = null,

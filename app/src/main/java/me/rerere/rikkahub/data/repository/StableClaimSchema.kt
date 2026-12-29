@@ -112,6 +112,16 @@ internal fun stableFactProof(atom: MemoryAtom, originals: List<EvidenceLine>): S
 internal fun schemaGroundedFromSources(atom: MemoryAtom, originals: List<EvidenceLine>): Boolean =
     stableFactProof(atom, originals) != null
 
+/** Different observation times are interchangeable only for fully grounded
+ * timeless preferences/habits. Historical states and event facts are not. */
+internal fun timelessStableFact(atom: MemoryAtom, originals: List<EvidenceLine>): Boolean {
+    val author = originals.map { it.speaker ?: "隐" }.distinct().singleOrNull() ?: return false
+    val facts = grounded(atom, author, originals.map { it.text }) ?: return false
+    return facts.isNotEmpty() && facts.all {
+        it.phase.isEmpty() && it.predicate in setOf("喜欢", "喜欢吃", "不喜欢", "不喜欢吃", "习惯使用", "习惯阅读")
+    }
+}
+
 internal fun stableSchemaSynthesis(members: List<MemoryAtom>, summary: String, kind: String?): Boolean {
     if (members.size < 2 || kind !in setOf("theme", "evolution") || summary.length !in 1..1200 ||
         !extractableMemory(summary) || members.any { it.sourceKind != "CHAT" || it.sourceRef.isNullOrBlank() ||

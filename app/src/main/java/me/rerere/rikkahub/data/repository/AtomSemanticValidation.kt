@@ -155,6 +155,9 @@ internal fun WindowDigest.semanticPlan(lines: Map<Int, EvidenceLine>): AtomSeman
     val sourceIds = linkedSetOf<Int>()
     for (entry in entries) {
         val original = lines[entry.n] ?: continue
+        val previousActual = lines.filterKeys { it in (entry.n - 2) until entry.n }.toSortedMap().values.joinToString("\n") { it.text }
+        val scope = atomStoryScope(original.text, entry.quote, previousActual, entry.bundle?.context.orEmpty().mapNotNull { lines[it.n]?.text })
+        if (scope == AtomStoryScope.UNCERTAIN || scope == AtomStoryScope.FICTION && entry.label?.topic !in setOf("聊天上下文", "创作设定")) continue
         // Quoted fragments and withdrawn or ambiguous subjects never get a
         // semantic pass merely because the model says it is confident.
         if ((entry.label?.confidence ?: 0.0) < .95 || entry.label?.topic == null ||

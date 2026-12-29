@@ -44,7 +44,7 @@ internal class AtomMergeService(
     private suspend fun capture(memoryId: String, ids: Collection<String>): Map<String, MergeAtomState> =
         ids.associateWith { id -> MergeAtomState(atoms.revision(memoryId, id), galaxy.getMembershipsForAtom(id)) }
 
-    suspend fun merge(memoryId: String, target: String, donors: List<String>, statement: String): String = database.withTransaction {
+    suspend fun merge(memoryId: String, target: String, donors: List<String>, statement: String, preserveReviewLocks: Boolean = false): String = database.withTransaction {
         require(statement.isNotBlank() && donors.isNotEmpty() && target !in donors && donors.distinct() == donors)
         check(donors.chunked(400).none { database.objectReferenceDao().referencesMemoryAtoms(it) }) {
             "Another object references a donor atom"
@@ -95,6 +95,7 @@ internal class AtomMergeService(
                 atomOperationId = operationId,
             )
             donors.forEach { id -> check(atoms.delete(id)) }
+            if (preserveReviewLocks) requirePreservedReviewLocks(before, capture(memoryId, before.keys))
             before.keys
         }
     }
@@ -291,11 +292,23 @@ internal class AtomMergeService(
         edit: suspend (String) -> Unit,
     ): String = editSelectionScoped(memoryId, ids, "memory_atom_batch", edit)
 
+    /** Review may edit text while retaining an exact locked membership, but may
+     * not alter any pre-existing locked assignment even with a model proposal. */
+    internal suspend fun editReviewSelection(memoryId: String, ids: List<String>, edit: suspend (String) -> Unit): String =
+        editSelectionScoped(memoryId, ids, "memory_atom_batch", edit, preserveReviewLocks = true)
+
+    private fun requirePreservedReviewLocks(before: Map<String, MergeAtomState>, after: Map<String, MergeAtomState>) {
+        check(before.all { (id, saved) ->
+            saved.memberships.filter { it.locked }.all { it in after[id]?.memberships.orEmpty() } &&
+                (saved.memberships.none { it.locked } || after[id]?.revision?.atom?.state != MemoryAtomState.TOMBSTONED)
+        }) { "复核不能更改已锁定归属" }
+    }
+
     internal suspend fun editGalaxyRemovalSelection(memoryId: String, ids: List<String>, edit: suspend (String) -> Unit): String =
         editSelectionScoped(memoryId, ids, "memory_atom_galaxy_removal", edit)
 
     private suspend fun editSelectionScoped(memoryId: String, ids: List<String>, action: String,
-        edit: suspend (String) -> Unit): String = database.withTransaction {
+        edit: suspend (String) -> Unit, preserveReviewLocks: Boolean = false): String = database.withTransaction {
         require(ids.size in 1..500 && ids.distinct() == ids)
         val before = capture(memoryId, ids)
         require(before.values.none {
@@ -304,6 +317,7 @@ internal class AtomMergeService(
         })
         recordChange(memoryId, ids.first(), action, ids, before) { _ ->
             ids.forEach { edit(it) }
+            if (preserveReviewLocks) requirePreservedReviewLocks(before, capture(memoryId, ids))
             ids
         }
     }
@@ -526,17 +540,17 @@ internal class AtomMergeService(
     // same Room transaction as the compare-and-swap restoration.
     internal suspend fun undoReviewSplit(memoryId: String, reference: String,
         validateBefore: suspend (MergeAtomState) -> Unit, validateAfter: suspend (MergeAtomState) -> Unit): String =
-        undoScoped(memoryId, reference, "memory_atom_split", null, null, validateBefore, validateAfter)
+        undoScoped(memoryId, reference, "memory_atom_split", null, null, validateBefore, validateAfter, preserveReviewLocks = true)
 
     internal suspend fun undoReviewMergeOrMove(memoryId: String, reference: String, action: String,
         validateBefore: suspend (MergeAtomState) -> Unit): String {
         require(action in setOf("memory_atom_merge", "memory_atom_batch"))
-        return undoScoped(memoryId, reference, action, null, null, validateBefore)
+        return undoScoped(memoryId, reference, action, null, null, validateBefore, preserveReviewLocks = true)
     }
 
     internal suspend fun undoReviewAtomEdit(memoryId: String, reference: String,
         validateRevision: suspend (AtomRevision) -> Unit): String =
-        undoScoped(memoryId, reference, "memory_atom_batch", validateRevision, null)
+        undoScoped(memoryId, reference, "memory_atom_batch", validateRevision, null, preserveReviewLocks = true)
 
     internal suspend fun undoDreamChange(library: String, reference: String, action: String,
         validateBefore: suspend (MergeAtomState) -> Unit): String {
@@ -551,7 +565,8 @@ internal class AtomMergeService(
     private suspend fun undoScoped(memoryId: String, reference: String, expectedAction: String,
         validateRevision: (suspend (AtomRevision) -> Unit)?, validateSource: (suspend (String, String) -> Unit)?,
         validateBefore: (suspend (MergeAtomState) -> Unit)? = null,
-        validateAfter: (suspend (MergeAtomState) -> Unit)? = null): String =
+        validateAfter: (suspend (MergeAtomState) -> Unit)? = null,
+        preserveReviewLocks: Boolean = false): String =
         database.withTransaction {
         val receipt = requireNotNull(audit.atomOperationReceipt(memoryId, DADDY_ACTOR_ID, reference))
         require(
@@ -572,6 +587,16 @@ internal class AtomMergeService(
         check(snapshot.after.isNotEmpty() && snapshot.after.keys.containsAll(snapshot.before.keys))
         val current = capture(memoryId, snapshot.after.keys)
         check(current == snapshot.after) { "Atoms, sources or galaxy membership changed since merge" }
+        if (preserveReviewLocks) {
+            // Preserve any lock predating the operation. A lock created by that
+            // exact receipt (e.g. human-confirmed destination) is reversible;
+            // an independently added/changed lock cannot pass the CAS above.
+            requirePreservedReviewLocks(snapshot.before, current)
+            check(current.all { (id, now) -> now.memberships.filter { it.locked }.all { locked ->
+                val prior = snapshot.before[id]?.memberships.orEmpty()
+                locked in prior || (expectedAction == "memory_atom_batch" && prior.none { it.galaxyId == locked.galaxyId })
+            } }) { "撤回复核不能改写已有锁定归属" }
+        }
         if (validateBefore != null) for (saved in snapshot.before.values) validateBefore(saved)
         if (validateAfter != null) for (saved in current.values) validateAfter(saved)
         if (validateRevision != null) for (saved in snapshot.before.values) validateRevision(saved.revision)

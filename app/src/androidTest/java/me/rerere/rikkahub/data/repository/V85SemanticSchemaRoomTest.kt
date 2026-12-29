@@ -116,7 +116,7 @@ class V85SemanticSchemaRoomTest {
                 val run = requireNotNull(session.read()).run
                 withTimeout(35_000) { while (gates.isEmpty()) delay(50) }
                 session.pause(run, true, home); gates.remove().countDown()
-                withTimeout(35_000) { while (session.read()?.let { it.paused && it.completed == 3 } != true) delay(50) }
+                withTimeout(35_000) { while (session.read()?.let { it.paused && it.completed == 1 && it.processedStart == 3 } != true) delay(50) }
                 val state = requireNotNull(session.read())
                 if (!negative) {
                     val survivor = atoms.revision(library, members.first().id)

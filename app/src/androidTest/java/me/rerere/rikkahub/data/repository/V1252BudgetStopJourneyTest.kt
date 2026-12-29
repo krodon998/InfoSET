@@ -71,7 +71,9 @@ class V1252BudgetStopJourneyTest {
         val listener = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
         val model = Model(modelId = "budget-stop-" + UUID.randomUUID(), contextLength = 32_768, maxOutputTokens = 1800)
         val provider = ProviderSetting.OpenAI(name = "localhost-only daily ceiling", models = listOf(model),
-            baseUrl = "http://127.0.0.1:${listener.localPort}/v1", apiKey = "synthetic-fixture")
+            baseUrl = "https://api.deepseek.com/v1", apiKey = "synthetic-fixture")
+        val providers = koin.get<me.rerere.ai.provider.ProviderManager>()
+        val originalProvider = providers.getProvider("openai")
         val requests = ConcurrentLinkedQueue<List<String>>()
         val failure = ConcurrentLinkedQueue<Throwable>()
         val secondGate = CountDownLatch(1)
@@ -88,7 +90,10 @@ class V1252BudgetStopJourneyTest {
                         .associate { it.substringBefore(':').lowercase() to it.substringAfter(':').trim() }
                     val bytes = ByteArray(headers.getValue("content-length").toInt())
                     DataInputStream(input).readFully(bytes)
-                    val user = Json.parseToJsonElement(bytes.decodeToString()).jsonObject.getValue("messages").jsonArray
+                    val request = Json.parseToJsonElement(bytes.decodeToString()).jsonObject
+                    assertTrue("Certified output cap missing from actual HTTP request",
+                        request.getValue("max_tokens").jsonPrimitive.int in 1301..1800)
+                    val user = request.getValue("messages").jsonArray
                         .map { it.jsonObject }.last { it["role"] == JsonPrimitive("user") }.getValue("content")
                     val text = if (user is JsonPrimitive) user.content else user.jsonArray.first().jsonObject.getValue("text").jsonPrimitive.content
                     val stars = Json.parseToJsonElement(text).jsonObject.getValue("stars").jsonArray.map { it.jsonObject }
@@ -120,6 +125,7 @@ class V1252BudgetStopJourneyTest {
             }
         }
         try {
+            providers.registerProvider("openai", me.rerere.ai.provider.providers.openai.OpenAIProvider(budgetFixtureClient(listener.localPort), context))
             store.update { it.copy(assistants = it.assistants + actor, assistantId = actor.id,
                 providers = listOf(provider), chatModelId = model.id, fastModelId = model.id,
                 memoryModelId = model.id, memoryModelReasoningLevel = ReasoningLevel.OFF,
@@ -195,6 +201,7 @@ class V1252BudgetStopJourneyTest {
             } finally {
                 listener.close(); server.join(1_000)
                 meter.configure { previousSpending.limits }; store.update { previous }
+                providers.registerProvider("openai", originalProvider)
             }
         }
     }

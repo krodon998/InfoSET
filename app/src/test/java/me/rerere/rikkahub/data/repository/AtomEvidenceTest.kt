@@ -5,6 +5,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AtomEvidenceTest {
+    @Test fun realAndFictionalFactsInOneTurnKeepTheirOwnScope() {
+        val real = "我喜欢长篇小说"
+        val workshop = "工作坊以后用粗纹纸"
+        val fiction = "剧本里我住在海底城"
+        val mixed = "刚才讨论了剧本。$workshop。$fiction。"
+        val lines = mapOf(0 to line("mixed", mixed), 1 to line("books", real))
+        val raw = """{"summary":"","quotes":[{"n":0,"quote":"$workshop","interpretation":"工作坊以后用粗纹纸","topic":"计划","confidence":0.99},{"n":0,"quote":"$fiction","interpretation":"隐住在海底城","topic":"个人资料","confidence":0.99},{"n":1,"quote":"$real","interpretation":"隐喜欢长篇小说","topic":"偏好","confidence":0.99}]}"""
+        val digest = parseWindowDigest(raw, lines.mapValues { it.value.text })
+        assertTrue(digest.quotes.getValue(0).contains(workshop))
+        assertEquals(AtomStoryScope.REAL, atomStoryScope(mixed, workshop))
+        assertEquals(AtomStoryScope.FICTION, atomStoryScope(mixed, fiction))
+        assertEquals(AtomStoryScope.UNCERTAIN, atomStoryScope("$fiction。$workshop。", workshop))
+        assertEquals(AtomStoryScope.REAL, atomStoryScope("$fiction。回到现实。$workshop。", workshop))
+        val candidates = pageCandidates(AtomizationPlan(emptyList()), lines, digest, true, "")
+        assertTrue(candidates.any { it.statement == workshop && "聊天上下文" !in it.tags })
+        assertTrue(candidates.none { it.statement == fiction && it.interpretation == "隐住在海底城" && "聊天上下文" !in it.tags })
+        assertFalse(unrefinedLiteralEcho("隐喜欢长篇小说", real, "隐"))
+        assertEquals("隐喜欢长篇小说", supportedInterpretation("隐喜欢长篇小说", real, emptyList(), "隐"))
+    }
     @Test fun literalNarrationIsNotAutomaticallyACompletedInterpretation() {
         fun read(original: String): AtomCandidate = parse(
             """{"summary":"","quotes":[{"n":0,"quote":"$original","interpretation":"$original","topic":"共同经历","confidence":0.99}]}""",

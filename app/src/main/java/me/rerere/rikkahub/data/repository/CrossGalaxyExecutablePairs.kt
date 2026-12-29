@@ -6,11 +6,12 @@ import me.rerere.rikkahub.data.model.MemoryAtom
  * Group by exact fact metadata, then use only independently proven duplicates.
  * A relation/similarity hint is never allowed to occupy a limited write slot. */
 internal fun executableCrossPairs(rows: List<MemoryAtom>, reports: Map<String, Set<String>>,
-    claims: Map<String, ReviewClaimAttribution>, limit: Int = 8): List<List<MemoryAtom>> {
+    claims: Map<String, ReviewClaimAttribution>, limit: Int = 8, allowPair: (MemoryAtom, MemoryAtom) -> Boolean = { _,_ -> true }): List<List<MemoryAtom>> {
     if (limit <= 0) return emptyList()
     val buckets = rows.filter { claims[it.id]?.let { c -> c.exactPrimary || c.stableFacts != null } == true && it.relations.isEmpty() }
         .sortedBy { it.id }.groupBy { row ->
-            listOf(claims[row.id]?.stableFacts ?: "literal:"+row.reviewText(), claims[row.id]?.authorKey, row.occurredAt, row.people.sorted(),
+            listOf(claims[row.id]?.stableFacts ?: "literal:"+row.reviewText(), claims[row.id]?.authorKey,
+                if (claims[row.id]?.timelessFacts == true) null else row.occurredAt, row.people.sorted(),
                 row.place, row.event, row.topic, row.change, row.reflection,
                 storyMaterial.containsMatchIn(row.tags.joinToString()))
         }
@@ -30,7 +31,7 @@ internal fun executableCrossPairs(rows: List<MemoryAtom>, reports: Map<String, S
                 for (j in i + 1 until entries.size) {
                     val other = entries[j]
                     if (entry.key.any(other.key::contains)) continue
-                    match = other.value.firstOrNull { b -> b.id !in used && verifiedCrossGalaxyFact(a, b, claims) }
+                    match = other.value.firstOrNull { b -> b.id !in used && verifiedCrossGalaxyFact(a, b, claims) && allowPair(a,b) }
                     if (match != null) break
                 }
                 if (match == null) continue
@@ -91,14 +92,27 @@ internal fun crossThemeText(a: MemoryAtom, b: MemoryAtom, claims: Map<String, Re
     return sorted.joinToString("\n") { it.statement.trim() }
 }
 
+/** A line locator authorizes local inspection only. It cannot prove a paraphrase
+ * or create a write receipt. Keep the speaker, current full evidence, local
+ * declared topic and multiple content anchors distinct from literal equivalence. */
+internal fun relatedCrossHint(a: MemoryAtom, b: MemoryAtom, claims: Map<String, ReviewClaimAttribution>): Boolean {
+    if (a.topic.isNullOrBlank() || a.topic != b.topic || !themeEligible(a,b) ||
+        reusableThemeDate(a) != reusableThemeDate(b) || !sameVerifiedAuthor(listOf(a,b), claims) ||
+        a.sourceRef == b.sourceRef || a.relations.isNotEmpty() || b.relations.isNotEmpty()) return false
+    if (verifiedCrossGalaxyFact(a,b,claims) || crossThemeText(a,b,claims) != null) return false
+    val common = themeAnchors(a).intersect(themeAnchors(b))
+    return common.isNotEmpty() && (a.reviewText() == b.reviewText() || common.size >= 2)
+}
+
 /** Duplicate groups take priority. Inspect a bounded number of comparisons
  * per explicit theme and ownership bucket; never send another provider call. */
 internal fun complementaryCrossPairs(rows: List<MemoryAtom>, reports: Map<String, Set<String>>,
-    claims: Map<String, ReviewClaimAttribution>, excluded: Set<String>, limit: Int): List<List<MemoryAtom>> {
+    claims: Map<String, ReviewClaimAttribution>, excluded: Set<String>, limit: Int, allowPair: (MemoryAtom, MemoryAtom) -> Boolean = { _,_ -> true },
+    hintsOnly: Boolean = false): List<List<MemoryAtom>> {
     if (limit <= 0) return emptyList()
     val buckets = rows.asSequence().filter { row ->
         row.id !in excluded && !row.topic.isNullOrBlank() && reports[row.id].orEmpty().isNotEmpty() &&
-            claims[row.id]?.let { it.exactPrimary || it.stableFacts != null } == true && row.relations.isEmpty()
+            claims[row.id]?.let { hintsOnly || it.exactPrimary || it.stableFacts != null } == true && row.relations.isEmpty()
     }.sortedBy { it.id }.flatMap { row -> themeAnchors(row).asSequence().map { anchor -> anchor to row } }
         .groupBy({ (anchor,row) -> listOf(row.topic, anchor, claims.getValue(row.id).authorKey,
             reusableThemeDate(row), row.people.sorted(), row.place, row.event, row.change, row.reflection,
@@ -117,7 +131,9 @@ internal fun complementaryCrossPairs(rows: List<MemoryAtom>, reports: Map<String
                 for (b in other.value) {
                     if (b.id in used) continue
                     if (++comparisons > 256) break@candidate
-                    if (crossThemeText(a,b,claims) == null) continue
+                    if (!allowPair(a,b)) continue
+                    if (hintsOnly) { if (!relatedCrossHint(a,b,claims)) continue }
+                    else if (crossThemeText(a,b,claims) == null) continue
                     used += a.id; used += b.id; result += listOf(a,b)
                     if (result.size >= limit) return result
                     break

@@ -101,7 +101,9 @@ class V85DisjointGalaxyLoopbackTest {
                 val a = fixture("阅读时喜欢纸质书")
                 val b = fixture("阅读时喜欢柔和灯光")
                 val selected = listOf(a, b)
-                for (row in selected) assertTrue(galaxies.addAtomToGalaxy(row.id, ga.id, "fixture"))
+                koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>().assign(library,
+                    me.rerere.rikkahub.data.memory.universe.UniverseActor.Auto(actor.id.toString(), "fixture"),
+                    selected.map { it.id }, ga.id, reason = "fixture")
                 val before = selected.associate { it.id to atoms.revision(library, it.id) }
                 val catalog = galaxies.observeAll(library).first()
                 val review = GalaxyReviews(context, actor.id, library, ga.id).also(sessions::add)
@@ -139,7 +141,9 @@ class V85DisjointGalaxyLoopbackTest {
                 val userB = fixture(text)
                 val other = fixture(text, assistantSpeaker = true)
                 val selected = listOf(userA, userB, other)
-                for (row in selected) assertTrue(galaxies.addAtomToGalaxy(row.id, ga.id, "fixture"))
+                koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>().assign(library,
+                    me.rerere.rikkahub.data.memory.universe.UniverseActor.Auto(actor.id.toString(), "fixture"),
+                    selected.map { it.id }, ga.id, reason = "fixture")
                 val otherBefore = atoms.revision(library, other.id)
                 val catalog = galaxies.observeAll(library).first()
                 val review = GalaxyReviews(context, actor.id, library, ga.id).also(sessions::add)

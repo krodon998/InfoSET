@@ -360,6 +360,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
     private val service by inject<AtomMergeService>()
 
     private val runtime by inject<RuntimeModelExecutor>()
+    private val extractionMeter by inject<me.rerere.rikkahub.data.runtime.MemoryMeter>()
     private val records by inject<MemoryRepository>()
     private val dreams by inject<MemoryConsolidationScheduler>()
     private val galaxies by inject<MemoryGalaxyRepository>()
@@ -439,6 +440,14 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 usageTag = UsageTag(UsageSource.MEMORY, chat.assistantId, chat.id, memoryTask = "atomize/${chat.id}", memoryStage = "原子提取"),
                 request = { prepared ->
                     val model = prepared.model.copy(tools = emptySet())
+                    // A missing RMB price is a definite local admission refusal,
+                    // before constructing a dispatch fence or transport cap.
+                    // The runtime still independently reserves the actual call.
+                    val limits = extractionMeter.load().limits
+                    val priceKey = "${prepared.providerSetting.id}/${model.id}/${model.modelId}"
+                    if (limits.paused) throw me.rerere.rikkahub.data.runtime.MemoryBudgetStop("记忆模型请求已暂停")
+                    if (limits.anyCeiling && limits.prices[priceKey]?.valid() != true)
+                        throw me.rerere.rikkahub.data.runtime.MemoryBudgetStop("请先填写当前记忆模型的人民币单价")
                     val params = memoryTextGenerationParams(model,
                         memoryCacheSession(chat.assistantId, library, "atomize", chat.id.toString(), model.id.toString()),
                         if (level == ReasoningLevel.OFF && model.modelId.contains("gpt-6.3-astra", true)) ReasoningLevel.LOW else level)

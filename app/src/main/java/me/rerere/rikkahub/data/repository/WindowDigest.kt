@@ -51,6 +51,25 @@ internal fun contextQuote(text: String, previous: String): Boolean =
     storyMaterial.containsMatchIn(text) || (storyMaterial.containsMatchIn(previous) &&
         Regex("我叫|我是|你叫|扮演|角色|设定|我的名字|我的身份|我的职业|我的年龄").containsMatchIn(text))
 
+internal enum class AtomStoryScope { REAL, FICTION, UNCERTAIN }
+private val fictionFrame = Regex("(?i)(?:剧本|跑团|游戏|小说|故事|设定|虚构世界)(?:里|中|内)|(?:我的|你的|扮演的)角色|角色(?:说|叫|是)|(?:人设|角色卡|虚构剧情|小说设定|跑团|剧本|OC)\\s*[:：]|人机(?:互换|交换)|身份互换|交换身份|角色扮演")
+private val realityFrame = Regex("现实(?:中|里|生活|安排)|回到现实|说回(?:现实|正事)|(?:跑团|游戏|角色扮演)结束|剧本之外|退出角色")
+
+/** Scope the selected complete sentence, not a keyword anywhere in the turn.
+ * Unknown continuation of an explicit fiction frame is reviewable, never a
+ * real automatic fact. Generated digest text does not establish a frame. */
+internal fun atomStoryScope(text: String, quote: String, previous: String = "", support: List<String> = emptyList()): AtomStoryScope {
+    if (fictionFrame.containsMatchIn(quote)) return AtomStoryScope.FICTION
+    if (realityFrame.containsMatchIn(quote)) return AtomStoryScope.REAL
+    val position = text.indexOf(quote)
+    if (position < 0) return AtomStoryScope.UNCERTAIN
+    val preceding = previous + "\n" + text.substring(0, position)
+    val fiction = fictionFrame.findAll(preceding).lastOrNull()?.range?.first ?: -1
+    val reality = realityFrame.findAll(preceding).lastOrNull()?.range?.first ?: -1
+    if (fiction > reality || support.any { fictionFrame.containsMatchIn(it) }) return AtomStoryScope.UNCERTAIN
+    return AtomStoryScope.REAL
+}
+
 // Only accepted, independent creations can increase the review budget.
 internal fun reviewRoom(accepted: Int, offered: Int): Int = (accepted / 19 - offered).coerceAtLeast(0)
 
@@ -81,10 +100,9 @@ internal fun parseWindowDigest(answer: String, evidence: Map<Int, String>): Wind
         }.distinct()
         val interpretation = (row["interpretation"] as? JsonPrimitive)?.takeIf { it.isString }?.content
         val topic = (row["topic"] as? JsonPrimitive)?.contentOrNull?.takeIf { it in evidenceTopics }
-        if (storyMaterial.containsMatchIn(text) && topic !in setOf("聊天上下文", "创作设定")) return@mapNotNull null
+        if (storyMaterial.containsMatchIn(text) && !quoteContextIntact(text, quote)) return@mapNotNull null
         val score = (row["confidence"] as? JsonPrimitive)?.doubleOrNull
             ?.takeIf { it in 0.0..1.0 } ?: .0
-        if (context.any { storyMaterial.containsMatchIn(it.quote) } && topic !in setOf("聊天上下文", "创作设定")) return@mapNotNull null
         if (topic != null) labels[i to quote] = EvidenceLabel(topic, score)
         if (context.isNotEmpty() || interpretation != null) bundles[i to quote] = EvidenceBundle(context, interpretation)
         WindowEvidenceEntry(i, quote, topic?.let { EvidenceLabel(it, score) },

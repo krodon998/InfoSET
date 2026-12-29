@@ -58,6 +58,34 @@ class ReviewSourceFingerprintsTest {
         assertNull(reviewClaimAttribution(x, edges, mixedProof))
     }
 
+    @Test fun differentObservationDatesRequireCompleteTimelessSameAuthorProof() {
+        fun preference(id: String, ref: String, text: String, date: Long?) = atom.copy(id = id,
+            statement = text, sourceRef = ref, sourceExcerpt = "隐：「$text」", occurredAt = date,
+            tags = listOf("偏好"), topic = "偏好")
+        fun claims(x: MemoryAtom, y: MemoryAtom) = listOf(x,y).associate { row ->
+            val ref = requireNotNull(row.sourceRef)
+            row.id to requireNotNull(reviewClaimAttribution(row, setOf("CHAT" to ref),
+                mapOf(ref to proof(ref, row.statement, null).copy(authorKey = "USER"))))
+        }
+        val x = preference("x", a, "我喜欢薄荷绿书签", 100L)
+        for (date in listOf(null, 86_400_100L)) {
+            val y = preference("y", b, "我喜欢薄荷绿书签", date)
+            val actual = claims(x,y)
+            assertFalse(sameFact(x,y))
+            assertTrue(verifiedSameFact(x,y,actual))
+            assertEquals(1, exactPairs(listOf(x,y),actual).size)
+            assertEquals(1, executableCrossPairs(listOf(x,y), mapOf(x.id to setOf("A"), y.id to setOf("B")), actual).size)
+            assertFalse(verifiedSameFact(x,y,actual + (y.id to actual.getValue(y.id).copy(authorKey="OTHER"))))
+            assertFalse(verifiedSameFact(x,y,actual + (y.id to actual.getValue(y.id).copy(timelessFacts=false))))
+        }
+        val past = preference("x", a, "以前我喜欢薄荷绿书签", 100L)
+        val later = preference("y", b, "现在我喜欢薄荷绿书签", 86_400_100L)
+        assertFalse(verifiedSameFact(past,later,claims(past,later)))
+        val episodeA = preference("x", a, "我喜欢薄荷绿书签", 100L).copy(event="书店购物")
+        val episodeB = episodeA.copy(id="y",sourceRef=b,occurredAt=86_400_100L)
+        assertFalse(verifiedSameFact(episodeA,episodeB,claims(episodeA,episodeB)))
+    }
+
     @Test fun requiresEveryCurrentOriginalAndEveryQuote() {
         val stamp = reviewSourceFingerprint(atom, edges, live)
         assertNotNull(stamp)

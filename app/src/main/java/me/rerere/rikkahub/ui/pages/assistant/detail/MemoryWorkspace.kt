@@ -1269,7 +1269,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                                         check((from.id == source.id || live.wholeLibrary && live.transferCatalog?.get(from.id) == from.name) &&
                                             live.allowsTransferTarget(dest.id, dest.name) && !guard.sensitive(from.name) && !guard.sensitive(dest.name))
                                         historyProofs = reviewHistoryProofs(session, repository, library, listOf(atom))
-                                        receipt = merge.editSelection(library, listOf(atom.id)) {
+                                        receipt = merge.editReviewSelection(library, listOf(atom.id)) {
                                             service.transferMemberships(library, UniverseActor.User, listOf(atom.id), from.id, dest.id,
                                                 expected.getValue(from.id), expected.getValue(dest.id), "已确认的星系复核")
                                         }
@@ -1297,7 +1297,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                                                 row.relations.any { it in donorIds }
                                         }
                                         historyProofs = reviewHistoryProofs(session, repository, library, inputs + linked)
-                                        receipt = merge.merge(library, atom.id, donorIds, statement)
+                                        receipt = merge.merge(library, atom.id, donorIds, statement, preserveReviewLocks = true)
                                     }
                                     else -> {
                                         receipt = merge.reviewAtomEdit(library, atom, edit, tags = requireNotNull(proposal.tags))

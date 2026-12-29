@@ -30,7 +30,10 @@ class V85CrossGalaxyApplyRoomTest {
     @Test(timeout = 90_000)
     fun keepingComplementaryOriginalsNeverMergesOrAsksAgain() = runJourney(true, true)
 
-    private fun runJourney(complementary: Boolean, keep: Boolean = false) = runBlocking {
+    @Test(timeout = 90_000)
+    fun nonliteralRelatedClaimsCanBeInspectedAndKeptButNeverBecomeAWriteGrant() = runJourney(false, true, true)
+
+    private fun runJourney(complementary: Boolean, keep: Boolean = false, hints: Boolean = false) = runBlocking {
         val koin = GlobalContext.get()
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val settings = koin.get<SettingsStore>()
@@ -44,7 +47,8 @@ class V85CrossGalaxyApplyRoomTest {
         val owner = Assistant(name = "V85 cross galaxy synthetic", useGlobalMemory = false, enableMemory = true,
             atomizationModelEnabled = true, atomizationEnabled = true)
         val library = owner.memoryId
-        val messages = if (complementary) listOf(UIMessage.user("我读纸书时会在页边写批注"), UIMessage.user("我读电子书时会导出批注"))
+        val messages = if (hints) listOf(UIMessage.user("以后工作坊制卡都选粗纹纸。"), UIMessage.user("下次去工作坊做明信片，我还是想用粗纹纸。"))
+            else if (complementary) listOf(UIMessage.user("我读纸书时会在页边写批注"), UIMessage.user("我读电子书时会导出批注"))
             else listOf(UIMessage.user("我喜欢阅读纸质书"))
         val message = messages.first()
         val window = Conversation.ofId(Uuid.random(), assistantId = owner.id).updateCurrentMessages(messages)
@@ -76,6 +80,11 @@ class V85CrossGalaxyApplyRoomTest {
                 assertEquals(2,created.size)
                 assertTrue(created.all { it.topic == "偏好" })
                 created
+            } else if (hints) messages.mapIndexed { index, m ->
+                val ref = AtomicMemoryRepository.chatSourceRef(window.id.toString(),m.id.toString())
+                MemoryAtom(UUID.randomUUID().toString(), library, listOf("隐希望工作坊以粗纹纸制卡","隐希望工作坊以粗纹纸做明信片")[index],
+                    sourceKind="CHAT",sourceRef=ref,sourceExcerpt=m.toText(),topic="工作坊用纸",tags=listOf("约定"),createdAt=1,updatedAt=1)
+                    .also { atoms.insertRevision(AtomRevision(it,setOf("CHAT" to ref))) }
             } else List(2) {
                 val ref = AtomicMemoryRepository.chatSourceRef(window.id.toString(),message.id.toString())
                 MemoryAtom(UUID.randomUUID().toString(), library, message.toText(), sourceKind = "CHAT", sourceRef = ref,
@@ -85,12 +94,14 @@ class V85CrossGalaxyApplyRoomTest {
             val ids = parents.map { it.id }
             val homes = listOf(galaxies.create(library, "阅读", "test"), galaxies.create(library, "书目", "test"))
             ids.zip(homes).forEach { (id, home) ->
-                galaxies.setAtomMemberships(id, setOf(home.id), "test")
+                assertTrue(assignReviewFixture(service, galaxies, library, owner.id.toString(), id, home.id, "test"))
+                for (oldHome in galaxies.galaxyIdsForAtom(id) - home.id)
+                    service.unassign(library, me.rerere.rikkahub.data.memory.universe.UniverseActor.User,
+                        listOf(id), oldHome, reason = "独立合成数据只保留被测归属")
                 assertEquals(setOf(home.id), galaxies.galaxyIdsForAtom(id))
             }
-            val catalog = galaxies.observeAll(library).first().associateBy { it.id }
-            for ((atom, home) in parents.zip(homes)) {
-                val row = catalog.getValue(home.id)
+            suspend fun completed(atom: MemoryAtom, homeId:String) {
+                val row = galaxies.observeAll(library).first().single { it.id == homeId }
                 val session = GalaxyReviews(context, owner.id, library, row.id)
                 val revision = atoms.revision(library, atom.id)
                 val proof = session.liveSources(listOf(revision.atom), mapOf(atom.id to revision.sources))
@@ -103,10 +114,12 @@ class V85CrossGalaxyApplyRoomTest {
                     stamps = mapOf(atom.id to reviewIdentity(revision.atom, row.id, setOf(row.id), revision.sources).stamp))
                 session.save(progress)
             }
+            for ((atom,home) in parents.zip(homes)) completed(atom,home.id)
             val planner = CrossGalaxyDecisionPlanner(context, owner.id, library)
             val plan = planner.scan()
             val group = plan.groups.single { it.memberIds == ids.toSet() }
             assertEquals(complementary, group.complementary)
+            assertEquals(hints,group.hintOnly)
             val before = ids.associateWith { atoms.revision(library, it) }
             val none = apply.apply(library, owner.id, plan, emptySet())
             assertEquals(0, none.applied)
@@ -115,10 +128,32 @@ class V85CrossGalaxyApplyRoomTest {
             assertEquals(0, bad.applied)
             assertTrue(apply.history(library, owner.id).isEmpty())
             if (keep) {
+                if (hints) {
+                    assertEquals(group.memberIds, requireNotNull(planner.verify(plan,setOf(group.id))).memberIds)
+                    assertEquals(0,apply.apply(library,owner.id,plan,setOf(group.id)).applied)
+                    assertEquals(before,ids.associateWith { atoms.revision(library,it) })
+                }
                 assertEquals(1, apply.retain(library,owner.id,plan,setOf(group.id)))
                 assertTrue(planner.scan().groups.none { it.memberIds == ids.toSet() })
                 assertEquals(before, ids.associateWith { atoms.revision(library,it) })
                 assertTrue(apply.history(library,owner.id).isEmpty())
+                if (!hints) {
+                    val a = parents.first()
+                    val c = a.copy(id=UUID.randomUUID().toString())
+                    atoms.insertRevision(AtomRevision(c,before.getValue(a.id).sources))
+                    val extra = galaxies.create(library,"阅读回声","test")
+                    assertTrue(assignReviewFixture(service,galaxies,library,owner.id.toString(),c.id,extra.id,"later scope"))
+                    completed(c,extra.id)
+                    val later=CrossGalaxyDecisionPlanner(context,owner.id,library).scan()
+                    assertTrue(later.groups.none { it.memberIds == ids.toSet() })
+                    assertTrue(later.groups.any { it.memberIds == setOf(a.id,c.id) && !it.hintOnly && !it.complementary })
+                    // Protect a real manual placement; no fresh review can use this membership as an automatic grant.
+                    service.assign(library,me.rerere.rikkahub.data.memory.universe.UniverseActor.User,
+                        listOf(c.id),extra.id,reason="用户明确固定")
+                    assertTrue(service.memberships(library,c.id).any { it.locked })
+                    completed(c,extra.id)
+                    assertTrue(CrossGalaxyDecisionPlanner(context,owner.id,library).scan().groups.none { c.id in it.memberIds })
+                }
                 return@runBlocking
             }
             val result = apply.apply(library, owner.id, plan, setOf(group.id))

@@ -50,7 +50,7 @@ class V85CrossGalaxyFairnessRoomTest {
                         relations = if (n < 9 && side == 0) listOf(ids[n][1]) else emptyList(),
                         createdAt = 1, updatedAt = 1)
                     atoms.insertRevision(AtomRevision(row, setOf("CHAT" to ref)))
-                    assertTrue(galaxies.addAtomToGalaxy(id, homes[side].id, "synthetic"))
+                    assertTrue(assignReviewFixture(koin.get(), galaxies, library, owner.id.toString(), id, homes[side].id, "synthetic"))
                     homeMembers.getValue(homes[side].id).add(id)
                 }
             }
@@ -148,7 +148,7 @@ class V85CrossGalaxyFairnessRoomTest {
                     sourceExcerpt = sourceMessage.toText(), createdAt = 1, updatedAt = 1)
                 atoms.insertRevision(AtomRevision(atom, setOf("CHAT" to ref)))
                 val home = galaxies.create(library, "覆盖星系$i", "coverage synthetic")
-                assertTrue(galaxies.addAtomToGalaxy(id, home.id, "cover"))
+                assertTrue(assignReviewFixture(koin.get(), galaxies, library, owner.id.toString(), id, home.id, "cover"))
                 if (i >= 3) continue // genuinely missing reports
                 val row = galaxies.observeAll(library).first().single { it.id == home.id }
                 val session = GalaxyReviews(context, owner.id, library, row.id)

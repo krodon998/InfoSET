@@ -58,7 +58,7 @@ internal suspend fun ReviewProgress.undoReviewedMergeOrMove(
         val homes = previous + db.memoryGalaxyDao().getMembershipsForAtom(atom.id)
         for (home in homes) {
             val galaxy = db.memoryGalaxyDao().getGalaxy(home.galaxyId)
-            if (home.locked || galaxy?.let { it.memoryId == library && it.status == "ACTIVE" && it.lockLevel != "FIXED" } != true)
+            if (galaxy?.let { it.memoryId == library && it.status == "ACTIVE" && it.lockLevel != "FIXED" } != true)
                 throw ReviewHistoryUndoUnavailable("原归属已归档、固定或锁定，未恢复旧记忆。")
         }
         val expected = expectedProof
