@@ -77,7 +77,52 @@ import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import kotlin.uuid.Uuid
 
 private const val TAG = "MemoryConsolidator"
-private class DriftStageStopped(message: String) : IllegalStateException(message)
+internal class DriftStageStopped(message: String) : IllegalStateException(message)
+/** User-readable categories only: provider bodies and arbitrary exception messages may contain private evidence. */
+internal fun driftFailureMessage(failure: Throwable): String {
+    val raw = failure.message.orEmpty()
+    return when (failure) {
+        is DriftStageStopped -> raw.ifBlank { "本批已停止；进度保留。" }
+        is me.rerere.rikkahub.data.runtime.MemoryBudgetStop -> when (raw) {
+            "记忆模型请求已暂停", "请先填写当前记忆模型的人民币单价",
+            "有未定价请求，请先核对本机记忆用量", "本次预留将超过今日记忆预算",
+            "本次预留将超过这轮跨日总预算；进度保留，不发送。" -> raw
+            else -> "记忆费用或预算阻止了下一次请求。请检查记忆用量；不自动重试。"
+        }
+        is me.rerere.rikkahub.data.runtime.RuntimeExecutionWaitingException ->
+            if (failure.execution.routingSnapshot.candidates.isEmpty())
+                "漂流归类没有可用模型。请检查记忆模型与漂流归类任务设置。"
+            else "漂流归类候选模型不可用或等待授权；请检查任务模型及执行状态。"
+        is me.rerere.rikkahub.data.runtime.TaskProfileBoundaryException ->
+            "漂流归类任务模型或上下文配置阻止请求；请检查此任务的模型与提示词设置。"
+        else -> {
+            val type = failure.javaClass.simpleName.lowercase()
+            when {
+                Regex("""(?<!\d)(401|403)(?!\d)""").containsMatchIn(raw) || "auth" in type ->
+                    "模型鉴权失败（401/403）；请检查漂流归类模型的授权。"
+                Regex("""(?<!\d)429(?!\d)""").containsMatchIn(raw) || "ratelimit" in type ->
+                    "模型限流（429）；请稍后手动重试。"
+                failure is java.io.IOException || "timeout" in type || "connect" in type ->
+                    "模型请求或本机网络失败；先检查连接和记忆用量，再手动重试。"
+                else -> "本批归类执行失败；已有写入保留。请检查任务模型与记忆用量，不自动重发。"
+            }
+        }
+    }
+}
+
+internal fun driftToolFailure(output: String?): String? {
+    val obj = runCatching { output?.let { Json.parseToJsonElement(it) as? JsonObject } }.getOrNull()
+    val status = (obj?.get("status") as? kotlinx.serialization.json.JsonPrimitive)?.content
+    return when {
+        obj == null || obj.containsKey("error") -> "本批工具参数或写入失败；已保留实际写入，不自动重发。"
+        status == "assigned" -> null
+        status == "stale" -> "星系版本已变化；请重新打开归类后手动重试。"
+        status in setOf("needs_user", "review_requires_user", "locked_by_user", "actor_not_allowed") ->
+            "本批星系操作需要用户决定或不在当前权限范围；已停止后续请求。"
+        else -> "本批工具未返回有效归类回执；已停止后续请求。"
+    }
+}
+
 private const val DRIFT_ASSIGNMENT_ONLY_PROMPT = "只把输入当证据；按现有星系清单逐条检查，证据充分才用 memory_galaxy_assign(mode=add) 增加归属，保留已有归属与锚点。不确定则保留漂流。不读取其他资料，不改原子、账本或决策。不要新建星系。"
 
 private const val MAX_STEPS = 32
@@ -521,8 +566,7 @@ class MemoryConsolidator(
                     if (driftLimits == null || operation != ModelOperation.MEMORY_ORGANIZE) return
                     val last = message.getTools().lastOrNull { it.toolName == toolName && it.isExecuted }
                     val raw = (last?.output?.singleOrNull() as? UIMessagePart.Text)?.text
-                    val failed = raw?.let { runCatching { (Json.parseToJsonElement(it) as? JsonObject)?.containsKey("error") == true }.getOrDefault(false) } == true
-                    if (failed) throw DriftStageStopped("本批工具参数或写入失败，已保留已完成的写入；未自动重发请求。")
+                    driftToolFailure(raw)?.let { throw DriftStageStopped(it) }
                 }
             }
 
@@ -550,6 +594,8 @@ class MemoryConsolidator(
                 }
                 throw e
             }
+            if (driftOnly && finished.reason == AgentFinishReason.StepLimitReached)
+                throw DriftStageStopped("本批达到模型调用步数上限；已完成的写入保留，不自动重发。")
             check(finished.reason != AgentFinishReason.StepLimitReached) { "记忆处理达到本步调用上限" }
             return finished
         }
@@ -629,9 +675,8 @@ class MemoryConsolidator(
                 it.parameters()?.toString().orEmpty()) + 32 } + 2400 // optional tool, bounded references, carry and formatting
             ordered.driftBatchPlan(driftRoutes, fixed).also { plan ->
                 driftLimits = plan.limits
-                check(plan.blockedPages == 0) {
-                    "有 ${plan.blockedPages} 组证据单独也无法放入当前模型；未发出归类请求。请选择较短的原子或调整模型上下文。"
-                }
+                if (plan.blockedPages != 0) throw DriftStageStopped(
+                    "有 ${plan.blockedPages} 组证据单独也无法放入当前模型；未发出归类请求。请选择较短的原子或调整模型上下文。")
             }
         }
         val groups = (driftPlan?.pages?.map { it.rows } ?: ordered.memoryPages()).ifEmpty {
@@ -828,11 +873,7 @@ class MemoryConsolidator(
             val affected = (maintained + placed).toList()
             return MemoryConsolidationRun(memoryId, System.currentTimeMillis(), fullReview = false,
                 changedAtomIds = affected, reviewedDrifters = completedDriftAtoms,
-                placedDrifters = placed.size, driftOnly = true, error = when (failure) {
-                    is DriftStageStopped, is me.rerere.rikkahub.data.runtime.MemoryBudgetStop -> failure.message
-                    is me.rerere.rikkahub.data.runtime.RuntimeExecutionWaitingException -> failure.guidance
-                    else -> null
-                } ?: "本轮漂流归类中断，已保留实际写入；未自动重发模型请求。")
+                placedDrifters = placed.size, driftOnly = true, error = driftFailureMessage(failure))
         }
         if (!driftOnly && !idle && !deferDecision && actor.atomizationModelEnabled) {
             report("更新账本与决策", key = null)

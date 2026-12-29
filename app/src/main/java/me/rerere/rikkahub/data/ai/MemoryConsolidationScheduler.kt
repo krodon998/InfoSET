@@ -88,10 +88,12 @@ data class MemoryLaneProgress(
     val lane: MemoryWorkLane, val phase: String = "准备中", val owner: String? = null,
     val taskKey: String? = null, val completed: Int = 0, val total: Int = 0,
     val atoms: Int = 0,
+    val stopReason: String? = null,
 ) {
     fun label() = buildString {
         append(lane.label).append(" · ").append(phase)
         if (total > 0) append(" · 已处理 ").append(completed).append('/').append(total).append(" 批（共 ").append(atoms).append(" 颗）")
+        stopReason?.let { append("\n").append(it) }
     }
 }
 
@@ -497,7 +499,7 @@ class MemoryConsolidationScheduler(
         } finally {
             try { hold?.close() } finally { updateStatus(memoryId) {
                 val last = it.active?.takeIf { tick -> tick.lane == MemoryWorkLane.DRIFT }?.copy(
-                    phase = when { !reviewed -> "已中断"; run?.error != null -> "未完成，可重试"; run == null -> "没有待处理内容"; else -> "已结束" }, taskKey = null)
+                    phase = when { !reviewed -> "已中断"; run?.error != null -> "未完成，可重试"; run == null -> "没有待处理内容"; else -> "已结束" }, taskKey = null, stopReason = run?.error)
                 it.copy(active = null, lastDrift = last ?: it.lastDrift, lastRun = run ?: it.lastRun?.takeUnless { previous ->
                     manual && reviewed && previous.error != null
                 })
@@ -534,7 +536,7 @@ class MemoryConsolidationScheduler(
                 memoryId = memoryId,
                 finishedAt = System.currentTimeMillis(),
                 fullReview = fullReview,
-                error = e.guidance ?: if (e.execution.waitingReason == "all_candidates_exhausted") {
+                error = if (driftOnly) driftFailureMessage(e) else e.guidance ?: if (e.execution.waitingReason == "all_candidates_exhausted") {
                     providerFailure?.let { "模型候选均失败 · $it" } ?: "模型候选均失败"
                 } else {
                     e.message ?: e.toString()
@@ -546,7 +548,7 @@ class MemoryConsolidationScheduler(
                 memoryId = memoryId,
                 finishedAt = System.currentTimeMillis(),
                 fullReview = fullReview,
-                error = e.message ?: e.toString(),
+                error = if (driftOnly) driftFailureMessage(e) else e.message ?: e.toString(),
             )
         }?.copy(duration = started.elapsedNow(), driftOnly = driftOnly)
         if (driftOnly || selection != null) return result

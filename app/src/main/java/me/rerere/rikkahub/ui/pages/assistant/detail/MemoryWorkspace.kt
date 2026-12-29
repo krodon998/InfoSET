@@ -595,7 +595,11 @@ internal fun AtomWorkspace(header: ArchiveActions, library: String, atoms: List<
     val last = consolidation.lastDrift?.takeIf { it.owner == ownerId }
     if (drift != null || last != null) {
         val shown = requireNotNull(drift ?: last)
-        MemoryWorkStatusLabel(shown.label(), ownerId, library, setOfNotNull(drift?.taskKey), active = drift != null)
+        MemoryWorkStatusLabel(shown.copy(stopReason = null).label(), ownerId, library, setOfNotNull(drift?.taskKey), active = drift != null)
+        if (drift == null) shown.stopReason?.let { reason ->
+            Text(reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("memory.drift.stop-reason"))
+        }
     }
     if (drift != null && drift.total > 0)
         LinearProgressIndicator(progress = { drift.completed.toFloat() / drift.total }, modifier = Modifier.fillMaxWidth())
