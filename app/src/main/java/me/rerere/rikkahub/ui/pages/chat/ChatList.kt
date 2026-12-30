@@ -36,6 +36,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -529,6 +530,28 @@ private fun ChatListNormal(
             }
         }
 
+        // LazyPagingItems.get() is a load hint, not a passive row lookup.
+        // During the first live-only layout Compose can transiently measure
+        // row 0 of the incoming archive even though the user never requests it.
+        // Keep following-latest rows passive until real reader motion. Retain
+        // the one legitimate automatic case: the exact oldest row and actual
+        // tail are both measured in the same undersized physical viewport.
+        readingPosition.motionGeneration
+        val readingPage = !readingPosition.preferLatestRefresh
+        val fullPageFits by remember(state, archive, conversation.id) {
+            derivedStateOf {
+                val page = archive?.itemSnapshotList?.items.orEmpty()
+                val oldest = page.firstOrNull() ?: return@derivedStateOf false
+                val view = state.layoutInfo
+                val oldestKey = if (oldest.sourceConversationId == conversation.id) oldest.id
+                    else "archive-${oldest.sourceConversationId}-${oldest.id}"
+                view.totalItemsCount > page.size &&
+                    view.visibleItemsInfo.any { it.index == 0 && it.key == oldestKey && it.size > 0 } &&
+                    view.visibleItemsInfo.any { it.key == ScrollBottomKey } &&
+                    !state.canScrollBackward && !state.canScrollForward
+            }
+        }
+
         ChatFontProvider(displaySetting = settings.displaySetting) {
             LazyColumn(
                 state = state,
@@ -586,7 +609,8 @@ private fun ChatListNormal(
                                 me.rerere.rikkahub.ui.floating.HistoryLoader()
                             }
                         }
-                        archive[index]?.takeIf { it.id !in liveUnifiedTailIds }?.let { archivedNode ->
+                        val archived = if (readingPage || fullPageFits) archive[index] else archive.peek(index)
+                        archived?.takeIf { it.id !in liveUnifiedTailIds }?.let { archivedNode ->
                             val currentSource = archivedNode.sourceConversationId == conversation.id
                             val node = if (currentSource) {
                                 conversation.messageNodes.firstOrNull { it.id == archivedNode.id } ?: archivedNode

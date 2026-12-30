@@ -146,6 +146,9 @@ private class ImportedHistoryPagingSource(
             }
             attemptedOffset = offset
             val loadSize = preceding?.count() ?: params.loadSize
+            if (me.rerere.rikkahub.BuildConfig.DEBUG) {
+                android.util.Log.d("ChatHistory", "Archive page ${params.javaClass.simpleName} offset=$offset size=$loadSize count=$count followingLatest=${preferLatest()}")
+            }
             val pageArgs = arrayOf<Any>(*args, loadSize, offset)
             val rows = dao.importedReaderRows(
                 androidx.sqlite.db.SimpleSQLiteQuery(

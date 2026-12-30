@@ -1329,6 +1329,7 @@ class ChatTimelineJourneyTest {
         withPrimaryChat(chat) {
             awaitNode(listTag)
             awaitNode(row(199))
+            Log.i("ChatHistory", "Initial ordinary chat projection: tailIndex=${indexOf(199)} previousPageIndex=${indexOf(135)}")
             assertEquals(63, indexOf(199))
             assertEquals(-1, indexOf(135))
             val dao = koin.get<AppDatabase>().messageNodeDao()
