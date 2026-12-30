@@ -321,7 +321,7 @@ internal class AtomMergeService(
             if (locks.isEmpty()) true
             else if (live?.revision?.atom?.state != MemoryAtomState.TOMBSTONED)
                 live != null && locks.all { it in live.memberships }
-            else if (mergeTarget != null && id != mergeTarget && targetAfter?.revision?.atom?.state == MemoryAtomState.ACTIVE) {
+            else if (mergeTarget != null && id != mergeTarget && targetAfter?.revision?.atom?.state != MemoryAtomState.TOMBSTONED) {
                 locks.all { donor -> targetBefore?.memberships.orEmpty().any { retained ->
                     equivalentReviewLock(retained, donor) && retained in targetAfter?.memberships.orEmpty()
                 } }

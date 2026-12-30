@@ -485,7 +485,7 @@ internal fun reviewOrder(selected: List<MemoryAtom>): List<MemoryAtom> {
 /** Even a confident model cannot override mismatching event metadata or a protected source. */
 internal fun canCoalesce(a: MemoryAtom, b: MemoryAtom): Boolean =
     a.id != b.id && a.memoryId == b.memoryId && !a.pinned && !b.pinned &&
-        a.state == MemoryAtomState.ACTIVE && b.state == MemoryAtomState.ACTIVE &&
+        a.state != MemoryAtomState.TOMBSTONED && b.state != MemoryAtomState.TOMBSTONED &&
         a.sourceKind == b.sourceKind && a.sourceKind != "MARKDOWN" &&
         storyMaterial.containsMatchIn(a.tags.joinToString()) == storyMaterial.containsMatchIn(b.tags.joinToString()) &&
         a.occurredAt == b.occurredAt && a.people.toSet() == b.people.toSet() &&

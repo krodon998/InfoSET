@@ -44,14 +44,15 @@ class V1252SemanticDispositionJourneyTest {
     private val cases = listOf(
         Input("隐在读书时偏爱纸质书", "我阅读的时候喜欢纸质书"),
         Input("隐读书时喜欢纸质书", "阅读时我偏爱纸质书"),
-        Input("阅读时喜欢柔和灯光", "阅读时喜欢柔和灯光"),
-        Input("阅读时喜欢安静环境", "阅读时喜欢安静环境"),
+        Input("阅读时喜欢柔和灯光", "阅读时喜欢柔和灯光", state = MemoryAtomState.COOLING),
+        Input("阅读时喜欢安静环境", "阅读时喜欢安静环境", state = MemoryAtomState.DORMANT),
         Input("隐曾经喜欢白茶", "以前我偏好白茶", occurredAt = 1L, state = MemoryAtomState.COOLING),
         Input("隐现在不喜欢白茶", "如今我不喜欢白茶", occurredAt = 2L, state = MemoryAtomState.DORMANT),
         Input("我喜欢喜欢看星星", "我喜欢看星星"),
         Input("我喜欢纸质手帐", "我喜欢纸质手帐", state = MemoryAtomState.DORMANT),
         Input("我喜欢薄荷茶", "我喜欢薄荷茶"),
         Input("我喜欢薄荷茶", "我喜欢薄荷茶", assistant = true),
+        Input("收到", "收到", state = MemoryAtomState.DORMANT),
     )
 
     @Test(timeout = 120_000)
@@ -72,18 +73,19 @@ class V1252SemanticDispositionJourneyTest {
         val server = SemanticServer(cases)
         val windows = mutableListOf<Conversation>()
         var session: GalaxyReviews? = null
-        suspend fun fixture(galaxy: MemoryGalaxy): List<MemoryAtom> = cases.map { input ->
+        suspend fun fixture(galaxy: MemoryGalaxy, other: MemoryGalaxy): List<MemoryAtom> = cases.mapIndexed { index, input ->
             val message = if (input.assistant) UIMessage.assistant(input.original) else UIMessage.user(input.original)
             val chat = Conversation.ofId(Uuid.random(), assistantId = actor.id)
                 .copy(title = "Synthetic semantic evidence").updateCurrentMessages(listOf(message))
             chats.insertConversation(chat); windows += chat
             val ref = AtomicMemoryRepository.chatSourceRef(chat.id.toString(), message.id.toString())
             MemoryAtom(UUID.randomUUID().toString(), library, input.statement, occurredAt = input.occurredAt,
-                state = input.state, topic = "视觉偏好", tags = listOf("偏好"), sourceKind = AtomicMemoryRepository.CHAT_SOURCE,
+                state = input.state, topic = if (index == 10) null else "视觉偏好",
+                tags = if (index == 10) listOf("聊天上下文") else listOf("偏好"), sourceKind = AtomicMemoryRepository.CHAT_SOURCE,
                 sourceRef = ref, sourceExcerpt = "${if (input.assistant) actor.name else "隐"}：「${input.original}」",
                 createdAt = 1L, updatedAt = 1L).also { atom ->
                 atoms.insertRevision(AtomRevision(atom, setOf(AtomicMemoryRepository.CHAT_SOURCE to ref)))
-                assertTrue(assignReviewFixture(koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>(), galaxies, library, actor.id.toString(), atom.id, galaxy.id, "semantic-journey-fixture"))
+                assertTrue(assignReviewFixture(koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>(), galaxies, library, actor.id.toString(), atom.id, if (index % 2 == 0) galaxy.id else other.id, "semantic-journey-fixture"))
             }
         }
         suspend fun waitFor(condition: () -> Boolean) = withTimeout(35_000) {
@@ -94,15 +96,17 @@ class V1252SemanticDispositionJourneyTest {
         }
         suspend fun verify(rows: List<MemoryAtom>, before: Map<String, AtomRevision>, report: ReviewProgress) {
             val after = rows.associate { it.id to atoms.revision(library, it.id) }
+            val memberships = galaxies.observeAll(library).first().filter { it.status == "ACTIVE" }.flatMap { it.atomIds }.toSet()
             val retired = after.values.filter { it.atom.state == MemoryAtomState.TOMBSTONED }.mapTo(hashSetOf()) { it.atom.id }
-            val legitimateDonors = setOf(rows[1].id, rows[3].id)
+            val legitimateDonors = setOf(rows[1].id, rows[3].id, rows[10].id)
             assertTrue("No unrelated atom may be removed", legitimateDonors.containsAll(retired))
-            assertEquals(0, report.retired)
+            assertEquals(1, report.retired)
             assertEquals(2, report.merged)
             assertEquals(1, report.rewritten)
             assertEquals(legitimateDonors, retired)
             assertEquals("隐阅读时喜欢纸质书", after.getValue(rows[0].id).atom.statement)
             assertEquals("阅读时喜欢柔和灯光、安静环境", after.getValue(rows[2].id).atom.statement)
+            assertEquals(MemoryAtomState.COOLING, after.getValue(rows[2].id).atom.state)
             assertEquals("我喜欢看星星", after.getValue(rows[6].id).atom.statement)
             for (index in listOf(4, 5, 7, 8, 9)) {
                 val id = rows[index].id
@@ -129,6 +133,14 @@ class V1252SemanticDispositionJourneyTest {
                 put("libraryActiveUnique", liveIds.size); put("pendingActiveAtoms", pendingActive.size)
                 put("protectedPinnedActive", after.values.count { it.atom.state == MemoryAtomState.ACTIVE && it.atom.pinned })
                 put("retiredByDeleteAction", report.retired); put("posts", server.posts.get())
+                put("requested", report.startBreakdown.requested); put("admitted", report.frozenMembers.size)
+                put("unverifiableOriginals", report.unverifiableOriginals)
+                put("protected", report.startBreakdown.protectedCount)
+                put("verified", report.verified.size)
+                put("unresolved", report.notes.size)
+                put("authorizedFullLibrary", report.wholeLibrary)
+                put("seededDrift", 0)
+                put("remainingDrift", after.values.count { it.atom.state != MemoryAtomState.TOMBSTONED && it.atom.id !in memberships })
                 put("sourceBeforeAfter", buildJsonArray { rows.forEach { row ->
                     add(buildJsonObject {
                         put("before", before.getValue(row.id).atom.statement)
@@ -147,7 +159,8 @@ class V1252SemanticDispositionJourneyTest {
                 memoryModelId = server.model.id, modelRoutingPolicy = ModelRoutingPolicy()) }
             meter.configure { it.copy(enabled = false, paused = false, prices = emptyMap()) }
             val galaxy = galaxies.create(library, "合成语义核验", "semantic-journey-fixture")
-            val rows = fixture(galaxy)
+            val other = galaxies.create(library, "合成第二星系", "semantic-journey-fixture")
+            val rows = fixture(galaxy, other)
             val missing = rows.first().copy(id = UUID.randomUUID().toString(), statement = "原话缺失的合成记录",
                 sourceRef = AtomicMemoryRepository.chatSourceRef(Uuid.random().toString(), Uuid.random().toString()))
             atoms.insertRevision(AtomRevision(missing, setOf(AtomicMemoryRepository.CHAT_SOURCE to requireNotNull(missing.sourceRef))))
@@ -160,8 +173,10 @@ class V1252SemanticDispositionJourneyTest {
             val reviews = GalaxyReviews(context, actor.id, library, galaxy.id)
             session = reviews
             reviews.start(catalogue.single { it.id == galaxy.id }, rows + missing + pinned, 0, Int.MAX_VALUE, emptyList(), emptySet(),
-                home, allowDelete = false, full = true, catalog = catalogue, evidence = atoms.ledgerSourceEdges(library))
+                home, allowDelete = true, full = true, catalog = catalogue, evidence = atoms.ledgerSourceEdges(library), wholeLibrary = true)
             val initial = requireNotNull(reviews.read())
+            val seededHomes = galaxies.observeAll(library).first().filter { it.status == "ACTIVE" }.flatMap { it.atomIds }.toSet()
+            assertTrue(atoms.getAtoms(library).filter { it.state != MemoryAtomState.TOMBSTONED }.all { it.id in seededHomes })
             assertEquals(rows.size, initial.ids.size)
             assertEquals(1, initial.startBreakdown.protectedCount)
             assertEquals(1, initial.unverifiableOriginals)
@@ -176,6 +191,9 @@ class V1252SemanticDispositionJourneyTest {
             val authorized = authorizedFullReviewCandidates(reviews, report, library, actor.id, store,
                 koin.get<me.rerere.rikkahub.data.db.AppDatabase>(), atoms, chats)
             assertTrue(authorized.noteIds.containsAll(report.notes.map { it.id }))
+            val finalHomes = galaxies.observeAll(library).first().filter { it.status == "ACTIVE" }.flatMap { it.atomIds }.toSet()
+            assertTrue("No assigned surviving atom became a drifter", atoms.getAtoms(library).filter { it.state != MemoryAtomState.TOMBSTONED }.all { it.id in finalHomes })
+            assertTrue(windows.any { window -> chats.getConversationById(window.id)?.currentMessages?.any { it.toText() == "收到" } == true })
         } finally {
             server.gate.countDown()
             try {
@@ -230,8 +248,9 @@ class V1252SemanticDispositionJourneyTest {
                         pair(4, 5, "过去隐喜欢白茶，如今隐不喜欢白茶", "evolution")
                         add(buildJsonObject { put("n", n(6)); put("rewrite", "我喜欢看星星") })
                         add(buildJsonObject { put("n", n(7)); put("retire_reason", "合成错误删除提议" ) })
+                        add(buildJsonObject { put("n", n(10)); put("retire_reason", "完整原话只是收到，无长期独立信息" ) })
                     }
-                    val used = (0..7).mapTo(hashSetOf()) { n(it) }
+                    val used = ((0..7).toList() + 10).mapTo(hashSetOf()) { n(it) }
                     val answer = buildJsonObject {
                         put("changes", actions); put("ledger", JsonArray(emptyList()))
                         put("kept", buildJsonArray { stars.filterNot { it.getValue("n") in used }.forEach { star ->

@@ -10,12 +10,12 @@ class GroupSynthesisTest {
         sourceKind = "CHAT", sourceRef = "w#$id", sourceExcerpt = "隐：「$text」", tags = listOf("偏好"),
         createdAt = 1L, updatedAt = 1L)
 
-    @Test fun oldTemperaturesCanProduceAReviewedProposalButCannotAutoMerge() {
+    @Test fun oldTemperaturesCanMergeVerifiedFactsWithoutChangingTemperature() {
         val a = atom("a", "阅读时喜欢柔和灯光").copy(state = MemoryAtomState.COOLING)
         val b = atom("b", "阅读时喜欢安静环境").copy(state = MemoryAtomState.DORMANT)
         val summary = "阅读时喜欢柔和灯光、安静环境"
         assertEquals(summary, groupSynthesisText(a, listOf(b), summary, "theme"))
-        assertFalse(autoGroupSynthesis(a, listOf(b), summary, "theme"))
+        assertTrue(autoGroupSynthesis(a, listOf(b), summary, "theme"))
         assertNull(groupSynthesisText(a, listOf(b.copy(state = MemoryAtomState.TOMBSTONED)), summary, "theme"))
         assertNull(groupSynthesisText(a, listOf(b.copy(pinned = true)), summary, "theme"))
     }

@@ -1368,7 +1368,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                 if (!verifiedSameFact(a, b, claimAuthors)) return ask()
             }
         }
-        if ((listOf(a) + peers).any { it.pinned || it.state != MemoryAtomState.ACTIVE ||
+        if ((listOf(a) + peers).any { it.pinned || it.state == MemoryAtomState.TOMBSTONED ||
                 ((p.fullReview || peers.size > 1) && ((it.importance ?: 0.0) >= 0.8 || it.negativeFeedbackCount > 0)) } ||
             p.requiresDeleteApproval(note)) return ask()
         if (note.isCompoundEdit) {
