@@ -4,14 +4,14 @@ set -euo pipefail
 [[ "${GITHUB_REPOSITORY,,}" == krodon998/infoset && "$GITHUB_EVENT_NAME" == push ]]
 [[ "$GITHUB_REF" == refs/heads/fix/tool-efficiency-reliability ]]
 [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
-version=0.1.0-preview.1254-rc.1
+version=0.1.0-preview.1255-rc.1
 tag=v$version
-upgrade=v0.1.0-preview.1253-rc.1
+upgrade=v0.1.0-preview.1254-rc.1
 [[ "${INFOSET_NEXT_VERSION_NAME:?}" == "$version" && "${INFOSET_BASELINE_TAG:?}" == "$upgrade" ]]
 [[ "${INFOSET_NEXT_VERSION_CODE:?}" =~ ^[0-9]+$ && "${INFOSET_BASELINE_VERSION_CODE:?}" =~ ^[0-9]+$ ]]
 [[ "$INFOSET_NEXT_VERSION_CODE" -gt "$INFOSET_BASELINE_VERSION_CODE" && "$INFOSET_NEXT_VERSION_CODE" -le 2100000000 ]]
 [[ "${INFOSET_BASELINE_ARM64_SHA256:?}" =~ ^[[:xdigit:]]{64}$ && "$INFOSET_BASELINE_ARM64_SHA256" != 0000000000000000000000000000000000000000000000000000000000000000 ]]
-[[ "${INFOSET_BASELINE_SOURCE_HEAD:?}" == 30ce3fc3654a737dae94d124b5bbda05b9d3d8f8 ]]
+[[ "${INFOSET_BASELINE_SOURCE_HEAD:?}" == 4a7a4cd618fb2e3db1bc8b90d1aaa03da5218b51 ]]
 root=InfoSET-$version
 apk=$root-arm64-v8a.apk
 record=$root-verification.txt
@@ -36,13 +36,13 @@ import os, re
 from pathlib import Path
 e = os.environ
 base = Path('docs/maintenance')
-draft = (base / 'software-1254.md').read_text(encoding='utf-8')
-assert [int(n) for n in re.findall(r'^\| (\d+) ', draft, re.M)] == list(range(606, 610))
+draft = (base / 'software-1255.md').read_text(encoding='utf-8')
+assert [int(n) for n in re.findall(r'^\| (\d+) ', draft, re.M)] == list(range(610, 616))
 fields = dict(x.split('=',1) for x in Path(e['record']).read_text().splitlines())
 repo = 'https://github.com/' + e['GITHUB_REPOSITORY']
 sha, run = e['GITHUB_SHA'], e['GITHUB_RUN_ID']
 draft = draft.replace('../software-visual-checks/', f'{repo}/blob/{sha}/docs/software-visual-checks/')
-body = f"""# InfoSET {e['version']} · 旧家 · 天象、漂流星归类与原子工厂修复
+body = f"""# InfoSET {e['version']} · 旧家 · 星系本体、漂流归类与连续会话时间修复
 
 com.infoset.app · arm64-v8a · 版本码 {fields['version_code']} · [源码]({repo}/commit/{sha}) · [签名与预发布]({repo}/actions/runs/{run})
 
@@ -65,7 +65,7 @@ remote="repos/$GITHUB_REPOSITORY"
 [[ "$(gh api "$remote/git/ref/heads/fix/tool-efficiency-reliability" --jq .object.sha)" == "$GITHUB_SHA" ]]
 [[ "$(gh api "$remote/git/matching-refs/tags/$tag" --jq 'length')" == 0 ]]
 gh release create "$tag" "$apk" "$record" "$notes" --repo "$GITHUB_REPOSITORY" \
-    --target "$GITHUB_SHA" --prerelease --latest=false --title "InfoSET $version · 旧家 · 天象、漂流星归类与原子工厂修复" --notes-file "$notes"
+    --target "$GITHUB_SHA" --prerelease --latest=false --title "InfoSET $version · 旧家 · 星系本体、漂流归类与连续会话时间修复" --notes-file "$notes"
 [[ "$(gh api "$remote/commits/$tag" --jq .sha)" == "$GITHUB_SHA" ]]
 gh api "$remote/releases/tags/$tag" |
     jq -e --arg tag "$tag" '.tag_name == $tag and .prerelease and (.draft | not) and (.assets | length == 3)' >/dev/null

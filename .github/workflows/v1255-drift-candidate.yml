@@ -1,7 +1,7 @@
 name: InfoSET · V1255 isolated drift dispositions
 on:
   push:
-    branches: [fix/1255-drift-dispositions]
+    branches: [fix/1255-drift-dispositions, fix/tool-efficiency-reliability]
     paths-ignore: ['.github/workflows/migration-recovery.yml']
 permissions:
   contents: read
