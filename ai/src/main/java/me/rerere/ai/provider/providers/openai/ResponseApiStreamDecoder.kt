@@ -22,7 +22,9 @@ import me.rerere.ai.util.json
 import me.rerere.ai.util.parseErrorDetail
 import me.rerere.common.http.jsonObjectOrNull
 
-internal class ResponseApiStreamDecoder : StreamChunkDecoder {
+internal class ResponseApiStreamDecoder(
+    private val observeMetadata: ((JsonObject) -> Unit)? = null,
+) : StreamChunkDecoder {
     private val state = ResponseStreamState()
 
     override fun accept(event: SseEvent): DecodeResult {
@@ -204,6 +206,7 @@ internal class ResponseApiStreamDecoder : StreamChunkDecoder {
 
     private fun parseTerminalResponse(payload: JsonObject): List<StreamChunk> {
         val response = payload["response"]?.jsonObject
+        response?.let { runCatching { observeMetadata?.invoke(it) } }
         val status = response?.get("status")?.jsonPrimitive?.contentOrNull
             ?: payload["type"]?.jsonPrimitive?.contentOrNull?.removePrefix("response.")
         val incompleteReason = response?.get("incomplete_details")?.jsonObjectOrNull

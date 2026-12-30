@@ -65,8 +65,10 @@ class V1253ChatWireJourneyTest {
         assertTrue(legacy.toByteArray().size <= MemoryFile.MAX_BYTES)
         try {
             for (route in listOf("deepseek", "api", "subscription")) {
-                val model = Model(modelId = "synthetic-wire-model", contextLength = 128_000, maxOutputTokens = 4096,
-                    abilities = listOf(ModelAbility.TOOL))
+                val model = Model(modelId = if (route == "subscription") "gpt-6.3-astra" else "synthetic-wire-model",
+                    contextLength = 128_000, maxOutputTokens = 4096,
+                    abilities = if (route == "subscription") listOf(ModelAbility.TOOL, ModelAbility.REASONING)
+                        else listOf(ModelAbility.TOOL))
                 val provider: ProviderSetting = if (route == "subscription")
                     ProviderSetting.ChatGPT(name = "Synthetic subscription", models = listOf(model),
                         credential = OAuthCredential("synthetic-only", accountId = "fixture-account"))
@@ -252,7 +254,19 @@ class V1253ChatWireJourneyTest {
                     val noTimeReceipt = observed[noTimeSecondIndex]
                     assertEquals("APPENDED",noTimeReceipt.getValue("change").jsonPrimitive.content)
                     assertEquals(observed[noTimeFirstIndex].getValue("currentChars"),noTimeReceipt.getValue("commonChars"))
-                    assertTrue(observed.all { it.getValue("readReported").jsonPrimitive.boolean &&
+                    if (route == "subscription") {
+                        val relation = { row: JsonObject -> row.getValue("relation").jsonPrimitive.content.split('/') }
+                        assertEquals("PREVIOUS_ENDPOINT_ABSENT", relation(cleanReceipts[first.count()])[4])
+                        assertEquals("PREVIOUS_ENDPOINT_PRESENT", relation(noTimeReceipt)[4])
+                        assertTrue(observed.all { relation(it)[5] == "ALL_TURNS" && relation(it)[6] == "0" })
+                        assertTrue(cleanReceipts[0].getValue("readReported").jsonPrimitive.boolean)
+                        assertEquals(0, cleanReceipts[0].getValue("fixtureReadTokens").jsonPrimitive.int)
+                        assertTrue(cleanReceipts[1].getValue("readReported").jsonPrimitive.boolean)
+                        assertEquals(256, cleanReceipts[1].getValue("fixtureReadTokens").jsonPrimitive.int)
+                        assertFalse(cleanReceipts[2].getValue("readReported").jsonPrimitive.boolean)
+                        assertEquals(0, cleanReceipts[2].getValue("fixtureReadTokens").jsonPrimitive.int)
+                        assertTrue(rows[1].toString().contains("encrypted-fixture-1"))
+                    } else assertTrue(observed.all { it.getValue("readReported").jsonPrimitive.boolean &&
                         it.getValue("fixtureReadTokens").jsonPrimitive.int == 0 })
                     evidence[route] = buildJsonObject {
                         put("priorHistoryChars", historyChars)
@@ -273,7 +287,7 @@ class V1253ChatWireJourneyTest {
                                 else -> "OTHER_CONTEXT"
                             })
                         }))
-                        put("cacheMeaning", "Local serialized prefix only; no provider cache observation.")
+                        put("cacheMeaning", "Local serialized prefix and synthetic usage receipts only; no paid provider cache observation.")
                     }
                 } finally {
                     archive.deleteConversation(chat)
@@ -323,8 +337,16 @@ private class ChatWireFixture(private val route: String, private val model: Stri
                         }) })
                     }) else ids.forEach { (id, kind) -> add(function(id,kind)) }
                 })
+                if (route == "subscription") {
+                    put("reasoning",buildJsonObject { put("context","all_turns") })
+                    put("input_transformations",buildJsonArray {})
+                }
                 put("usage",buildJsonObject { put("input_tokens",1000); put("output_tokens",20)
-                    put("total_tokens",1020); put("input_tokens_details",buildJsonObject { put("cached_tokens",0) }) })
+                    put("total_tokens",1020)
+                    if (route != "subscription" || step != 3) put("input_tokens_details",buildJsonObject {
+                        put("cached_tokens",if (route == "subscription" && step == 2) 256 else 0)
+                    })
+                })
             }
             val (mime, raw) = when (route) {
                 "deepseek" -> "application/json" to buildJsonObject {
@@ -351,6 +373,15 @@ private class ChatWireFixture(private val route: String, private val model: Stri
                         append("event: $type\ndata: ")
                         append(JsonObject(fields + ("type" to JsonPrimitive(type))))
                         append("\n\n")
+                    }
+                    if (route == "subscription") {
+                        val reasoning = buildJsonObject {
+                            put("type","reasoning"); put("id","reasoning-$step")
+                            put("summary",buildJsonArray {})
+                            put("encrypted_content","encrypted-fixture-$step")
+                        }
+                        event("response.output_item.added",buildJsonObject { put("item",reasoning) })
+                        event("response.output_item.done",buildJsonObject { put("item",reasoning) })
                     }
                     if (calls.isEmpty()) {
                         event("response.output_text.delta", buildJsonObject {
