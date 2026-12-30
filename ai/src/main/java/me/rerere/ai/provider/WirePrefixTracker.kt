@@ -114,7 +114,7 @@ class WirePrefixTracker {
             if (sent.body == null || sent.body !== accepted.body || sent.method != accepted.method || sent.url != accepted.url)
                 return
             pending = runCatching { snapshot(body, accepted, provider, subscription, segment, turn) }.getOrNull()
-            if (!protectedPayload && attemptId != null) runCatching { WireRequestDebugBuffer.observe(conversation, attemptId, accepted) }
+            if (!protectedPayload) attemptId?.let { id -> runCatching { WireRequestDebugBuffer.observe(conversation, id, accepted) } }
         }
 
         @Synchronized
