@@ -163,6 +163,8 @@ internal data class ReviewProgress(
     val noModelResult: Boolean = false,
     val legacyLocatorOnlyCount: Int = 0,
     val originalFailureReasons: Map<String, Int> = emptyMap(),
+    // Observed local live library count at settled/pause checkpoint, never a quota or write instruction.
+    val wholeLibraryLiveAfter: Int? = null,
     // Prior-run undo changed part of this frozen review; no stale receipt grants reuse.
     val historyInvalidatedIds: Set<String> = emptySet(),
 ) {
@@ -222,6 +224,12 @@ internal data class ReviewProgress(
             "$label $count 页次"
         } else "")
     val summary: String get() = "合并 $merged · 归类 $placed · 补标签 $tagged" +
+        (wholeLibraryLiveAfter?.takeIf { fullReview && wholeLibrary && startBreakdown.requested > 0 }?.let { after ->
+            val reached = after.toLong() * 100 <= startBreakdown.requested.toLong() * 30
+            val ratio = after.toLong() * 1000 / startBreakdown.requested
+            " · 原库 ${startBreakdown.requested} 颗，当前 $after 颗（${ratio / 10}.${ratio % 10}%，目标30%以内" +
+                if (done && !reached) "，未达到）" else if (done && reached) "，已达到）" else "，本轮未结束）"
+        } ?: "") +
         (reuseReceiptLabel?.let { " · $it" } ?: if (reused > 0) " · 复用 $reused" else "") +
         (if (rewritten + retired == 0) "" else " · 改写 $rewritten · 移除 $retired") +
         " · 待确认 ${notes.size}" + (if (userRetained.isEmpty()) "" else " · 已选择保留 ${userRetained.size} 项") +

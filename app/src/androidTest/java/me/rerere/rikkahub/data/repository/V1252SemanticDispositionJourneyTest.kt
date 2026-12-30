@@ -226,6 +226,141 @@ class V1252SemanticDispositionJourneyTest {
         }
     }
 
+
+    @Test(timeout = 420_000)
+    fun fullReviewRecoversMoreThanThirtyTwoTrustedLengthPagesWithoutReplayingSuccess() = runBlocking { exerciseRecoveryOrTarget(true) }
+
+    @Test(timeout = 420_000)
+    fun fullReviewConsolidatesOneHundredRealRedundantAndDistinctFactsBelowThirtyPercent() = runBlocking { exerciseRecoveryOrTarget(false) }
+
+    private suspend fun exerciseRecoveryOrTarget(recover: Boolean) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val koin = GlobalContext.get()
+        val store = koin.get<SettingsStore>()
+        val chats = koin.get<ConversationRepository>()
+        val atoms = koin.get<AtomicMemoryRepository>()
+        val galaxies = koin.get<MemoryGalaxyRepository>()
+        val home = koin.get<DaddyHomeRepository>()
+        val meter = koin.get<MemoryMeter>()
+        val previous = store.awaitLoaded()
+        val priorLimits = meter.load().limits
+        val actor = Assistant(name = "Synthetic full review capacity", useGlobalMemory = false,
+            enableMemory = true, atomizationEnabled = true, atomizationModelEnabled = true, autoConsolidateMemory = false)
+        val library = actor.memoryId
+        val seenSingletons = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        val server = V1252SevenGalaxyJourneyTest.JourneyServer("unused-a", "unused-b", "unused-c", "unused-d",
+            reviewFinish = { if (recover && it.size > 1) "length" else "stop" },
+            reviewResponse = { stars -> if (recover && stars.size > 1) "{" else buildJsonObject {
+                if (recover) seenSingletons.add(stars.single().jsonObject.getValue("text").jsonPrimitive.content)
+                put("changes", JsonArray(emptyList())); put("ledger", JsonArray(emptyList()))
+                put("kept", buildJsonArray { stars.forEach { item -> add(buildJsonObject {
+                    put("n", item.jsonObject.getValue("n")); put("reason", "independent")
+                }) } })
+            }.toString() })
+        server.initialGate.countDown(); server.overlapGate.countDown()
+        var session: GalaxyReviews? = null
+        var source: Conversation? = null
+        try {
+            store.update { it.copy(assistants = it.assistants + actor, assistantId = actor.id,
+                providers = listOf(server.provider), chatModelId = server.model.id, fastModelId = server.model.id,
+                memoryModelId = server.model.id, modelRoutingPolicy = ModelRoutingPolicy()) }
+            meter.configure { it.copy(enabled = false, paused = false, prices = emptyMap()) }
+            val galaxy = galaxies.create(library, "容量复核合成星系", "capacity-journey")
+            val second = if (recover) galaxy else galaxies.create(library, "第二合成星系", "capacity-journey")
+            val subjects = listOf("银杏叶书签", "蓝鲸书签", "竹节书签", "月牙书签", "星轨书签", "白鹤书签", "松果书签", "山茶书签", "木刻书签", "陶瓷书签")
+            val statements = if (recover) List(40) { "星图观测编号 sample$it 的独立记录" } else
+                List(100) { i -> if (i < 90) "我喜欢${subjects[i / 9]}" else "馆藏条目 sample$i 使用独立纸质索引" }
+            val conversation = Conversation.ofId(Uuid.random(), assistantId = actor.id)
+                .copy(title = "Synthetic review originals").updateCurrentMessages(statements.map { UIMessage.user(it) })
+            chats.insertConversation(conversation); source = conversation
+            val persisted = requireNotNull(chats.getConversationById(conversation.id))
+            val rows = statements.mapIndexed { i, text ->
+                val ref = AtomicMemoryRepository.chatSourceRef(conversation.id.toString(), persisted.currentMessages[i].id.toString())
+                MemoryAtom(UUID.randomUUID().toString(), library, text,
+                    state = if (recover || i % 3 == 0) MemoryAtomState.ACTIVE else if (i % 3 == 1) MemoryAtomState.COOLING else MemoryAtomState.DORMANT,
+                    topic = if (!recover && i < 90) "阅读偏好" else null,
+                    tags = if (!recover && i < 90) listOf("偏好") else emptyList(),
+                    sourceKind = AtomicMemoryRepository.CHAT_SOURCE,
+                    sourceRef = ref, sourceExcerpt = "隐：「$text」", createdAt = 1L + i, updatedAt = 1L + i)
+                    .also { atom ->
+                        atoms.insertRevision(AtomRevision(atom, setOf(AtomicMemoryRepository.CHAT_SOURCE to ref)))
+                        assertTrue(assignReviewFixture(koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>(),
+                            galaxies, library, actor.id.toString(), atom.id, if (i % 2 == 0) galaxy.id else second.id, "capacity-journey"))
+                    }
+            }
+            val before = rows.associate { it.id to atoms.revision(library, it.id) }
+            val catalog = galaxies.observeAll(library).first()
+            val review = GalaxyReviews(context, actor.id, library, galaxy.id); session = review
+            review.start(catalog.single { it.id == galaxy.id }, rows, 0, Int.MAX_VALUE, emptyList(), emptySet(),
+                home, full = true, catalog = catalog, evidence = atoms.ledgerSourceEdges(library), wholeLibrary = !recover)
+            val initial = requireNotNull(review.read())
+            if (recover) assertTrue(initial.total < 8)
+            val final = withTimeout(360_000) {
+                while (true) {
+                    server.failures.peek()?.let { throw AssertionError("Synthetic review provider failed", it) }
+                    val p = requireNotNull(review.read())
+                    assertFalse("Unexpected review pause: " + p.failure, p.paused)
+                    if (p.done) break
+                    delay(40)
+                }
+                requireNotNull(review.read())
+            }
+
+            assertTrue(final.outputDeferredIds.isEmpty())
+            val after = rows.associate { it.id to atoms.revision(library, it.id) }
+            val live = after.values.filter { it.atom.state != MemoryAtomState.TOMBSTONED }
+            val currentHomes = galaxies.observeAll(library).first().filter { it.status == "ACTIVE" }.flatMap { it.atomIds }.toSet()
+            assertTrue(live.all { it.atom.id in currentHomes })
+            if (recover) {
+                assertTrue(final.outputRecoveryAttempts > 32)
+                assertEquals(rows.map { it.id }.toSet(), final.verified)
+                assertEquals(statements.toSet(), seenSingletons)
+                assertEquals(before, after)
+                File(context.cacheDir, "v1259-review-output-recovery.json").writeText(buildJsonObject {
+                    put("requested", rows.size); put("initialPages", initial.total)
+                    put("completedPages", final.completed); put("outputRecoveries", final.outputRecoveryAttempts)
+                    put("distinctSuccessfullyReviewed", seenSingletons.size); put("deferred", final.outputDeferredIds.size)
+                    put("actualSyntheticPosts", server.requests.size); put("paidProviderCalls", 0)
+                }.toString())
+            } else {
+                assertEquals(100, before.size)
+                assertEquals("Ten stable repeated facts plus ten independent records must remain", 20, live.size)
+                assertEquals(0, final.retired)
+                assertEquals(20, final.wholeLibraryLiveAfter)
+                assertTrue(final.summary.contains("20.0%"))
+                assertTrue(final.notes.isEmpty())
+                for (row in rows.drop(90)) assertEquals(before.getValue(row.id), after.getValue(row.id))
+                for (group in rows.take(90).chunked(9)) {
+                    val surviving = group.map { after.getValue(it.id) }.filter { it.atom.state != MemoryAtomState.TOMBSTONED }
+                    assertEquals(1, surviving.size)
+                    assertEquals(group.flatMap { before.getValue(it.id).sources }.toSet(), surviving.single().sources)
+                    assertEquals(before.getValue(surviving.single().atom.id).atom.state, surviving.single().atom.state)
+                }
+                assertEquals(before.values.flatMap { it.sources }.toSet(), live.flatMap { it.sources }.toSet())
+                File(context.cacheDir, "v1259-review-consolidation-target.json").writeText(buildJsonObject {
+                    put("requested", before.size); put("remaining", live.size)
+                    put("ratio", live.size.toDouble() / before.size)
+                    put("actualMerges", final.merged); put("actualRetired", final.retired)
+                    put("uniqueOriginalSourcesPreserved", live.flatMap { it.sources }.toSet().size)
+                    put("independentOriginalsPreserved", 10); put("remainingDrift", live.count { it.atom.id !in currentHomes })
+                    put("actualSyntheticPosts", server.requests.size); put("paidProviderCalls", 0)
+                }.toString())
+            }
+        } finally {
+            try {
+                session?.let { review ->
+                    WorkManager.getInstance(context).cancelUniqueWork(review.name).await()
+                    review.read()?.let { p ->
+                        if (!p.paused && !p.done) review.save(p.pauseWith())
+                        review.clear(p.run); home.revoke(DaddyCapability.MEMORY_WRITE, "GALAXY_REVIEW", p.run)
+                    }
+                }
+                source?.let { chats.getConversationById(it.id)?.let { live -> chats.deleteConversation(live) } }
+                atoms.deleteAll(library); galaxies.deleteAll(library)
+            } finally { server.close(); meter.configure { priorLimits }; store.update { previous } }
+        }
+    }
+
     private class SemanticServer(private val cases: List<Input>) : AutoCloseable {
         private val listener = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
         val model = Model(modelId = "semantic-journey-" + UUID.randomUUID(), contextLength = 131_072, maxOutputTokens = 16_384)

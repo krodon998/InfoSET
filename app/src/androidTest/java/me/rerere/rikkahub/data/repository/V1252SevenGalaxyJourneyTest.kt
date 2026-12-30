@@ -382,6 +382,7 @@ class V1252SevenGalaxyJourneyTest {
     internal class JourneyServer(
         private val firstA: String, private val firstB: String,
         private val overlapA: String, private val overlapB: String,
+        private val reviewFinish: ((JsonArray) -> String)? = null,
         private val reviewResponse: ((JsonArray) -> String)? = null,
     ) : AutoCloseable {
         data class Event(val kind: String, val source: String, val entries: Int, val receivedAt: Long)
@@ -452,7 +453,8 @@ class V1252SevenGalaxyJourneyTest {
                                 } else buildJsonObject {
                                     put("keep", buildJsonArray { entries.take(6).forEach { entry -> add(entry.jsonObject.getValue("n")) } })
                                 }.toString()
-                                val body = """{"id":"synthetic","model":${JsonPrimitive(model.modelId)},"choices":[{"message":{"role":"assistant","content":${JsonPrimitive(answer)}},"finish_reason":"stop"}],"usage":{"prompt_tokens":300,"completion_tokens":100,"total_tokens":400}}""".toByteArray()
+                                val finish = stars?.let { reviewFinish?.invoke(it) } ?: "stop"
+                                val body = """{"id":"synthetic","model":${JsonPrimitive(model.modelId)},"choices":[{"message":{"role":"assistant","content":${JsonPrimitive(answer)}},"finish_reason":${JsonPrimitive(finish)} }],"usage":{"prompt_tokens":300,"completion_tokens":100,"total_tokens":400}}""".toByteArray()
                                 socket.getOutputStream().apply {
                                     write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray()); write(body); flush()
                                 }

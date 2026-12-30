@@ -60,20 +60,45 @@ class ReviewOutputRecoveryTest {
         assertTrue(done.label.contains("账本/总决策保留"))
     }
 
-    @Test fun refusesPreparedIncrementalUnfrozenAndNonAtomStagesAndCapsRetries() {
+    @Test fun refusesPreparedIncrementalUnfrozenAndNonAtomStages() {
         assertNull(progress.copy(prepared = emptyList()).recoverOutputPage())
         assertNull(progress.copy(pendingPreparationMillis = 1L).recoverOutputPage())
         assertNull(progress.copy(fullReview = false).recoverOutputPage())
         assertNull(progress.copy(frozenMembers = progress.frozenMembers - "d").recoverOutputPage())
         assertNull(progress.copy(paused = true).recoverOutputPage())
         assertNull(progress.copy(completed = progress.total, processedCursor = ids.size).recoverOutputPage())
-        val capped = progress.copy(outputRecoveryAttempts = MAX_REVIEW_OUTPUT_RECOVERIES)
-        val paused = requireNotNull(capped.recoverOutputPage())
-        assertTrue(paused.paused)
-        assertTrue(paused.failure.contains("上限"))
-        assertEquals(capped.pageEnds, paused.pageEnds)
-        assertEquals(capped.completed, paused.completed)
-        assertEquals(capped.outputRecoveryAttempts, paused.outputRecoveryAttempts)
-        assertEquals(capped.changes, paused.changes)
+        val afterMany = progress.copy(outputRecoveryAttempts = 32)
+        val smaller = requireNotNull(afterMany.recoverOutputPage())
+        assertFalse(smaller.paused)
+        assertTrue(smaller.batch.size < afterMany.batch.size)
+        assertEquals(33, smaller.outputRecoveryAttempts)
+        assertEquals(afterMany.changes, smaller.changes)
+    }
+    @Test fun strictLengthReceiptOrUnsentCapacityOnlyAndFiniteLargeLibraryRecovery() {
+        assertTrue(reviewLengthMaySplit("length", 4096))
+        assertTrue(reviewLengthMaySplit("incomplete:max_output_tokens", 4096))
+        for (reason in listOf(null, "", "stop", "content_filter", "safety", "incomplete", "unknown")) {
+            assertFalse(reviewLengthMaySplit(reason, 4096))
+        }
+        assertFalse(reviewLengthMaySplit("length", null))
+        assertFalse(reviewLengthMaySplit("length", 0))
+        assertTrue(ReviewPageOutputFailure("unsent", sent = false).maySplit)
+        assertFalse(ReviewPageOutputFailure("malformed output").maySplit)
+        val wide = (0 until 64).map { "row$it" }
+        var p = ReviewProgress("wide", "g", 1, wide, 0, Int.MAX_VALUE, fullReview = true,
+            pageEnds = listOf(16,32,48,64), frozenMembers = wide.associateWith { setOf("g") })
+        var splits = 0
+        while (p.processedStart < wide.size) {
+            if (p.batch.size > 1) {
+                val size = p.batch.size
+                p = requireNotNull(p.recoverOutputPage())
+                assertTrue(!p.paused && p.batch.size < size)
+                splits++
+            } else p = p.advance(p.completed, emptyList(), 0)
+        }
+        assertEquals(60, splits)
+        assertEquals(60, p.outputRecoveryAttempts)
+        assertEquals(wide.size, p.processedStart)
+        assertTrue(p.outputDeferredIds.isEmpty())
     }
 }

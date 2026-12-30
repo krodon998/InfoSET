@@ -1,8 +1,11 @@
 package me.rerere.rikkahub.data.repository
 
-/** A finite upper bound in addition to the durable per-page binary split tree.
- * Every actual call still goes through the normal runtime spending meter. */
-internal const val MAX_REVIEW_OUTPUT_RECOVERIES = 32
+/** Only an explicit provider length receipt with positive reported completion usage
+ * can authorize a new smaller paid page. No inferred limit, empty successful response,
+ * rejection, unknown finish reason or failed parser permits automatic redispatch. */
+internal fun reviewLengthMaySplit(reason: String?, completionTokens: Int?): Boolean =
+    (completionTokens ?: 0) > 0 && reason?.trim()?.lowercase()?.removePrefix("incomplete:") in
+        setOf("length", "max_tokens", "max_output_tokens")
 
 /** Recover only an unprepared FULL page whose immutable consent covers every entry.
  * No other failure should use this helper. Never replay a completed prefix. */
@@ -11,8 +14,9 @@ internal fun ReviewProgress.recoverOutputPage(): ReviewProgress? {
         bindingLedger || readyForDecision || completed >= total) return null
     val page = batch
     if (page.isEmpty() || page.any { it !in frozenMembers }) return null
-    if (outputRecoveryAttempts >= MAX_REVIEW_OUTPUT_RECOVERIES)
-        return pauseWith("本轮输出拆批次数已达到上限，已保留已完成批次。")
+    // Every retry strictly reduces the active page, or defers a singleton.
+    // The finite frozen split tree, not a library-wide fixed counter, bounds work.
+    // Normal per-request and round spending limits still apply.
     val attempted = copy(outputRecoveryAttempts = outputRecoveryAttempts + 1,
         // Invalidate every stale WorkManager invocation for the former page,
         // even when completed and the ledger/decision cursors did not move.

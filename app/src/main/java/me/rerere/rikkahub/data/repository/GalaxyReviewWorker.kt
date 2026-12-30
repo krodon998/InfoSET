@@ -738,7 +738,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                 }
             }
             Result.success()
-        } catch (_: ReviewPageOutputFailure) {
+        } catch (failure: ReviewPageOutputFailure) {
             // Only a classified output failure (or known pre-send capacity
             // rejection) may trigger a new, smaller request. Do not repeat
             // ambiguous network failures, timeouts, or prepared/applied pages.
@@ -748,8 +748,8 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                     checkAccess()
                     val known = live.takeIf { it.uncertainWork != ReviewUncertainWork.ROOM_APPLY }
                         ?.copy(uncertainWork = null)
-                    val recovered = known?.recoverOutputPage()
-                    if (recovered == null) session.save(known?.pauseWith("本批输出不完整，已保留原进度。")
+                    val recovered = if (failure.maySplit) known?.recoverOutputPage() else null
+                    if (recovered == null) session.save(known?.pauseWith((failure.message ?: "本批输出不完整") + "，未自动重发，已保留原进度。")
                         ?: live.pauseForUncertain())
                     else checkpoint(recovered)
                     Result.success()
@@ -858,6 +858,9 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
             (saved.nextPassAnchors.isNotEmpty() || !saved.bridgePlanned))
             saved = regroupSurvivors(saved)
         if (saved.pauseRequested && !saved.done) saved = saved.pauseWith()
+        if (saved.fullReview && saved.wholeLibrary && (saved.done || saved.paused)) {
+            saved = saved.copy(wholeLibraryLiveAfter = atoms.getAtoms(library).count { it.state != MemoryAtomState.TOMBSTONED })
+        }
         session.save(saved)
         if (disposition != null && old != null) session.commitDisposition(old.batch, disposition)
         else if (old != null && old.fullReview && next.completed > old.completed) session.discardDisposition(old.batch)
