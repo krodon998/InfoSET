@@ -158,7 +158,7 @@ class V1252DriftOriginalDisclosureTest {
         val repeatCutoffUntilSingleton = java.util.concurrent.atomic.AtomicBoolean(!openOutput && compactRecovery)
         val model = if (compactRecovery) Model(modelId = "drift-compact-4096-fixture", contextLength = 64_000,
             maxOutputTokens = if (openOutput) null else 4096, abilities = listOf(me.rerere.ai.provider.ModelAbility.TOOL))
-            else Model(modelId = "drift-no-result-fixture")
+            else Model(modelId = "drift-no-result-fixture", contextLength = 64_000, maxOutputTokens = 4096) // Real declared bound for the multi-page stop/resume fixture, not an app-wide default.
         val provider = ProviderSetting.OpenAI(name = "loopback only", models = listOf(model),
             baseUrl = "http://127.0.0.1:${listener.localPort}/v1", apiKey = "synthetic-fixture")
         fun line(input: BufferedInputStream): String = buildString {
@@ -222,6 +222,7 @@ class V1252DriftOriginalDisclosureTest {
                         }
                         val ids = Regex("""(?m)^([a-f0-9-]{36}) galaxy=""").findAll(prompt).map { it.groupValues[1] }.toList()
                         require(ids.isNotEmpty())
+                        require(ids.size < total) { "The bounded stop/resume fixture needs multiple actual pages" }
                         val selected = if (call == 2) ids.take(maxOf(1, ids.size / 2)) else ids
                         assigned.set(assigned.get() + selected)
                         val args = buildJsonObject {
