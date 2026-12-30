@@ -97,8 +97,8 @@ class V1252DriftOriginalDisclosureTest {
             } finally { settings.update { old } }
         }
     }
-    @Test(timeout = 120_000)
-    fun manual320DriftersStopsAtMissingReceiptsAndOnlyExplicitRetryContinues() = runBlocking<Unit> {
+    @Test(timeout = 240_000)
+    fun manual323DriftersStopsAtMissingReceiptsAndOnlyExplicitRetryContinues() = runBlocking<Unit> {
         val koin = GlobalContext.get()
         val settings = koin.get<SettingsStore>()
         val atoms = koin.get<AtomicMemoryRepository>()
@@ -133,7 +133,7 @@ class V1252DriftOriginalDisclosureTest {
                     DataInputStream(input).readFully(bytes)
                     val call = requests.incrementAndGet()
                     val request = Json.parseToJsonElement(bytes.toString(Charsets.UTF_8)).jsonObject
-                    val message = if (call == 2) {
+                    val message = if (call in setOf(2, 4)) {
                         val content = request.getValue("messages").jsonArray.last().jsonObject.getValue("content")
                         val prompt = when (content) {
                             is JsonPrimitive -> content.content
@@ -142,9 +142,10 @@ class V1252DriftOriginalDisclosureTest {
                         }
                         val ids = Regex("""(?m)^([a-f0-9-]{36}) galaxy=""").findAll(prompt).map { it.groupValues[1] }.toList()
                         require(ids.isNotEmpty())
-                        assigned.set(ids)
+                        val selected = if (call == 2) ids.take(maxOf(1, ids.size / 2)) else ids
+                        assigned.set(assigned.get() + selected)
                         val args = buildJsonObject {
-                            put("atom_ids", JsonArray(ids.map(::JsonPrimitive)))
+                            put("atom_ids", JsonArray(selected.map(::JsonPrimitive)))
                             put("galaxy_ids", JsonArray(listOf(JsonPrimitive(target.get()))))
                             put("mode", "add")
                         }
@@ -155,10 +156,24 @@ class V1252DriftOriginalDisclosureTest {
                                 put("function", buildJsonObject {
                                     put("name", "memory_galaxy_assign"); put("arguments", args.toString())
                                 })
-                            }) })
+                            })
+                                if (call == 2) add(buildJsonObject {
+                                    put("id", "bad-sibling"); put("type", "function")
+                                    put("function", buildJsonObject {
+                                        put("name", "memory_galaxy_assign"); put("arguments", "{")
+                                    })
+                                })
+                            })
                         }
-                    } else buildJsonObject { put("role", "assistant"); put("content", "没有可核验的归类结论。") }
-                    val body = """{"id":"synthetic","model":${JsonPrimitive(model.modelId)},"choices":[{"message":$message,"finish_reason":"${if (call == 2) "tool_calls" else "stop"}"}],"usage":{"prompt_tokens":500,"completion_tokens":20,"total_tokens":520}}""".toByteArray()
+                    } else buildJsonObject {
+                        put("role", "assistant")
+                        when (call) {
+                            1 -> put("refusal", "synthetic refusal")
+                            3 -> put("content", "{")
+                            else -> put("content", "")
+                        }
+                    }
+                    val body = """{"id":"synthetic","model":${JsonPrimitive(model.modelId)},"choices":[{"message":$message,"finish_reason":"${when (call) { 2, 4 -> "tool_calls"; 3 -> "length"; else -> "stop" }}"}],"usage":{"prompt_tokens":500,"completion_tokens":20,"total_tokens":520}}""".toByteArray()
                     socket.getOutputStream().apply {
                         write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray())
                         write(body); flush()
@@ -169,7 +184,7 @@ class V1252DriftOriginalDisclosureTest {
                 break
             }
         }
-        val ids = (1..320).map { UUID.randomUUID().toString() }
+        val ids = (1..323).map { UUID.randomUUID().toString() }
         try {
             settings.update { it.copy(assistants = it.assistants + actor, providers = listOf(provider),
                 assistantId = actor.id, chatModelId = model.id, fastModelId = model.id, memoryModelId = model.id,
@@ -189,18 +204,32 @@ class V1252DriftOriginalDisclosureTest {
             assertEquals(1, requests.get())
             assertEquals(0, blocked.reviewedDrifters)
             assertEquals(0, blocked.placedDrifters)
-            assertTrue(blocked.error.orEmpty().contains("模型已响应"))
+            assertTrue(blocked.error.orEmpty().contains("明确拒绝"))
             assertEquals(MemoryWorkLane.DRIFT, tick?.lane)
             assertEquals(0, tick?.completed)
-            assertEquals(320, tick?.atoms)
+            assertEquals(323, tick?.atoms)
+            val mixed = run()
+            fixtureFailure.get()?.let { throw AssertionError("Synthetic loopback fixture failed", it) }
+            assertEquals(2, requests.get())
+            assertTrue(assigned.get().isNotEmpty())
+            val partial = assigned.get().toSet()
+            assertEquals(partial.size, mixed.placedDrifters)
+            assertEquals(partial.size, mixed.reviewedDrifters)
+            assertTrue(mixed.error.orEmpty().contains("格式无效"))
+            assertEquals(0, tick?.completed)
+            assertEquals(partial, db.memoryGalaxyDao().getMembershipsForGalaxy(target.get()).map { it.atomId }.toSet())
+            val truncated = run()
+            assertEquals(3, requests.get())
+            assertEquals(0, truncated.placedDrifters)
+            assertTrue(truncated.error.orEmpty().contains("长度上限"))
+            assertEquals(partial, db.memoryGalaxyDao().getMembershipsForGalaxy(target.get()).map { it.atomId }.toSet())
             val retried = run()
             fixtureFailure.get()?.let { throw AssertionError("Synthetic loopback fixture failed", it) }
-            assertEquals(3, requests.get()) // one assignment then exactly one missing-receipt page
-            assertTrue(assigned.get().isNotEmpty())
-            assertEquals(assigned.get().size, retried.placedDrifters)
-            assertEquals(assigned.get().size, retried.reviewedDrifters)
+            assertEquals(5, requests.get()) // one successful page then exactly one empty response
+            assertEquals(assigned.get().size - partial.size, retried.placedDrifters)
+            assertEquals(assigned.get().size - partial.size, retried.reviewedDrifters)
             assertEquals(assigned.get().toSet(), db.memoryGalaxyDao().getMembershipsForGalaxy(target.get()).map { it.atomId }.toSet())
-            assertTrue(retried.error.orEmpty().contains("模型已响应"))
+            assertTrue(retried.error.orEmpty().contains("空内容"))
             assertEquals(1, tick?.completed)
         } finally {
             listener.close(); reader.join(1_000)

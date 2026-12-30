@@ -724,9 +724,9 @@ class ResponseAPI(
     }
 
     internal fun parseResponseOutput(jsonObject: JsonObject): TextGenerationResult {
-        println(jsonObject)
         val outputs = jsonObject["output"]?.jsonArray ?: error("output not found")
         val parts = arrayListOf<UIMessagePart>()
+        var refused = false
 
         outputs.forEach { outputItem ->
             val output = outputItem.jsonObject
@@ -820,6 +820,11 @@ class ResponseAPI(
                                 )
                             }
 
+                            "refusal" -> {
+                                refused = true
+                                part["refusal"]?.jsonPrimitive?.contentOrNull?.let { parts.add(UIMessagePart.Text(it)) }
+                            }
+
                             else -> error("unknown part type $partType")
                         }
                     }
@@ -839,7 +844,7 @@ class ResponseAPI(
                 parts = parts,
             ),
             // Match streaming semantics; an output-limited response must not pass as a checkpoint.
-            finishReason = jsonObject["status"]?.jsonPrimitive?.contentOrNull?.let { status ->
+            finishReason = if (refused) "refusal" else jsonObject["status"]?.jsonPrimitive?.contentOrNull?.let { status ->
                 val reason = jsonObject["incomplete_details"]?.jsonObjectOrNull
                     ?.get("reason")?.jsonPrimitive?.contentOrNull
                 if (status == "incomplete" && reason != null) "$status:$reason" else status
