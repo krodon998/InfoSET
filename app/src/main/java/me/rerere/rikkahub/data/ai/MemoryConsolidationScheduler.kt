@@ -121,7 +121,7 @@ data class ReviewLedgerOutcome(val complete: Boolean, val globalDeferred: Boolea
 /** The night worker checkpoints each dispatched page and its exact local dispositions.
  * No prompt contents or source permissions are carried through these callbacks. */
 class NightDriftHooks(
-    val beforePage: suspend (Set<String>) -> Unit,
+    val beforePage: suspend (Set<String>, String) -> Unit,
     val pageConfirmed: suspend (Set<String>, Set<String>) -> Unit,
 )
 

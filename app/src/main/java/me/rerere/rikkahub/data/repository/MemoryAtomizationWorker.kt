@@ -158,6 +158,7 @@ internal object AtomQueue {
     // Only the process that durably claimed a dispatch can finish it. Manual
     // and nightly WorkManager chains may otherwise overlap the same window.
     val activeDispatches = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    val activeNightDriftTasks = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private fun folder(context: Context) = File(context.noBackupFilesDir, "atom-queue")
     private fun handle(actor: Assistant, window: String) =
         UUID.nameUUIDFromBytes("${actor.id}/${actor.memoryId}/$window".toByteArray())
@@ -536,6 +537,19 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
         return plan.accept(reply.message.toText())
     }
 
+    /** Only the exact persisted auxiliary task is closed; no unrelated chat or
+     * memory lane is changed. Its usage receipt is not reset or refunded. */
+    private suspend fun abandonNightDriftTask(owner: Assistant, taskId: String?) {
+        if (taskId == null || !nightDriftTaskOwnedBy(taskId, owner.memoryId, owner.id.toString()) ||
+            taskId in AtomQueue.activeNightDriftTasks) return
+        val task = runtime.state.value.tasks.singleOrNull { it.taskId == taskId && it.checkpointRef == taskId &&
+            it.operation == ModelOperation.MEMORY_ORGANIZE } ?: return
+        if (task.status !in setOf(me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.COMPLETED,
+                me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.FAILED,
+                me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.CANCELLED))
+            runtime.abandonTask(taskId, "night_drift_unconfirmed")
+    }
+
     private fun canStartNightStep(id: String): Boolean =
         NightDreamSchedule.openEvening(applicationContext, id) != null &&
             !androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) &&
@@ -577,6 +591,23 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 ?.let { runCatching { Uuid.parse(it) }.getOrNull() }
             val main = narrationMain(owner.id, pinned, archive.observeBranchMetadata(owner.id).first())
             if (main != initial.id) return@withContext Result.success()
+            // Recover this page's orphan before the general runtime-idle gate:
+            // process recovery can otherwise leave READY_TO_RESUME blocking
+            // every future night before it ever sees our durable cursor.
+            val orphan = AtomQueue.lock.withLock {
+                val saved = AtomQueue.read(applicationContext, owner, id)
+                val pending = saved.idleBatch?.takeIf { it.driftInFlight &&
+                    it.driftRuntimeTask?.let { task -> task !in AtomQueue.activeNightDriftTasks } != false }
+                if (pending != null) {
+                    AtomQueue.save(applicationContext, owner, id, saved.copy(paused = true,
+                        status = "漂流归类上次请求未确认 · 点击继续"))
+                }
+                pending
+            }
+            if (orphan != null) {
+                abandonNightDriftTask(owner, orphan.driftRuntimeTask)
+                return@withContext Result.success()
+            }
             if (!canStartNightStep(id)) return@withContext deferNight(id)
         }
         var ownedDispatch: String? = null
@@ -637,11 +668,15 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 // This is the explicit Continue path. A previous process may have
                 // paid for a page without a local receipt; only a manual resume
                 // authorizes its still-unconfirmed rows to be sent again.
-                if (batch.driftInFlight) AtomQueue.lock.withLock {
-                    val saved = AtomQueue.read(applicationContext, owner, id)
-                    if (saved.idleBatch == batch && !saved.paused)
-                        AtomQueue.save(applicationContext, owner, id,
-                            saved.copy(idleBatch = batch.copy(driftInFlight = false)))
+                if (batch.driftInFlight) {
+                    if (batch.driftRuntimeTask?.let { it in AtomQueue.activeNightDriftTasks } == true) return@withContext Result.success()
+                    abandonNightDriftTask(owner, batch.driftRuntimeTask)
+                    AtomQueue.lock.withLock {
+                        val saved = AtomQueue.read(applicationContext, owner, id)
+                        if (saved.idleBatch == batch && !saved.paused)
+                            AtomQueue.save(applicationContext, owner, id, saved.copy(
+                                idleBatch = batch.copy(driftInFlight = false, driftRuntimeTask = null)))
+                    }
                 }
                 AtomQueue.enqueue(applicationContext, initial.id, true, "idle_main", follow = true)
                 return@withContext Result.success()
@@ -1098,7 +1133,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
         evening: java.time.LocalDate,
     ): Result {
         val key = batch.key
-        val prepared = batch.copy(driftPending = planned, driftInFlight = false)
+        val prepared = batch.copy(driftPending = planned, driftInFlight = false, driftRuntimeTask = null)
         AtomQueue.lock.withLock {
             val current = AtomQueue.read(applicationContext, owner, id)
             if (current.paused || current.idleBatch != batch) return Result.success()
@@ -1112,9 +1147,10 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
         }
         var windowDeferred = false
         var planChanged = false
+        var activeNightTask: String? = null
         setProgress(workDataOf("reading" to "做梦中 · 漂流归类 ${planned.size} 颗星"))
         val hooks = me.rerere.rikkahub.data.ai.NightDriftHooks(
-            beforePage = { page ->
+            beforePage = { page, taskId ->
                 if (!canStartNightStep(id)) {
                     windowDeferred = true
                     error("夜梦时间已结束或前台有任务，保留漂流断点")
@@ -1132,7 +1168,10 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                         planChanged = true
                         error("漂流原话或归属已变化，保留其余断点")
                     }
-                    AtomQueue.save(applicationContext, owner, id, saved.copy(idleBatch = current.copy(driftInFlight = true)))
+                    AtomQueue.save(applicationContext, owner, id, saved.copy(
+                        idleBatch = current.copy(driftInFlight = true, driftRuntimeTask = taskId)))
+                    activeNightTask = taskId
+                    AtomQueue.activeNightDriftTasks += taskId
                 }
             },
             pageConfirmed = { confirmed, placed ->
@@ -1149,8 +1188,11 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                     val next = saved.confirmNightDriftPage(key, confirmed, retained, assigned)
                     AtomQueue.save(applicationContext, owner, id, next.copy(
                         status = "做梦中 · 漂流归类 · 剩余 ${next.idleBatch?.driftPending.orEmpty().size} 颗"))
+                    activeNightTask?.let { AtomQueue.activeNightDriftTasks.remove(it) }
+                    activeNightTask = null
                 }
             })
+        try {
         NightOutcomeNotice.started(applicationContext, noticeKey(owner, id), evening)
         val outcome = dreams.afterNightDrifters(owner.memoryId, planned.keys, owner.id, hooks)
         // A concurrent real edit/assignment is not a reason to replay stale material.
@@ -1160,7 +1202,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
             val current = saved.idleBatch
             if (saved.paused || current?.key != key) return Result.success()
             val remaining = current.liveNightDrifters(live)
-            val completed = current.copy(driftPending = remaining, driftInFlight = false)
+            val completed = current.copy(driftPending = remaining, driftInFlight = false, driftRuntimeTask = null)
             val stop = saved.pauseRequested || (!windowDeferred && !planChanged &&
                 (outcome == null || outcome.error != null || remaining.isNotEmpty()))
             AtomQueue.save(applicationContext, owner, id, saved.copy(idleBatch = completed, paused = stop,
@@ -1180,6 +1222,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
         if (windowDeferred) return deferNight(id)
         AtomQueue.enqueue(applicationContext, Uuid.parse(id), true, "idle_main", follow = true)
         return Result.success()
+        } finally { activeNightTask?.let { AtomQueue.activeNightDriftTasks.remove(it) } }
     }
 
     /** Finish an interrupted idempotent commit before selecting atoms or reading newer messages. */

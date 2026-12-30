@@ -394,7 +394,8 @@ class MemoryConsolidator(
         }
         val runScope = selection?.sorted()?.joinToString("|").orEmpty()
         val runtimeRunKey =
-            "memory:$memoryId:${actor.id}:${(progressSignature + runScope).hashCode()}:${if (driftOnly) 2 else if (fullReview) 1 else 0}"
+            "memory:$memoryId:${actor.id}:${(progressSignature + runScope).hashCode()}:${if (driftOnly) 2 else if (fullReview) 1 else 0}" +
+                if (nightDrift != null) ":night" else ""
         val cacheScope = when {
             review -> "galaxy-ledger"
             driftOnly -> "drift"
@@ -608,9 +609,10 @@ class MemoryConsolidator(
             val finished = try {
                 events.filterIsInstance<AgentEvent.Finished>().single()
             } catch (e: CancellationException) {
-                if (review) routedPrepared?.let { pending ->
+                if (review || nightDrift != null) routedPrepared?.let { pending ->
                     withContext(NonCancellable) {
-                        runCatching { runtimeModelExecutor.abandonTask(pending.execution.taskId, "review_cancelled") }
+                        runCatching { runtimeModelExecutor.abandonTask(pending.execution.taskId,
+                            if (nightDrift != null) "night_drift_cancelled" else "review_cancelled") }
                     }
                 }
                 throw e
@@ -840,7 +842,9 @@ class MemoryConsolidator(
             var pageTerminal: DriftTerminal? = null
             activePageConfirmed = emptySet()
             var pageStopReason: String? = null
-            nightDrift?.beforePage?.invoke(group.mapTo(hashSetOf()) { it.id })
+            val pageDispatchIndex = if (dynamicDrift) dispatchIndex++ else index
+            nightDrift?.beforePage?.invoke(group.mapTo(hashSetOf()) { it.id },
+                "$runtimeRunKey:${ModelOperation.MEMORY_ORGANIZE.name}:$pageDispatchIndex:0")
             val outcome = runStage(
                 ModelOperation.MEMORY_ORGANIZE,
                 if (dynamicDrift) TaskPrompt.ASSIGN.resolve(actor, "只把输入当证据；逐颗核对现有星系，证据充分才增加归属；不确定保留漂流，保留原文、原归属和锚点。不新建星系、不改原子、不改账本或决策。") +
@@ -914,7 +918,7 @@ class MemoryConsolidator(
                             activePageConfirmed = placedReceipts + keptReceipts
                         }
                     }) },
-                batchIndex = if (dynamicDrift) dispatchIndex++ else index,
+                batchIndex = pageDispatchIndex,
                 compactDrift = dynamicDrift,
                 terminalDrift = { pageTerminal },
                 validateDisclosure = validateDisclosure,

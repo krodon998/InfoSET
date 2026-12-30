@@ -103,7 +103,8 @@ class IdleMemorySliceTest {
         assertEquals(322, requested.size)
         assertFalse("drift-1" in requested)
         assertTrue("drift-2" in requested)
-        val batch = IdleReviewBatch("night", emptySet(), driftPending = requested, driftInFlight = true)
+        val batch = IdleReviewBatch("night", emptySet(), driftPending = requested, driftInFlight = true,
+            driftRuntimeTask = "memory:lib:actor:123:2:night:MEMORY_ORGANIZE:0:0")
         var cursor = AtomCursor(position = 7, idleBatch = batch, nightDriftStamps = prior,
             idleReviewStamps = live)
         val first = requested.keys.take(60).toSet()
@@ -112,6 +113,7 @@ class IdleMemorySliceTest {
         cursor = cursor.confirmNightDriftPage("night", first, kept, placed)
         assertEquals(262, cursor.idleBatch!!.driftPending!!.size)
         assertFalse(cursor.idleBatch!!.driftInFlight)
+        assertNull(cursor.idleBatch!!.driftRuntimeTask)
         assertTrue(first.none { it in cursor.idleBatch!!.driftPending!! })
         assertEquals("new-membership", cursor.idleReviewStamps!![placed.keys.first()])
         val next = requireNotNull(cursor.idleBatch).copy(driftInFlight = true)
@@ -132,6 +134,17 @@ class IdleMemorySliceTest {
         val stale = next.driftPending!!.keys.first()
         val changedSource = liveUnassigned + (stale to "changed")
         assertFalse(stale in next.liveNightDrifters(changedSource))
+    }
+
+    @Test fun onlyExactNightOwnedRuntimeTaskCanBeReconciled() {
+        val task = "memory:library:owner:-123:2:night:MEMORY_ORGANIZE:4:0"
+        assertTrue(nightDriftTaskOwnedBy(task,"library","owner"))
+        assertFalse(nightDriftTaskOwnedBy(task,"library","other"))
+        assertFalse(nightDriftTaskOwnedBy(task,"other","owner"))
+        assertFalse(nightDriftTaskOwnedBy(task.replace(":night:", ":"),"library","owner"))
+        assertFalse(nightDriftTaskOwnedBy(task.replace("MEMORY_ORGANIZE", "CHAT"),"library","owner"))
+        assertFalse(nightDriftTaskOwnedBy(task + ":extra","library","owner"))
+        assertFalse(nightDriftTaskOwnedBy(null,"library","owner"))
     }
 
 }

@@ -59,6 +59,7 @@ internal data class IdleReviewBatch(
     // A frozen stamp prevents a changed or newly restricted row from being replayed.
     val driftPending: Map<String, String>? = null,
     val driftInFlight: Boolean = false,
+    val driftRuntimeTask: String? = null,
 ) {
     fun remaining(atoms: List<MemoryAtom>, assigned: Set<String>, fixed: Set<String>, orbit: Int): Set<String> {
         val live = atoms.filter { it.id !in fixed && it.state != MemoryAtomState.TOMBSTONED }
@@ -68,6 +69,12 @@ internal data class IdleReviewBatch(
         return live.filter { it.sourceRef in sources }.mapTo(linkedSetOf()) { it.id }
     }
 }
+
+/** Night tasks have their own business identity, independent of manual drift
+ * even when both selections happen to contain the same atom IDs. */
+internal fun nightDriftTaskOwnedBy(taskId: String?, library: String, owner: String): Boolean =
+    taskId != null && taskId.startsWith("memory:$library:$owner:") &&
+        taskId.removePrefix("memory:$library:$owner:").matches(Regex("-?\\d+:2:night:MEMORY_ORGANIZE:\\d+:0"))
 
 /** All unassigned, unchanged-evidence drifters that have no trusted nightly receipt.
  * Old generic dream review stamps are NOT proof of an explicit keep/assign outcome. */
@@ -88,7 +95,7 @@ internal fun AtomCursor.confirmNightDriftPage(
     val done = confirmed.intersect(batch.driftPending.orEmpty().keys)
     return copy(
         idleBatch = batch.copy(driftPending = batch.driftPending.orEmpty() - done,
-            selected = batch.selected?.minus(done), driftInFlight = false),
+            selected = batch.selected?.minus(done), driftInFlight = false, driftRuntimeTask = null),
         nightDriftStamps = nightDriftStamps.orEmpty() + completedStamps.filterKeys { it in done },
         idleReviewStamps = idleReviewStamps.orEmpty() + reviewStamps.filterKeys { it in done },
     )
