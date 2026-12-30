@@ -28,9 +28,9 @@ run_test () {
     adb shell dumpsys activity exit-info "$app" | tee "$dir/$name-exit-info.txt" || true
   fi
 }
-run_test drift me.rerere.rikkahub.data.repository.V1252DriftOriginalDisclosureTest 2
+run_test drift me.rerere.rikkahub.data.repository.V1252DriftOriginalDisclosureTest 3
 run_test atom-factory me.rerere.rikkahub.data.repository.AtomInterpretationReviewRoomTest 1
-for name in drift-refused drift-partial drift-truncated drift-empty; do
+for name in drift-refused drift-partial drift-truncated drift-empty drift-length-recovery drift-compact-complete; do
   adb exec-out run-as "$app" cat "cache/v1253-drift-factory/$name.png" > "$dir/$name.png" || failures+=("$name-screenshot")
   python3 -c 'import struct,sys; p=open(sys.argv[1],"rb").read(); assert p[:8]==bytes.fromhex("89504e470d0a1a0a") and min(struct.unpack(">II",p[16:24]))>=32 and len(p)>500' "$dir/$name.png" || failures+=("$name-screenshot-invalid")
 done

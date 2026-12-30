@@ -94,7 +94,7 @@ class DriftDisclosureTest {
         val result = inspectDriftReply(response, 4096, setOf("a","b","c"), setOf("g"))
         assertEquals(2, result.response.message.getTools().size)
         assertTrue(result.response.message.getTools().none { it.input.contains("unknown") })
-        result.requireDispatchable() // the valid siblings are still dispatched
+        assertNull(result.forLocalDispatch().terminal) // the valid siblings are still dispatched
         assertTrue(result.diagnostic!!.contains("1 条格式无效"))
         assertTrue(result.diagnostic.contains("1 条超出范围"))
         assertTrue(result.kept.isEmpty())
@@ -114,18 +114,38 @@ class DriftDisclosureTest {
         val proposal = call("good", """{"atom_ids":["a"],"galaxy_ids":["g"]}""")
         for ((reason, diagnostic) in listOf("refusal" to "明确拒绝", "incomplete:content_filter" to "明确拒绝",
             "MAX_TOKENS" to "长度上限", "incomplete:max_output_tokens" to "长度上限", "aborted" to "未完成")) {
-            val failure = runCatching { inspectDriftReply(reply("",reason,proposal), 4096,setOf("a"),setOf("g")) }.exceptionOrNull()
-            assertTrue(reason, failure is DriftStageStopped)
-            assertTrue(reason, driftFailureMessage(IllegalStateException(failure)).contains(diagnostic))
+            val stop = inspectDriftReply(reply("",reason,proposal), 4096,setOf("a"),setOf("g")).forLocalDispatch()
+            assertNotNull(reason, stop.terminal)
+            assertTrue(reason, stop.terminal!!.reason.contains(diagnostic))
+            assertFalse(reason, stop.terminal.confirmedCap) // no reported usage: not eligible for retry
+            assertTrue(reason, stop.response.message.getTools().isEmpty())
+            assertTrue(reason, stop.kept.isEmpty())
+            assertTrue(reason, stop.response.message.toText().contains(diagnostic))
         }
+    }
+
+    @Test fun onlyConfirmedLengthReceiptCanRequestSmallerPageNotRefusal() {
+        val usage = me.rerere.ai.core.TokenUsage(promptTokens = 500, completionTokens = 4096, totalTokens = 4596)
+        val proposal = call("good", """{"atom_ids":["a"],"galaxy_ids":["g"]}""")
+        val cutoff = inspectDriftReply(reply("partial", "length", proposal).copy(usage = usage), 4096, setOf("a"), setOf("g"))
+        assertTrue(cutoff.terminal!!.confirmedCap)
+        assertTrue(cutoff.response.message.getTools().isEmpty())
+        assertTrue(cutoff.response.message.toText().contains("4096"))
+        assertFalse(cutoff.response.message.toText().contains("partial"))
+        assertEquals(usage, cutoff.response.usage)
+        val refused = inspectDriftReply(reply("partial", "refusal", proposal).copy(usage = usage), 4096, setOf("a"), setOf("g"))
+        assertFalse(refused.terminal!!.confirmedCap)
+        assertTrue(refused.response.message.getTools().isEmpty())
     }
 
     @Test fun emptyMalformedAndOmittedResultsHaveDistinctSafeOutcomes() {
         val empty = inspectDriftReply(reply(),4096,setOf("a"),setOf("g"))
         assertTrue(empty.diagnostic!!.contains("空内容"))
-        val stop = runCatching { empty.requireDispatchable() }.exceptionOrNull()
-        assertTrue(stop is DriftStageStopped)
-        assertTrue(driftFailureMessage(IllegalStateException(stop)).contains("空内容"))
+        val stop = empty.forLocalDispatch()
+        assertNotNull(stop.terminal)
+        assertTrue(stop.terminal!!.reason.contains("空内容"))
+        assertTrue(stop.response.message.getTools().isEmpty())
+        assertTrue(stop.kept.isEmpty())
         assertFalse(driftFailureMessage(java.io.IOException("synthetic transport failure")).contains("空内容"))
         val malformed = inspectDriftReply(reply("""{"kept":[ private-sample"""),4096,setOf("a"),setOf("g"))
         assertTrue(malformed.diagnostic!!.contains("格式无效"))
@@ -133,6 +153,41 @@ class DriftDisclosureTest {
         val omitted = inspectDriftReply(reply("""{"kept":[]}"""),4096,setOf("a"),setOf("g"))
         assertNull(omitted.diagnostic)
         assertTrue(omitted.kept.isEmpty())
+    }
+
+    @Test fun compactAliasesMapOnlyCurrentAuthorizedPageAndKeepAllThreeRetentionCodes() {
+        val atomIds = listOf("private-uuid-1","private-uuid-2","private-uuid-3","private-uuid-4","private-uuid-5")
+        val galaxyIds = listOf("target-red","target-blue")
+        val result = inspectDriftReply(reply("""{"a":[[1,2,1],[2,2,1],[3,0],[4,-1],[5,-2]]}"""),
+            4096, atomIds.toSet(), galaxyIds.toSet(), atomIds, galaxyIds)
+        assertNull(result.diagnostic)
+        assertEquals(atomIds.drop(2).toSet(), result.kept)
+        val calls = result.response.message.getTools()
+        assertEquals(1, calls.size)
+        val args = kotlinx.serialization.json.Json.parseToJsonElement(calls.single().input).let {
+            it as kotlinx.serialization.json.JsonObject
+        }
+        assertEquals("""["private-uuid-1","private-uuid-2"]""", args["atom_ids"].toString())
+        assertEquals("""["target-blue","target-red"]""", args["galaxy_ids"].toString())
+    }
+
+    @Test fun compactRejectsDuplicateAndOutsideOrdinalsAndCannotInventOmittedDispositions() {
+        val atomIds = listOf("a","b","c","d","e","f","g")
+        val galaxyIds = listOf("x","y")
+        val result = inspectDriftReply(reply("""{"a":[[1,1],[1,-1],[2,3],[3,0,1],[4,2],[5,-1],[0,1],[8,1],["6",1]]}"""),
+            4096, atomIds.toSet(), galaxyIds.toSet(), atomIds, galaxyIds)
+        assertEquals(setOf("e"), result.kept)
+        assertEquals(1, result.response.message.getTools().size)
+        assertTrue(result.response.message.getTools().single().input.contains("""["d"]"""))
+        assertNotNull(result.diagnostic)
+        val wrongPage = inspectDriftReply(reply("""{"a":[[1,1]]}"""),4096,
+            setOf("a"),setOf("x"),listOf("different"),listOf("x"))
+        assertTrue(wrongPage.response.message.getTools().isEmpty())
+        assertNotNull(wrongPage.diagnostic)
+        val omitted = inspectDriftReply(reply("""{"a":[[1,0]]}"""),4096,
+            setOf("a","b"),setOf("x"),listOf("a","b"),listOf("x"))
+        assertEquals(setOf("a"), omitted.kept)
+        assertTrue(omitted.response.message.getTools().isEmpty())
     }
 
     @Test fun synthetic323PageRepliesRemainBoundedAndReportOnlyActualDispositions() {
