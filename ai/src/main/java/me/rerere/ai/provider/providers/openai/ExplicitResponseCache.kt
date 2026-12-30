@@ -14,6 +14,7 @@ import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.ui.PromptCacheDirective
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.ToolApprovalState
 import java.util.IdentityHashMap
 
 /** Official Responses cache options are not a generic OpenAI-compatible protocol feature. */
@@ -92,16 +93,31 @@ internal fun responseExplicitCachePlan(
         if (message.role != MessageRole.SYSTEM && !message.isValidToUpload()) break
         if (message.role != MessageRole.ASSISTANT && message.role != MessageRole.USER &&
             message.role != MessageRole.SYSTEM) break
+        fun eligibleTool(part: UIMessagePart.Tool): Boolean =
+            part.promptCacheDirective != null && part.promptCacheDirective != PromptCacheDirective.NO_BREAKPOINT &&
+                part.approvalState in setOf(ToolApprovalState.Auto, ToolApprovalState.Approved) &&
+                part.startedAt != null && part.finishedAt != null && part.finishedAt >= part.startedAt &&
+                part.toolCallId.isNotBlank() && part.toolName.isNotBlank() &&
+                part.output.isNotEmpty() && part.output.all { it is UIMessagePart.Text &&
+                    it.promptCacheDirective != PromptCacheDirective.NO_BREAKPOINT }
         val eligibleHistoricalAnswer = message.role == MessageRole.ASSISTANT && !message.isSynthetic &&
             message.parts.filterIsInstance<UIMessagePart.Text>().let { text ->
-                text.isNotEmpty() && text.all { it.promptCacheDirective != null &&
-                    it.promptCacheDirective != PromptCacheDirective.NO_BREAKPOINT }
+                (text.isNotEmpty() || message.parts.filterIsInstance<UIMessagePart.Tool>().any(::eligibleTool)) &&
+                    text.all { it.promptCacheDirective != null && it.promptCacheDirective != PromptCacheDirective.NO_BREAKPOINT }
             }
         for (part in message.parts) {
             // A completed reasoning item inside an already selected historical answer is
             // ordinary replay, not a writable breakpoint. The serializer still scopes/filters
             // opaque reasoning as before; never infer authorization from this cache hint.
             if (part is UIMessagePart.Reasoning && eligibleHistoricalAnswer && part.finishedAt != null) continue
+            // Tool items cannot carry input_text markers here. Only pass the already selected,
+            // completed, executed text tools, with their original arguments/results unchanged.
+            // Untimed legacy, refused, answered, pending, synthetic or media tools remain barriers.
+            if (part is UIMessagePart.Tool && eligibleHistoricalAnswer && eligibleTool(part)) {
+                if (part.promptCacheDirective == PromptCacheDirective.TTL_30M ||
+                    part.promptCacheDirective == PromptCacheDirective.INHERIT_REQUEST_TTL && defaultTtl == "30m") shortSeen = true
+                continue
+            }
             // Unclassified tool/media, live reasoning, and explicit no-cache terminate the prefix.
             if (part !is UIMessagePart.Text) break@loop
             val directive = part.promptCacheDirective ?: break@loop

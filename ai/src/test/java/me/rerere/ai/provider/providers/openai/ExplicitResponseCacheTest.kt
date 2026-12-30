@@ -12,6 +12,8 @@ import me.rerere.ai.ui.OpenAIReasoningMetadata
 import me.rerere.ai.ui.toMetadata
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.ui.PromptCacheDirective
+import me.rerere.ai.ui.ToolApprovalState
+import kotlin.time.Instant
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import okhttp3.OkHttpClient
@@ -153,6 +155,37 @@ class ExplicitResponseCacheTest {
         val markers = endpoints(wire(longHistory))
         assertEquals(4, markers.size)
         assertTrue(markers.contains("history 9") && markers.contains("history 10"))
+    }
+
+    @Test fun completedHistoricalToolsOnlyPassThroughToLaterAuthorizedUserMarker() {
+        val directive = PromptCacheDirective.TTL_12H
+        val identity = msg(MessageRole.SYSTEM, "stable identity ".repeat(700), directive)
+        val question = msg(MessageRole.USER, "original user", directive)
+        val later = msg(MessageRole.USER, "following historical user", directive)
+        val current = msg(MessageRole.USER, "current", PromptCacheDirective.NO_BREAKPOINT)
+        val now = Instant.parse("2026-01-01T00:00:00Z")
+        val actual = UIMessagePart.Tool("call_fixture", "read_fixture", "{}", listOf(UIMessagePart.Text("stable result")),
+            ToolApprovalState.Approved, startedAt = now, finishedAt = now, promptCacheDirective = directive)
+        fun wire(tool: UIMessagePart.Tool, synthetic: Boolean = false) = api.buildRequestBody(
+            ResponseProviderCapabilities(), listOf(identity, question, UIMessage(role = MessageRole.ASSISTANT,
+                parts = listOf(tool, UIMessagePart.Text("complete answer", promptCacheDirective = directive)),
+                isSynthetic = synthetic), later, current), params, false, true).getValue("input").jsonArray
+        fun hasLater(rows: JsonArray) = rows.any { "following historical user" in it.toString() &&
+            "prompt_cache_breakpoint" in it.toString() }
+        val allowed = wire(actual)
+        assertTrue(hasLater(allowed))
+        assertTrue(allowed.any { it.jsonObject["type"] == JsonPrimitive("function_call_output") &&
+            it.jsonObject["output"] == JsonPrimitive("stable result") })
+        assertFalse(allowed.filter { it.jsonObject["type"] in setOf(JsonPrimitive("function_call"), JsonPrimitive("function_call_output")) }
+            .any { "prompt_cache_breakpoint" in it.toString() })
+        for (bad in listOf(actual.copy(promptCacheDirective = null), actual.copy(promptCacheDirective = PromptCacheDirective.NO_BREAKPOINT),
+            actual.copy(finishedAt = null), actual.copy(output = emptyList()), actual.copy(approvalState = ToolApprovalState.Pending),
+            actual.copy(approvalState = ToolApprovalState.Denied()), actual.copy(approvalState = ToolApprovalState.Answered("manual")),
+            actual.copy(output = listOf(UIMessagePart.Text("not eligible", promptCacheDirective = PromptCacheDirective.NO_BREAKPOINT))))) {
+            assertFalse(hasLater(wire(bad)))
+        }
+        assertFalse(hasLater(wire(actual, synthetic = true)))
+        assertFalse(Json.encodeToString(UIMessagePart.serializer(), actual).contains("promptCacheDirective"))
     }
 
     @Test fun receiptNeverInventsCacheWrites() {

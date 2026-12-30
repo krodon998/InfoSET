@@ -51,6 +51,7 @@ class WirePrefixTracker {
         val route: String, val mode: String,
         val eligibleEndpoints: List<EligibleEndpoint>?,
         val exactInputs: List<ExactInputItem>?,
+        val explicitEndpoints: Boolean = false,
         val matchedRemovedIds: Set<String>? = null,
     )
     private val history = object : LinkedHashMap<String, Snapshot>(16, .75f, true) {
@@ -178,7 +179,8 @@ class WirePrefixTracker {
             else -> "REMOVED_SUFFIX"
         }
         val eligible = compareEligibleEndpoints(previous.eligibleEndpoints, next.eligibleEndpoints,
-            previous.options.contentEquals(next.options) && sameTools == true)
+            previous.options.contentEquals(next.options) && sameTools == true &&
+                previous.explicitEndpoints == next.explicitEndpoints, next.explicitEndpoints)
         val oldItems = previous.exactInputs
         val newItems = next.exactInputs
         val commonItems = if (oldItems == null || newItems == null) null else
@@ -201,8 +203,7 @@ class WirePrefixTracker {
      * Digests are keyed per process; no transcript or digest leaves memory. */
     private fun eligibleEndpoints(body: JsonObject, route: String): List<EligibleEndpoint>? {
         if (route !in setOf("CHATGPT_RESPONSES", "OPENAI_RESPONSES")) return null
-        if ((body["prompt_cache_options"] as? JsonObject)?.get("mode")
-                ?.let { (it as? JsonPrimitive)?.contentOrNull } == "explicit") return null
+        if (isExplicit(body)) return explicitEndpoints(body)
         // A custom instructions envelope or stateful conversation needs a different
         // renderer contract. Do not label an incomplete local input as a known boundary.
         if (body.keys.any { it in setOf("instructions", "previous_response_id", "conversation") }) return null
@@ -236,14 +237,82 @@ class WirePrefixTracker {
     }
 
     private fun compareEligibleEndpoints(previous: List<EligibleEndpoint>?, current: List<EligibleEndpoint>?,
-        sameSettings: Boolean): String {
+        sameSettings: Boolean, explicit: Boolean = false): String {
         if (!sameSettings || previous == null || current == null) return "UNOBSERVED"
         val last = previous.lastOrNull() ?: return "NO_PREVIOUS_ENDPOINT"
         val index = current.indexOfFirst { it.digest.contentEquals(last.digest) }
         if (index < 0) return "PREVIOUS_ENDPOINT_ABSENT"
-        if (current[index].initialDeveloper || index >= (current.size - 21).coerceAtLeast(0))
+        if ((if (explicit) index < 2 || index >= (current.size - 50).coerceAtLeast(0)
+             else current[index].initialDeveloper || index >= (current.size - 21).coerceAtLeast(0)))
             return "PREVIOUS_ENDPOINT_PRESENT"
         return "PREVIOUS_ENDPOINT_OLDER"
+    }
+
+    private fun isExplicit(body: JsonObject): Boolean =
+        ((body["prompt_cache_options"] as? JsonObject)?.get("mode") as? JsonPrimitive)?.contentOrNull == "explicit"
+
+    /** Actual explicit markers, not hypothetical implicit endpoints. Keyed ordered content
+     * fingerprints omit only the recognized marker metadata itself. No provider hit inferred. */
+    private fun explicitEndpoints(body: JsonObject): List<EligibleEndpoint>? {
+        if (body.keys.any { it in setOf("instructions", "previous_response_id", "conversation", "prompt_cache_breakpoint") }) return null
+        val input = body["input"] as? JsonArray ?: return null
+        if (input.size > 8192) return null
+        val mac = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(secret, "HmacSHA256")) }
+        var digest = mac.doFinal("explicit-input-v1".toByteArray(Charsets.UTF_8))
+        var bytes = 0L
+        var units = 0
+        val endpoints = mutableListOf<EligibleEndpoint>()
+        fun step(tag: String, value: String): Boolean {
+            val data = (tag + value).toByteArray(Charsets.UTF_8)
+            bytes += data.size
+            if (++units > 32768 || bytes > 16L * 1024 * 1024) return false
+            mac.update(digest)
+            digest = mac.doFinal(data)
+            return true
+        }
+        for (item in input) {
+            val row = item as? JsonObject ?: return null
+            if ("prompt_cache_breakpoint" in row) return null
+            val content = row["content"] as? JsonArray
+            val role = (row["role"] as? JsonPrimitive)?.contentOrNull
+            if (content == null || role !in setOf("user", "developer", "system")) {
+                if (row.toString().contains("\"prompt_cache_breakpoint\":")) return null
+                if (!step("item:", row.toString())) return null
+                continue
+            }
+            if (!step("start:", JsonObject(row.filterKeys { it != "content" }).toString())) return null
+            for (entry in content) {
+                val part = entry as? JsonObject ?: return null
+                val marker = part["prompt_cache_breakpoint"]
+                if (marker != null && !validExplicitMarker(part)) return null
+                val value = if (marker == null) part else JsonObject(part.filterKeys { it != "prompt_cache_breakpoint" })
+                if (!step("part:", value.toString())) return null
+                if (marker != null) endpoints += EligibleEndpoint(digest, false)
+            }
+            if (!step("end:", "")) return null
+        }
+        return endpoints
+    }
+
+    private fun validExplicitMarker(part: JsonObject): Boolean {
+        val marker = part["prompt_cache_breakpoint"] as? JsonObject ?: return false
+        return (part["type"] as? JsonPrimitive)?.contentOrNull == "input_text" &&
+            (marker["mode"] as? JsonPrimitive)?.contentOrNull == "explicit" &&
+            (marker["ttl"] as? JsonPrimitive)?.contentOrNull in setOf("12h", "30m") &&
+            marker.keys.all { it in setOf("mode", "ttl") }
+    }
+
+    // Item diagnostics distinguish content changes from rolling marker metadata. The legacy
+    // character/structural walk remains a literal sampled wire comparison.
+    private fun normalizedMarkerItem(item: JsonObject): JsonObject {
+        val content = item["content"] as? JsonArray ?: return item
+        if (content.none { it is JsonObject && validExplicitMarker(it) }) return item
+        return JsonObject(item.mapValues { (key, value) ->
+            if (key != "content") value else JsonArray(content.map { part ->
+                if (part is JsonObject && validExplicitMarker(part)) JsonObject(part.filterKeys { it != "prompt_cache_breakpoint" })
+                else part
+            })
+        })
     }
 
     private fun digestReasoningId(id: String): String =
@@ -270,7 +339,7 @@ class WirePrefixTracker {
                     else -> "OTHER"
                 }
             }
-            ExactInputItem(hash(rendered), kind, if (kind == "REASONING")
+            ExactInputItem(hash(if (isExplicit(body)) normalizedMarkerItem(item).toString() else rendered), kind, if (kind == "REASONING")
                 (item["id"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.length in 1..180 }?.let(::digestReasoningId) else null)
         }
     }
@@ -404,6 +473,7 @@ class WirePrefixTracker {
         val model = (body["model"] as? JsonPrimitive)?.contentOrNull ?: return null
         return Snapshot(routeHash, hash(model), "", segment, turn, units, chars = chars, tools = tools,
             options = hash(options.toString()), limited = limited || tools == null, route = route, mode = mode,
-            eligibleEndpoints = eligibleEndpoints(body, route), exactInputs = exactInputItems(body, ::hash))
+            eligibleEndpoints = eligibleEndpoints(body, route), exactInputs = exactInputItems(body, ::hash),
+            explicitEndpoints = isExplicit(body))
     }
 }

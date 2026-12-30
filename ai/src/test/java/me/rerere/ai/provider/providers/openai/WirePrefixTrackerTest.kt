@@ -45,6 +45,37 @@ class WirePrefixTrackerTest {
         return requireNotNull(capture.complete(model))
     }
 
+    @Test fun explicitMarkerMovementIsNotAnInputContentMismatchAndLookupIsBounded() {
+        val uri = "https://api.openai.com/v1/responses"
+        fun wire(markers: Set<Int>, mutation: Int = -1) = buildJsonObject {
+            put("model", "gpt-5.6-sol")
+            putJsonObject("prompt_cache_options") { put("mode", "explicit"); put("ttl", "12h") }
+            putJsonArray("input") {
+                repeat(60) { i -> add(buildJsonObject {
+                    put("role", "user")
+                    putJsonArray("content") { add(buildJsonObject {
+                        put("type", "input_text"); put("text", if (i == mutation) "changed fixture" else "fixture $i")
+                        if (i in markers) putJsonObject("prompt_cache_breakpoint") { put("mode", "explicit"); put("ttl", "12h") }
+                    }) }
+                }) }
+            }
+        }
+        fun compare(a: JsonObject, b: JsonObject): WirePrefixEvidence {
+            val t = WirePrefixTracker()
+            observe(t, "explicit-test", a, current, uri)
+            return observe(t, "explicit-test", b, later, uri)
+        }
+        val same = compare(wire(setOf(0, 10)), wire(setOf(0, 10, 59)))
+        assertEquals("PREVIOUS_ENDPOINT_PRESENT", same.eligibleBoundary)
+        assertEquals(60, same.commonInputItems)
+        assertEquals("IDENTICAL", same.firstChangedInputKind)
+        assertEquals("PREVIOUS_ENDPOINT_ABSENT", compare(wire(setOf(0, 10)), wire(setOf(0, 59))).eligibleBoundary)
+        assertEquals("PREVIOUS_ENDPOINT_ABSENT", compare(wire(setOf(0, 10)), wire(setOf(0, 10, 59), mutation = 4)).eligibleBoundary)
+        assertEquals("PREVIOUS_ENDPOINT_OLDER", compare(wire(setOf(3)), wire((0..59).toSet())).eligibleBoundary)
+        assertEquals("PREVIOUS_ENDPOINT_PRESENT", compare(wire(setOf(1)), wire((0..59).toSet())).eligibleBoundary)
+        assertEquals("NO_PREVIOUS_ENDPOINT", compare(wire(emptySet()), wire(setOf(1))).eligibleBoundary)
+    }
+
     @Test fun exactServerRemovalIdsAreMatchedAndRepeatedWithoutExportingIds() {
         val uri = "https://api.openai.com/v1/responses"
         val body = buildJsonObject {

@@ -156,9 +156,13 @@ object ContextProviderAdapter {
             else -> PromptCacheDirective.INHERIT_REQUEST_TTL
         }
         fun mark(part: UIMessagePart, item: ContextItem): UIMessagePart =
-            if (officialResponses && optedIn && part is UIMessagePart.Text)
-                part.copy(promptCacheDirective = cacheDirective(item))
-            else part
+            if (!officialResponses || !optedIn) part else when (part) {
+                is UIMessagePart.Text -> part.copy(promptCacheDirective = cacheDirective(item))
+                // Only the selected historical dialogue layer can opt in tool replay.
+                is UIMessagePart.Tool -> part.copy(promptCacheDirective = if (item.layer == ContextLayerKind.RECENT_RAW)
+                    cacheDirective(item) else PromptCacheDirective.NO_BREAKPOINT)
+                else -> part
+            }
 
         val systemParts = ordered.filter(::top).flatMap { item ->
             val parts = item.messages.flatMap { it.parts }.filterIsInstance<UIMessagePart.Text>().map { mark(it, item) }
