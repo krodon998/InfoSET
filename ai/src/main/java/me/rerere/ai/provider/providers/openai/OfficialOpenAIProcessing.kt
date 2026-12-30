@@ -1,5 +1,6 @@
 package me.rerere.ai.provider.providers.openai
 
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -36,8 +37,39 @@ fun ProviderSetting?.isOfficialOpenAI(): Boolean {
 fun Model.supportsOfficialFlex(): Boolean {
     if (type != ModelType.CHAT) return false
     // Deliberately conservative. No alias matching across gateway names or newer model families.
-    return modelId.lowercase() in setOf("gpt-5.6", "gpt-5.6-sol")
+    return modelId.lowercase() in setOf(
+        "gpt-5.6", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
+        "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-6.1-sol", "gpt-6.1-terra",
+    )
 }
+
+/** Verified official model IDs from the current pricing and cache docs, not a generic name regex. */
+fun Model.supportsOfficialCacheLifetime(): Boolean =
+    type == ModelType.CHAT && modelId.lowercase() in setOf(
+        "gpt-5.6", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
+        "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-6.1-sol", "gpt-6.1-terra",
+        "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra",
+    )
+
+@kotlinx.serialization.Serializable
+enum class OfficialOpenAICacheTtl(val wire: String) { SHORT("30m"), LONG("12h") }
+
+fun Model.officialCacheTtl(): OfficialOpenAICacheTtl {
+    val body = customBodies.lastOrNull { it.key == "prompt_cache_options" }?.value as? JsonObject
+    val ttl = (body?.get("ttl") as? JsonPrimitive)?.contentOrNull
+    return OfficialOpenAICacheTtl.entries.firstOrNull { it.wire == ttl }
+        ?: officialPromptCacheTtl ?: OfficialOpenAICacheTtl.LONG
+}
+
+/** Explicitly editing the control may replace the TTL in the model's own custom
+ * body, but keep the remaining options. Assistant/task overrides remain deliberate. */
+fun Model.withOfficialCacheTtl(ttl: OfficialOpenAICacheTtl): Model = copy(
+    officialPromptCacheTtl = ttl,
+    customBodies = customBodies.map {
+        if (it.key == "prompt_cache_options" && it.value is JsonObject)
+            it.copy(value = JsonObject(it.value + ("ttl" to JsonPrimitive(ttl.wire)))) else it
+    },
+)
 
 fun Model.supportsOfficialDiscountedBackground(): Boolean =
     type == ModelType.CHAT && modelId.lowercase() in setOf(
@@ -66,8 +98,15 @@ fun Model.requireOfficialProcessingProvider(provider: ProviderSetting?) {
 internal fun TextGenerationParams.forOfficialProcessing(provider: ProviderSetting.OpenAI): TextGenerationParams {
     model.requireOfficialProcessingProvider(provider)
     if (!provider.isOfficialOpenAI()) return this
-    val tier = model.officialProcessingTier?.wire ?: customBody.configuredTier() ?: model.customBodies.configuredTier()
     val custom = customBody
+    val modelOverride = custom.lastOrNull { it.key == "model" }?.value
+    val sameModel = modelOverride == null ||
+        (modelOverride is JsonPrimitive && modelOverride.isString && modelOverride.content == model.modelId)
+    val reasoning = (custom.lastOrNull { it.key == "reasoning" }?.value
+        ?: model.customBodies.lastOrNull { it.key == "reasoning" }?.value) as? JsonObject
+    val proMode = (reasoning?.get("mode") as? JsonPrimitive)?.contentOrNull == "pro"
+    val tier = model.officialProcessingTier?.wire ?: customBody.configuredTier()
+        ?: model.customBodies.configuredTier() ?: if (sameModel && !proMode && model.supportsOfficialFlex()) "flex" else null
     val background = (custom + model.customBodies).any {
         it.key == "background" && (it.value as? JsonPrimitive)?.contentOrNull == "true" ||
             it.key == "background_options"
@@ -76,6 +115,7 @@ internal fun TextGenerationParams.forOfficialProcessing(provider: ProviderSettin
         "通用请求不支持后台完成窗口；请在官方模型高级设置启用后台待办分析，未发送请求。"
     )
     if (tier == "flex") {
+        if (proMode) throw DiscountedProcessingException("Pro 模式按标准费率计费，不能与 Flex 同时使用；未发送请求。")
         if (!model.supportsOfficialFlex()) throw DiscountedProcessingException(
             "该官方 API 模型的 Flex 能力尚未确认；未发送请求。"
         )
@@ -86,8 +126,23 @@ internal fun TextGenerationParams.forOfficialProcessing(provider: ProviderSettin
             throw DiscountedProcessingException("Flex 模型不能由自定义请求体替换；未发送请求。")
         }
     }
-    if (tier == null) return this
-    return copy(customBody = custom.filterNot { it.key == "service_tier" } + CustomBody("service_tier", JsonPrimitive(tier)))
+    var effective = if (tier == null) custom else
+        custom.filterNot { it.key == "service_tier" } + CustomBody("service_tier", JsonPrimitive(tier))
+    // Only direct key-based Responses with a documented model. The compatibility
+    // path and OAuth never inherit these defaults, and Chat Completions has no 12h TTL.
+    if (provider.useResponseApi && sameModel && model.supportsOfficialCacheLifetime()) {
+        val requestOptions = effective.lastOrNull { it.key == "prompt_cache_options" }
+        val explicit = requestOptions?.value ?: model.customBodies.lastOrNull { it.key == "prompt_cache_options" }?.value
+        if (explicit == null || explicit is JsonObject && "ttl" !in explicit) {
+            val ttl = (model.officialPromptCacheTtl ?: OfficialOpenAICacheTtl.LONG).wire
+            val options = (explicit as? JsonObject).orEmpty() + ("ttl" to JsonPrimitive(ttl))
+            effective = effective.filterNot { it.key == "prompt_cache_options" } +
+                CustomBody("prompt_cache_options", JsonObject(options))
+        } else if (requestOptions == null) {
+            effective = effective + CustomBody("prompt_cache_options", explicit)
+        }
+    }
+    return if (effective == custom) this else copy(customBody = effective)
 }
 
 internal fun TextGenerationParams.isFlexRequest(): Boolean = customBody.configuredTier() == "flex"

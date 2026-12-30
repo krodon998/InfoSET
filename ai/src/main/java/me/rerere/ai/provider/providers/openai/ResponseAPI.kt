@@ -135,11 +135,12 @@ class ResponseAPI(
             params = params,
             stream = false,
             explicitPromptCacheSupported = endpoint.explicitPromptCacheSupported,
-        )
+        ).withOfficialTextPrivacy(endpoint.url.toHttpUrl())
         val protectedPayload = carriesVaultTools(params.tools, messages)
-        val suppressLogging = protectedPayload || params.tools.hasDirectory()
+        val suppressLogging = protectedPayload || params.tools.hasDirectory() ||
+            endpoint.url.toHttpUrl().isDirectOfficialOpenAITextEndpoint()
         val request = Request.Builder()
-            .tag(VaultToolRequest::class.java, if (suppressLogging) VaultToolRequest else null)
+            .tag(VaultToolRequest::class.java, if (protectedPayload || params.tools.hasDirectory()) VaultToolRequest else null)
             .url(endpoint.url)
             .apply { endpoint.configureRequest(this) }
             .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
@@ -181,11 +182,12 @@ class ResponseAPI(
             params = params,
             stream = true,
             explicitPromptCacheSupported = endpoint.explicitPromptCacheSupported,
-        )
+        ).withOfficialTextPrivacy(endpoint.url.toHttpUrl())
         val protectedPayload = carriesVaultTools(params.tools, messages)
-        val suppressLogging = protectedPayload || params.tools.hasDirectory()
+        val suppressLogging = protectedPayload || params.tools.hasDirectory() ||
+            endpoint.url.toHttpUrl().isDirectOfficialOpenAITextEndpoint()
         val request = Request.Builder()
-            .tag(VaultToolRequest::class.java, if (suppressLogging) VaultToolRequest else null)
+            .tag(VaultToolRequest::class.java, if (protectedPayload || params.tools.hasDirectory()) VaultToolRequest else null)
             .url(endpoint.url)
             .apply { endpoint.configureRequest(this) }
             .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
@@ -242,20 +244,26 @@ class ResponseAPI(
                 }
                 var exception = t
 
-                t?.printStackTrace()
-                println("[onFailure] 发生错误: ${t?.javaClass?.name} ${t?.message} / $response")
+                if (!suppressLogging) {
+                    t?.printStackTrace()
+                    println("[onFailure] 发生错误: ${t?.javaClass?.name} ${t?.message} / $response")
+                }
 
                 val bodyRaw = response?.body?.stringSafe()
                 try {
                     if (!bodyRaw.isNullOrBlank()) {
                         val bodyElement = Json.parseToJsonElement(bodyRaw)
-                        println(bodyElement)
                         exception = bodyElement.parseErrorDetail()
-                        Log.i(TAG, "onFailure: $exception")
+                        if (!suppressLogging) {
+                            println(bodyElement)
+                            Log.i(TAG, "onFailure: $exception")
+                        }
                     }
                 } catch (e: Throwable) {
-                    Log.w(TAG, "onFailure: failed to parse from $bodyRaw")
-                    e.printStackTrace()
+                    if (!suppressLogging) {
+                        Log.w(TAG, "onFailure: failed to parse from $bodyRaw")
+                        e.printStackTrace()
+                    }
                 } finally {
                     close(exception)
                 }

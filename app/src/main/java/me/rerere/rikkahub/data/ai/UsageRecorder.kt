@@ -16,7 +16,7 @@ import me.rerere.ai.provider.WirePrefixEvidence
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.TextGenerationResult
-import me.rerere.ai.provider.effectivePricing
+import me.rerere.ai.provider.officialApiPricing
 import me.rerere.ai.provider.providers.openai.isOfficialOpenAI
 import me.rerere.ai.provider.providers.openai.supportsOfficialFlex
 import me.rerere.ai.provider.providers.openai.supportsExplicitResponseCache
@@ -271,8 +271,9 @@ internal fun usageReceiptEstimateMicros(
     nowEpochMillis: Long = System.currentTimeMillis(),
     actualModel: String? = null,
 ): Long? {
-    if (actualModel != null && actualModel != params.model.modelId) return null
     val official = provider.isOfficialOpenAI()
+    val knownAlias = official && params.model.modelId == "gpt-5.6" && actualModel == "gpt-5.6-sol"
+    if (actualModel != null && actualModel != params.model.modelId && !knownAlias) return null
     val flex = official && usage.serviceTier == "flex" && params.model.supportsOfficialFlex()
     if (official && usage.serviceTier !in setOf("default", "standard") && !flex) return null
     if (!official && usage.serviceTier != null && usage.serviceTier !in setOf("default", "standard", "auto")) return null
@@ -287,7 +288,7 @@ internal fun usageReceiptEstimateMicros(
         usage.cacheWriteTokens < 0 || usage.reasoningTokens !in 0..usage.completionTokens ||
         usage.cachedTokens.toLong() + usage.cacheWriteTokens > usage.promptTokens.toLong()) return null
 
-    val pricing = if (official) params.model.effectivePricing(nowEpochMillis) else params.model.pricing
+    val pricing = if (official) params.model.officialApiPricing(nowEpochMillis) else params.model.pricing
     if (listOfNotNull(pricing.inputPerMillion, pricing.cachedInputPerMillion, pricing.cacheWritePerMillion,
             pricing.outputPerMillion, pricing.reasoningPerMillion).any { !it.isFinite() || it < 0.0 } ||
         pricing.longContextThreshold?.let { it < 0 } == true ||
@@ -298,14 +299,15 @@ internal fun usageReceiptEstimateMicros(
         supportsExplicitResponseCache(params.model.modelId)
     // A known aggregate cache-write receipt with unknown lifetime may use the existing
     // upper-bound rate; an omitted aggregate cannot establish a billable write quantity.
-    if (explicit && usage.cacheWriteReported != true) return null
+    if (official && supportsExplicitResponseCache(params.model.modelId) && usage.cacheWriteReported != true) return null
     if (usage.cacheWriteTtlUsage?.let {
             it.ttl30mTokens < 0 || it.ttl12hTokens < 0 || it.total != usage.cacheWriteTokens
         } == true) return null
     if (usage.cachedTokens > 0 && pricing.cachedInputPerMillion == null) return null
     if (!explicit && usage.cacheWriteTokens > 0 && pricing.cacheWritePerMillion == null) return null
     if (usage.cacheReadReported != true &&
-        (pricing.cachedInputPerMillion ?: pricing.inputPerMillion ?: 0.0) > (pricing.inputPerMillion ?: 0.0)) return null
+        (if (official) pricing.cachedInputPerMillion != null && pricing.cachedInputPerMillion != pricing.inputPerMillion
+         else (pricing.cachedInputPerMillion ?: pricing.inputPerMillion ?: 0.0) > (pricing.inputPerMillion ?: 0.0))) return null
 
     val standard = runCatching {
         usage.estimatedCostMicros(pricing, officialExplicitCache = explicit)

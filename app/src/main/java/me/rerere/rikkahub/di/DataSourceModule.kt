@@ -23,6 +23,7 @@ import me.rerere.rikkahub.data.ai.AIRequestInterceptor
 import me.rerere.rikkahub.data.ai.ConversationMetaGenerator
 import me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler
 import me.rerere.rikkahub.data.ai.MemoryConsolidator
+import me.rerere.ai.provider.providers.openai.isDirectOfficialOpenAITextEndpoint
 import me.rerere.rikkahub.data.ai.RequestLoggingInterceptor
 import me.rerere.rikkahub.data.ai.TranslationHandler
 import me.rerere.rikkahub.data.ai.UsageRecorder
@@ -349,7 +350,8 @@ val dataSourceModule = module {
             .addNetworkInterceptor(RequestLoggingInterceptor())
             .addInterceptor(AIRequestInterceptor())
             .addInterceptor { chain ->
-                if (chain.request().tag(VaultToolRequest::class.java) != null) {
+                if (chain.request().tag(VaultToolRequest::class.java) != null ||
+                    chain.request().url.isDirectOfficialOpenAITextEndpoint()) {
                     chain.proceed(chain.request())
                 } else {
                     httpLogger.intercept(chain)

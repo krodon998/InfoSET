@@ -106,9 +106,10 @@ class ChatCompletionsAPI(
             )
 
         val privateTurn = carriesVaultTools(params.tools, messages)
-        val suppressLogging = privateTurn || params.tools.hasDirectory()
+        val suppressLogging = privateTurn || params.tools.hasDirectory() ||
+            (providerSetting.baseUrl + providerSetting.chatCompletionsPath).toHttpUrl().isDirectOfficialOpenAITextEndpoint()
         val request = Request.Builder()
-            .tag(VaultToolRequest::class.java, if (suppressLogging) VaultToolRequest else null)
+            .tag(VaultToolRequest::class.java, if (privateTurn || params.tools.hasDirectory()) VaultToolRequest else null)
             .url("${providerSetting.baseUrl}${providerSetting.chatCompletionsPath}")
             .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
             .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
@@ -175,9 +176,10 @@ class ChatCompletionsAPI(
         )
 
         val privateTurn = carriesVaultTools(params.tools, messages)
-        val suppressLogging = privateTurn || params.tools.hasDirectory()
+        val suppressLogging = privateTurn || params.tools.hasDirectory() ||
+            (providerSetting.baseUrl + providerSetting.chatCompletionsPath).toHttpUrl().isDirectOfficialOpenAITextEndpoint()
         val request = Request.Builder()
-            .tag(VaultToolRequest::class.java, if (suppressLogging) VaultToolRequest else null)
+            .tag(VaultToolRequest::class.java, if (privateTurn || params.tools.hasDirectory()) VaultToolRequest else null)
             .url("${providerSetting.baseUrl}${providerSetting.chatCompletionsPath}")
             .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
             .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
@@ -233,20 +235,26 @@ class ChatCompletionsAPI(
                 }
                 var exception = t
 
-                t?.printStackTrace()
-                println("[onFailure] 发生错误: ${t?.javaClass?.name} ${t?.message} / $response")
+                if (!suppressLogging) {
+                    t?.printStackTrace()
+                    println("[onFailure] 发生错误: ${t?.javaClass?.name} ${t?.message} / $response")
+                }
 
                 val bodyRaw = response?.body?.stringSafe()
                 try {
                     if (!bodyRaw.isNullOrBlank()) {
                         val bodyElement = Json.parseToJsonElement(bodyRaw)
-                        println(bodyElement)
                         exception = bodyElement.parseErrorDetail()
-                        Log.i(TAG, "onFailure: $exception")
+                        if (!suppressLogging) {
+                            println(bodyElement)
+                            Log.i(TAG, "onFailure: $exception")
+                        }
                     }
                 } catch (e: Throwable) {
-                    Log.w(TAG, "onFailure: failed to parse from $bodyRaw")
-                    e.printStackTrace()
+                    if (!suppressLogging) {
+                        Log.w(TAG, "onFailure: failed to parse from $bodyRaw")
+                        e.printStackTrace()
+                    }
                     exception = e
                 } finally {
                     close(exception)
@@ -493,6 +501,7 @@ class ChatCompletionsAPI(
                 }
             }
         }.mergeCustomBody(params.customBody).normalizeEffort(params.model.modelId)
+            .withOfficialTextPrivacy((providerSetting.baseUrl + providerSetting.chatCompletionsPath).toHttpUrl())
     }
 
     private fun isModelAllowTemperature(model: Model): Boolean {

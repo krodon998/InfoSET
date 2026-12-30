@@ -129,6 +129,7 @@ class OpenAIProvider(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Throwable) {
+                if (e is OfficialTextPrivacyException) throw e
                 if (flex) throw DiscountedProcessingException("Flex 请求未完成；不会自动转标准价格。", e)
                 throw e
             }
@@ -147,6 +148,7 @@ class OpenAIProvider(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Throwable) {
+            if (e is OfficialTextPrivacyException) throw e
             if (flex) throw DiscountedProcessingException("Flex 请求未完成；不会自动转标准价格。", e)
             throw e
         }
