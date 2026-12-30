@@ -293,6 +293,13 @@ class MemoryConsolidator(
             selection = selected, requestedBy = owner, deferDecision = true)
     }
 
+    override suspend fun organizeNightDrifters(memoryId: String, selected: Set<String>, owner: Uuid,
+        hooks: NightDriftHooks) = withContext(Dispatchers.IO) {
+        require(selected.isNotEmpty())
+        consolidateStore(memoryId, emptySet(), fullReview = true, driftOnly = true, selection = selected,
+            owner = owner, requestedBy = owner, nightDrift = hooks)
+    }
+
     override suspend fun organizeDrifters(memoryId: String, requestedBy: Uuid?) = withContext(Dispatchers.IO) {
         consolidateStore(memoryId, emptySet(), fullReview = true, driftOnly = true, requestedBy = requestedBy)
     }
@@ -307,6 +314,7 @@ class MemoryConsolidator(
         review: Boolean = false,
         requestedBy: Uuid? = null,
         deferDecision: Boolean = false,
+        nightDrift: NightDriftHooks? = null,
     ): MemoryConsolidationRun? {
         val settings = settingsStore.awaitLoaded()
         val assistants = settings.assistants.filter {
@@ -635,7 +643,8 @@ class MemoryConsolidator(
             it.id !in scopes && it.id !in hidden && !privacy.maintenanceRestricted(it)
         }
         val atoms = eligible
-            .filter { if (selection != null) it.id in selection else !driftOnly || it.id !in placedBefore }
+            .filter { if (selection != null) it.id in selection && (nightDrift == null || it.id !in placedBefore)
+                else !driftOnly || it.id !in placedBefore }
             .filter {
                 it.state != me.rerere.rikkahub.data.model.MemoryAtomState.TOMBSTONED &&
                     (idle || fullReview || it.id in changed || it.sourceRef in chatSourcesByMessageId.values)
@@ -831,6 +840,7 @@ class MemoryConsolidator(
             var pageTerminal: DriftTerminal? = null
             activePageConfirmed = emptySet()
             var pageStopReason: String? = null
+            nightDrift?.beforePage?.invoke(group.mapTo(hashSetOf()) { it.id })
             val outcome = runStage(
                 ModelOperation.MEMORY_ORGANIZE,
                 if (dynamicDrift) TaskPrompt.ASSIGN.resolve(actor, "只把输入当证据；逐颗核对现有星系，证据充分才增加归属；不确定保留漂流，保留原文、原归属和锚点。不新建星系、不改原子、不改账本或决策。") +
@@ -921,6 +931,10 @@ class MemoryConsolidator(
                     }
                 },
             ).message
+            // The night cursor acknowledges actual local outcomes before any adaptive
+            // suffix replan. A truncated/refused page has no confirmed disposition.
+            nightDrift?.pageConfirmed?.invoke((placedReceipts + keptReceipts)
+                .intersect(group.mapTo(hashSetOf()) { it.id }), placedReceipts.toSet())
             // Re-plan the undispatched suffix only on a verified full output cutoff.
             // A terminal outcome cannot contain local tool calls or any kept disposition.
             if (dynamicDrift && !adaptedLength && pageTerminal?.confirmedCap == true &&

@@ -18,6 +18,7 @@ import me.rerere.rikkahub.data.ai.memoryCacheSession
 import me.rerere.rikkahub.data.ai.memoryPages
 import me.rerere.rikkahub.data.ai.ledgerFact
 import me.rerere.rikkahub.data.ai.reviewEvidence
+import me.rerere.rikkahub.data.ai.requiresLiveOriginalProof
 import me.rerere.rikkahub.data.ai.memoryTextGenerationParams
 import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.runtime.RuntimeModelExecutor
@@ -71,6 +72,8 @@ internal data class AtomCursor(
     val offset: Int = 0,
     val partialStamp: String? = null,
     val idleReviewStamps: Map<String, String>? = null,
+    // Explicit nightly drifting dispositions, independent of ordinary review baselines.
+    val nightDriftStamps: Map<String, String>? = null,
     val pauseRequested: Boolean = false,
     val inputEpoch: String = "initial",
     val workHandoff: AtomWorkHandoff? = null,
@@ -631,6 +634,15 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
             // idle chain so the main-window and live settings checks still apply.
             if (owner.atomizationTrigger == "idle_main" && owner.atomizationWindow == id &&
                 owner.autoConsolidateMemory && owner.atomizationModelEnabled) {
+                // This is the explicit Continue path. A previous process may have
+                // paid for a page without a local receipt; only a manual resume
+                // authorizes its still-unconfirmed rows to be sent again.
+                if (batch.driftInFlight) AtomQueue.lock.withLock {
+                    val saved = AtomQueue.read(applicationContext, owner, id)
+                    if (saved.idleBatch == batch && !saved.paused)
+                        AtomQueue.save(applicationContext, owner, id,
+                            saved.copy(idleBatch = batch.copy(driftInFlight = false)))
+                }
                 AtomQueue.enqueue(applicationContext, initial.id, true, "idle_main", follow = true)
                 return@withContext Result.success()
             }
@@ -1032,6 +1044,143 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
         }
     }
 
+    private data class NightDriftView(
+        val basis: Map<String, String>,
+        val drifters: Map<String, String>,
+        val assignedStamps: Map<String, String>,
+    )
+
+    /** Exact live selection only: unassigned input proof + current permitted galaxy
+     * catalog identity. Adding/removing memberships of unrelated atoms is not a
+     * change to a kept disposition. A new destination or edited evidence is. */
+    private suspend fun nightDriftView(owner: Assistant, ids: Set<String>? = null): NightDriftView {
+        val library = owner.memoryId
+        val active = galaxies.observe(library).first()
+        val membership = membershipIds(active)
+        val settings = store.awaitLoaded()
+        val windows = settings.assistants.filter { it.enableMemory && it.memoryId == library }.flatMap {
+            archive.observeBranchMetadata(it.id).first().mapNotNull { row -> row.join?.archiveId?.toString() }
+        }.toSet()
+        val guard = me.rerere.rikkahub.data.ai.RecallIntent("", windows)
+        val blocked = atoms.recallScopes(library).keys + atoms.excludedSources(library, guard)
+        val rows = (if (ids == null) atoms.getAtoms(library) else atoms.visibleAtomsById(library, ids)).filter {
+            it.id !in blocked && it.state != MemoryAtomState.TOMBSTONED && !guard.maintenanceRestricted(it)
+        }
+        val edges = if (ids == null) atoms.ledgerSourceEdges(library) else atoms.ledgerSourceEdges(library, ids)
+        val candidates = rows.filter { ids != null || it.id !in membership }
+        val complete = candidates.associate { row -> row.id to (edges[row.id].orEmpty() +
+            listOfNotNull(row.sourceKind?.let { kind -> row.sourceRef?.let { kind to it } })) }
+        val guarded = candidates.filter { it.requiresLiveOriginalProof(complete.getValue(it.id)) }
+        val proofs = if (guarded.isEmpty()) emptyMap() else
+            liveReviewSourceFingerprints(archive, settings, owner, guarded, complete, atoms.recallScopes(library), windows) +
+                GalaxyReviews(applicationContext, owner.id, library, "night-drift-proof")
+                    .liveSources(guarded.filter { it.sourceKind == "MANUAL" }, complete)
+        val catalog = atomDigest(active.filter { it.lockLevel != "FIXED" && !guard.sensitive(it.name) &&
+            !guard.sensitive(it.description.orEmpty()) }.sortedBy { it.id }.joinToString("\n") {
+            listOf(it.id, it.name, it.description, it.lockLevel).joinToString("\u0000")
+        })
+        val basis = candidates.filter { !it.requiresLiveOriginalProof(complete.getValue(it.id)) || it.id in proofs }
+            .associate { row ->
+                row.id to atomDigest(reviewIdentity(row, "", emptyList(), edges[row.id].orEmpty()).stamp +
+                    "/" + catalog + "/" + proofs[row.id].orEmpty())
+            }
+        return NightDriftView(basis, basis.filterKeys { it !in membership }, rows.filter { it.id in membership }
+            .associate { it.id to reviewIdentity(it, "", membership[it.id].orEmpty(), edges[it.id].orEmpty()).stamp })
+    }
+
+    /** The dedicated drifting phase uses the real drift planner and journals exact
+     * completed pages. No independent timer, no additional permission and no retry
+     * of an unknown/refused request. An unchanged keep is as final as an assignment. */
+    private suspend fun reviewNightDrifters(
+        owner: Assistant, id: String, batch: IdleReviewBatch,
+        planned: Map<String, String>, clock: AutoMemoryClock, baseline: Map<String, String>,
+        evening: java.time.LocalDate,
+    ): Result {
+        val key = batch.key
+        val prepared = batch.copy(driftPending = planned, driftInFlight = false)
+        AtomQueue.lock.withLock {
+            val current = AtomQueue.read(applicationContext, owner, id)
+            if (current.paused || current.idleBatch != batch) return Result.success()
+            AtomQueue.save(applicationContext, owner, id, current.copy(idleBatch = prepared,
+                idleReviewStamps = baseline, galaxyAutoClock = clock,
+                status = "做梦中 · 漂流归类 · 剩余 ${planned.size} 颗"))
+        }
+        if (planned.isEmpty()) {
+            AtomQueue.enqueue(applicationContext, Uuid.parse(id), true, "idle_main", follow = true)
+            return Result.success()
+        }
+        var windowDeferred = false
+        var planChanged = false
+        setProgress(workDataOf("reading" to "做梦中 · 漂流归类 ${planned.size} 颗星"))
+        val hooks = me.rerere.rikkahub.data.ai.NightDriftHooks(
+            beforePage = { page ->
+                if (!canStartNightStep(id)) {
+                    windowDeferred = true
+                    error("夜梦时间已结束或前台有任务，保留漂流断点")
+                }
+                val latest = store.awaitLoaded().getAssistantById(owner.id)
+                check(latest != null && latest.memoryId == owner.memoryId && latest.enableMemory &&
+                    latest.atomizationEnabled && latest.atomizationModelEnabled && latest.autoConsolidateMemory &&
+                    latest.atomizationTrigger == "idle_main" && latest.atomizationWindow == id)
+                val live = nightDriftView(owner, page).drifters
+                AtomQueue.lock.withLock {
+                    val saved = AtomQueue.read(applicationContext, owner, id)
+                    val current = requireNotNull(saved.idleBatch)
+                    check(!saved.paused && !saved.pauseRequested && current.key == key && !current.driftInFlight)
+                    if (page.any { live[it] == null || live[it] != current.driftPending?.get(it) }) {
+                        planChanged = true
+                        error("漂流原话或归属已变化，保留其余断点")
+                    }
+                    AtomQueue.save(applicationContext, owner, id, saved.copy(idleBatch = current.copy(driftInFlight = true)))
+                }
+            },
+            pageConfirmed = { confirmed, placed ->
+                val view = nightDriftView(owner, confirmed)
+                AtomQueue.lock.withLock {
+                    val saved = AtomQueue.read(applicationContext, owner, id)
+                    val current = requireNotNull(saved.idleBatch)
+                    check(!saved.paused && current.key == key && current.driftInFlight)
+                    val unchanged = confirmed.filterTo(hashSetOf()) { atom ->
+                        current.driftPending?.get(atom) == view.basis[atom] && view.basis[atom] != null
+                    }
+                    val retained = current.driftPending.orEmpty().filterKeys { it in unchanged && it in view.drifters }
+                    val assigned = view.assignedStamps.filterKeys { it in unchanged && it in placed }
+                    val next = saved.confirmNightDriftPage(key, confirmed, retained, assigned)
+                    AtomQueue.save(applicationContext, owner, id, next.copy(
+                        status = "做梦中 · 漂流归类 · 剩余 ${next.idleBatch?.driftPending.orEmpty().size} 颗"))
+                }
+            })
+        NightOutcomeNotice.started(applicationContext, noticeKey(owner, id), evening)
+        val outcome = dreams.afterNightDrifters(owner.memoryId, planned.keys, owner.id, hooks)
+        // A concurrent real edit/assignment is not a reason to replay stale material.
+        val live = nightDriftView(owner).drifters
+        val paused = AtomQueue.lock.withLock {
+            val saved = AtomQueue.read(applicationContext, owner, id)
+            val current = saved.idleBatch
+            if (saved.paused || current?.key != key) return Result.success()
+            val remaining = current.liveNightDrifters(live)
+            val completed = current.copy(driftPending = remaining, driftInFlight = false)
+            val stop = saved.pauseRequested || (!windowDeferred && !planChanged &&
+                (outcome == null || outcome.error != null || remaining.isNotEmpty()))
+            AtomQueue.save(applicationContext, owner, id, saved.copy(idleBatch = completed, paused = stop,
+                pauseRequested = false, status = when {
+                    saved.pauseRequested -> "已暂停 · 保留漂流断点"
+                    stop -> "原文已读 · 漂流归类未完成，点击继续 · " +
+                        (outcome?.error ?: "仍有未确认的漂流星")
+                    remaining.isNotEmpty() -> "等待夜梦窗口 · 保留漂流断点"
+                    else -> "漂流归类完成 · 准备复核"
+                }))
+            stop to saved.pauseRequested
+        }
+        if (paused.first) {
+            if (!paused.second) nightResult(owner, id, evening, NightOutcome.FAILED)
+            return if (paused.second) Result.success() else Result.failure()
+        }
+        if (windowDeferred) return deferNight(id)
+        AtomQueue.enqueue(applicationContext, Uuid.parse(id), true, "idle_main", follow = true)
+        return Result.success()
+    }
+
     /** Finish an interrupted idempotent commit before selecting atoms or reading newer messages. */
     private suspend fun reviewBatch(owner: Assistant, id: String, batch: IdleReviewBatch): Result {
         val chat = archive.atomHeader(Uuid.parse(id)) ?: return Result.success()
@@ -1046,8 +1195,15 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
             val committed = AtomQueue.lock.withLock {
                 val state = AtomQueue.read(applicationContext, owner, id)
                 if (state.paused || state.idleBatch != batch) return Result.success()
+                if (batch.driftInFlight) {
+                    AtomQueue.save(applicationContext, owner, id, state.copy(paused = true,
+                        status = "漂流归类上次请求未确认 · 点击继续"))
+                    return Result.success()
+                }
                 AtomQueue.finish(applicationContext, owner, id, state, archive, service, store)
             }
+            // Establish the same actual directory before freezing the versioned drift scope.
+            galaxies.ensurePrimaryGalaxies(owner.memoryId)
             val active = galaxies.observe(owner.memoryId).first().filter { it.status == "ACTIVE" }
             val assigned = active.flatMapTo(hashSetOf()) { it.atomIds }
             val fixed = active.filter { it.lockLevel == "FIXED" }.flatMapTo(hashSetOf()) { it.atomIds }
@@ -1061,14 +1217,28 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
             val edges = atoms.ledgerSourceEdges(owner.memoryId)
             val membership = membershipIds(active)
             val identities = rows.map { reviewIdentity(it, "", membership[it.id].orEmpty(), edges[it.id].orEmpty()) }
-            val delta = if (batch.selected == null) idleMemoryDelta(rows, assigned, fixed, batch.sources,
+            val reviewRows = rows.filter { it.id in assigned }
+            val delta = if (batch.selected == null) idleMemoryDelta(reviewRows, assigned, fixed, batch.sources,
                 identities, committed.idleReviewStamps, edges) else null
+            val driftView = nightDriftView(owner)
+            val dirtyDrift = pendingNightDrifters(driftView.drifters, committed.nightDriftStamps)
             val galaxyGate = memoryTrigger(latest.galaxyAutoTrigger, committed.galaxyAutoClock,
-                delta?.dirtyCount ?: batch.selected.orEmpty().size, System.currentTimeMillis())
-            val pendingIds = if (batch.selected != null || galaxyGate.ready)
-                delta?.selected ?: batch.remaining(rows, assigned, fixed, committed.orbit)
-                else emptySet()
+                (delta?.dirtyCount ?: batch.selected.orEmpty().size) +
+                    (batch.driftPending?.size ?: dirtyDrift.size), System.currentTimeMillis())
+            val authorized = batch.selected != null || batch.driftPending != null || galaxyGate.ready
             val baseline = delta?.baseline ?: committed.idleReviewStamps.orEmpty()
+            // An authorized night examines *all* pending/newly changed drifters first,
+            // in the real drift planner. A frozen pending set survives pause and restart.
+            if (authorized && (batch.driftPending?.isNotEmpty() == true ||
+                    batch.driftPending == null && dirtyDrift.isNotEmpty())) {
+                val plan = if (batch.driftPending == null) dirtyDrift else batch.liveNightDrifters(driftView.drifters)
+                return reviewNightDrifters(owner, id, batch, plan, galaxyGate.clock, baseline, evening)
+            }
+            // The former general-review path could silently treat unassigned rows as
+            // reviewed. It now applies only to categorized facts, with the same delta.
+            val pendingIds = if (authorized)
+                delta?.selected ?: batch.remaining(reviewRows, assigned, fixed, committed.orbit)
+                else emptySet()
             // One model group per durable checkpoint. A later failure cannot replay an earlier group.
             val selection = pendingIds.take(16).toSet()
             val prepared = batch.copy(selected = pendingIds)
@@ -1146,7 +1316,8 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 val next = saved.finishIdle(expected, ok, resume, selection, retry).let { cursor ->
                     val stamped = if (!ok) cursor else cursor.copy(
                         idleReviewStamps = saved.idleReviewStamps.orEmpty() + completedStamps,
-                        galaxyAutoClock = if (selection.isNotEmpty() && pendingIds.size == selection.size)
+                        galaxyAutoClock = if ((selection.isNotEmpty() || batch.driftPending != null) &&
+                            pendingIds.size == selection.size)
                             saved.galaxyAutoClock.success(System.currentTimeMillis()) else saved.galaxyAutoClock)
                     if (saved.pauseRequested) stamped.copy(paused = true, pauseRequested = false, status = "已暂停 · 保留断点")
                     else if (ok && finalize && (batch.deferExtraction || (!galaxyGate.ready && galaxyGate.clock.pendingSince != null) || decisionPending))

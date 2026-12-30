@@ -55,6 +55,10 @@ internal data class IdleReviewBatch(
     val selected: Set<String>? = null,
     // A synthetic retry may inspect changed atoms/decision even if new extraction is deferred.
     val deferExtraction: Boolean = false,
+    // Null means not planned; empty means this authorized phase has finished.
+    // A frozen stamp prevents a changed or newly restricted row from being replayed.
+    val driftPending: Map<String, String>? = null,
+    val driftInFlight: Boolean = false,
 ) {
     fun remaining(atoms: List<MemoryAtom>, assigned: Set<String>, fixed: Set<String>, orbit: Int): Set<String> {
         val live = atoms.filter { it.id !in fixed && it.state != MemoryAtomState.TOMBSTONED }
@@ -63,6 +67,31 @@ internal data class IdleReviewBatch(
         // versioned delta before persisting selected. Never rotate unrelated old facts.
         return live.filter { it.sourceRef in sources }.mapTo(linkedSetOf()) { it.id }
     }
+}
+
+/** All unassigned, unchanged-evidence drifters that have no trusted nightly receipt.
+ * Old generic dream review stamps are NOT proof of an explicit keep/assign outcome. */
+internal fun pendingNightDrifters(live: Map<String, String>, receipts: Map<String, String>?): Map<String, String> =
+    live.filter { (id, stamp) -> receipts?.get(id) != stamp }
+
+internal fun IdleReviewBatch.liveNightDrifters(live: Map<String, String>): Map<String, String> =
+    driftPending.orEmpty().filter { (id, stamp) -> live[id] == stamp }
+
+/** A request has completed before this transition. Only independently confirmed local
+ * assignments/keeps leave the frozen page; changed inputs are not blessed with a stamp. */
+internal fun AtomCursor.confirmNightDriftPage(
+    key: String, confirmed: Set<String>, completedStamps: Map<String, String>,
+    reviewStamps: Map<String, String>,
+): AtomCursor {
+    val batch = idleBatch ?: return this
+    if (batch.key != key || paused || !batch.driftInFlight) return this
+    val done = confirmed.intersect(batch.driftPending.orEmpty().keys)
+    return copy(
+        idleBatch = batch.copy(driftPending = batch.driftPending.orEmpty() - done,
+            selected = batch.selected?.minus(done), driftInFlight = false),
+        nightDriftStamps = nightDriftStamps.orEmpty() + completedStamps.filterKeys { it in done },
+        idleReviewStamps = idleReviewStamps.orEmpty() + reviewStamps.filterKeys { it in done },
+    )
 }
 
 internal fun AtomCursor.finishIdle(
