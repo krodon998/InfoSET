@@ -1433,7 +1433,8 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                 pendingDelete = null; deleteTarget = null
                 launchChange {
                     val deleted = withContext(Dispatchers.IO) {
-                        session.deletePendingMemory(app, displayed, note, atom, store, db, repository, archive, service, edit)
+                        session.deletePendingMemory(app, displayed, note, atom,
+                            rows.filter { atom.id in it.atomIds }.map { it.id }.toSet(), store, db, repository, archive, service, edit)
                     }
                     chosen = chosen - proposal.atom.id
                     status = if (deleted.historySaved) "已移入最近删除" else "已移入最近删除；整理记录暂未更新"

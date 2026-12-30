@@ -21,7 +21,7 @@ internal data class PendingMemoryDeletion(val receipt: String, val historySaved:
 
 /** A direct user edit, not acceptance of the model's proposal. No worker or grant is created. */
 internal suspend fun GalaxyReviews.deletePendingMemory(
-    context: Context, displayed: ReviewProgress, note: ReviewNote, selected: MemoryAtom,
+    context: Context, displayed: ReviewProgress, note: ReviewNote, selected: MemoryAtom, expectedHomes: Set<String>,
     settings: SettingsStore, db: AppDatabase, atoms: AtomicMemoryRepository,
     archive: ConversationRepository, service: MemoryGalaxyService, editor: MemoryAtomEditService,
 ): PendingMemoryDeletion = GalaxyReviews.lock.withLock {
@@ -54,7 +54,7 @@ internal suspend fun GalaxyReviews.deletePendingMemory(
                 !guard.maintenanceRestricted(fresh) && !guard.personal(fresh))
             val galaxies = db.memoryGalaxyDao().getGalaxies(library).associateBy { it.id }
             val homes = service.memberships(library, fresh.id).map { it.galaxyId }
-            check(live.ownsReviewMember(fresh.id, homes) && galaxies[source]?.let {
+            check(homes.toSet() == expectedHomes && live.ownsReviewMember(fresh.id, homes) && galaxies[source]?.let {
                 it.status == "ACTIVE" && it.lockLevel != "FIXED"
             } == true && homes.all { id -> galaxies[id]?.let { it.status == "ACTIVE" && it.lockLevel != "FIXED" } == true })
             if (live.fullReview) check(note.id in authorizedFullReviewCandidates(

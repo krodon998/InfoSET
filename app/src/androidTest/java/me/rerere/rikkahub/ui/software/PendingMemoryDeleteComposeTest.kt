@@ -83,6 +83,19 @@ class PendingMemoryDeleteComposeTest {
                 notes = listOf(ReviewNote(ids[1], versions.getValue(ids[1]), rewrite = "另一项旧建议")),
                 versions = mapOf(ids[1] to versions.getValue(ids[1])))
             overlapping.save(relatedPending)
+            // A changed/shared destination that was not disclosed in confirmation fails before
+            // deletion and before either pending report is invalidated.
+            runBlocking {
+                try {
+                    session.deletePendingMemory(app, pending, note, atoms.revision(library, ids[1]).atom,
+                        setOf(source.id), store, db, atoms, archive, service, editor)
+                    fail("Undisclosed shared destination must not be deleted")
+                } catch (_: IllegalStateException) {
+                    assertEquals(pending, session.read())
+                    assertEquals(relatedPending, overlapping.read())
+                    assertTrue(editor.removed(library, owner.id.toString()).first().isEmpty())
+                }
+            }
             compose.setContent {
                 InfosetVisualTheme(night = true) {
                     GalaxyReviewPage(source, rows, owner, "", false, {}, {}, {})
