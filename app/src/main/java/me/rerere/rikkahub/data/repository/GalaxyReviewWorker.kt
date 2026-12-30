@@ -1273,19 +1273,23 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
             currentCoroutineContext().ensureActive()
             val note = revisions.rebase(frozen)
             result = try {
-                if (note.destination == null) db.withTransaction { act(result, note) } else {
-                    val (after, increments) = db.withTransaction {
-                        val ids = (listOfNotNull(note.destination) + if (note.firstHome) emptyList() else listOf(note.moveFromId ?: source)).distinct()
-                        val dao = db.memoryGalaxyDao()
-                        val before = ids.associateWith { requireNotNull(dao.getGalaxy(it)).revision }
-                        val applied = act(result, note)
-                        applied to if (applied.placed == result.placed) emptyList() else ids.map { id ->
-                            Triple(id, before.getValue(id), requireNotNull(dao.getGalaxy(id)).revision)
-                        }
+                val (after, increments) = db.withTransaction {
+                    // A merge changes its donors'/anchor's galaxy revisions too.
+                    // Only rebase versions from our own committed mutation, not
+                    // external writers or a change that merely became a proposal.
+                    val dao = db.memoryGalaxyDao()
+                    val ids = (note.allIds.flatMap { atom -> dao.getMembershipsForAtom(atom).map { it.galaxyId } } +
+                        listOfNotNull(note.destination, note.moveFromId, source)).distinct()
+                    val before = ids.associateWith { requireNotNull(dao.getGalaxy(it)).revision }
+                    val applied = act(result, note)
+                    applied to if (applied.receipts.size == result.receipts.size) emptyList() else ids.mapNotNull { id ->
+                        val prior = before.getValue(id)
+                        val current = requireNotNull(dao.getGalaxy(id)).revision
+                        if (current > prior) Triple(id, prior, current) else null
                     }
-                    for ((id, from, to) in increments) revisions.afterCommit(id, from, to)
-                    after
                 }
+                for ((id, from, to) in increments) revisions.afterCommit(id, from, to)
+                after
             } catch (e: CancellationException) { throw e }
             catch (_: IllegalStateException) { result.copy(notes = result.notes + note) }
             catch (_: IllegalArgumentException) { result.copy(notes = result.notes + note) }
