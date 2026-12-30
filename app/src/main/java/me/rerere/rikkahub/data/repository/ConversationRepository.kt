@@ -80,6 +80,7 @@ private class ImportedHistoryPagingSource(
     private val dao: MessageNodeDAO,
     private val database: AppDatabase,
     private val args: Array<Any>,
+    private val preferLatest: () -> Boolean,
 ) : PagingSource<Int, MessageNode>() {
     private val invalidationScope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
@@ -115,6 +116,9 @@ private class ImportedHistoryPagingSource(
     }
 
     override fun getRefreshKey(state: androidx.paging.PagingState<Int, MessageNode>): Int? {
+        // Paging records the last composed/accessed row, not the reader’s viewport.
+        // A pinned conversation refresh must query the current database tail.
+        if (preferLatest()) return Int.MAX_VALUE
         val anchor = state.anchorPosition ?: return null
         val page = state.closestPageToPosition(anchor) ?: return null
         return TimelinePaging.refreshKey(
@@ -727,6 +731,7 @@ class ConversationRepository(
         current: Uuid,
         hidden: Set<String> = emptySet(),
         initialKey: Int? = null,
+        preferLatest: () -> Boolean = { false },
     ): Flow<PagingData<MessageNode>> {
         val args = arrayOf<Any>(
             current.toString(),
@@ -748,6 +753,7 @@ class ConversationRepository(
                 dao = messageNodeDAO,
                 database = database,
                 args = args,
+                preferLatest = preferLatest,
             )
         }.flow
     }

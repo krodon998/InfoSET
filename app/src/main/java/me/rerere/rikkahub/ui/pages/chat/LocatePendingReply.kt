@@ -83,7 +83,7 @@ internal fun LocatePendingReply(
             finished("原会话已隐藏。")
             return@LaunchedEffect
         }
-        fun index() = pendingIndex(chat, target, archive?.itemSnapshotList?.items)
+        fun index() = pendingIndex(chat, target, archive?.itemSnapshotList?.items, archive.hasNewestPage())
         if (archive != null && index() == null) {
             val page =
                 try {

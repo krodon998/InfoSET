@@ -290,6 +290,9 @@ fun ChatPage(
     }
 
     val jumpRequested = messageId != null || nodeId != null || momentOrigin != null
+    var explicitTargetHandled by rememberSaveable(id.toString(), messageId?.toString(), nodeId?.toString()) {
+        mutableStateOf(false)
+    }
     val chatListState = if (pagedTimeline && branchOffset == null) {
         // Saved indices are local to a Paging generation. On return the same index
         // may belong to an entirely different window. RestoreChatViewport owns
@@ -463,12 +466,20 @@ fun ChatPage(
                 id,
                 hiddenWindows,
                 initialKey = archiveInitialKey,
+                preferLatest = { readingPosition.preferLatestRefresh },
             )
         }.collectAsLazyPagingItems()
     } else {
         null
     }
     val historyCount = archive?.itemCount ?: 0
+    fun returnToLatest() {
+        readingPosition.requestLatest()
+        if (archive != null && !archive.hasNewestPage()) {
+            if (archiveInitialKey != Int.MAX_VALUE) archiveInitialKey = Int.MAX_VALUE
+            else archive.refresh()
+        } else chatListState.requestScrollToItem(Int.MAX_VALUE / 2)
+    }
     LaunchedEffect(chatListState, vm, pagedTimeline, reachedStart, conversation.messageNodes.size, archive, viewportRouteActive) {
         if (pagedTimeline && viewportRouteActive) {
             androidx.compose.runtime.snapshotFlow {
@@ -544,7 +555,7 @@ fun ChatPage(
         routeActive = viewportRouteActive,
         followReflow = setting.displaySetting.enableAutoScroll,
         live = if (hideCurrentFromTimeline) emptyList() else conversation.messageNodes,
-        explicitJump = (!fromRequest && (messageId != null || nodeId != null) &&
+        explicitJump = (!fromRequest && !explicitTargetHandled && (messageId != null || nodeId != null) &&
             (branchOffset == null || !arrived)) ||
             (fromRequest && !requestConsumed) || momentOrigin != null || pendingReply != null || locating != null,
         initialKey = archiveInitialKey,
@@ -661,7 +672,7 @@ fun ChatPage(
         onMomentOriginHandled()
     }
     LaunchedEffect(nodeId, messageId, partId, conversation.messageNodes.size, sessionReady, archive) {
-        if (momentOrigin != null || fromRequest) return@LaunchedEffect
+        if (momentOrigin != null || fromRequest || explicitTargetHandled) return@LaunchedEffect
         if (branchOffset != null && arrived) return@LaunchedEffect
         if ((messageId != null || nodeId != null) && !sessionReady) {
             if (branchOffset != null && conversation.messageNodes.isEmpty()) {
@@ -723,7 +734,7 @@ fun ChatPage(
                             archiveInitialKey = direct
                             return@LaunchedEffect
                         }
-                        val liveIndex = unifiedTail(rows, conversation.messageNodes).indexOfFirst { it.id == node.id }
+                        val liveIndex = unifiedTail(rows, conversation.messageNodes, archive.hasNewestPage()).indexOfFirst { it.id == node.id }
                         if (liveIndex >= 0) rows.size + liveIndex else null
                     }
                 }
@@ -736,6 +747,7 @@ fun ChatPage(
                         }
                     }
                     chatListState.scrollToItem(position, -(branchOffset ?: 0))
+                    explicitTargetHandled = true
                     if (branchOffset != null) {
                         readingPosition.record(node.currentMessage.id.toString(), id.toString(), -branchOffset)
                     }
@@ -762,7 +774,7 @@ fun ChatPage(
                 onLocateRequest = { request ->
                     val target = request.target
                     if (target.conversation != id || hideCurrentFromTimeline ||
-                        (archive != null && pendingIndex(conversation, target, archive.itemSnapshotList.items) == null)
+                        (archive != null && pendingIndex(conversation, target, archive.itemSnapshotList.items, archive.hasNewestPage()) == null)
                     ) {
                         navController.openChatSurface(Screen.Chat(
                             id = target.conversation.toString(), nodeId = target.node.toString(),
@@ -784,6 +796,7 @@ fun ChatPage(
                 vm = vm,
                 chatListState = chatListState,
                 readingPosition = readingPosition,
+                onLatest = ::returnToLatest,
                 assistant = assistant,
                 currentChatModel = currentChatModel,
                 errors = errors,
@@ -814,6 +827,7 @@ private fun ChatPageContent(
     vm: ChatVM,
     chatListState: LazyListState,
     readingPosition: ReadingPosition,
+    onLatest: () -> Unit,
     assistant: Assistant,
     currentChatModel: Model?,
     errors: List<ChatError>,
@@ -1260,7 +1274,7 @@ private fun ChatPageContent(
                                             vm.handleMessageSend(outgoing(), inputState.outgoingAnnotations())
                                         }
                                     }
-                                    if (pendingFork == null) chatListState.requestScrollToItem((archive?.itemCount ?: 0)+conversation.currentMessages.size+5)
+                                    if (pendingFork == null && readingPosition.preferLatestRefresh) onLatest()
                                 },
                                 onCancelClick = {
                                     vm.stopGeneration()
@@ -1285,7 +1299,7 @@ private fun ChatPageContent(
                                             )
                                         }
                                         if (pendingFork == null && !queued && !chatListState.isScrollInProgress) {
-                                            chatListState.requestScrollToItem(Int.MAX_VALUE / 2)
+                                            if (readingPosition.preferLatestRefresh) onLatest()
                                         }
                                     }
                                 },
@@ -1309,11 +1323,7 @@ private fun ChatPageContent(
                                                 answer = false,
                                             )
                                         }
-                                        if (pendingFork == null) scope.launch {
-                                            chatListState.requestScrollToItem(
-                                                (archive?.itemCount ?: 0) + conversation.currentMessages.size + 5
-                                            )
-                                        }
+                                        if (pendingFork == null && readingPosition.preferLatestRefresh) onLatest()
                                     }
                                 },
                                 onUpdateChatModel = vm::setChatModel,
@@ -1393,6 +1403,7 @@ private fun ChatPageContent(
                         },
                         state = chatListState,
                         readingPosition = readingPosition,
+                        onLatest = onLatest,
                         restoreHistory = readingPosition.message != null || focusMessageId != null ||
                             LocalChatBranchUi.current.slidingFrom != null,
                         selectionState = selectionState,

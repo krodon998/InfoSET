@@ -41,11 +41,24 @@ internal class ReadingPosition(
     var lastRepair: String? = null
         private set
 
+    // Read by PagingSource while its generation is invalidated off the UI thread.
+    @Volatile
+    var preferLatestRefresh: Boolean = true
+        private set
+    fun markReading() { preferLatestRefresh = false }
+    var latestIntent by mutableStateOf(0L)
+        private set
+    fun requestLatest() {
+        record(null, null, 0)
+        latestIntent++
+    }
+
     fun noteRepair(value: String) {
         lastRepair = value
     }
 
     fun record(message: String?, source: String?, offset: Int, viewportY: Int? = null) {
+        preferLatestRefresh = message == null
         if (!recorded || this.message != message || this.source != source || this.offset != offset || this.viewportY != viewportY) {
             this.message = message
             this.source = source
@@ -65,6 +78,7 @@ internal class ReadingPosition(
     var pendingReaderScrolls by mutableStateOf(0)
         private set
     fun beginReaderScroll() {
+        markReading()
         scrollIntentVersion++
         pendingReaderScrolls++
     }
@@ -173,10 +187,18 @@ internal val ReadingViewportEvidenceKey =
 internal fun ReadingPosition.evidence(state: LazyListState): String {
     val view = state.layoutInfo
     return "savedMessage=$message savedSource=$source savedOffset=$offset savedY=$viewportY " +
-        "firstIndex=${state.firstVisibleItemIndex} firstOffset=${state.firstVisibleItemScrollOffset} " +
+        "firstIndex=${state.firstVisibleItemIndex} firstOffset=${state.firstVisibleItemScrollOffset} totalItems=${view.totalItemsCount} " +
         "viewportStart=${view.viewportStartOffset} beforePadding=${view.beforeContentPadding} repair=$lastRepair " +
         "visible=${view.visibleItemsInfo.map { it.key to it.offset }}"
 }
+
+/** A loaded page's footer is not the latest message unless Paging has reached
+ * the chronological end of the archive. Empty/refreshing/failed pages never prove it. */
+internal fun LazyPagingItems<MessageNode>?.hasNewestPage(): Boolean =
+    this == null || (loadState.append as? LoadState.NotLoading)?.endOfPaginationReached == true
+
+internal const val TimelineBottomKey = "ScrollBottomKey"
+internal const val TimelinePageBoundaryKey = "TimelinePageBoundaryKey"
 
 internal fun timelinePosition(historySize: Int, historyIndex: Int, tailIndex: Int, itemCount: Int): Int = when {
     historyIndex >= 0 -> historyIndex
@@ -249,7 +271,7 @@ internal fun RestoreChatViewport(
     var viewportY by rememberSaveable(chatId.toString()) { mutableStateOf(memory.viewportY) }
 
     var followJump by remember(chatId) { mutableStateOf(false) }
-    LaunchedEffect(lifecycle, chatId, owner, state, archive, explicitJump, routeActive) {
+    LaunchedEffect(lifecycle, chatId, owner, state, archive, explicitJump, routeActive, memory.latestIntent) {
         // NavDisplay retains an outgoing entry during its transition. Its lifecycle can
         // still be STARTED while another axis is active; a transient layout must not
         // overwrite the saved viewport of the inactive chat.
@@ -262,6 +284,7 @@ internal fun RestoreChatViewport(
             viewportY = memory.viewportY
         }
         if (explicitJump) {
+            memory.markReading()
             followJump = true
             return@LaunchedEffect
         }
@@ -274,6 +297,7 @@ internal fun RestoreChatViewport(
             val watchDrag = launch(start = CoroutineStart.UNDISPATCHED) {
                 state.interactionSource.interactions.collect {
                     if (it is DragInteraction.Start) {
+                        memory.markReading()
                         intentionalDrag = true
                         readerMotionSinceRecord = true
                     }
@@ -292,9 +316,9 @@ internal fun RestoreChatViewport(
             val skipRestore = followJump || readerMoved()
             followJump = false
             val id = if (skipRestore) null else message?.let { Uuid.parse(it) }
-            if (!skipRestore && id == null && initialKey != null) {
+            if (!skipRestore && id == null && !archive.hasNewestPage() && initialKey != Int.MAX_VALUE) {
                 watchDrag.cancel()
-                loadPage(null)
+                loadPage(Int.MAX_VALUE)
                 return@repeatOnLifecycle
             }
             val source = origin?.let { Uuid.parse(it) } ?: chatId
@@ -303,7 +327,7 @@ internal fun RestoreChatViewport(
             while (!skipRestore && !readerMoved()) {
                 val snapshot = archive?.itemSnapshotList
                 val page = snapshot?.items.orEmpty()
-                val tail = if (archive == null) nodes else unifiedTail(page, nodes)
+                val tail = if (archive == null) nodes else unifiedTail(page, nodes, archive.hasNewestPage())
                 val index = if (id == null) -1 else timelineAnchorIndex(chatId, source, id, page, tail)
                 found = index >= 0
                 if (id != null && !found && archive != null) {
@@ -325,7 +349,7 @@ internal fun RestoreChatViewport(
                 // acknowledge only a measured layout, never the requested index alone.
                 val layoutBeforeRequest = state.layoutInfo
                 if (row == null && !state.canScrollForward &&
-                    layoutBeforeRequest.visibleItemsInfo.lastOrNull()?.key == "ScrollBottomKey"
+                    archive.hasNewestPage() && layoutBeforeRequest.visibleItemsInfo.lastOrNull()?.key == TimelineBottomKey
                 ) break // Already measured at the live end. No deferred jump remains to steal a scroll.
                 val desiredOffset = readingScrollOffset(offset, viewportY, layoutBeforeRequest.viewportStartOffset)
                 val measuredBefore = layoutBeforeRequest.visibleItemsInfo.firstOrNull {
@@ -356,7 +380,7 @@ internal fun RestoreChatViewport(
                         it.size > 0 && row != null && (it.key == row.id || it.key == "archive-${row.sourceConversationId}-${row.id}")
                     }
                     if (!found) {
-                        if (!state.canScrollForward && view.visibleItemsInfo.lastOrNull()?.key == "ScrollBottomKey") break
+                        if (!state.canScrollForward && archive.hasNewestPage() && view.visibleItemsInfo.lastOrNull()?.key == TimelineBottomKey) break
                     } else {
                         val expected = -readingScrollOffset(offset, viewportY, view.viewportStartOffset)
                         if (measured?.offset == expected ||
@@ -369,13 +393,14 @@ internal fun RestoreChatViewport(
                 }
             }
             initialized()
+            if (skipRestore) readerMotionSinceRecord = true
             var intentional = found || skipRestore || readerMoved()
             var lastCount = state.layoutInfo.totalItemsCount
             var lastViewportStart = state.layoutInfo.viewportStartOffset
             var lastPage = archive?.itemSnapshotList?.items?.let { it.firstOrNull()?.id to it.lastOrNull()?.id }
-            var parkedRow: MessageNode? = null
-            var parkedIndex = state.firstVisibleItemIndex
-            var parkedOffset = state.firstVisibleItemScrollOffset
+            var lastNewest = archive.hasNewestPage()
+            var lastSnapshot = archive?.itemSnapshotList
+            var lastLive = nodes
             var waitingForReaderPage = false
             var verifyRestoredAnchor = found && id != null && !skipRestore
             val repairBudget = ReadingRepairBudget()
@@ -399,11 +424,13 @@ internal fun RestoreChatViewport(
                 val snapshot = archive?.itemSnapshotList
                 val history = snapshot?.items.orEmpty()
                 val row = if (archive == null) nodes.getOrNull(anchor.index) else
-                    history.getOrNull(anchor.index) ?: unifiedTail(history, nodes).getOrNull(anchor.index - history.size)
+                    history.getOrNull(anchor.index) ?: unifiedTail(history, nodes, archive.hasNewestPage()).getOrNull(anchor.index - history.size)
                 if (row != null && anchor.key != row.id &&
                     anchor.key != "archive-${row.sourceConversationId}-${row.id}") return@snapshotFlow null
                 val page = archive?.itemSnapshotList?.items?.let { it.firstOrNull()?.id to it.lastOrNull()?.id }
-                val changed = lastCount != state.layoutInfo.totalItemsCount || lastPage != page
+                val newest = archive.hasNewestPage()
+                val changed = lastCount != state.layoutInfo.totalItemsCount || lastPage != page || newest != lastNewest ||
+                    lastSnapshot !== snapshot || lastLive !== nodes
                 // Room may refresh AGAIN after Activity recreation has already
                 // restored its first page. Compose cannot keep a lazy row key
                 // that is absent from this new generation. Re-resolve the saved
@@ -417,7 +444,7 @@ internal fun RestoreChatViewport(
                     // A different row can become firstVisible when padding changes,
                     // even with an identical physical picture. Verify the saved
                     // key anywhere it appears in the actual measured viewport.
-                    val tail = if (archive == null) nodes else unifiedTail(history, nodes)
+                    val tail = if (archive == null) nodes else unifiedTail(history, nodes, archive.hasNewestPage())
                     val savedIndex = timelineAnchorIndex(chatId, savedSource?.let { Uuid.parse(it) } ?: chatId,
                         Uuid.parse(saved), history, tail)
                     val savedRow = history.getOrNull(savedIndex) ?: tail.getOrNull(savedIndex - history.size)
@@ -435,38 +462,34 @@ internal fun RestoreChatViewport(
                         return@snapshotFlow ViewportUpdate(saved, savedSource, Int.MIN_VALUE, repair = repair)
                     }
                 }
-                if (!intentional && state.canScrollForward) {
+                if (!intentional && !newest && !readerMotionSinceRecord && memory.preferLatestRefresh) {
+                    if (initialKey != Int.MAX_VALUE) return@snapshotFlow ViewportUpdate(null, null, -2)
+                    return@snapshotFlow null
+                }
+                if (!intentional && state.canScrollForward && newest) {
                     // A Paging refresh can replace a 64-row page with another 64-row
                     // page. Item count alone cannot distinguish it from a deliberate jump.
                     // Prepending (or a Room invalidation) and a backwards scroll can
                     // arrive in one frame. Only a genuinely displaced tail should
                     // follow; keep a deliberate move above the same stable message.
-                    val relocated = if (!changed) null else parkedRow?.let { old ->
-                        timelineAnchorIndex(
-                            chatId, old.sourceConversationId ?: chatId, old.currentMessage.id,
-                            history, if (archive == null) nodes else unifiedTail(history, nodes),
-                        ).takeIf { it >= 0 }
-                    }
-                    if ((changed || follow) && shouldRepinTimeline(
-                            changed, parkedIndex, parkedOffset,
-                            state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset, relocated,
-                        )) return@snapshotFlow ViewportUpdate(null, null, -1)
+                    // A real reader action is already recorded by the drag/semantics/
+                    // volume/compass paths. A changed page's numeric index cannot
+                    // by itself mean that a previously pinned reader moved upward.
+                    if ((changed || follow) && memory.preferLatestRefresh && !readerMotionSinceRecord)
+                        return@snapshotFlow ViewportUpdate(null, null, -1)
                     intentional = true
                 }
                 val visible = view.visibleItemsInfo.firstOrNull { it.index >= state.firstVisibleItemIndex && it.size > 0 } ?: return@snapshotFlow null
-                if (!state.canScrollForward) {
+                if (!state.canScrollForward && newest) {
                     // A transient empty layout or placeholder must not overwrite a reading anchor.
-                    if (view.visibleItemsInfo.lastOrNull()?.key != "ScrollBottomKey") return@snapshotFlow null
-                    parkedRow = row
-                    parkedIndex = state.firstVisibleItemIndex
-                    parkedOffset = state.firstVisibleItemScrollOffset
+                    if (view.visibleItemsInfo.lastOrNull()?.key != TimelineBottomKey) return@snapshotFlow null
                     return@snapshotFlow ViewportUpdate(null, null, 0)
                 }
                 val first = visible.index
                 val visibleRow = if (archive == null) {
                     nodes.getOrNull(first)
                 } else {
-                    history.getOrNull(first) ?: unifiedTail(history, nodes).getOrNull(first - history.size)
+                    history.getOrNull(first) ?: unifiedTail(history, nodes, archive.hasNewestPage()).getOrNull(first - history.size)
                 } ?: return@snapshotFlow null
                 if (visible.key != visibleRow.id && visible.key != "archive-${visibleRow.sourceConversationId}-${visibleRow.id}") {
                     return@snapshotFlow null
@@ -481,12 +504,22 @@ internal fun RestoreChatViewport(
                 lastCount = state.layoutInfo.totalItemsCount
                 lastViewportStart = state.layoutInfo.viewportStartOffset
                 lastPage = archive?.itemSnapshotList?.items?.let { it.firstOrNull()?.id to it.lastOrNull()?.id }
+                lastNewest = archive.hasNewestPage()
+                lastSnapshot = archive?.itemSnapshotList
+                lastLive = nodes
+                if (position.offset == -2) {
+                    if (!readerMoved() && !readerMotionSinceRecord && memory.preferLatestRefresh) {
+                        waitingForReaderPage = true
+                        loadPage(Int.MAX_VALUE)
+                    }
+                    return@collect
+                }
                 if (position.offset == Int.MIN_VALUE) {
                     val id = Uuid.parse(requireNotNull(position.message))
                     val source = position.source?.let { Uuid.parse(it) } ?: chatId
                     val snapshot = archive?.itemSnapshotList
                     val page = snapshot?.items.orEmpty()
-                    val tail = if (archive == null) nodes else unifiedTail(page, nodes)
+                    val tail = if (archive == null) nodes else unifiedTail(page, nodes, archive.hasNewestPage())
                     val index = timelineAnchorIndex(chatId, source, id, page, tail)
                     if (index >= 0) {
                         if (!readerMotionSinceRecord && !state.isScrollInProgress && !memory.hasReaderIntent()) {

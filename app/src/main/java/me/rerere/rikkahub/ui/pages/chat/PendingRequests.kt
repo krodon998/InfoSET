@@ -106,12 +106,13 @@ internal fun pendingIndex(
     chat: Conversation,
     target: RequestTarget,
     history: List<MessageNode>?,
+    hasNewestPage: Boolean = true,
 ): Int? {
     val node = target.resolve(chat) ?: return null
     val live = chat.messageNodes
     if (history == null) return live.indexOf(node)
     val archived = history.indexOfFirst { it.id == node.id && it.sourceConversationId == chat.id }
     if (archived >= 0) return archived
-    val tail = unifiedTail(history, live).indexOfFirst { it.id == node.id }
+    val tail = unifiedTail(history, live, hasNewestPage).indexOfFirst { it.id == node.id }
     return if (tail >= 0) history.size + tail else null
 }

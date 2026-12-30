@@ -604,6 +604,129 @@ class ChatTimelineJourneyTest {
     }
 
     @Test
+    fun longUnifiedTimelineKeepsLatestOrExactReadingKeyAcrossStreamingAndRoomRefresh() {
+        val koin = GlobalContext.get()
+        val store = koin.get<SettingsStore>()
+        val repository = koin.get<ConversationRepository>()
+        val service = koin.get<ChatService>()
+        val prior = runBlocking { store.awaitLoaded() }
+        TimelineStreamFixture().use { fixture ->
+            val assistant = Assistant(name = "跨页滚动验收", chatModelId = fixture.model.id,
+                streamOutput = true, localTools = emptyList(), contextMessageLimit = 30,
+                autoConsolidateMemory = false)
+            val modelRef = me.rerere.rikkahub.data.datastore.ModelCandidateRef(fixture.provider.id, fixture.model.id)
+            fun row(index: Int, day: Int, prefix: String): UIMessage {
+                val text = "$prefix $index " + "可变高度的原文。".repeat(index % 13)
+                val msg = if (index % 2 == 0) UIMessage.user(text) else UIMessage.assistant(text)
+                return msg.copy(createdAt = kotlinx.datetime.LocalDateTime(2025, 2, day, index / 60, index % 60),
+                    parts = if (index % 7 == 0) msg.parts + UIMessagePart.Text("第二个段落 $index") else msg.parts)
+            }
+            val old = Conversation.ofId(Uuid.random(), assistantId = assistant.id)
+                .copy(title = "旧窗合成样本").updateCurrentMessages((0 until 88).map { row(it, 1, "跨窗") })
+            val chat = Conversation.ofId(Uuid.random(), assistantId = assistant.id)
+                .copy(title = "主线合成样本", config = ConversationConfig(chatModelId = fixture.model.id))
+                .updateCurrentMessages((0 until 218).map { row(it, 2, "主线") })
+            val list = compose.onNode(hasTestTag("chat.timeline"))
+            fun tag(index: Int) = hasTestTag("chat.node.${chat.messageNodes[index].id}")
+            fun evidence(): String {
+                val read = list.fetchSemanticsNode().config[me.rerere.rikkahub.ui.pages.chat.ReadingViewportEvidenceKey]
+                return compose.runOnIdle { read() }
+            }
+            fun latest() {
+                val total = Regex("totalItems=(\\d+)").find(evidence())!!.groupValues[1].toInt()
+                list.performScrollToIndex(total - 1)
+            }
+            fun assertTail(id: Uuid) {
+                val marker = hasTestTag("chat.node.$id")
+                compose.waitUntil(25_000) {
+                    compose.onAllNodes(marker).fetchSemanticsNodes().isNotEmpty() &&
+                        compose.onNode(marker).isDisplayed() && evidence().contains("ScrollBottomKey")
+                }
+                compose.onNode(marker).assertIsDisplayed()
+            }
+            fun waitReply(turn: Int): MessageNode {
+                val live = service.getConversationFlow(chat.id)
+                compose.waitUntil(25_000) {
+                    fixture.failure?.let { throw AssertionError("Loopback stream failed", it) }
+                    live.value.messageNodes.lastOrNull()?.currentMessage?.toText()?.contains("结束-$turn") == true
+                }
+                runBlocking {
+                    kotlinx.coroutines.withTimeout(20_000) {
+                        service.getGenerationJobStateFlow(chat.id).first { it == null || it.isCompleted }
+                    }
+                }
+                return requireNotNull(live.value.messageNodes.lastOrNull())
+            }
+            fun invalidateOldPage(idle: Boolean = true) {
+                runBlocking {
+                    val dao = koin.get<AppDatabase>().messageNodeDao()
+                    val data = dao.getNodesOfConversation(old.id.toString()).first()
+                    dao.update(data.copy(messages = data.messages))
+                }
+                if (idle) compose.waitForIdle()
+            }
+            try {
+                runBlocking {
+                    store.update { it.copy(assistants = it.assistants + assistant, assistantId = assistant.id,
+                        chatModelId = fixture.model.id, providers = listOf(fixture.provider),
+                        enableAutoTitle = false, enableSuggestion = false,
+                        displaySetting = it.displaySetting.copy(enableAutoScroll = true)).withOrderedPool(
+                        me.rerere.rikkahub.data.datastore.ModelOperation.CHAT, listOf(modelRef), listOf(modelRef)) }
+                    repository.insertConversation(old)
+                }
+                withPrimaryChat(chat) { scenario ->
+                    assertTail(chat.messageNodes.last().id)
+                    invalidateOldPage()
+                    assertTail(chat.messageNodes.last().id)
+                    compose.onNode(hasTestTag("chat_input"), useUnmergedTree = true).performTextReplacement("第一轮合成流")
+                    compose.onNode(hasTestTag("chat_send_button"), useUnmergedTree = true).performTouchInput { click() }
+                    val firstReply = waitReply(1)
+                    assertTail(firstReply.id)
+                    compose.captureJourneyFrame("v1256-latest-after-stream.png")
+
+                    // Read across the original 64-row page, then trigger real Room refresh
+                    // and a second streaming reply while the main timeline is parked.
+                    list.performScrollToIndex(0)
+                    compose.waitUntil(25_000) {
+                        list.fetchSemanticsNode().config[SemanticsProperties.IndexForKey](chat.messageNodes[115].id) >= 0
+                    }
+                    list.performScrollToKey(chat.messageNodes[115].id)
+                    awaitNode(tag(115))
+                    compose.waitForIdle()
+                    val anchorY = compose.onNode(tag(115)).assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
+                    compose.captureJourneyFrame("v1256-reading-before-refresh.png")
+                    fun readStable() {
+                        compose.waitUntil(25_000) {
+                            val item = compose.onAllNodes(tag(115)).fetchSemanticsNodes().singleOrNull()
+                            item != null && kotlin.math.abs(item.positionInRoot.y - anchorY) <= 2f
+                        }
+                        assertEquals(anchorY, compose.onNode(tag(115)).assertIsDisplayed().fetchSemanticsNode().positionInRoot.y, 2f)
+                    }
+                    invalidateOldPage()
+                    readStable()
+                    service.sendMessage(chat.id, listOf(UIMessagePart.Text("第二轮后台合成流")))
+                    val secondReply = waitReply(2)
+                    readStable()
+                    scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+                    invalidateOldPage(idle = false)
+                    scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+                    readStable()
+                    compose.captureJourneyFrame("v1256-reading-after-refresh.png")
+                    latest()
+                    assertTail(secondReply.id)
+                    compose.captureJourneyFrame("v1256-return-to-real-latest.png")
+                    assertEquals(2, fixture.requests.get())
+                }
+            } finally {
+                runBlocking {
+                    service.deleteConversation(old.id)
+                    store.update { prior }
+                }
+            }
+        }
+    }
+
+    @Test
     fun resumeKeepsTheTailOrTheMessageBeingRead() {
         val owner = runBlocking { GlobalContext.get().get<SettingsStore>().awaitLoaded().assistantId }
         val chat = Conversation.ofId(Uuid.random(), assistantId = owner)
@@ -985,7 +1108,15 @@ class ChatTimelineJourneyTest {
                 compose.waitUntil(30_000) { receiptNode() != null }
                 compose.onNode(dialog).assertDoesNotExist()
                 // Reading history can keep the viewport anchored away from the reply.
-                compose.onNode(timeline).performScrollToKey(requireNotNull(receiptNode()).id)
+                val target = requireNotNull(receiptNode()).id
+                val mainList = compose.onNode(timeline)
+                if (mainList.fetchSemanticsNode().config[SemanticsProperties.IndexForKey](target) < 0) {
+                    val read = mainList.fetchSemanticsNode().config[me.rerere.rikkahub.ui.pages.chat.ReadingViewportEvidenceKey]
+                    val total = Regex("totalItems=(\\d+)").find(compose.runOnIdle { read() })!!.groupValues[1].toInt()
+                    mainList.performScrollToIndex(total - 1)
+                    compose.waitUntil(15_000) { mainList.fetchSemanticsNode().config[SemanticsProperties.IndexForKey](target) >= 0 }
+                }
+                mainList.performScrollToKey(target)
                 awaitNode(hasText(receipt))
                 compose.onNode(hasText(receipt)).assertIsDisplayed()
                 compose.onNode(dialog).assertDoesNotExist()
