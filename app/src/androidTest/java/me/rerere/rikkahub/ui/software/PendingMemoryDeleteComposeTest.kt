@@ -2,6 +2,9 @@ package me.rerere.rikkahub.ui.software
 
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.runtime.CompositionLocalProvider
+import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.ui.toast.rememberToasterState
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -103,7 +106,9 @@ class PendingMemoryDeleteComposeTest {
             }
             compose.setContent {
                 InfosetVisualTheme(night = true) {
-                    GalaxyReviewPage(source, rows, owner, "", false, {}, {}, {})
+                    CompositionLocalProvider(LocalToaster provides rememberToasterState()) {
+                        GalaxyReviewPage(source, rows, owner, "", false, {}, {}, {})
+                    }
                 }
             }
             val button = "memory.review.delete." + ids[0]

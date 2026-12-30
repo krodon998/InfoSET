@@ -27,8 +27,9 @@ import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.repository.*
 import me.rerere.rikkahub.ui.pages.assistant.detail.GalaxyReviewPage
-import me.rerere.rikkahub.ui.pages.software.SoftwareRouteTheme
-import me.rerere.rikkahub.ui.theme.LocalDarkMode
+import me.rerere.rikkahub.ui.pages.software.visual.InfosetVisualTheme
+import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.ui.toast.rememberToasterState
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -52,6 +53,7 @@ class GalaxyPendingPrimaryLayoutTest {
         val atoms = koin.get<AtomicMemoryRepository>()
         val galaxies = koin.get<MemoryGalaxyRepository>()
         val archive = koin.get<ConversationRepository>()
+        val homeRepo = koin.get<DaddyHomeRepository>()
         val prior = runBlocking { store.awaitLoaded() }
         val owner = Assistant(name = "待审布局合成测试", enableMemory = true,
             atomizationModelEnabled = true, atomizationEnabled = true, useGlobalMemory = false)
@@ -109,6 +111,13 @@ class GalaxyPendingPrimaryLayoutTest {
                     outputDeferredIds = setOf(ids[3]),
                     batchTiming = ReviewBatchTiming(3, 231_000L, 77_000L),
                     reuseMissReasons = mapOf("changed" to 1, "route" to 1, "proof" to 1))
+                // Same run-scoped local capability that actual GalaxyReviews.start grants.
+                // No model is enqueued; revoke this unique fixture grant during cleanup.
+                run = p.run
+                homeRepo.grant(DaddyCapability.MEMORY_WRITE, "GALAXY_REVIEW", p.run,
+                    expiresAt = System.currentTimeMillis() + 300_000L)
+                assertNotNull(db.daddyHomeDao().findActiveGrant(DADDY_ACTOR_ID, DaddyCapability.MEMORY_WRITE.name,
+                    "GALAXY_REVIEW", p.run, System.currentTimeMillis()))
                 shown.save(p)
                 val initial = authorizedFullReviewCandidates(shown, p, library, owner.id, store, db, atoms, archive)
                 assertEquals("All exact source-backed notes are authorized before revocation", ids.take(3).toSet(), initial.noteIds)
@@ -123,13 +132,14 @@ class GalaxyPendingPrimaryLayoutTest {
             val suffix = if (narrow) "large-font" else "normal"
             compose.setContent {
                 val d = LocalDensity.current
-                CompositionLocalProvider(LocalDensity provides Density(d.density, if (narrow) 1.6f else 1f),
-                    LocalDarkMode provides true) {
-                    SoftwareRouteTheme(enabled = true, observation = false, bold = false) {
+                CompositionLocalProvider(LocalDensity provides Density(d.density, if (narrow) 1.6f else 1f)) {
+                    InfosetVisualTheme(night = true) {
                         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
                             contentAlignment = Alignment.TopCenter) {
                             Box((if (narrow) Modifier.width(310.dp) else Modifier.fillMaxWidth()).fillMaxHeight()) {
-                                GalaxyReviewPage(source, listOf(source), owner, "", false, {}, {}, {})
+                                CompositionLocalProvider(LocalToaster provides rememberToasterState()) {
+                                    GalaxyReviewPage(source, listOf(source), owner, "", false, {}, {}, {})
+                                }
                             }
                         }
                     }
@@ -221,6 +231,7 @@ class GalaxyPendingPrimaryLayoutTest {
             runBlocking {
                 try {
                     session?.let { s -> if (run != null && s.read()?.run == run) s.clear(requireNotNull(run)) }
+                    run?.let { homeRepo.revoke(DaddyCapability.MEMORY_WRITE, "GALAXY_REVIEW", it) }
                     archive.getConversationById(window.id)?.let { archive.deleteConversation(it) }
                     atoms.deleteAll(library)
                     galaxies.deleteAll(library)
