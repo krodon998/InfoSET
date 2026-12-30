@@ -213,8 +213,11 @@ class GalaxyPendingPrimaryLayoutTest {
             val uncertain = progression.copy(uncertainWork = ReviewUncertainWork.MODEL_DISPATCH)
             shown.save(uncertain)
             compose.waitUntil(15_000) {
-                compose.onAllNodes(hasTestTag("memory.review.warning") and hasText("上一批待处理", substring = true))
+                val warning = compose.onAllNodes(hasTestTag("memory.review.warning") and hasText("上一批待处理", substring = true))
                     .fetchSemanticsNodes().isNotEmpty()
+                val fresh = compose.onAllNodes(hasTestTag("memory.review.select." + ids[0]) and isEnabled())
+                    .fetchSemanticsNodes().isNotEmpty()
+                warning && fresh
             }
             // Completed first-page selection is disjoint from the unresolved
             // fourth page. It stays actionable even though no replay is allowed.

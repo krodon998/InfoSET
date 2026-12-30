@@ -1090,7 +1090,19 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
     var pendingDelete by remember(session) { mutableStateOf<StarReview?>(null) }
     var deleteTarget by remember(session) { mutableStateOf<String?>(null) }
     var priorCandidates by remember(session) { mutableStateOf<List<StarReview>>(emptyList()) }
-    LaunchedEffect(changes) {
+    LaunchedEffect(changes, result != null) {
+        // A fresh proof is asynchronous. Its temporary empty projection is not
+        // an actual revoked proposal. Keep local selection/draft intent until
+        // the newly authorized candidates arrive; never keep an old confirmation
+        // open while proof is absent. Actions remain gated by result != null
+        // and the current locallyActionable checks.
+        if (result == null) {
+            editingProposal = null
+            pendingDelete = null
+            deleteTarget = null
+            confirmSelection = null
+            return@LaunchedEffect
+        }
         // Do not carry edits or selections onto a changed/invalidated source proposal.
         drafts = drafts.filterKeys { it in changes }
         chosen = chosen.intersect(changes.filter { it in priorCandidates }.mapTo(hashSetOf()) { it.atom.id })
