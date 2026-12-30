@@ -53,6 +53,7 @@ class V1252SemanticDispositionJourneyTest {
         Input("我喜欢薄荷茶", "我喜欢薄荷茶"),
         Input("我喜欢薄荷茶", "我喜欢薄荷茶", assistant = true),
         Input("收到", "收到", state = MemoryAtomState.DORMANT),
+        Input("我喜欢蓝色星图", "我喜欢蓝色星图"),
     )
 
     @Test(timeout = 120_000)
@@ -85,7 +86,7 @@ class V1252SemanticDispositionJourneyTest {
                 sourceRef = ref, sourceExcerpt = "${if (input.assistant) actor.name else "隐"}：「${input.original}」",
                 createdAt = 1L, updatedAt = 1L).also { atom ->
                 atoms.insertRevision(AtomRevision(atom, setOf(AtomicMemoryRepository.CHAT_SOURCE to ref)))
-                assertTrue(assignReviewFixture(koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>(), galaxies, library, actor.id.toString(), atom.id, if (index % 2 == 0) galaxy.id else other.id, "semantic-journey-fixture"))
+                if (index != 11) assertTrue(assignReviewFixture(koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>(), galaxies, library, actor.id.toString(), atom.id, if (index % 2 == 0) galaxy.id else other.id, "semantic-journey-fixture"))
             }
         }
         suspend fun waitFor(condition: () -> Boolean) = withTimeout(35_000) {
@@ -101,6 +102,8 @@ class V1252SemanticDispositionJourneyTest {
             val legitimateDonors = setOf(rows[1].id, rows[3].id, rows[10].id)
             assertTrue("No unrelated atom may be removed", legitimateDonors.containsAll(retired))
             assertEquals(1, report.retired)
+            assertEquals(1, report.placed)
+            assertTrue(rows[11].id in memberships)
             assertEquals(2, report.merged)
             assertEquals(1, report.rewritten)
             assertEquals(legitimateDonors, retired)
@@ -133,13 +136,13 @@ class V1252SemanticDispositionJourneyTest {
                 put("libraryActiveUnique", liveIds.size); put("pendingActiveAtoms", pendingActive.size)
                 put("protectedPinnedActive", after.values.count { it.atom.state == MemoryAtomState.ACTIVE && it.atom.pinned })
                 put("retiredByDeleteAction", report.retired); put("posts", server.posts.get())
-                put("requested", report.startBreakdown.requested); put("admitted", report.frozenMembers.size)
+                put("requested", report.startBreakdown.requested); put("admitted", report.startBreakdown.requested - report.startBreakdown.excluded - report.unverifiableOriginals - report.legacyLocatorOnlyCount)
                 put("unverifiableOriginals", report.unverifiableOriginals)
                 put("protected", report.startBreakdown.protectedCount)
                 put("verified", report.verified.size)
                 put("unresolved", report.notes.size)
                 put("authorizedFullLibrary", report.wholeLibrary)
-                put("seededDrift", 0)
+                put("seededPreviouslyAssignedDrift", 0); put("newUnclassified", 1); put("firstHomeAssigned", report.placed)
                 put("remainingDrift", after.values.count { it.atom.state != MemoryAtomState.TOMBSTONED && it.atom.id !in memberships })
                 put("sourceBeforeAfter", buildJsonArray { rows.forEach { row ->
                     add(buildJsonObject {
@@ -160,6 +163,9 @@ class V1252SemanticDispositionJourneyTest {
             meter.configure { it.copy(enabled = false, paused = false, prices = emptyMap()) }
             val galaxy = galaxies.create(library, "合成语义核验", "semantic-journey-fixture")
             val other = galaxies.create(library, "合成第二星系", "semantic-journey-fixture")
+            // These synthetic existing galaxies are already past their manual hold.
+            val galaxyDao = koin.get<me.rerere.rikkahub.data.db.AppDatabase>().memoryGalaxyDao()
+            for (g in listOf(galaxy, other)) galaxyDao.upsertGalaxy(requireNotNull(galaxyDao.getGalaxy(g.id)).copy(manualHoldUntil = null))
             val rows = fixture(galaxy, other)
             val missing = rows.first().copy(id = UUID.randomUUID().toString(), statement = "原话缺失的合成记录",
                 sourceRef = AtomicMemoryRepository.chatSourceRef(Uuid.random().toString(), Uuid.random().toString()))
@@ -168,16 +174,24 @@ class V1252SemanticDispositionJourneyTest {
             val pinned = rows.first().copy(id = UUID.randomUUID().toString(), pinned = true, statement = "固定的合成观测记录")
             atoms.insertRevision(AtomRevision(pinned, setOf(AtomicMemoryRepository.CHAT_SOURCE to requireNotNull(pinned.sourceRef))))
             assertTrue(assignReviewFixture(koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>(), galaxies, library, actor.id.toString(), pinned.id, galaxy.id, "semantic-journey-fixture"))
+            val manual = koin.get<me.rerere.rikkahub.data.memory.MemoryAtomEditService>().createManual(library, actor.id.toString(),
+                "合成手写：观测册存放在第二格抽屉", null, "用户本人手写的本地来源", other.id,
+                requireNotNull(galaxyDao.getGalaxy(other.id)).revision, koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>())
+            val manualBefore = atoms.revision(library, manual.id)
+            val privateRow = rows.first().copy(id = UUID.randomUUID().toString(), statement = "私密日记")
+            atoms.insertRevision(AtomRevision(privateRow, setOf(AtomicMemoryRepository.CHAT_SOURCE to requireNotNull(privateRow.sourceRef))))
+            assertTrue(assignReviewFixture(koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>(), galaxies, library, actor.id.toString(), privateRow.id, galaxy.id, "semantic-journey-fixture"))
             val before = rows.associate { it.id to atoms.revision(library, it.id) }
             val catalogue = galaxies.observeAll(library).first()
             val reviews = GalaxyReviews(context, actor.id, library, galaxy.id)
             session = reviews
-            reviews.start(catalogue.single { it.id == galaxy.id }, rows + missing + pinned, 0, Int.MAX_VALUE, emptyList(), emptySet(),
+            reviews.start(catalogue.single { it.id == galaxy.id }, rows + listOf(missing, pinned, manual, privateRow), 0, Int.MAX_VALUE, emptyList(), emptySet(),
                 home, allowDelete = true, full = true, catalog = catalogue, evidence = atoms.ledgerSourceEdges(library), wholeLibrary = true)
             val initial = requireNotNull(reviews.read())
             val seededHomes = galaxies.observeAll(library).first().filter { it.status == "ACTIVE" }.flatMap { it.atomIds }.toSet()
-            assertTrue(atoms.getAtoms(library).filter { it.state != MemoryAtomState.TOMBSTONED }.all { it.id in seededHomes })
-            assertEquals(rows.size, initial.ids.size)
+            assertEquals(setOf(rows[11].id), atoms.getAtoms(library).filter { it.state != MemoryAtomState.TOMBSTONED && it.id !in seededHomes }.map { it.id }.toSet())
+            assertEquals(rows.size + 1, initial.ids.size)
+            assertEquals(1, initial.startBreakdown.unauthorized)
             assertEquals(1, initial.startBreakdown.protectedCount)
             assertEquals(1, initial.unverifiableOriginals)
             assertEquals(mapOf("原会话不存在" to 1), initial.originalFailureReasons)
@@ -188,6 +202,8 @@ class V1252SemanticDispositionJourneyTest {
             waitFor { reviews.read()?.let { it.paused && it.completed == 1 } == true }
             val report = requireNotNull(reviews.read())
             verify(rows, before, report)
+            assertTrue(manual.id in report.verified)
+            assertEquals(manualBefore, atoms.revision(library, manual.id))
             val authorized = authorizedFullReviewCandidates(reviews, report, library, actor.id, store,
                 koin.get<me.rerere.rikkahub.data.db.AppDatabase>(), atoms, chats)
             assertTrue(authorized.noteIds.containsAll(report.notes.map { it.id }))
@@ -234,8 +250,11 @@ class V1252SemanticDispositionJourneyTest {
                     val user = Json.parseToJsonElement(bytes.decodeToString()).jsonObject.getValue("messages").jsonArray
                         .map { it.jsonObject }.last { it["role"] == JsonPrimitive("user") }.getValue("content")
                     val text = if (user is JsonPrimitive) user.content else user.jsonArray.first().jsonObject.getValue("text").jsonPrimitive.content
-                    val stars = Json.parseToJsonElement(text).jsonObject.getValue("stars").jsonArray.map { it.jsonObject }
-                    check(stars.size == cases.size && stars.none { it.getValue("text").jsonPrimitive.content in setOf("固定的合成观测记录", "原话缺失的合成记录") })
+                    val inputEnvelope = Json.parseToJsonElement(text).jsonObject
+                    val stars = inputEnvelope.getValue("stars").jsonArray.map { it.jsonObject }
+                    val destination = inputEnvelope.getValue("destinations").jsonArray.single { it.jsonObject.getValue("name").jsonPrimitive.content == "合成第二星系" }.jsonObject.getValue("i")
+                    check(stars.size == cases.size + 1 && stars.none { it.getValue("text").jsonPrimitive.content in setOf("固定的合成观测记录", "原话缺失的合成记录", "私密日记") })
+                    check(stars.single { it.getValue("text").jsonPrimitive.content.startsWith("合成手写") }.getValue("source_kind").jsonPrimitive.content == "local_authored_note")
                     fun n(i: Int) = stars.single { it.getValue("text").jsonPrimitive.content == cases[i].statement }.getValue("n")
                     val actions = buildJsonArray {
                         fun pair(a: Int, b: Int, summary: String, kind: String) = add(buildJsonObject {
@@ -249,8 +268,9 @@ class V1252SemanticDispositionJourneyTest {
                         add(buildJsonObject { put("n", n(6)); put("rewrite", "我喜欢看星星") })
                         add(buildJsonObject { put("n", n(7)); put("retire_reason", "合成错误删除提议" ) })
                         add(buildJsonObject { put("n", n(10)); put("retire_reason", "完整原话只是收到，无长期独立信息" ) })
+                        add(buildJsonObject { put("n", n(11)); put("assign", destination) })
                     }
-                    val used = ((0..7).toList() + 10).mapTo(hashSetOf()) { n(it) }
+                    val used = ((0..7).toList() + listOf(10,11)).mapTo(hashSetOf()) { n(it) }
                     val answer = buildJsonObject {
                         put("changes", actions); put("ledger", JsonArray(emptyList()))
                         put("kept", buildJsonArray { stars.filterNot { it.getValue("n") in used }.forEach { star ->

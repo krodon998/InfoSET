@@ -521,7 +521,7 @@ internal fun MemoryAtom.reviewable() = state != MemoryAtomState.TOMBSTONED &&
     extractableMemory(statement + tags.joinToString() + topic.orEmpty())
 
 internal fun StarReview.note() = ReviewNote(atom.id, atom.updatedAt, move?.id, move?.revision,
-    tags, merge?.id, merge?.updatedAt, rewrite, retireReason, mergeSummary, mergeKind, donors.associate { it.id to it.updatedAt }, moveFrom?.id, moveFrom?.revision, splitPieces = splitPieces, unverifiedSynthesis = unverifiedSynthesis)
+    tags, merge?.id, merge?.updatedAt, rewrite, retireReason, mergeSummary, mergeKind, donors.associate { it.id to it.updatedAt }, moveFrom?.id, moveFrom?.revision, splitPieces = splitPieces, unverifiedSynthesis = unverifiedSynthesis, firstHome = firstHome)
 
 internal fun ReviewNote.restore(atoms: Map<String, MemoryAtom>, rows: Map<String, MemoryGalaxy>): StarReview? {
     val a = atoms[id]?.takeIf { it.updatedAt == version && it.reviewable() } ?: return null
@@ -537,9 +537,10 @@ internal fun ReviewNote.restore(atoms: Map<String, MemoryAtom>, rows: Map<String
             !extractableMemory(mergeSummary) || mergeKind !in setOf("theme", "evolution") ||
             dest != null || tags != null || rewrite != null || retireReason != null || splitPieces.isNotEmpty())) return null
     if (!unverifiedSynthesis && mergeSummary != null && (other == null || groupSynthesisText(a, listOf(other) + extras, mergeSummary, mergeKind) == null)) return null
+    if (firstHome && (dest == null || moveFromId != null || merge != null || tags != null || rewrite != null || retireReason != null || splitPieces.isNotEmpty())) return null
     val from = moveFromId?.let { rows[it]?.takeIf { g -> g.revision == moveFromRevision && a.id in g.atomIds &&
         g.status == "ACTIVE" && g.lockLevel != "FIXED" } ?: return null }
-    return StarReview(a, dest, tags, other, rewrite, retireReason, mergeSummary, mergeKind, extras, from, splitPieces = splitPieces, unverifiedSynthesis = unverifiedSynthesis)
+    return StarReview(a, dest, tags, other, rewrite, retireReason, mergeSummary, mergeKind, extras, from, splitPieces = splitPieces, unverifiedSynthesis = unverifiedSynthesis, firstHome = firstHome)
 }
 
 /** Called in the same Room transaction as merge(), from automatic and explicit-human
@@ -555,6 +556,10 @@ internal suspend fun ReviewProgress.afterSynthesis(
     val newMembers = frozenMembers.toMutableMap()
     val sources = atoms.sourcesOf(library, anchor.id).toSet()
     val mergedAnchor = requireNotNull(atoms.getAtom(library, anchor.id))
+    check(mergedAnchor.state == anchor.state) { "统合不得改变记忆温度" }
+    val expectedHomes = (listOf(anchor) + donors).flatMapTo(hashSetOf()) { frozenMembers[it.id].orEmpty() }
+    val actualHomes = service.memberships(library, anchor.id).mapTo(hashSetOf()) { it.galaxyId }
+    check(actualHomes.containsAll(expectedHomes)) { "统合须保留所有原归属" }
     val rebound = session.liveSources(listOf(mergedAnchor), mapOf(anchor.id to sources), justMerged = setOf(anchor.id))
     check(rebound[anchor.id] != null) { "统合来源已变化" }
     for (id in (listOf(anchor.id) + linkedIds).distinct()) {
@@ -1021,7 +1026,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
             if (!p.ownsReviewMember(id, memberships[id].orEmpty()) || id in excluded) return@filterTo false
             val atom = ledgerAtoms[id] ?: return@filterTo false
             if (p.fullReview && (originals[id] == null || originals[id] != p.originalStamps[id])) return@filterTo false
-            atom.state == MemoryAtomState.ACTIVE && atom.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE &&
+            atom.state != MemoryAtomState.TOMBSTONED && atom.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE &&
                 atom.negativeFeedbackCount == 0 && atom.reviewable() && !privacy.personal(atom) &&
                 ((!p.fullReview && p.changes.any { it.atomId == id && it.undo == null }) ||
                     (atom.updatedAt == p.versions[id] && p.stamps[id]?.let { stamp ->
@@ -1193,7 +1198,9 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                 val evaluated = withTimeout(240_000L) {
                     auditGalaxy(runtime, store, owner, row, disclosed, remaining, reference,
                         ledger, injection, wholeLibrary = p.wholeLibrary, keptReasons = kept.takeIf { p.fullReview }, disclosedTransfers = p.transferCatalog != null,
-                        modelEvidence = modelEvidence.takeIf { route != null }, recoveredEvidence = wireEvidence, evidenceClocks = wireClocks, beforeDispatch = {
+                        modelEvidence = modelEvidence.takeIf { route != null }, recoveredEvidence = wireEvidence, evidenceClocks = wireClocks,
+                        firstHomeIds = if (p.fullReview && p.wholeLibrary) remaining.filter { p.frozenMembers[it.id] == emptySet<String>() && memberships[it.id].orEmpty().isEmpty() }.mapTo(hashSetOf()) { it.id } else emptySet(),
+                        beforeDispatch = {
                             if (p.fullReview) {
                                 // FULL context/lineage is derived from this authorized batch alone.
                                 // No DB transaction is held across the model request.
@@ -1265,7 +1272,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
             result = try {
                 if (note.destination == null) db.withTransaction { act(result, note) } else {
                     val (after, increments) = db.withTransaction {
-                        val ids = listOf(note.moveFromId ?: source, note.destination).distinct()
+                        val ids = (listOfNotNull(note.destination) + if (note.firstHome) emptyList() else listOf(note.moveFromId ?: source)).distinct()
                         val dao = db.memoryGalaxyDao()
                         val before = ids.associateWith { requireNotNull(dao.getGalaxy(it)).revision }
                         val applied = act(result, note)
@@ -1408,7 +1415,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
             note.retireReason != null -> "retire"
             note.rewrite != null -> "rewrite"
             note.merge != null -> "merge"
-            note.destination != null -> "move"
+            note.destination != null -> if (note.firstHome) "assign" else "move"
             note.tags != null -> "retag"
             else -> null
         }
@@ -1463,6 +1470,23 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
             note.destination != null -> {
                 val dest = rows[note.destination]?.takeIf { it.status == "ACTIVE" && it.lockLevel != "FIXED" &&
                     it.revision == note.destinationVersion && !guard.sensitive(it.name) && p.allowsTransferTarget(it.id, it.name) } ?: return skip()
+                if (note.firstHome) {
+                    if (!p.fullReview || !p.wholeLibrary || p.frozenMembers[a.id] != emptySet<String>() ||
+                        members.getValue(a.id).isNotEmpty() || note.moveFromId != null ||
+                        (dest.manualHoldUntil ?: 0L) > System.currentTimeMillis()) return ask()
+                    val undoProofs = reviewHistoryProofs(session, atoms, library, listOf(a))
+                    check(a.id in undoProofs)
+                    val receipt = merge.editReviewSelection(library, listOf(a.id)) {
+                        // Reuse native automatic assignment, including its manual-removal safeguard.
+                        service.assign(library, UniverseActor.Auto(DADDY_ACTOR_ID, "consolidation"), listOf(a.id), dest.id,
+                            expectedRevision = dest.revision, reason = "整库复核首次归类")
+                        check(service.memberships(library, a.id).any { it.galaxyId == dest.id })
+                    }
+                    return p.affectedBy(listOf(dest.id)).copy(placed = p.placed + 1, receipts = p.receipts + receipt,
+                        changes = listOf(ReviewChange(a.id, "归入「" + dest.name.take(18) + "」", receipt,
+                            operation = "memory_atom_batch", priorProofs = undoProofs)) + p.changes)
+                        .afterOwnMutation(a, originalEdges, atoms, service, library, session)
+                }
                 val from = rows[note.moveFromId ?: source]?.takeIf { g -> g.id in members.getValue(a.id) && g.id != dest.id &&
                     (g.id == source || p.wholeLibrary && p.transferCatalog?.get(g.id) == g.name) &&
                     (note.moveFromRevision == null || note.moveFromRevision == g.revision) && g.status == "ACTIVE" &&

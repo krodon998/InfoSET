@@ -24,6 +24,7 @@ internal data class ReviewNote(
     // A structurally valid suggestion that failed local semantic verification.
     // It is not an executable plan or a conclusion until explicitly rewritten.
     val unverifiedSynthesis: Boolean = false,
+    val firstHome: Boolean = false,
 ) {
     val allIds: List<String> get() = listOfNotNull(id, merge) + extraDonors.keys
     fun retentionKey(): String = me.rerere.rikkahub.data.ai.memoryStamp(kotlinx.serialization.json.Json.encodeToString(serializer(), this))
@@ -301,7 +302,7 @@ internal data class ReviewProgress(
             rewritten = if (item.action == "已改写" || "rewrite" in item.compoundActions) (rewritten - 1).coerceAtLeast(0) else rewritten,
             retired = if (item.action == "已移除") (retired - 1).coerceAtLeast(0) else retired,
             tagged = if (item.action == "已更新标签" || "retag" in item.compoundActions) (tagged - 1).coerceAtLeast(0) else tagged,
-            placed = if (item.action.startsWith("移到「") || "move" in item.compoundActions) (placed - 1).coerceAtLeast(0) else placed,
+            placed = if (item.action.startsWith("移到「") || item.action.startsWith("归入「") || "move" in item.compoundActions) (placed - 1).coerceAtLeast(0) else placed,
             receipts = receipts + receipt,
             changes = changes.map { if (it == item) it.copy(undo = receipt) else it },
         )

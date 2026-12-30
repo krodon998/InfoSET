@@ -66,6 +66,8 @@ internal suspend fun authorizedFullReviewCandidates(session: GalaxyReviews, prog
     val valid = eligible.filter { proven[it.id] != null && proven[it.id] == live.originalStamps[it.id] }.associateBy { it.id }
     val notes = pending.filter { note ->
         note.allIds.distinct() == note.allIds && note.allIds.all(valid::containsKey) &&
+            (!note.firstHome || (live.wholeLibrary && live.frozenMembers[note.id] == emptySet<String>() &&
+                homes[note.id].orEmpty().isEmpty() && note.moveFromId == null && note.destination != null)) &&
             (note.merge == null || sameVerifiedAuthor(note.allIds.map(valid::getValue), claims)) &&
             note.destination?.let { id ->
                 galaxies[id]?.let { it.status == "ACTIVE" && it.lockLevel != "FIXED" &&

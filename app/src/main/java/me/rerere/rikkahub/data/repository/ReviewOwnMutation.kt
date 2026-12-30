@@ -33,7 +33,7 @@ internal suspend fun ReviewProgress.afterOwnMutation(
         )
     }
     val liveSources = atoms.sourcesOf(library, id).toSet()
-    check(current.state == MemoryAtomState.ACTIVE && current.sourceKind == before.sourceKind &&
+    check(current.state == before.state && current.state != MemoryAtomState.TOMBSTONED && current.sourceKind == before.sourceKind &&
         current.sourceRef == before.sourceRef && current.sourceExcerpt == before.sourceExcerpt &&
         liveSources == beforeSources) { "整理来源链接已变化" }
     // An earlier verified merge can have a capped display excerpt; allow only that
@@ -41,6 +41,7 @@ internal suspend fun ReviewProgress.afterOwnMutation(
     val rebound = requireNotNull(session.liveSources(listOf(current), mapOf(id to liveSources),
         justMerged = setOf(id))[id]) { "整理原话核对失败" }
     val members = service.memberships(library, id).map { it.galaxyId }.toSet()
+    check(frozenMembers[id].isNullOrEmpty() || members.isNotEmpty()) { "整理不得让已有归属的原子成为漂流星" }
     val stamp = reviewIdentity(current, source, members, liveSources).stamp
     return copy(
         versions = versions + (id to current.updatedAt),

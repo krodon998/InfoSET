@@ -1094,7 +1094,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
     val submissionReady = pickedOriginals.zip(picked).all { (original, edited) -> unverifiedSynthesisReady(original, edited) } &&
         (pickedOriginals.none { it.unverifiedSynthesis } || pickedOriginals.size == 1)
     editingProposal?.takeIf { it in changes }?.let { proposal ->
-        val destinations = rows.filter { it.memoryId == library && it.id != (proposal.moveFrom?.id ?: source.id) &&
+        val destinations = rows.filter { it.memoryId == library && (proposal.firstHome || it.id != (proposal.moveFrom?.id ?: source.id)) &&
             p?.allowsTransferTarget(it.id, it.name) != false &&
             it.status == "ACTIVE" && it.lockLevel != "FIXED" }.distinctBy { it.id }
         val validMove = editMove?.let { dest -> destinations.any { it.id == dest.id && it.revision == dest.revision } } == true
@@ -1274,6 +1274,19 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                                     proposal.rewrite != null -> {
                                         receipt = merge.reviewAtomEdit(library, atom, edit, rewrite = proposal.rewrite)
                                     }
+                                    proposal.firstHome && proposal.move != null -> {
+                                        val dest = proposal.move
+                                        check(live.fullReview && live.wholeLibrary && live.frozenMembers[atom.id] == emptySet<String>() &&
+                                            memberships.getValue(atom.id).isEmpty() && proposal.moveFrom == null && originalNote.firstHome)
+                                        check(live.allowsTransferTarget(dest.id, dest.name) && !guard.sensitive(dest.name))
+                                        historyProofs = reviewHistoryProofs(session, repository, library, listOf(atom))
+                                        check(atom.id in historyProofs)
+                                        receipt = merge.editReviewSelection(library, listOf(atom.id)) {
+                                            service.assign(library, UniverseActor.User, listOf(atom.id), dest.id,
+                                                expectedRevision = expected.getValue(dest.id), reason = "已确认的首次归类")
+                                            check(service.memberships(library, atom.id).any { it.galaxyId == dest.id })
+                                        }
+                                    }
                                     proposal.move != null -> {
                                         val from = proposal.moveFrom ?: source
                                         val dest = proposal.move
@@ -1328,7 +1341,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                                 if (!compound && proposal.move != null && receipt != null) {
                                     val moveReceipt = requireNotNull(receipt)
                                     next = next.copy(placed = next.placed + 1, receipts = next.receipts + moveReceipt,
-                                        changes = listOf(ReviewChange(atom.id, "移到「${proposal.move.name.take(18)}」", moveReceipt,
+                                        changes = listOf(ReviewChange(atom.id, (if (proposal.firstHome) "归入「" else "移到「") + "${proposal.move.name.take(18)}」", moveReceipt,
                                             operation = "memory_atom_batch", priorProofs = historyProofs)) + next.changes)
                                 }
                                 if (isSingleEdit) {
