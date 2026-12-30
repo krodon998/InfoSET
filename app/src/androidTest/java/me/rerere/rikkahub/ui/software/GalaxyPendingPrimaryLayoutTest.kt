@@ -22,8 +22,6 @@ import kotlinx.coroutines.runBlocking
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.AppDatabase
-import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
-import me.rerere.rikkahub.data.memory.universe.UniverseActor
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MemoryAtom
@@ -53,7 +51,6 @@ class GalaxyPendingPrimaryLayoutTest {
         val db = koin.get<AppDatabase>()
         val atoms = koin.get<AtomicMemoryRepository>()
         val galaxies = koin.get<MemoryGalaxyRepository>()
-        val service = koin.get<MemoryGalaxyService>()
         val archive = koin.get<ConversationRepository>()
         val prior = runBlocking { store.awaitLoaded() }
         val owner = Assistant(name = "待审布局合成测试", enableMemory = true,
@@ -72,16 +69,17 @@ class GalaxyPendingPrimaryLayoutTest {
         var run: String? = null
         try {
             val source = runBlocking {
-                store.update { it.copy(assistantId = owner.id, assistants = it.assistants + owner) }
+                store.update { it.copy(assistants = it.assistants + owner) }
                 archive.insertConversation(window)
                 val home = galaxies.create(library, "当前关注", "合成布局")
                 messages.forEachIndexed { i, msg ->
                     val ref = AtomicMemoryRepository.chatSourceRef(window.id.toString(), msg.id.toString())
-                    val statement = if (i == 0) "蓝莓和红茶的饮食偏好" else msg.toText()
+                    val statement = msg.toText()
                     val atom = MemoryAtom(ids[i], library, statement, sourceKind = "CHAT", sourceRef = ref,
                         sourceExcerpt = msg.toText(), createdAt = 1, updatedAt = 1)
                     atoms.insertRevision(AtomRevision(atom, setOf("CHAT" to ref)))
-                    service.assign(library, UniverseActor.User, listOf(ids[i]), home.id, reason = "synthetic")
+                    assertTrue("Real fixture membership assignment", assignReviewFixture(koin.get(), galaxies, library,
+                        owner.id.toString(), ids[i], home.id, "synthetic"))
                 }
                 galaxies.observeAll(library).first().single { it.id == home.id }
             }
@@ -90,6 +88,7 @@ class GalaxyPendingPrimaryLayoutTest {
             val progression = runBlocking {
                 val revisions = ids.associateWith { atoms.revision(library, it) }
                 val proof = shown.liveSources(revisions.values.map { it.atom }, revisions.mapValues { it.value.sources })
+                assertEquals("Each fixture original must have a live source proof", ids.toSet(), proof.keys)
                 val versions = revisions.mapValues { it.value.atom.updatedAt }
                 val notes = listOf(
                     ReviewNote(ids[0], versions.getValue(ids[0]), splitPieces = listOf(
@@ -111,6 +110,8 @@ class GalaxyPendingPrimaryLayoutTest {
                     batchTiming = ReviewBatchTiming(3, 231_000L, 77_000L),
                     reuseMissReasons = mapOf("changed" to 1, "route" to 1, "proof" to 1))
                 shown.save(p)
+                val initial = authorizedFullReviewCandidates(shown, p, library, owner.id, store, db, atoms, archive)
+                assertEquals("All exact source-backed notes are authorized before revocation", ids.take(3).toSet(), initial.noteIds)
                 val changed = messages.toMutableList()
                 changed[2] = changed[2].copy(hiddenSegments = setOf("synthetic revoked segment"))
                 archive.updateConversation(window.updateCurrentMessages(changed))
@@ -159,13 +160,15 @@ class GalaxyPendingPrimaryLayoutTest {
             compose.onNodeWithTag("memory.review.warning").assertTextContains("1 条建议已失效", substring = true)
             compose.onNodeWithTag("memory.review.failure").assertDoesNotExist()
             compose.onNodeWithTag("memory.review.reuseReceipt").assertDoesNotExist()
-            val first = compose.onNodeWithTag("memory.review.pending." + ids[0])
+            val first = compose.onNodeWithTag("memory.review.select." + ids[0])
             first.assertIsDisplayed()
-            compose.onNodeWithText("蓝莓和红茶的饮食偏好").assertIsDisplayed()
+            compose.onNodeWithText("喜欢蓝莓 · 原话：我喜欢蓝莓", substring = true).assertIsDisplayed()
             compose.onNodeWithText(messages[0].toText()).assertIsDisplayed()
             compose.onNodeWithTag("memory.review.continue").assertIsDisplayed().assertIsEnabled().assertTextContains("继续")
             compose.onNodeWithText("已暂停，进度已保存", substring = true).assertIsDisplayed()
             compose.onNodeWithTag("memory.review.submit").assertIsDisplayed().assertIsNotEnabled()
+            compose.onNodeWithTag("memory.review.details.open").assertContentDescriptionEquals("整理详情")
+            compose.onNodeWithTag("memory.review.selectAll").assertContentDescriptionEquals("全选")
             captureJourneyWindow("v1258-review-pending-after-$suffix.png")
 
             // Detail modal retains the full error and receipts, never crowding
@@ -181,8 +184,15 @@ class GalaxyPendingPrimaryLayoutTest {
             compose.onNodeWithText("收起详情").performClick()
             compose.onNodeWithTag("memory.review.details.page").assertDoesNotExist()
 
+            listNode.performScrollToNode(hasTestTag("memory.review.delete." + ids[0]))
+            compose.onNodeWithTag("memory.review.delete." + ids[0]).assertIsDisplayed().assertIsEnabled()
+                .assertContentDescriptionEquals("删除记忆")
+            compose.onNodeWithTag("memory.review.retain." + ids[0]).assertIsDisplayed().assertIsEnabled()
+                .assertContentDescriptionEquals("保留原条")
+            listNode.performScrollToNode(hasTestTag("memory.review.select." + ids[0]))
             first.performTouchInput { click(Offset(width * .08f, center.y)) }
-            compose.onNodeWithTag("memory.review.submit").assertIsEnabled().performTouchInput { click() }
+            compose.onNodeWithTag("memory.review.submit").assertContentDescriptionEquals("提交")
+                .assertTextContains("1").assertIsEnabled().performTouchInput { click() }
             compose.onNodeWithText("提交拆分候选？").assertIsDisplayed()
             captureJourneyWindow("v1258-review-pending-submit-$suffix.png")
             compose.onNodeWithText("取消").performClick()
@@ -193,10 +203,13 @@ class GalaxyPendingPrimaryLayoutTest {
             val uncertain = progression.copy(uncertainWork = ReviewUncertainWork.MODEL_DISPATCH)
             shown.save(uncertain)
             compose.waitUntil(15_000) {
-                compose.onAllNodes(hasTestTag("memory.review.continue") and hasText("继续") and isEnabled())
+                compose.onAllNodes(hasTestTag("memory.review.warning") and hasText("上一批待处理", substring = true))
                     .fetchSemanticsNodes().isNotEmpty()
             }
-            compose.onNodeWithTag("memory.review.submit").assertIsNotEnabled()
+            // Completed first-page selection is disjoint from the unresolved
+            // fourth page. It stays actionable even though no replay is allowed.
+            compose.onNodeWithTag("memory.review.submit").assertIsEnabled().assertTextContains("1")
+            captureJourneyWindow("v1258-review-pending-selected-paused-$suffix.png")
             compose.onNodeWithTag("memory.review.continue").performTouchInput { click() }
             compose.onNodeWithText("继续整理？").assertIsDisplayed()
             compose.onNodeWithText("上一批可能已收费。继续会重试这一批，可能再次收费。已完成的进度不变。").assertIsDisplayed()
