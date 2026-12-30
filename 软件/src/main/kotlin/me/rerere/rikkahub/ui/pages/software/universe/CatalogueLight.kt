@@ -115,7 +115,7 @@ internal class CatalogueLight(
                 val dot = (radius / 96f).coerceIn(.58f, 1.85f * scope.density)
                 if (populated) {
                     val clock = if (cheap || dormant) 0f else seconds
-                    for (band in FocusedGalaxyLight.discBands) {
+                    for (band in 0 until FocusedGalaxyLight.discBandCount) {
                         if (cheap && band == 6) continue
                         val stars = FocusedGalaxyLight.discPopulation(band)
                         val spin = FocusedGalaxyLight.dustDrift(clock, band)

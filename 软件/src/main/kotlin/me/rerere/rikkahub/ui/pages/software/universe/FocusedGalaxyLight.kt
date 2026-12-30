@@ -117,7 +117,7 @@ internal class FocusedGalaxyLight(
         val oz = camera.targetZ
         val stride = if (economical) 5 else 1
         scope.drawIntoCanvas { canvas ->
-            for (band in discBands) {
+            for (band in 0 until discBandCount) {
                 if (economical && band == 6) continue
                 val xyz = discPopulation(band)
                 // Rotate the luminous populations within the inclined galaxy, not the
@@ -275,7 +275,8 @@ internal class FocusedGalaxyLight(
         }
         // The total sky and miniature record read these exact same normalized XYZ
         // populations. Distance may decimate samples; no second generator or shape.
-        internal val discBands get() = counts.indices
+        internal val discBandCount get() = counts.size
+        internal val discBands get() = 0 until discBandCount
         internal fun discPopulation(band: Int): FloatArray = populations[band]
         internal fun discWidth(band: Int): Float = widths[band]
 

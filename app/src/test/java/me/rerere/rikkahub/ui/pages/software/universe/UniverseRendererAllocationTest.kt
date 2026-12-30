@@ -34,6 +34,42 @@ class UniverseRendererAllocationTest {
         assertEquals("Allocated bytes in 120 warmed projection/hit frames", 0L, after - before)
     }
 
+    @Test
+    fun activeOverviewEventAnchorsAndFocusedStarsUsePrimitiveProjectionLoops() {
+        val base = scene(starCount = 256)
+        val eventIndices = intArrayOf(0, 128, 255, -1, 257)
+        val focus = base.copy(mode = UniverseSceneMode.FOCUSED, focusedGalaxyId = "g")
+        val bean = ManagementFactory.getThreadMXBean() as? ThreadMXBean
+        assumeTrue(bean != null && bean.isThreadAllocatedMemorySupported)
+        bean!!
+        if (!bean.isThreadAllocatedMemoryEnabled) bean.isThreadAllocatedMemoryEnabled = true
+        val threadId = Thread.currentThread().id
+        val eventHitIndex = HitIndex()
+        val overview = UniverseFrameProjector(base, eventHitIndex)
+        val focused = UniverseFrameProjector(focus, HitIndex())
+        // Warm and measure the actual reused array through both production routes.
+        fun frames() {
+            var frame = 0
+            while (frame < 120) {
+                overview.project(base, 1080f, 1920f, 144f, frame * .001f, .56f, 1f, 0f, 0f, 0f,
+                    phenomenaStarIndices = eventIndices)
+                focused.project(focus, 1080f, 1920f, 144f, frame * .001f, .56f, 1f, 0f, 0f, 0f)
+                frame++
+            }
+        }
+        repeat(40) { frames(); bean.getThreadAllocatedBytes(threadId) }
+        val before = bean.getThreadAllocatedBytes(threadId)
+        frames()
+        val after = bean.getThreadAllocatedBytes(threadId)
+        assertEquals("Allocated bytes in 120 warmed event/focus frame pairs", 0L, after - before)
+        val projected = overview.project(base, 1080f, 1920f, 144f, 0f, .56f, 1f, 0f, 0f, 0f,
+            phenomenaStarIndices = eventIndices)
+        assertEquals(listOf(0, 128, 255), projected.starVisible.indices.filter { projected.starVisible[it] != 0.toByte() })
+        assertEquals(-1, eventHitIndex.hitStar(projected.starX[128], projected.starY[128]))
+        val cleared = overview.project(base, 1080f, 1920f, 144f, 0f, .56f, 1f, 0f, 0f, 0f)
+        assertEquals(0, cleared.starVisible.count { it != 0.toByte() })
+    }
+
     private fun projectFrames(
         projector: UniverseFrameProjector,
         scene: Scene,
