@@ -173,7 +173,7 @@ class V1256ProviderPrivacyJourneyTest {
                                     assertEquals(status,cause.statusCode)
                                     assertEquals(when(status){429->"rate_limit_exceeded";403->"insufficient_permissions";else->null},cause.safeErrorCode)
                                     assertTrue(cause.message!!.contains("HTTP $status"))
-                                    assertTrue(cause.message!!.contains(when(status){
+                                    assertTrue("$route mode=$modeIndex HTTP $status safe message: ${cause.message}", cause.message!!.contains(when(status){
                                         400 -> "模型、处理档位和接口参数"
                                         401 -> "密钥、项目权限与模型权限"
                                         403 -> "api.responses.write"
@@ -237,8 +237,8 @@ class V1256ProviderPrivacyJourneyTest {
         ))
         var history=listOf(UIMessage.user("Synthetic original user request."),legacy,UIMessage.user("First covered turn."))
         fun addTurn(result:TextGenerationResult, text:String){
-            val durable=me.rerere.ai.util.json.encodeToString(UIMessage.serializer(),result.message)
-            val persisted=me.rerere.ai.util.json.decodeFromString(UIMessage.serializer(),durable)
+            val durable=Json.encodeToString(UIMessage.serializer(),result.message)
+            val persisted=Json.decodeFromString(UIMessage.serializer(),durable)
             history=history+persisted+UIMessage.user(text)
         }
         fun bodyContains(body:JsonObject, token:String)=body.toString().contains(token)

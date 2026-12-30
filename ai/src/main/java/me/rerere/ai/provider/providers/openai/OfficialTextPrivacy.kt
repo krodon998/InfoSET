@@ -77,7 +77,7 @@ internal fun Response.officialTextHttpFailure(): OfficialTextHttpFailure {
             ?.takeIf(::isSafeOfficialTextErrorCode)
         val message = (err?.get("message") as? JsonPrimitive)?.contentOrNull.orEmpty()
         val scope = if (this.code == 401 || this.code == 403) {
-            Regex("""(?i)\bMissing scopes:\s*(api\.responses\.write|api\.chat_completions\.write)(?![A-Za-z0-9_.])""")
+            Regex("""(?i)\bMissing scopes:\s*(api\.responses\.write|api\.chat_completions\.write)(?![A-Za-z0-9_]|\.[A-Za-z0-9_])""")
                 .find(message)?.groupValues?.get(1)?.lowercase()
         } else null
         code to scope
