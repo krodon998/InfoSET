@@ -217,8 +217,8 @@ internal fun requestDiagnosticText(attempt: RuntimeModelAttemptDetail): String =
     attempt.usage?.let { fact ->
         val u = fact.usage
         appendLine("输入/输出: ${u.promptTokens}/${u.completionTokens}")
-        appendLine("Cache read: " + if (u.cacheReadReported) u.cachedTokens.toString() else "未回传")
-        appendLine("Cache write: " + if (u.cacheWriteReported) u.cacheWriteTokens.toString() else "未回传")
+        appendLine("Cache read: " + if (u.cacheReadReported == true) u.cachedTokens.toString() else if (u.cachedTokens > 0) "至少 ${u.cachedTokens}（完整性未知）" else "未回传")
+        appendLine("Cache write: " + if (u.cacheWriteReported == true) u.cacheWriteTokens.toString() else if (u.cacheWriteTokens > 0) "至少 ${u.cacheWriteTokens}（完整性未知）" else "未回传")
         appendLine("实际服务层级: " + (u.serviceTier ?: "未回传"))
         appendLine("实际接口、前缀状态、边界与服务端推理移除: " + (fact.prefixRelation ?: "未观察"))
         appendLine("相同字符/前次/本次: ${fact.prefixCommonChars}/${fact.prefixPreviousChars}/${fact.prefixCurrentChars}")
