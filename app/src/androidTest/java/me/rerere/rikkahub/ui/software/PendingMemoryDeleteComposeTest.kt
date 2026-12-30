@@ -135,9 +135,19 @@ class PendingMemoryDeleteComposeTest {
             compose.waitUntil(10000) { session.read()?.notes?.none { it.id == ids[3] } == true }
             assertEquals(ReviewUncertainWork.MODEL_DISPATCH, session.read()?.uncertainWork)
             runBlocking { assertEquals(messages[3].toText(), atoms.revision(library, ids[3]).atom.statement) }
-            compose.onNodeWithTag("memory.review.pendingList").performScrollToNode(hasTestTag("memory.review.select." + ids[2]))
-            compose.onNodeWithTag("memory.review.select." + ids[2]).performClick()
-            compose.onNodeWithTag("memory.review.submit").assertIsEnabled().performClick()
+            // The durable retain receipt may arrive before the refreshed page
+            // has finished rendering and re-enabled its card actions. Wait on
+            // the actual new UI rather than clicking a stale disabled card.
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithText("待审 3").fetchSemanticsNodes().isNotEmpty()
+            }
+            val select = "memory.review.select." + ids[2]
+            compose.onNodeWithTag("memory.review.pendingList").performScrollToNode(hasTestTag(select))
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasTestTag(select) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithTag(select).assertIsEnabled().performClick()
+            compose.onNodeWithTag("memory.review.submit").assertTextContains("1").assertIsEnabled().performClick()
             compose.waitUntil(10000) { session.read()?.changes?.any { it.atomId == ids[2] } == true }
             assertEquals(ReviewUncertainWork.MODEL_DISPATCH, session.read()?.uncertainWork)
             assertEquals(1, session.read()?.completed)
