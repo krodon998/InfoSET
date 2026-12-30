@@ -95,6 +95,7 @@ import me.rerere.rikkahub.data.repository.undoReviewedMergeOrMove
 import me.rerere.rikkahub.data.repository.ReviewHistoryUndoUnavailable
 import me.rerere.rikkahub.data.repository.ReviewChange
 import me.rerere.rikkahub.data.repository.ReviewProgress
+import me.rerere.rikkahub.data.repository.deletePendingMemory
 import me.rerere.rikkahub.data.repository.reviewable
 import me.rerere.rikkahub.data.repository.reviewText
 import me.rerere.rikkahub.data.repository.restore
@@ -1079,6 +1080,8 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
     var editText by remember(session) { mutableStateOf("") }
     var editMove by remember(session) { mutableStateOf<MemoryGalaxy?>(null) }
     var confirmSelection by remember(session) { mutableStateOf<List<Pair<StarReview, StarReview>>?>(null) }
+    var pendingDelete by remember(session) { mutableStateOf<StarReview?>(null) }
+    var deleteTarget by remember(session) { mutableStateOf<String?>(null) }
     var priorCandidates by remember(session) { mutableStateOf<List<StarReview>>(emptyList()) }
     LaunchedEffect(changes) {
         // Do not carry edits or selections onto a changed/invalidated source proposal.
@@ -1086,6 +1089,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
         chosen = chosen.intersect(changes.filter { it in priorCandidates }.mapTo(hashSetOf()) { it.atom.id })
         priorCandidates = changes
         editingProposal?.let { if (it !in changes) editingProposal = null }
+        pendingDelete?.let { if (it !in changes) { pendingDelete = null; deleteTarget = null } }
         confirmSelection?.let { if (it.any { pair -> pair.first !in changes }) confirmSelection = null }
     }
     fun draftProposal(proposal: StarReview): StarReview = proposal.withDraft(drafts[proposal])
@@ -1394,6 +1398,49 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                 submitCandidates(selection)
             }, enabled = !busy) { Text("确认提交") } },
             dismissButton = { TextButton({ confirmSelection = null }) { Text("取消") } })
+    }
+    pendingDelete?.takeIf { it in changes }?.let { proposal ->
+        val targets = (listOf(proposal.atom) + proposal.allDonors).distinctBy { it.id }
+        val allowedTargets = targets.filter { atom ->
+            !atom.pinned && atom.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE &&
+                rows.none { row -> atom.id in row.atomIds && (row.lockLevel == "FIXED" || row.status != "ACTIVE") }
+        }
+        val selected = allowedTargets.singleOrNull { it.id == deleteTarget }
+        SoftwareAlertDialog(onDismissRequest = { pendingDelete = null; deleteTarget = null },
+            title = { Text("删除记忆") },
+            text = { Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("只删除你选中的记忆，聊天原话保留。相关候选将失效，可在最近删除恢复。")
+                if (targets.size > 1) Text("请选择一条记忆，不会删除整组。")
+                targets.forEach { atom ->
+                    val canDelete = atom in allowedTargets
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = deleteTarget == atom.id, enabled = canDelete && !busy,
+                            onClick = { deleteTarget = atom.id }, modifier = Modifier.testTag("memory.review.deleteTarget." + atom.id))
+                        Column(Modifier.weight(1f)) {
+                            Text(atom.statement)
+                            val names = rows.filter { atom.id in it.atomIds }.map { it.name }
+                            if (names.isNotEmpty()) Text(names.joinToString(" · "), style = MaterialTheme.typography.labelSmall)
+                            if (!canDelete) Text("受保护，不可在这里删除", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            } },
+            confirmButton = { TextButton(onClick = {
+                val displayed = p ?: return@TextButton
+                val atom = selected ?: return@TextButton
+                val note = displayed.notes.singleOrNull { it == proposal.note() } ?: return@TextButton
+                pendingDelete = null; deleteTarget = null
+                launchChange {
+                    withContext(Dispatchers.IO) {
+                        session.deletePendingMemory(app, displayed, note, atom, store, db, repository, archive, service, edit)
+                    }
+                    chosen = chosen - proposal.atom.id
+                    status = "已移入最近删除"
+                }
+            }, enabled = selected != null && !busy, modifier = Modifier.testTag("memory.review.deleteConfirm")) { Text("确认删除") } },
+            dismissButton = { TextButton({ pendingDelete = null; deleteTarget = null },
+                modifier = Modifier.testTag("memory.review.deleteCancel")) { Text("取消") } })
     }
     fun startReview() = launchChange {
         val mode = reviewMode
@@ -1773,6 +1820,13 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                                             session.retainProposals(live, setOf(id))
                                         } } }
                                     }, enabled = !busy) { Text("保留原条") }
+                                    TextButton(onClick = {
+                                        pendingDelete = original
+                                        deleteTarget = if (original.allDonors.isEmpty()) original.atom.id else null
+                                    }, enabled = !busy && stable && p?.pauseRequested != true,
+                                        modifier = Modifier.testTag("memory.review.delete." + id)) {
+                                        Text("删除记忆", color = MaterialTheme.colorScheme.error)
+                                    }
                                     if (!original.note().isCompoundEdit && (original.donors.isEmpty() || original.unverifiedSynthesis) && (original.move != null || original.retireReason != null || original.rewrite != null ||
                                         original.merge != null || (original.tags != null && original.merge == null))
                                     ) TextButton(onClick = {
