@@ -10,18 +10,20 @@ internal data class DriftBatchLimits(
     val outputTokens: Int,
     val maxAtoms: Int,
     val fixedInputTokens: Int,
+    val inputBudget: Int? = null,
 ) {
     companion object {
-        // No route metadata: keep the old sixteen-row ceiling. A configured route
-        // may use a larger page, but never rely on the assignment tool's 500-ID maximum.
-        fun fromModels(models: List<Pair<Int, Int?>>, fixedInputTokens: Int): DriftBatchLimits {
-            val contexts = models.map { (context, _) -> context.takeIf { it > 0 } ?: 32_768 }
-            val outputs = models.map { (_, output) -> output?.takeIf { it > 0 } ?: 4_096 }
-            val context = contexts.minOrNull() ?: 32_768
-            val output = minOf(outputs.minOrNull() ?: 4_096, 8_192, context / 2)
-            val knownOutput = models.isNotEmpty() && models.all { it.second != null && it.second!! > 0 }
-            return DriftBatchLimits(context, output, if (knownOutput) 64 else 16,
-                fixedInputTokens.coerceAtLeast(0))
+        fun fromModels(models: List<Pair<Int, Int?>>, fixedInputTokens: Int,
+                       inputBudget: Int? = null): DriftBatchLimits {
+            val context = models.map { (size, _) -> size.takeIf { it > 0 } ?: 32_768 }
+                .minOrNull() ?: 32_768
+            val declared = models.mapNotNull { (_, output) -> output?.takeIf { it > 0 } }.minOrNull()
+            // Missing metadata is a planning estimate, never a max_tokens request.
+            // Declared limits can exceed 8192; the actual remaining context is evaluated per dispatch.
+            val output = minOf(declared ?: (context / 4).coerceAtLeast(1), context)
+            // The assignment tool's actual protocol accepts 1..500 distinct atom IDs.
+            return DriftBatchLimits(context, output, 500, fixedInputTokens.coerceAtLeast(0),
+                inputBudget?.takeIf { it > 0 })
         }
     }
 }
@@ -32,7 +34,6 @@ internal data class DriftAtomDemand(
     val outputTokens: Int = 128,
     // A follow-up must also fit the tool result and the previous tool arguments.
     val receiptTokens: Int = 96,
-    val legacyMaterial: Int = 0,
 )
 
 internal data class DriftPage<T>(
@@ -60,29 +61,27 @@ internal fun <T> planDriftBatches(rows: List<T>, limits: DriftBatchLimits,
     var input = 0L
     var output = 0L
     var receipt = 0L
-    var legacy = 0L
-    fun fits(i: Long, o: Long, r: Long, m: Long, n: Int): Boolean =
+    fun fits(i: Long, o: Long, r: Long, n: Int): Boolean =
         n <= limits.maxAtoms && o + outputOverhead <= limits.outputTokens &&
-            // A huge advertised context is not a license to send one enormous
-            // expensive evidence page. Keep a bounded variable material envelope.
-            i <= minOf(32_768L, limits.contextTokens.toLong() / 2) &&
-            limits.fixedInputTokens.toLong() + i + r + o + limits.outputTokens + 256L <= limits.contextTokens &&
-            (limits.maxAtoms > 16 || m <= 12_500L)
+            (limits.inputBudget == null || limits.fixedInputTokens.toLong() + i <= limits.inputBudget) &&
+            // This is a single compact classification response followed by local writes.
+            // Reserve the estimated response and conservative local receipt headroom once.
+            limits.fixedInputTokens.toLong() + i + r + o + outputOverhead + 256L <= limits.contextTokens
     fun flush() {
         if (pending.isEmpty()) return
         pages += DriftPage(pending, limits.fixedInputTokens.toLong() + input,
-            output + outputOverhead, receipt, fits(input, output, receipt, legacy, pending.size))
+            output + outputOverhead, receipt, fits(input, output, receipt, pending.size))
         pending = mutableListOf()
-        input = 0L; output = 0L; receipt = 0L; legacy = 0L
+        input = 0L; output = 0L; receipt = 0L
     }
     for (row in rows) {
         val next = demand(row)
-        require(next.inputTokens >= 0 && next.outputTokens >= 0 && next.receiptTokens >= 0 && next.legacyMaterial >= 0)
+        require(next.inputTokens >= 0 && next.outputTokens >= 0 && next.receiptTokens >= 0)
         if (pending.isNotEmpty() && !fits(input + next.inputTokens, output + next.outputTokens,
-                receipt + next.receiptTokens, legacy + next.legacyMaterial, pending.size + 1)) flush()
+                receipt + next.receiptTokens, pending.size + 1)) flush()
         pending += row
-        input += next.inputTokens; output += next.outputTokens; receipt += next.receiptTokens; legacy += next.legacyMaterial
-        if (!fits(input, output, receipt, legacy, pending.size)) flush()
+        input += next.inputTokens; output += next.outputTokens; receipt += next.receiptTokens
+        if (!fits(input, output, receipt, pending.size)) flush()
     }
     flush()
     return DriftBatchPlan(pages, limits)

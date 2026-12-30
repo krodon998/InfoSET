@@ -54,12 +54,14 @@ internal fun inspectDriftReply(
     galaxyAliases: List<String> = emptyList(),
 ): DriftReply {
     driftResponseStop(response.finishReason, response.usage?.completionTokens, outputLimit)?.let {
-        // Only a confirmed charged length cutoff (reported completion reaches the actual cap)
-        // is eligible for one smaller-page recovery. Inconsistent/unknown receipts are
-        // deliberately not retried, and explicit refusal always wins.
-        val confirmedCap = it.startsWith("模型输出达到长度上限") &&
-            outputLimit != null && outputLimit > 0 &&
-            (response.usage?.completionTokens ?: -1) >= outputLimit
+        // A provider may enforce its own smaller default even without a requested cap.
+        // Explicit length status plus a positive actual receipt is authoritative. Without
+        // a finish status only an actually reached known cap can justify a smaller page.
+        val completion = response.usage?.completionTokens ?: -1
+        val finish = response.finishReason?.trim()?.lowercase()?.removePrefix("incomplete:")
+        val explicitLength = finish in setOf("length", "max_tokens", "max_output_tokens", "max_token")
+        val confirmedCap = it.startsWith("模型输出达到长度上限") && completion > 0 &&
+            (explicitLength || finish.isNullOrBlank() && outputLimit != null && outputLimit > 0 && completion >= outputLimit)
         return DriftReply(response, emptySet(), it, DriftTerminal(it, confirmedCap)).forLocalDispatch()
     }
     val valid = mutableListOf<UIMessagePart.Tool>()
