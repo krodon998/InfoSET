@@ -108,7 +108,7 @@ class PendingMemoryDeleteComposeTest {
             }
             val button = "memory.review.delete." + ids[0]
             compose.waitUntil(10000) { compose.onAllNodes(hasTestTag(button) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText("保留原条").assertExists()
+            compose.onNodeWithTag("memory.review.retain." + ids[0]).assertContentDescriptionEquals("保留原条")
             compose.onNodeWithTag(button).performClick()
             compose.onNodeWithTag("memory.review.deleteConfirm").assertIsNotEnabled()
             compose.onNodeWithTag("memory.review.deleteTarget." + ids[1]).performClick()

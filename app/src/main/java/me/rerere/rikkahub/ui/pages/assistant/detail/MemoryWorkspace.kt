@@ -13,6 +13,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.graphics.vector.ImageVector
 import me.rerere.hugeicons.stroke.Tick01
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -957,6 +959,7 @@ internal fun GalaxyPageFrame(
     controls: @Composable () -> Unit = {},
     info: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
+    titleMaxLines: Int = 1,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     androidx.activity.compose.BackHandler { back() }
@@ -965,7 +968,7 @@ internal fun GalaxyPageFrame(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = back) { Icon(HugeIcons.ArrowLeft01, "返回") }
                 Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    maxLines = titleMaxLines, overflow = TextOverflow.Ellipsis)
                 info?.invoke()
             }
             Column(Modifier.fillMaxWidth().weight(1f), content = content)
@@ -975,6 +978,7 @@ internal fun GalaxyPageFrame(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
     assistant: Assistant, tab: String, running: Boolean, refresh: () -> Unit, openAtoms: () -> Unit,
@@ -1517,13 +1521,13 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
     }
     if (confirmUncertain && p?.paused == true && p.scopedLedgerHold != null) {
         val shown = requireNotNull(p.scopedLedgerHold)
-        SoftwareAlertDialog(onDismissRequest = { confirmUncertain = false }, title = { Text("核对星系账本") },
-            text = { Text("这页账本的上次请求可能已计费。已完成的原子不会重做。核对用量后，可以仅重发这页；也可以先留在这里。") },
+        SoftwareAlertDialog(onDismissRequest = { confirmUncertain = false }, title = { Text("继续整理？") },
+            text = { Text("上一页账本可能已收费。继续会重试这一页，可能再次收费。已完成的原子不会重做。") },
             confirmButton = { TextButton(onClick = {
                 confirmUncertain = false
                 launchChange { withContext(Dispatchers.IO) { session.resolveLedgerHold(p.run, shown, home) } }
-            }) { Text("确认可能再次计费，重发本页") } },
-            dismissButton = { TextButton({ confirmUncertain = false }) { Text("暂不重发") } })
+            }) { Text("继续") } },
+            dismissButton = { TextButton({ confirmUncertain = false }) { Text("暂不") } })
     }
     if (confirmUncertain && p?.paused == true && p.uncertainWork != null) {
         val model = p.uncertainWork == me.rerere.rikkahub.data.repository.ReviewUncertainWork.MODEL_DISPATCH
@@ -1532,18 +1536,16 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
             launchChange { withContext(Dispatchers.IO) { session.resolveUncertain(p.run, retry, home) } }
         }
         SoftwareAlertDialog(onDismissRequest = { confirmUncertain = false },
-            title = { Text("核对上次中断") },
+            title = { Text("继续整理？") },
             text = {
                 Column {
-                    Text(if (model) "上次请求可能已经计费，但完整候选未保存。确认重发可能再次计费。"
-                        else "上次本地写入可能已经生效，回执未确认。不会再次执行这批写入，可将本批留待人工核对，继续其他批次。")
-                    if (model) TextButton(onClick = { resolve(false) }) { Text("本批留待复核，继续其他批次") }
+                    Text(if (model) "上一批可能已收费。继续会重试这一批，可能再次收费。已完成的进度不变。"
+                        else "上一批的改动可能已经保存。继续会保留这一批待核对，再整理其他批次，不会重复写入。")
+                    if (model) TextButton(onClick = { resolve(false) }) { Text("跳过这批，继续其他批次") }
                 }
             },
-            confirmButton = { TextButton(onClick = { resolve(model) }) {
-                Text(if (model) "确认重发" else "留待复核，继续")
-            } },
-            dismissButton = { TextButton({ confirmUncertain = false }) { Text("取消") } })
+            confirmButton = { TextButton(onClick = { resolve(model) }) { Text("继续") } },
+            dismissButton = { TextButton({ confirmUncertain = false }) { Text("暂不") } })
     }
     fun close() {
         if (busy) return
@@ -1686,54 +1688,75 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
             }
         }, enabled = !busy && !pause && !running) { Text(if (deleteStep == 1) "继续" else "确认") } },
         dismissButton = { TextButton({ deleteStep = 0 }, enabled = !busy) { Text("取消") } })
-    GalaxyPageFrame(source.name, ::close, modifier = travel,
-        info = {
-            IconButton({ name = source.name; editorOpen = true }, enabled = !busy) { Icon(HugeIcons.Edit01, "编辑") }
-            IconButton({ deleteStep = 1 }, enabled = !busy && !pause && !running) { Icon(HugeIcons.Delete01, "删除") }
-            IconButton({ history = true }, enabled = !busy) { Icon(HugeIcons.Clock01, "历史") }
-        },
-        content = {
-            val scroll = Modifier
-            Column(Modifier.fillMaxSize().then(scroll), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (readFailed) {
-                    TextButton({ retryRead++ }) { Text("进度读取失败，点此重试") }
-                }
-                val taskKeys = setOf("galaxy-review/${source.id}")
-                GalaxyReviewSteps(p, assistant.id.toString(), library, taskKeys, signal?.active == true)
-                val liveSize = currentGalaxySizes(db, library)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.Top) {
-                    Column(Modifier.weight(1f)) {
-                        Text(liveSize?.let { "当前 ${it[source.id] ?: 0} 颗星" } ?: "读取星数",
-                            Modifier.testTag("memory.review.liveCount"))
-                        if (p != null) Text(p.workCountLabel +
-                            (p.notes.size.takeIf { it > 0 }?.let { " · 待审 $it" } ?: ""),
-                            Modifier.testTag("memory.review.workCount"), style = MaterialTheme.typography.bodySmall)
-                    }
-                    Text(if (p?.pauseRequested == true) "本批完成后暂停" else signal?.title ?: p?.label ?: "未整理",
-                        Modifier.weight(1f).testTag("memory.review.status"),
-                        textAlign = androidx.compose.ui.text.style.TextAlign.End)
-                }
-                p?.batchTiming?.observedLabel()?.let {
-                    Text(it, Modifier.testTag("memory.review.observedTiming"), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                p?.reuseReceiptLabel?.let {
-                    Text(it, Modifier.testTag("memory.review.reuseReceipt"), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (p != null && p.wholeLibrary) Text("本轮范围：整库全量", Modifier.testTag("memory.review.currentScope"))
-                else if (p != null && p.fullReview) Text("本轮范围：本星系全量", Modifier.testTag("memory.review.currentScope"))
-                if (p == null || p.done && changes.isEmpty()) {
-                    GalaxyReviewScopePicker(reviewMode, loaded && !busy && enabled, libraryBusy = running) { reviewMode = it }
-                }
-                if (!enabled) Text(when {
-                    !assistant.enableMemory -> "在基础与共享里开启记忆。"
-                    !assistant.atomizationModelEnabled -> "在原子提取的窗口列表里开启模型处理。"
-                    source.lockLevel == "FIXED" -> "星系已固定，长按星系可以调整。"
-                    else -> "星系已归档。"
-                })
+    // Keep the evidence list as the main surface. The detailed operational
+    // receipt is available on demand, rather than competing for the card's
+    // measured height. Pending suggestion and error semantics remain intact.
+    var detailsOpen by remember(session, p?.run) { mutableStateOf(false) }
+    val taskKeys = setOf("galaxy-review/${source.id}")
+    val liveSize = currentGalaxySizes(db, library)
+    val countLabel = liveSize?.let { "当前 ${it[source.id] ?: 0} 颗星" } ?: "读取星数"
+    val fullStatus = if (p?.pauseRequested == true) "本批完成后暂停" else signal?.title ?: p?.label ?: "未整理"
+    val disabledReason = if (enabled) null else when {
+        !assistant.enableMemory -> "在基础与共享里开启记忆。"
+        !assistant.atomizationModelEnabled -> "在原子提取的窗口列表里开启模型处理。"
+        source.lockLevel == "FIXED" -> "星系已固定，长按星系可以调整。"
+        else -> "星系已归档。"
+    }
+    val staleNotes = if (result != null) ((p?.notes?.size ?: 0) - changes.size).coerceAtLeast(0) else 0
+    val issues = buildList {
+        if (p != null) {
+            if (p.oversizedIds.isNotEmpty()) add("${p.oversizedIds.size} 颗未发送")
+            val incomplete = (p.outputDeferredIds - p.oversizedIds).size
+            if (incomplete > 0) add("$incomplete 项未完成")
+            if (p.uncertainRoomIds.isNotEmpty()) add("${p.uncertainRoomIds.size} 项写入待核")
+            if (p.historyInvalidatedIds.isNotEmpty()) add("${p.historyInvalidatedIds.size} 项旧记录待核")
+            if (p.globalDecisionDeferred) add("总决策待更新")
+            if (p.uncertainWork != null || p.scopedLedgerHold != null) add("上一批待处理")
+        }
+        if (staleNotes > 0) add("$staleNotes 条建议已失效")
+        if (disabledReason != null) add("当前不可整理")
+    }
+    val compactStage = when (p?.stageIndex) {
+        1 -> "核对账本"
+        2 -> "更新决策"
+        3 -> "整理结束"
+        else -> "整理原子"
+    }
+    val compactStatus = when {
+        readFailed -> "读取失败"
+        !loaded -> "读取中"
+        p == null -> "未整理"
+        p.noModelResult -> "无可核对原子"
+        p.pauseRequested -> "本批结束后暂停"
+        p.paused -> "已暂停，进度已保存"
+        p.failure.isNotBlank() -> "等待继续"
+        p.done && (p.outputDeferredIds.isNotEmpty() || p.globalDecisionDeferred) -> "部分完成"
+        p.done -> "已完成"
+        signal?.checking == true -> "核对进度"
+        signal?.active == true -> "运行中"
+        else -> "待继续"
+    }
+    if (detailsOpen) SoftwareAlertDialog(
+        onDismissRequest = { detailsOpen = false },
+        title = { Text("整理详情", Modifier.testTag("memory.review.details.page")) },
+        text = {
+            Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(fullStatus, Modifier.testTag("memory.review.status.full"))
                 if (p != null) {
+                    Text(p.stageLabels.joinToString(" · "), style = MaterialTheme.typography.labelMedium)
+                    Text(p.workCountLabel,
+                        Modifier.testTag("memory.review.fullWorkCount"), style = MaterialTheme.typography.bodySmall)
+                    p.batchTiming.observedLabel()?.let {
+                        Text(it, Modifier.testTag("memory.review.observedTiming"), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    p.reuseReceiptLabel?.let {
+                        Text(it, Modifier.testTag("memory.review.reuseReceipt"), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (p.wholeLibrary) Text("本轮范围：整库全量", Modifier.testTag("memory.review.currentScope"))
+                    else if (p.fullReview) Text("本轮范围：本星系全量", Modifier.testTag("memory.review.currentScope"))
                     if (p.oversizedIds.isNotEmpty()) Text(
                         "有 " + p.oversizedIds.size + " 颗未送模型（上下文或输出上限不足），已继续其余记忆。调整记忆模型的上下文/输出上限后可复核。条目：" +
                             p.oversizedIds.take(8).joinToString { it.takeLast(8) })
@@ -1743,45 +1766,107 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                         else "${p.outputDeferredIds.size} 项输出未完成，记忆保持原状，账本和总决策暂不更新。",
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.testTag("memory.review.outputDeferred"))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        ReviewRetentionAuditCard(p, onOpenAtomArchive = openAtoms)
-                        GalaxyReviewUsageReceipt(session, p)
-                    }
-                    if (!p.readyForDecision) LinearProgressIndicator(progress = {
-                        if (p.bindingLedger) p.ledgerCursor.toFloat() / p.ledgerIds.size.coerceAtLeast(1)
-                        else p.completed.toFloat() / p.total.coerceAtLeast(1)
-                    }, modifier = Modifier.fillMaxWidth())
                     if (p.failure.isNotBlank()) Text(p.failure, color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.testTag("memory.review.failure"))
-                    if (result != null && p.notes.size > changes.size) Text("有 ${p.notes.size - changes.size} 条建议已失效，不能提交；更新时将重新核对",
+                    if (staleNotes > 0) Text("有 $staleNotes 条建议已失效，不能提交；更新时将重新核对",
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    // These retain their original independently authorized actions.
+                    ReviewRetentionAuditCard(p, onOpenAtomArchive = { detailsOpen = false; openAtoms() })
+                    GalaxyReviewUsageReceipt(session, p)
                 }
-                if (busy || result == null || !loaded && !readFailed) LinearProgressIndicator(Modifier.fillMaxWidth())
-                if (changes.isNotEmpty()) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("待审 ${changes.size}")
-                        TextButton(onClick = {
-                            val shown = p ?: return@TextButton
-                            val ids = actionable.mapTo(hashSetOf()) { it.atom.id }.let { eligible ->
-                                if (chosen.isEmpty()) eligible else chosen.intersect(eligible)
+                disabledReason?.let { Text(it) }
+            }
+        },
+        confirmButton = { TextButton({ detailsOpen = false }) { Text("收起详情") } },
+    )
+    GalaxyPageFrame(source.name, ::close, modifier = travel, titleMaxLines = 2,
+        info = {
+            IconButton({ name = source.name; editorOpen = true }, enabled = !busy) { Icon(HugeIcons.Edit01, "编辑") }
+            IconButton({ deleteStep = 1 }, enabled = !busy && !pause && !running) { Icon(HugeIcons.Delete01, "删除") }
+            IconButton({ history = true }, enabled = !busy) { Icon(HugeIcons.Clock01, "历史") }
+        },
+        content = {
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.fillMaxWidth().testTag("memory.review.compactStatus"),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(countLabel, Modifier.testTag("memory.review.liveCount"),
+                                style = MaterialTheme.typography.titleMedium)
+                            Box(Modifier.testTag("memory.review.status")) {
+                                MemoryWorkStatusLabel("$compactStage · $compactStatus",
+                                    assistant.id.toString(), library, taskKeys, signal?.active == true,
+                                    color = if (p?.failure?.isNotBlank() == true) MaterialTheme.colorScheme.error
+                                        else MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            launchChange { withContext(Dispatchers.IO) { GalaxyReviews.lock.withLock {
-                                session.retainProposals(shown, ids)
-                            } }; chosen = emptySet() }
-                        }, enabled = !busy && actionable.any { chosen.isEmpty() || it.atom.id in chosen }) {
-                            Text(if (chosen.isNotEmpty()) "所选保留原状" else if (actionable.size < changes.size) "保留可处理项" else "全部保留原状")
                         }
-                        TextButton(onClick = { chosen = if (chosen.containsAll(bulk)) emptySet() else bulk },
-                            enabled = !busy) { Text(if (chosen.containsAll(bulk)) "取消全选" else "全选") }
+                        if (p != null || disabledReason != null) ReviewIconAction(HugeIcons.InformationCircle, "整理详情",
+                            modifier = Modifier.testTag("memory.review.details.open"), onClick = { detailsOpen = true })
                     }
-                    androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f, fill = false).testTag("memory.review.pendingList"),
+                    if (p != null) {
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text((if (p.done) "上轮复核" else "本轮复核") + " · ${p.processedStart}/${p.ids.size} 项",
+                                Modifier.testTag("memory.review.workCount"), style = MaterialTheme.typography.bodySmall)
+                            Text(if (p.bindingLedger) "账本 ${p.ledgerCursor}/${p.ledgerIds.size} 颗"
+                                else "${p.completed}/${p.total} 批",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (!p.readyForDecision) LinearProgressIndicator(progress = {
+                            if (p.bindingLedger) p.ledgerCursor.toFloat() / p.ledgerIds.size.coerceAtLeast(1)
+                            else p.completed.toFloat() / p.total.coerceAtLeast(1)
+                        }, modifier = Modifier.fillMaxWidth())
+                    }
+                    if (issues.isNotEmpty()) Text(issues.joinToString(" · "),
+                        Modifier.testTag("memory.review.warning"), color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                if (readFailed) TextButton({ retryRead++ }) { Text("进度读取失败，点此重试") }
+                if (busy || result == null || !loaded && !readFailed) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (changes.isEmpty()) {
+                    // The start controls may scroll on accessibility-sized displays.
+                    // When suggestions exist, this configuration is not shown.
+                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (p == null || p.done) GalaxyReviewScopePicker(reviewMode, loaded && !busy && enabled,
+                            libraryBusy = running) { reviewMode = it }
+                        disabledReason?.let { Text(it) }
+                    }
+                } else {
+                    LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("memory.review.pendingList"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 6.dp)) {
+                        item(key = "pending-actions") {
+                            FlowRow(Modifier.fillMaxWidth().testTag("memory.review.pendingHeading"),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("待审 ${changes.size}", Modifier.padding(vertical = 12.dp),
+                                    style = MaterialTheme.typography.titleSmall)
+                                ReviewIconAction(HugeIcons.Refresh01,
+                                    if (chosen.isNotEmpty()) "所选保留原状" else if (actionable.size < changes.size) "保留可处理项" else "全部保留原状",
+                                    modifier = Modifier.testTag("memory.review.retainSelected"),
+                                    onClick = {
+                                        val shown = p ?: return@ReviewIconAction
+                                        val ids = actionable.mapTo(hashSetOf()) { it.atom.id }.let { eligible ->
+                                            if (chosen.isEmpty()) eligible else chosen.intersect(eligible)
+                                        }
+                                        launchChange { withContext(Dispatchers.IO) { GalaxyReviews.lock.withLock {
+                                            session.retainProposals(shown, ids)
+                                        } }; chosen = emptySet() }
+                                    }, enabled = !busy && actionable.any { chosen.isEmpty() || it.atom.id in chosen })
+                                val allChosen = bulk.isNotEmpty() && chosen.containsAll(bulk)
+                                Checkbox(checked = allChosen, onCheckedChange = { chosen = if (allChosen) emptySet() else bulk },
+                                    enabled = !busy && bulk.isNotEmpty(), modifier = Modifier.testTag("memory.review.selectAll")
+                                        .semantics { contentDescription = if (allChosen) "取消全选" else "全选" })
+                            }
+                        }
                         items(changes.size, key = { changes[it].atom.id }) { i ->
                             val original = changes[i]
                             val proposal = draftProposal(original)
                             val atom = proposal.atom
                             val id = atom.id
-                            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                            Row(Modifier.fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
                                 .background(MaterialTheme.colorScheme.surfaceContainer)
                                 .testTag("memory.review.select." + id)
                                 .combinedClickable(enabled = !busy && locallyActionable(original), onClick = {
@@ -1825,34 +1910,34 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                                             proposal.tags.orEmpty().joinToString("、") + "」"
                                     }, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
                                     if (proposal.donors.isNotEmpty() || proposal.unverifiedSynthesis) GroupReviewEvidence(proposal)
-                                    if (!locallyActionable(original)) Text("与未核对的请求有关，暂不可处理",
+                                    if (!locallyActionable(original)) Text("等待本批确认后处理",
                                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    TextButton(onClick = {
-                                        val displayed = p ?: return@TextButton
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    ReviewIconAction(HugeIcons.Refresh01, "保留原条", onClick = {
+                                        val displayed = p ?: return@ReviewIconAction
                                         launchChange { withContext(Dispatchers.IO) { GalaxyReviews.lock.withLock {
                                             val live = requireNotNull(session.read())
                                             check(live.run == displayed.run && live.notes.any { it == original.note() })
                                             session.retainProposals(live, setOf(id))
                                         } } }
-                                    }, enabled = !busy && locallyActionable(original),
-                                        modifier = Modifier.testTag("memory.review.retain." + id)) { Text("保留原条") }
-                                    TextButton(onClick = {
+                                    }, enabled = !busy && locallyActionable(original), modifier = Modifier.testTag("memory.review.retain." + id))
+                                    ReviewIconAction(HugeIcons.Delete01, "删除记忆", onClick = {
                                         pendingDelete = original
                                         deleteTarget = if (original.allDonors.isEmpty()) original.atom.id else null
                                     }, enabled = !busy && locallyActionable(original),
-                                        modifier = Modifier.testTag("memory.review.delete." + id)) {
-                                        Text("删除记忆", color = MaterialTheme.colorScheme.error)
-                                    }
+                                        modifier = Modifier.testTag("memory.review.delete." + id),
+                                        colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.error))
                                     if (!original.note().isCompoundEdit && (original.donors.isEmpty() || original.unverifiedSynthesis) && (original.move != null || original.retireReason != null || original.rewrite != null ||
                                         original.merge != null || (original.tags != null && original.merge == null))
-                                    ) TextButton(onClick = {
+                                    ) ReviewIconAction(HugeIcons.Edit01, "编辑候选", onClick = {
                                         editingProposal = original
                                         val draft = drafts[original]
                                         editText = if (original.unverifiedSynthesis) draft?.text.orEmpty() else draft?.text ?: original.retireReason ?: original.rewrite ?: original.mergeSummary ?:
                                             original.merge?.let { listOf(original.atom.statement, it.statement).distinct().joinToString("\n") }
                                             ?: original.tags.orEmpty().joinToString("、")
                                         editMove = draft?.move ?: original.move
-                                    }, enabled = !busy) { Text("编辑候选") }
+                                    }, enabled = !busy, modifier = Modifier.testTag("memory.review.edit." + id))
+                                    }
                                 }
                             }
                         }
@@ -1862,7 +1947,10 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
         },
         controls = {
             val count = picked.count { it.retireReason != null }
-            FilledTonalButton(enabled = loaded && result != null && !busy && signal?.checking != true && (pause || enabled && when {
+            FlowRow(Modifier.fillMaxWidth().testTag("memory.review.controls"),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            FilledTonalButton(modifier = Modifier.testTag("memory.review.continue"), enabled = loaded && result != null && !busy && signal?.checking != true && (pause || enabled && when {
                 p == null -> reviewMode.canStartWhileLibraryBusy(running) && (reviewMode.whole || page.isNotEmpty())
                 p.done -> changes.isEmpty() && reviewMode.canStartWhileLibraryBusy(running)
                 else -> true
@@ -1876,26 +1964,48 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                 }
             }) { Text(when {
                 p == null || p.done -> "更新"
-                p.pauseRequested -> "取消待暂停"
+                p.pauseRequested -> "继续"
                 pause -> "暂停"
-                signal?.checking == true -> "核对进度中"
-                p.paused && p.scopedLedgerHold != null -> "核对账本中断"
-                p.paused && p.uncertainWork != null -> "核对中断"
-                p.failure.isNotBlank() -> "继续重试"
-                p.paused && p.fullReview && p.readyForDecision -> "继续更新星系账本"
-                else -> "继续整理"
+                signal?.checking == true -> "请稍候"
+                else -> "继续"
             }) }
             if (changes.isNotEmpty()) FilledTonalButton(
+                modifier = Modifier.testTag("memory.review.submit"),
                 enabled = p != null && loaded && result != null && enabled && !busy && picked.isNotEmpty() && submissionReady &&
                     pickedOriginals.all(::locallyActionable),
-                modifier = Modifier.testTag("memory.review.submit"),
                 onClick = {
                     val selection = pickedOriginals.map { it to draftProposal(it) }
                     if (selection.any { it.second.splitPieces.isNotEmpty() || it.second.retireReason != null || it.second.donors.isNotEmpty() || p?.fullReview == true && it.second.merge != null }) confirmSelection = selection
                     else submitCandidates(selection)
                 }
-            ) { Text("提交 ${picked.size} 条" + if (count > 0) " · 删除 $count 条记忆" else "") }
+            ) {
+                Icon(HugeIcons.Tick01, "提交", Modifier.size(19.dp))
+                Spacer(Modifier.width(5.dp))
+                Text("${picked.size}" + if (count > 0) " · 删除 $count 条" else "")
+            }
+            }
         })
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ReviewIconAction(
+    image: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    colors: IconButtonColors = IconButtonDefaults.iconButtonColors(),
+) {
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(label) } },
+        state = rememberTooltipState(),
+    ) {
+        IconButton(onClick = onClick, modifier = modifier, enabled = enabled, colors = colors) {
+            Icon(image, contentDescription = label, modifier = Modifier.size(21.dp))
+        }
+    }
 }
 
 internal fun String.reviewWaitReason(): String? = when {
@@ -1903,23 +2013,6 @@ internal fun String.reviewWaitReason(): String? = when {
     contains("等待自动重试") -> "这一批还没完成。已保存进度，稍后从这里重试。"
     contains("已中断") -> "后台任务已停止，点继续整理可从上次保存处接着做。"
     else -> null
-}
-
-@Composable
-private fun GalaxyReviewSteps(progress: ReviewProgress?, owner: String, library: String, taskKeys: Set<String>, active: Boolean) {
-    val colors = MaterialTheme.colorScheme
-    val current = progress?.stageIndex ?: 0
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), color = colors.surfaceContainer) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                (progress?.stageLabels ?: listOf("1  整理原子", "2  核对账本", "3  更新决策")).forEachIndexed { i, text ->
-                    if (i == current) MemoryWorkStatusLabel(text, owner, library, taskKeys, active,
-                        color = colors.primary, style = MaterialTheme.typography.labelLarge)
-                    else Text(text, color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
-                }
-            }
-        }
-    }
 }
 
 @Composable

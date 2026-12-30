@@ -268,12 +268,14 @@ class MemoryUniverseV85ReviewScopeComposeTest {
                 }
             }
             compose.waitUntil(8_000) {
-                compose.onAllNodes(hasTestTag("memory.review.observedTiming"))
+                compose.onAllNodes(hasTestTag("memory.review.details.open"))
                     .fetchSemanticsNodes().isNotEmpty()
             }
-            compose.onNodeWithTag("memory.review.observedTiming").assertTextEquals("已计时 1 批 · 最近准备 3 秒")
             compose.onNodeWithTag("memory.review.workCount").assertTextEquals("本轮复核 · 16/32 项")
-            capture("InfoSET-V1252-observed-review-timing")
+            compose.onNodeWithTag("memory.review.details.open").performClick()
+            compose.onNodeWithTag("memory.review.observedTiming").assertTextEquals("已计时 1 批 · 最近准备 3 秒")
+            capture("InfoSET-V1252-observed-review-timing", dialog = true)
+            compose.onNodeWithText("收起详情").performClick()
             compose.onNodeWithTag("memory.workObserver.entry").performClick()
             compose.onNodeWithTag("memory.workObserver.page").assertIsDisplayed()
             compose.onNodeWithText("合成测试回复：已核对。").assertIsDisplayed()
