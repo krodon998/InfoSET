@@ -685,7 +685,11 @@ class ChatTimelineJourneyTest {
                     // The actual summary HTTP request is still suspended. A second live
                     // conversation must be able to proceed in the no-sensation case.
                     var followingKey: Uuid? = null
+                    var earlierKey: Uuid? = null
                     var beforeY: Float? = null
+                    var beforeGap: Float? = null
+                    fun rowY(key: Uuid): Float? = compose.onAllNodes(hasTestTag("chat.node.$key"))
+                        .fetchSemanticsNodes().singleOrNull()?.positionInRoot?.y
                     if (background) {
                         assertEquals(1, fixture.chats.get())
                         send("正在压缩时继续说的话")
@@ -699,10 +703,12 @@ class ChatTimelineJourneyTest {
                         val earlier = requireNotNull(reply(fixture.firstReply))
                         val following = requireNotNull(reply("正在压缩时继续说的话"))
                         followingKey = following.id
+                        earlierKey = earlier.id
                         timeline.performScrollToKey(earlier.id)
                         awaitNode(hasTestTag("chat.node.${following.id}"))
                         beforeY = compose.onNode(hasTestTag("chat.node.${following.id}")).assertIsDisplayed()
                             .fetchSemanticsNode().positionInRoot.y
+                        beforeGap = requireNotNull(beforeY) - requireNotNull(rowY(earlier.id))
                     }
                     // Observe real intermediate Android frames, not a mock image.
                     compose.mainClock.autoAdvance = false
@@ -711,6 +717,7 @@ class ChatTimelineJourneyTest {
                     fixture.releaseSummary.countDown()
                     val markerHeights = mutableListOf<Float>()
                     val followingPositions = mutableListOf<Float>()
+                    val boundaryGaps = mutableListOf<Float>()
                     var sawFlight = false
                     var shot = false
                     try {
@@ -724,8 +731,12 @@ class ChatTimelineJourneyTest {
                                 val marker = compose.onAllNodes(hasTestTag("chat.checkpoint.marker.$id")).fetchSemanticsNodes().singleOrNull()
                                 marker?.let { markerHeights += it.boundsInRoot.height }
                                 followingKey?.let { key ->
-                                    compose.onAllNodes(hasTestTag("chat.node.$key")).fetchSemanticsNodes().singleOrNull()
-                                        ?.let { followingPositions += it.positionInRoot.y }
+                                    rowY(key)?.let { y ->
+                                        followingPositions += y
+                                        earlierKey?.let(::rowY)?.let { earlierY ->
+                                            boundaryGaps += y - earlierY
+                                        }
+                                    }
                                 }
                                 val tag = if (background) "chat.checkpoint.docking.$id" else "chat.compression.flight.$id"
                                 if (compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()) {
@@ -766,6 +777,13 @@ class ChatTimelineJourneyTest {
                     if (background) {
                         assertTrue("The visible later message must be pushed by the spring reservation: $followingPositions from $beforeY",
                             followingPositions.any { it > requireNotNull(beforeY) + 5f })
+                        val oldGap = requireNotNull(beforeGap)
+                        val settledGap = requireNotNull(rowY(requireNotNull(followingKey))) -
+                            requireNotNull(rowY(requireNotNull(earlierKey)))
+                        assertTrue("Following message must move gradually relative to its source: $boundaryGaps old=$oldGap",
+                            boundaryGaps.any { it > oldGap + 2f && it < oldGap + height - 2f })
+                        assertEquals("Exactly one row; no invented date, extra speaker gap or double insertion",
+                            height, settledGap - oldGap, 4f)
                         assertEquals("正在压缩时继续说的话", persisted.messageNodes[i + 1].currentMessage.toText())
                         assertEquals(fixture.secondReply, persisted.messageNodes[i + 2].currentMessage.toText())
                     }

@@ -607,13 +607,14 @@ private fun ChatListNormal(
                             val snapshot = archive.itemSnapshotList
                             val previousMessage = (index - 1 downTo snapshot.placeholdersBefore).firstNotNullOfOrNull { prior ->
                                 snapshot.getOrNull(prior)?.takeIf {
-                                    it.chatReplyRow(hideThinking, streaming = false) == ChatReplyRow.MESSAGE
+                                    !it.currentMessage.isNativeTimelineCheckpoint &&
+                                        it.chatReplyRow(hideThinking, streaming = false) == ChatReplyRow.MESSAGE
                                 }?.currentMessage
                             }
-                            if (previousMessage != null) {
+                            if (previousMessage != null && !current.isNativeTimelineCheckpoint) {
                                 Spacer(Modifier.height(precedingGap(previousMessage.role, current.role)))
                             }
-                            if (shouldShowChatTimeSeparator(previousMessage?.createdAt, current.createdAt)) {
+                            if (!current.isNativeTimelineCheckpoint && shouldShowChatTimeSeparator(previousMessage?.createdAt, current.createdAt)) {
                                 Text(
                                     text = formatChatTimelineTime(current),
                                     modifier = Modifier
@@ -729,13 +730,14 @@ private fun ChatListNormal(
                                 .firstOrNull {
                                     !it.currentMessage.isHiddenFromTimeline &&
                                         !it.currentMessage.isPermanentlyDeleted &&
+                                        !it.currentMessage.isNativeTimelineCheckpoint &&
                                         it.chatReplyRow(hideThinking, streaming = false) == ChatReplyRow.MESSAGE
                                 }
                                 ?.currentMessage
-                            if (previousMessage != null) {
+                            if (previousMessage != null && !current.isNativeTimelineCheckpoint) {
                                 Spacer(Modifier.height(precedingGap(previousMessage.role, current.role)))
                             }
-                            if (shouldShowChatTimeSeparator(previousMessage?.createdAt, current.createdAt)) {
+                            if (!current.isNativeTimelineCheckpoint && shouldShowChatTimeSeparator(previousMessage?.createdAt, current.createdAt)) {
                                 Text(
                                     text = formatChatTimelineTime(current),
                                     modifier = Modifier
@@ -878,11 +880,13 @@ private fun ChatListNormal(
                             ChatReplyRow.MESSAGE -> Unit
                         }
                         val previous = liveUnifiedTail.subList(0, index).lastOrNull {
-                            it.chatReplyRow(hideThinking, streaming = false) == ChatReplyRow.MESSAGE
+                            !it.currentMessage.isNativeTimelineCheckpoint &&
+                                it.chatReplyRow(hideThinking, streaming = false) == ChatReplyRow.MESSAGE
                         } ?: loadedArchiveNodes.lastOrNull {
-                            it.chatReplyRow(hideThinking, streaming = false) == ChatReplyRow.MESSAGE
+                            !it.currentMessage.isNativeTimelineCheckpoint &&
+                                it.chatReplyRow(hideThinking, streaming = false) == ChatReplyRow.MESSAGE
                         }
-                        if (previous != null) {
+                        if (previous != null && !current.isNativeTimelineCheckpoint) {
                             Spacer(Modifier.height(precedingGap(previous.currentMessage.role, current.role)))
                         }
                         ChatBranchFrame(

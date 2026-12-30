@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.*
 import kotlin.math.*
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.flow.Flow
@@ -99,6 +100,24 @@ internal fun CompressionTimeline(
         val preparedId by rememberUpdatedState(preparedCheckpoint)
         val seenLandings = remember(field) { linkedSetOf<String>() }
         val lifecycle = LocalLifecycleOwner.current.lifecycle
+        // StateFlow can conflate stage -> cleared before the next Compose frame.
+        // The session publishes prepared *before* the inserted row; read that
+        // exact volatile ID synchronously on first composition. Baseline and
+        // lifecycle cut-offs exclude historical/offscreen/disabled arrivals.
+        var excludedPrepared by remember(field, still) { mutableStateOf(preparedId()) }
+        var closedPrepared by remember(field) { mutableStateOf<String?>(null) }
+        DisposableEffect(field, lifecycle, still) {
+            val observer = LifecycleEventObserver { _, e ->
+                if (e == Lifecycle.Event.ON_STOP || e == Lifecycle.Event.ON_RESUME)
+                    excludedPrepared = preparedId()
+            }
+            lifecycle.addObserver(observer)
+            onDispose { lifecycle.removeObserver(observer) }
+        }
+        val isNewPrepared: (String) -> Boolean = { id ->
+            !still && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                id == preparedId() && id != excludedPrepared && id != closedPrepared
+        }
         var quietId by remember(field) { mutableStateOf<String?>(null) }
         val drop = remember(field) { Animatable(0f) }
         LaunchedEffect(field, orbits, backgroundLandings, lifecycle, still) {
@@ -107,7 +126,10 @@ internal fun CompressionTimeline(
                 backgroundLandings.collectLatest { id ->
                     if (!seenLandings.add(id)) return@collectLatest
                     if (seenLandings.size > 64) seenLandings.remove(seenLandings.first())
-                    if (occupied) return@collectLatest
+                    if (occupied) {
+                        closedPrepared = id
+                        return@collectLatest
+                    }
                     // Room/Paging and Compose measure on separate frames. Arm the exact
                     // persisted row immediately (including its one-line reservation),
                     // then wait a bounded visible-only interval rather than two frames.
@@ -134,6 +156,7 @@ internal fun CompressionTimeline(
                             finally { watch.cancel() }
                         }
                     } finally {
+                        closedPrepared = id
                         quietId = null
                     }
                 }
@@ -143,7 +166,8 @@ internal fun CompressionTimeline(
             LocalInkRegistry provides sources,
             LocalCheckpointOrbits provides orbits,
             LocalArrivingCheckpoint provides (if (still) null else task?.checkpointId ?: quietId),
-            LocalStagedCheckpoint provides (if (still) null else stagedCheckpoint),
+            LocalStagedCheckpoint provides stagedCheckpoint?.takeIf(isNewPrepared),
+            LocalLiveCheckpointReservation provides isNewPrepared,
             LocalCheckpointStill provides still,
             LocalCheckpointEnabled provides !active,
         ) {
@@ -239,6 +263,7 @@ internal fun CompressionTimeline(
                     .size(width = baseRadius * 4.4f, height = baseRadius * 2.8f)
             else null,
         ) {
+            task?.checkpointId?.let { closedPrepared = it }
             consumed = task?.token
         }
         if (editing && composerWidth > 0 && space > gap) {

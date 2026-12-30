@@ -41,6 +41,14 @@ internal class CheckpointAnchor(
 
 internal class CheckpointOrbits {
     val anchors = mutableStateMapOf<String, CheckpointAnchor>()
+    // A lazy row can be disposed/recreated during paging, even during its own
+    // short landing. Its first reservation is the only one that may grow.
+    private val reservations = linkedSetOf<String>()
+    fun claimReservation(id: String): Boolean {
+        val fresh = reservations.add(id)
+        if (reservations.size > 64) reservations.remove(reservations.first())
+        return fresh
+    }
     var selected by mutableStateOf<CheckpointAnchor?>(null)
     var expanded by mutableStateOf(false)
 
@@ -67,6 +75,7 @@ internal val LocalCheckpointOrbits = staticCompositionLocalOf<CheckpointOrbits?>
 internal val LocalCheckpointEnabled = compositionLocalOf { true }
 internal val LocalArrivingCheckpoint = compositionLocalOf<String?> { null }
 internal val LocalStagedCheckpoint = compositionLocalOf<String?> { null }
+internal val LocalLiveCheckpointReservation = compositionLocalOf<(String) -> Boolean> { { false } }
 internal val LocalCheckpointStill = compositionLocalOf { false }
 internal val CheckpointRadius = 10.dp
 
@@ -115,7 +124,8 @@ internal fun CheckpointMarker(
         onDispose { host?.detach(anchor) }
     }
     val arriving = LocalArrivingCheckpoint.current == id
-    val staging = LocalStagedCheckpoint.current == id
+    val staging = !arriving && (LocalStagedCheckpoint.current == id ||
+        LocalLiveCheckpointReservation.current(id))
     val still = LocalCheckpointStill.current
     val moving = host?.selected === anchor || arriving || staging
     val textStyle = MaterialTheme.typography.bodyLarge
@@ -124,12 +134,18 @@ internal fun CheckpointMarker(
         // with the same minimum visual space as a small portrait.
         maxOf(36.dp, textStyle.lineHeight.takeIf { it.isSp }?.toDp()?.plus(20.dp) ?: 40.dp)
     }
-    val open = remember(host, id) { Animatable(if (!still && (staging || arriving)) 0f else 1f) }
+    // Do not collapse an already-present historical marker on an unprepared
+    // event or replay a reserved row after a paging remount. An exact new
+    // row sees the synchronous prepared ID *on its first composition*.
+    val reserveHere = remember(host, id) {
+        !still && (staging || arriving) && (host?.claimReservation(id) ?: true)
+    }
+    val open = remember(host, id) { Animatable(if (reserveHere) 0f else 1f) }
     LaunchedEffect(id, staging, arriving, still) {
         when {
             still -> open.snapTo(1f)
-            staging && !arriving -> open.snapTo(0f)
-            arriving -> open.animateTo(1f, spring(dampingRatio = .78f, stiffness = 350f))
+            reserveHere && staging -> open.snapTo(0f)
+            reserveHere && arriving -> open.animateTo(1f, spring(dampingRatio = .78f, stiffness = 350f))
             else -> open.snapTo(1f)
         }
     }
