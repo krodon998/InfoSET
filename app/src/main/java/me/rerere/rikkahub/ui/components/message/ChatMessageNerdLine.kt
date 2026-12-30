@@ -301,7 +301,7 @@ private fun AttemptDetails(index: Int, attempt: RuntimeModelAttemptDetail) {
     attempt.usage?.let { fact ->
         fact.prefixRelation?.let { encoded ->
             val fields = encoded.split('/')
-            val wire = fields.size in setOf(4, 7, 11) && fields[0] == "WIRE"
+            val wire = fields.size in setOf(4, 7, 11, 14) && fields[0] == "WIRE"
             val relation = if (wire) fields[1] else encoded
             if (wire) {
                 MessageDetailRow("实际接口", when (fields[2]) {
@@ -355,8 +355,15 @@ private fun AttemptDetails(index: Int, attempt: RuntimeModelAttemptDetail) {
                 }
                 MessageDetailRow("边界与推理", listOfNotNull(localBoundary, reasoning, removed).joinToString(" · "))
             }
-            if (wire && fields.size == 11 && (fields[7].toIntOrNull() ?: -1) >= 0) {
+            if (wire && fields.size >= 11 && (fields[7].toIntOrNull() ?: -1) >= 0) {
                 MessageDetailRow("完整请求项比较", "相同 ${fields[7]} / 前次 ${fields[8]} / 本次 ${fields[9]}，${fields[10].prefixChangeLabel()}")
+            }
+            if (wire && fields.size == 14 && (fields[11].toIntOrNull() ?: -1) >= 0) {
+                val first = fields[13].toIntOrNull()?.takeIf { it >= 0 }?.plus(1)
+                val repeated = fields[12].toIntOrNull()?.takeIf { it >= 0 }
+                MessageDetailRow("服务端移除推理定位", "匹配 ${fields[11]} 项" +
+                    (first?.let { "，最早在第 $it 项" } ?: "") +
+                    (repeated?.let { "；与前次重复 $it 项" } ?: "；前次未核验"))
             }
             MessageDetailRow("比较边界", when {
                 wire && fact.prefixLimited == true -> "实际序列化文本，达到采样上限；非供应商缓存 token"

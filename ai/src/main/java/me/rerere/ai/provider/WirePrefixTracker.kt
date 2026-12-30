@@ -34,13 +34,16 @@ data class WirePrefixEvidence(
     val previousInputItems: Int? = null,
     val currentInputItems: Int? = null,
     val firstChangedInputKind: String? = null,
+    val matchedRemovedReasoning: Int? = null,
+    val repeatedRemovedReasoning: Int? = null,
+    val firstRemovedReasoningIndex: Int? = null,
 )
 
 class WirePrefixTracker {
     private val secret = ByteArray(32).also(SecureRandom()::nextBytes)
     internal data class UnitDigest(val hash: ByteArray, val length: Int, val kind: String)
     internal data class EligibleEndpoint(val digest: ByteArray, val initialDeveloper: Boolean)
-    internal data class ExactInputItem(val digest: ByteArray, val kind: String)
+    internal data class ExactInputItem(val digest: ByteArray, val kind: String, val reasoningId: String? = null)
     internal data class Snapshot(
         val routeHash: ByteArray, val requestModel: ByteArray, val actualModel: String,
         val segment: String?, val turn: String?, val units: List<UnitDigest>,
@@ -48,6 +51,7 @@ class WirePrefixTracker {
         val route: String, val mode: String,
         val eligibleEndpoints: List<EligibleEndpoint>?,
         val exactInputs: List<ExactInputItem>?,
+        val matchedRemovedIds: Set<String>? = null,
     )
     private val history = object : LinkedHashMap<String, Snapshot>(16, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Snapshot>?): Boolean = size > 16
@@ -75,6 +79,7 @@ class WirePrefixTracker {
         private var pending: Snapshot? = null
         private var reasoningContext = "UNREPORTED"
         private var prefixMismatchCount: Int? = null
+        private var removedReasoningIds: Set<String>? = null
 
         /** Safe, optional server metadata from this existing response. Never retain item IDs/content. */
         @Synchronized
@@ -90,6 +95,18 @@ class WirePrefixTracker {
                 (item["reason"] as? JsonPrimitive)?.contentOrNull == "prefix_mismatch" &&
                     (item["action"] as? JsonPrimitive)?.contentOrNull == "removed"
             }
+            // Match only documented exact IDs for prefix-mismatch reasoning removals.
+            // Keep keyed digests exclusively in process; never expose/retain server IDs.
+            removedReasoningIds = transformations?.takeIf { it.size <= 8192 && it.all { row -> row is JsonObject } }
+                ?.mapNotNull { row ->
+                    val item = row as JsonObject
+                    if ((item["reason"] as? JsonPrimitive)?.contentOrNull != "prefix_mismatch" ||
+                        (item["action"] as? JsonPrimitive)?.contentOrNull != "removed" ||
+                        (item["type"] as? JsonPrimitive)?.contentOrNull != "reasoning") return@mapNotNull null
+                    val id = (item["id"] as? JsonPrimitive)?.contentOrNull
+                        ?.takeIf { it.length in 1..180 } ?: return@mapNotNull null
+                    digestReasoningId(id)
+                }?.toSet()
         }
         @Synchronized
         fun observe(body: JsonObject, sent: Request, accepted: Request, protectedPayload: Boolean = false) {
@@ -106,8 +123,16 @@ class WirePrefixTracker {
             prior = null
             val next = pending ?: return null
             pending = null
-            return finish(conversation, ordinal, before, next, actualModel).copy(
-                reasoningContext = reasoningContext, prefixMismatchCount = prefixMismatchCount)
+            val matched = removedReasoningIds?.let { removed -> next.exactInputs?.mapIndexedNotNull { i, item ->
+                item.reasoningId?.takeIf { id -> id in removed }?.let { i to it }
+            } }
+            val normalized = next.copy(matchedRemovedIds = matched?.map { it.second }?.toSet())
+            val evidence = finish(conversation, ordinal, before, normalized, actualModel)
+            val repeats = if (evidence.relation in setOf("SAME_TURN", "CROSS_TURN") && before?.matchedRemovedIds != null && matched != null)
+                matched.count { (_, id) -> id in before.matchedRemovedIds } else null
+            return evidence.copy(reasoningContext = reasoningContext, prefixMismatchCount = prefixMismatchCount,
+                matchedRemovedReasoning = matched?.size, repeatedRemovedReasoning = repeats,
+                firstRemovedReasoningIndex = matched?.firstOrNull()?.first)
         }
     }
 
@@ -221,6 +246,10 @@ class WirePrefixTracker {
         return "PREVIOUS_ENDPOINT_OLDER"
     }
 
+    private fun digestReasoningId(id: String): String =
+        java.util.Base64.getEncoder().encodeToString(Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(secret, "HmacSHA256")) }
+            .doFinal(("reasoning-id:" + id).toByteArray(Charsets.UTF_8)))
+
     private fun exactInputItems(body: JsonObject, hash: (String) -> ByteArray): List<ExactInputItem>? {
         val input = (body["input"] ?: body["messages"]) as? JsonArray ?: return null
         if (input.size > 8192) return null
@@ -241,7 +270,8 @@ class WirePrefixTracker {
                     else -> "OTHER"
                 }
             }
-            ExactInputItem(hash(rendered), kind)
+            ExactInputItem(hash(rendered), kind, if (kind == "REASONING")
+                (item["id"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.length in 1..180 }?.let(::digestReasoningId) else null)
         }
     }
 

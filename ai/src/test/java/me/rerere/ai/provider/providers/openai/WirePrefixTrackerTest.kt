@@ -45,6 +45,45 @@ class WirePrefixTrackerTest {
         return requireNotNull(capture.complete(model))
     }
 
+    @Test fun exactServerRemovalIdsAreMatchedAndRepeatedWithoutExportingIds() {
+        val uri = "https://api.openai.com/v1/responses"
+        val body = buildJsonObject {
+            put("model", "gpt-6.3-astra")
+            putJsonArray("input") {
+                add(buildJsonObject { put("role", "developer"); put("content", "long".repeat(50000)) })
+                repeat(70) { i -> add(buildJsonObject { put("type", "reasoning"); put("id", "private-reasoning-$i"); put("encrypted_content", "opaque-$i") }) }
+                add(buildJsonObject { put("role", "user"); put("content", "fixture question") })
+            }
+        }
+        val req = Request.Builder().url(uri).header("Authorization", "Bearer synthetic-test")
+            .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+        fun receipt(turn: String, range: IntRange): WirePrefixEvidence {
+            val capture = tracker.begin("reasoning-ids", "fixture", true, "seg", turn)
+            capture.observe(body, req, req)
+            capture.observeResponseMetadata(buildJsonObject {
+                putJsonArray("input_transformations") {
+                    range.forEach { i -> add(buildJsonObject {
+                        put("id", "private-reasoning-$i"); put("type", "reasoning"); put("action", "removed"); put("reason", "prefix_mismatch")
+                    }) }
+                    add(buildJsonObject {
+                        put("id", "not-in-request"); put("type", "reasoning"); put("action", "removed"); put("reason", "prefix_mismatch")
+                    })
+                }
+            })
+            return requireNotNull(capture.complete("gpt-6.3-astra"))
+        }
+        val first = receipt("one", 0..67)
+        val second = receipt("two", 0..67)
+        assertEquals(69, second.prefixMismatchCount)
+        assertEquals(68, second.matchedRemovedReasoning)
+        assertEquals(68, second.repeatedRemovedReasoning)
+        assertEquals(1, second.firstRemovedReasoningIndex)
+        assertEquals(72, second.commonInputItems)
+        assertNull(first.repeatedRemovedReasoning)
+        assertFalse(second.toString().contains("private-reasoning"))
+        assertFalse(second.toString().contains("not-in-request"))
+    }
+
     @Test fun requestCaptureUsesAcceptedBytesOnlyWhenOptedInAndKeepsCorrectAttempt() {
         val conversation = "capture-test"
         val other = "other-conversation"

@@ -161,6 +161,7 @@ class ResponseAPI(
             val bodyStr = response.body.string()
             if (!suppressLogging) Log.i(TAG, "generateText: $bodyStr")
             val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
+            runCatching { params.wirePrefixCapture?.observeResponseMetadata(bodyJson) }
             parseResponseOutput(bodyJson).also { result ->
                 endpoint.cacheObservationProvider?.let { provider ->
                     runCatching { PromptCacheReadObservations.observe(provider, params, requestBody, result.model,

@@ -161,7 +161,9 @@ class UsageRecorder(
             prefixRelation = prefix?.let { "WIRE/" + it.relation + "/" + it.route + "/" + it.cacheMode +
                 "/" + it.eligibleBoundary + "/" + it.reasoningContext + "/" + (it.prefixMismatchCount?.toString() ?: "UNKNOWN") +
                 "/" + (it.commonInputItems ?: -1) + "/" + (it.previousInputItems ?: -1) +
-                "/" + (it.currentInputItems ?: -1) + "/" + (it.firstChangedInputKind ?: "UNKNOWN") },
+                "/" + (it.currentInputItems ?: -1) + "/" + (it.firstChangedInputKind ?: "UNKNOWN") +
+                "/" + (it.matchedRemovedReasoning ?: -1) + "/" + (it.repeatedRemovedReasoning ?: -1) +
+                "/" + (it.firstRemovedReasoningIndex ?: -1) },
             prefixSameSegment = prefix?.sameSegment,
             prefixCommonChars = prefix?.commonTextChars,
             prefixPreviousChars = prefix?.previousTextChars,
