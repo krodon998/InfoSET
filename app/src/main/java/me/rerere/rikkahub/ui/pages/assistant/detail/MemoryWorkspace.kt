@@ -1432,11 +1432,11 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                 val note = displayed.notes.singleOrNull { it == proposal.note() } ?: return@TextButton
                 pendingDelete = null; deleteTarget = null
                 launchChange {
-                    withContext(Dispatchers.IO) {
+                    val deleted = withContext(Dispatchers.IO) {
                         session.deletePendingMemory(app, displayed, note, atom, store, db, repository, archive, service, edit)
                     }
                     chosen = chosen - proposal.atom.id
-                    status = "已移入最近删除"
+                    status = if (deleted.historySaved) "已移入最近删除" else "已移入最近删除；整理记录暂未更新"
                 }
             }, enabled = selected != null && !busy, modifier = Modifier.testTag("memory.review.deleteConfirm")) { Text("确认删除") } },
             dismissButton = { TextButton({ pendingDelete = null; deleteTarget = null },

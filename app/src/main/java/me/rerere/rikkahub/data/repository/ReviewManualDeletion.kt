@@ -17,18 +17,20 @@ import me.rerere.rikkahub.data.memory.MemoryAtomEditService
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
 import me.rerere.rikkahub.data.model.MemoryAtom
 
+internal data class PendingMemoryDeletion(val receipt: String, val historySaved: Boolean)
+
 /** A direct user edit, not acceptance of the model's proposal. No worker or grant is created. */
 internal suspend fun GalaxyReviews.deletePendingMemory(
     context: Context, displayed: ReviewProgress, note: ReviewNote, selected: MemoryAtom,
     settings: SettingsStore, db: AppDatabase, atoms: AtomicMemoryRepository,
     archive: ConversationRepository, service: MemoryGalaxyService, editor: MemoryAtomEditService,
-): String = GalaxyReviews.lock.withLock {
+): PendingMemoryDeletion = GalaxyReviews.lock.withLock {
     fun stable(session: GalaxyReviews, report: ReviewProgress) =
         (report.done || report.paused) && !report.pauseRequested && report.uncertainWork == null &&
             report.scopedLedgerHold == null && GalaxyReviews.activity.value.keys.none { it.startsWith(session.name + "/") }
     currentCoroutineContext().ensureActive()
     withContext(NonCancellable) {
-        db.withTransaction {
+        val receipt = db.withTransaction {
             val live = requireNotNull(read())
             check(live == displayed && stable(this@deletePendingMemory, live) && note in live.notes)
             check(selected.id in note.allIds)
@@ -78,17 +80,23 @@ internal suspend fun GalaxyReviews.deletePendingMemory(
             // batch receipt. Persist a conservative invalidation before the outer Room commit.
             for ((session, report) in touched) {
                 check(session.read() == report)
-                var updated = report.invalidateFromPastUndo(affected).let { invalidated ->
+                val updated = report.invalidateFromPastUndo(affected).let { invalidated ->
                     invalidated.copy(notes = invalidated.notes.filterNot { fresh.id in it.allIds },
                         prepared = invalidated.prepared?.filterNot { fresh.id in it.allIds })
                 }
-                if (session.name == name) updated = updated.copy(retired = updated.retired + 1,
-                    receipts = updated.receipts + receipt,
-                    changes = listOf(ReviewChange(fresh.id, "已手动删除 · 可在最近删除恢复", receipt)) + updated.changes)
                 session.save(updated)
                 session.discardDisposition(listOf(fresh.id))
             }
             receipt
         }
+        // Only an actual committed Room/audit/recycle receipt may enter history. A snapshot
+        // failure after commit leaves deletion recoverable from native Recently Deleted.
+        val historySaved = runCatching {
+            val updated = requireNotNull(read())
+            check(updated.run == displayed.run && updated.notes.none { selected.id in it.allIds })
+            save(updated.copy(retired = updated.retired + 1, receipts = updated.receipts + receipt,
+                changes = listOf(ReviewChange(selected.id, "已手动删除 · 可在最近删除恢复", receipt)) + updated.changes))
+        }.isSuccess
+        PendingMemoryDeletion(receipt, historySaved)
     }
 }

@@ -21,6 +21,7 @@ import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.repository.*
 import me.rerere.rikkahub.ui.pages.assistant.detail.GalaxyReviewPage
+import me.rerere.rikkahub.ui.pages.assistant.detail.filterWorkspaceAtoms
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetVisualTheme
 import org.junit.Assert.*
 import org.junit.Rule
@@ -55,17 +56,21 @@ class PendingMemoryDeleteComposeTest {
             store.update { it.copy(assistants = it.assistants + owner) }
             archive.insertConversation(window)
             val galaxy = galaxies.create(library, "阅读", "本地测试")
+            val related = galaxies.create(library, "偏好", "本地测试")
             messages.forEachIndexed { i, message ->
                 val ref = AtomicMemoryRepository.chatSourceRef(window.id.toString(), message.id.toString())
                 val atom = MemoryAtom(ids[i], library, message.toText(), sourceKind = "CHAT",
                     sourceRef = ref, sourceExcerpt = message.toText(), createdAt = 1, updatedAt = 1)
                 atoms.insertRevision(AtomRevision(atom, setOf("CHAT" to ref)))
                 service.assign(library, UniverseActor.User, listOf(ids[i]), galaxy.id, reason = "local fixture")
+                if (i == 1) service.assign(library, UniverseActor.User, listOf(ids[i]), related.id, reason = "overlap fixture")
             }
             galaxies.observeAll(library).first()
         }
         val source = rows.single { it.name == "阅读" }
         val session = GalaxyReviews(app, owner.id, library, source.id)
+        val related = rows.single { it.name == "偏好" }
+        val overlapping = GalaxyReviews(app, owner.id, library, related.id)
         val versions = runBlocking { ids.associateWith { atoms.revision(library, it).atom.updatedAt } }
         val note = ReviewNote(ids[0], versions.getValue(ids[0]), merge = ids[1], mergeVersion = versions.getValue(ids[1]))
         val pending = ReviewProgress(UUID.randomUUID().toString(), source.id, source.revision, ids,
@@ -73,6 +78,11 @@ class PendingMemoryDeleteComposeTest {
             notes = listOf(note), versions = versions)
         try {
             session.save(pending)
+            val relatedPending = ReviewProgress(UUID.randomUUID().toString(), related.id, related.revision, listOf(ids[1]),
+                0, 1, completed = 1, processedCursor = 1, paused = true, pendingDecision = true,
+                notes = listOf(ReviewNote(ids[1], versions.getValue(ids[1]), rewrite = "另一项旧建议")),
+                versions = mapOf(ids[1] to versions.getValue(ids[1])))
+            overlapping.save(relatedPending)
             compose.setContent {
                 InfosetVisualTheme(night = true) {
                     GalaxyReviewPage(source, rows, owner, "", false, {}, {}, {})
@@ -91,6 +101,7 @@ class PendingMemoryDeleteComposeTest {
             }
             compose.onNodeWithTag("memory.review.deleteCancel").performClick()
             assertEquals(pending, session.read())
+            assertEquals(relatedPending, overlapping.read())
             runBlocking { assertTrue(ids.all { atoms.revision(library, it).atom.state != MemoryAtomState.TOMBSTONED }) }
             compose.onNodeWithTag(button).performClick()
             compose.onNodeWithTag("memory.review.deleteConfirm").assertIsNotEnabled()
@@ -101,8 +112,12 @@ class PendingMemoryDeleteComposeTest {
                 val after = requireNotNull(session.read())
                 assertTrue(after.notes.isEmpty())
                 assertEquals(setOf(ids[1]), after.historyInvalidatedIds)
+                assertTrue(requireNotNull(overlapping.read()).notes.isEmpty())
+                assertEquals(setOf(ids[1]), requireNotNull(overlapping.read()).historyInvalidatedIds)
                 assertEquals(MemoryAtomState.TOMBSTONED, atoms.revision(library, ids[1]).atom.state)
                 assertNotEquals(MemoryAtomState.TOMBSTONED, atoms.revision(library, ids[0]).atom.state)
+                assertTrue(filterWorkspaceAtoms(atoms.observeVisibleAtoms(library).first(), galaxies.observeAll(library).first(),
+                    "drifting", false).isEmpty())
                 val receipt = after.changes.single().receipt
                 assertEquals(receipt, editor.removed(library, owner.id.toString()).first().single().id)
                 assertTrue(WorkManager.getInstance(app).getWorkInfosByTagFlow(session.name).first().all { it.state.isFinished })
@@ -110,6 +125,10 @@ class PendingMemoryDeleteComposeTest {
                 assertEquals(messages.map { it.toText() }, saved.currentMessages.map { it.toText() })
                 editor.restoreRemoved(library, owner.id.toString(), receipt)
                 assertNotEquals(MemoryAtomState.TOMBSTONED, atoms.revision(library, ids[1]).atom.state)
+                assertEquals(setOf(source.id, related.id), db.memoryGalaxyDao().getMembershipsForAtom(ids[1]).map { it.galaxyId }.toSet())
+                assertTrue(filterWorkspaceAtoms(atoms.observeVisibleAtoms(library).first(), galaxies.observeAll(library).first(),
+                    "drifting", false).isEmpty())
+                assertTrue(requireNotNull(overlapping.read()).notes.isEmpty())
             }
         } finally {
             runBlocking {
