@@ -132,6 +132,10 @@ internal data class MemoryCharge(
     // User acknowledged the unpriced historical charge before a new round.
     // Its real cost remains unknown, not zero, and the receipt stays intact.
     val acknowledgedBeforeRound: String? = null,
+    // New receipts retain the exact write-report flag and safe wire comparison.
+    // Older records stay unknown, not synthetic zero.
+    val cacheWriteReported: Boolean? = null,
+    val wireDiagnostic: MemoryWireDiagnostic? = null,
 ) {
     val eligibleHistoricalUnknown get() = acknowledgedBeforeRound == null && counted == null &&
         (status == "未定价" && responseCompleted != false || status == "费率待核" && responseCompleted == true) &&
@@ -213,7 +217,8 @@ internal data class MemorySpending(
     fun finish(id: String, prompt: Int?, output: Int?, hits: Int?, reasoning: Int?, failed: Boolean,
         writeTotal: Int? = null, writes30m: Int? = null, writes12h: Int? = null,
         serviceTier: String? = null, readReported: Boolean? = null, writeReported: Boolean? = null,
-        actualModelMismatch: Boolean = false): MemorySpending =
+        actualModelMismatch: Boolean = false,
+        wireDiagnostic: MemoryWireDiagnostic? = null): MemorySpending =
         copy(charges = charges.map { row ->
             if (row.id != id || row.status != "请求中") return@map row
             val policy = row.pricing
@@ -243,7 +248,8 @@ internal data class MemorySpending(
             row.copy(input = prompt, output = output, hits = hits, reasoning = reasoning, estimate = charge,
                 writes30m = writes30m, writes12h = writes12h, writeTotal = writeTotal, serviceTier = serviceTier,
                 cacheEvidenceComplete = readReported == true && (!policy.explicitWrite || verifiedTtl && writeReported == true),
-                cacheReadReported = readReported, responseCompleted = !failed,
+                cacheReadReported = readReported, cacheWriteReported = writeReported,
+                wireDiagnostic = wireDiagnostic?.safe(), responseCompleted = !failed,
                 status = when {
                     unknownRate -> "费率待核"
                     failed -> "失败待核"

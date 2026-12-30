@@ -117,9 +117,15 @@ class DreamMaintenance internal constructor(
         return verified
     }
 
-    private suspend fun checked(library: String, expected: MemoryAtom, movingFrom: String? = null): MemoryAtom {
+    // A scoped review can judge any live temperature; only the pure rule input is normalized.
+    // All actual writes and source receipts still use the original row and state.
+    private fun reviewEvidenceRow(atom: MemoryAtom, fullReview: Boolean) =
+        if (fullReview && atom.state != MemoryAtomState.TOMBSTONED) atom.copy(state = MemoryAtomState.ACTIVE) else atom
+
+    private suspend fun checked(library: String, expected: MemoryAtom, movingFrom: String? = null,
+        reviewLiveTemperature: Boolean = false): MemoryAtom {
         val row = requireNotNull(atoms.getAtom(library, expected.id))
-        check(row == expected && row.memoryId == library && dreamEligible(row))
+        check(row == expected && row.memoryId == library && dreamEligible(reviewEvidenceRow(row, reviewLiveTemperature)))
         val revision = atoms.revision(library, row.id)
         check(revision.scope == "library" && revision.sources.isNotEmpty() &&
             revision.sources.all { it.first == AtomicMemoryRepository.CHAT_SOURCE })
@@ -217,7 +223,8 @@ class DreamMaintenance internal constructor(
         check(dao.findActiveGrant(DADDY_ACTOR_ID, DaddyCapability.MEMORY_WRITE.name,
             "GALAXY_REVIEW", run, System.currentTimeMillis()) != null)
         if (!operationEnabled(library, "rewrite")) return@attempt null
-        val atom = checked(library, expected)
+        val atom = checked(library, expected, reviewLiveTemperature = true)
+        val judgment = reviewEvidenceRow(atom, true)
         val revision = atoms.revision(library, atom.id)
         if (atom.id !in dreamUndoProofs(library, actor, listOf(revision))) return@attempt null
         val primary = originalEvidence(library, requireNotNull(atom.sourceRef)) ?: return@attempt null
@@ -225,9 +232,9 @@ class DreamMaintenance internal constructor(
             if (ref == atom.sourceRef) null else originalEvidence(library, ref) ?: return@attempt null
         }
         val literal = if (related.isEmpty() && (atom.statement.length > 800 || requested.length > 800) &&
-            requested == primary.text.trim()) reviewDreamEdit(atom, primary.text, requested, retire = false)
+            requested == primary.text.trim()) reviewDreamEdit(judgment, primary.text, requested, retire = false)
                 ?.takeIf { it.edit == DreamEdit.COMPACT } else null
-        val action = literal ?: verifiedEvidenceRewrite(atom, primary, related, requested) ?: return@attempt null
+        val action = literal ?: verifiedEvidenceRewrite(judgment, primary, related, requested) ?: return@attempt null
         action.text.takeIf { action.edit in setOf(DreamEdit.REWRITE, DreamEdit.COMPACT, DreamEdit.CORRECT) && it == requested }
     }
 
@@ -245,7 +252,8 @@ class DreamMaintenance internal constructor(
                 "GALAXY_REVIEW", reviewRun, System.currentTimeMillis()) != null)
         }
         if (!operationEnabled(library, op)) return@withTransaction null
-        val a = checked(library, expected, movingFrom = from.takeIf { op == "move" })
+        val a = checked(library, expected, movingFrom = from.takeIf { op == "move" }, reviewLiveTemperature = reviewRun != null)
+        val judgment = reviewEvidenceRow(a, reviewRun != null)
         val proofRows = if (reviewRun == null) listOfNotNull(a, peer).distinctBy { it.id } else emptyList()
         val beforeProofs = if (proofRows.isEmpty()) emptyMap() else dreamUndoProofs(library, actor,
             proofRows.map { atoms.revision(library, it.id) })
@@ -300,9 +308,9 @@ class DreamMaintenance internal constructor(
             else -> {
                 val action = when {
                     op == "rewrite" || op == "retire" -> {
-                        val literal = if (related.isEmpty()) reviewDreamEdit(a, source, requested, op == "retire") else null
-                        literal ?: if (op == "retire") evidenceEdit(a, source, related, null, reason, primary.speaker ?: "隐")
-                        else verifiedEvidenceRewrite(a, primary, relatedLines, requested)
+                        val literal = if (related.isEmpty()) reviewDreamEdit(judgment, source, requested, op == "retire") else null
+                        literal ?: if (op == "retire") evidenceEdit(judgment, source, related, null, reason, primary.speaker ?: "隐")
+                        else verifiedEvidenceRewrite(judgment, primary, relatedLines, requested)
                     }
                     op == "local" -> localDreamEdit(a, source)
                     op in setOf("compact", "correct") && requested != null ->
@@ -310,7 +318,7 @@ class DreamMaintenance internal constructor(
                     else -> decideDreamEdit(a, source, requested)
                 } ?: return@withTransaction null
                 if (relatedLines.isNotEmpty() && action.edit in setOf(DreamEdit.COMPACT, DreamEdit.CORRECT) &&
-                    verifiedEvidenceRewrite(a, primary, relatedLines, action.text) == null) return@withTransaction null
+                    verifiedEvidenceRewrite(judgment, primary, relatedLines, action.text) == null) return@withTransaction null
                 if (op == "retire" && action.edit != DreamEdit.RETIRE) return@withTransaction null
                 if (op == "rewrite" && action.edit == DreamEdit.RETIRE) return@withTransaction null
                 if (reviewRun == null && op !in setOf("local", "rewrite") && !action.edit.name.equals(op, true))

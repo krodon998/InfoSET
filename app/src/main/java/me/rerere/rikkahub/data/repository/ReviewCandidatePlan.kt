@@ -68,6 +68,9 @@ internal fun candidateRetrievalKeys(atom: MemoryAtom): Set<String> = buildSet {
     }
     explicit(atom.topic, "topic")
     atom.tags.take(12).forEach { explicit(it, "tag") }
+    // Exact wording is a strong retrieval hint even when all its words are frequent.
+    // It remains only a hint: event clocks, people, source and confirmation determine identity.
+    if (atom.statement.isNotBlank()) add("exact/" + atomDigest(normalizedCandidateText(atom.statement)))
     // Prioritize metadata, then use a bounded statement index.
     addTerms(atom.statement, 64)
     addAll(words.take(96))
@@ -131,6 +134,7 @@ internal fun reviewCandidatePages(
         pageLibrary = null
     }
     fun signalWeight(key: String, frequency: Int): Int = when {
+        key.startsWith("exact/") -> 32
         key.startsWith("relation/") -> 8
         key.startsWith("topic/") -> 5
         key.startsWith("tag/") -> if (frequency > POSTING_WINDOW) 1 else 3

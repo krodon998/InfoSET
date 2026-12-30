@@ -9,6 +9,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -38,6 +41,7 @@ internal fun MemoryCostPanel(settings: Settings, owner: Uuid) {
     val meter = koinInject<MemoryMeter>()
     val snapshot by meter.state.collectAsState()
     val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
     var error by remember { mutableStateOf("") }
     suspend fun applyEdit(action: suspend () -> Unit) {
         try { action(); error = "" }
@@ -182,6 +186,12 @@ internal fun MemoryCostPanel(settings: Settings, owner: Uuid) {
             if (inspect == item.id) {
                 IText(models[item.model] ?: item.model.substringAfter('/').substringAfter('/'), t.bodySmall)
                 IText("输入 ${item.input ?: "—"} · 输出 ${item.output ?: "—"} · 命中 ${item.hits ?: "—"} · 思考 ${item.reasoning ?: "—"}", t.bodySmall)
+                TextButton(modifier = Modifier.testTag("memory.cost.copy-diagnostic"), onClick = {
+                    val live = meter.state.value?.charges?.singleOrNull { it.id == item.id }
+                    if (live != null) memoryRequestDiagnostics(listOf(live))?.let {
+                        clipboard.setText(AnnotatedString(it))
+                    }
+                }) { Text("复制请求诊断") }
                 OutlinedTextField(actual, { actual = it.take(14) }, singleLine = true, label = { Text("服务商实收 ¥") })
                 TextButton(enabled = actual.micros() != null, onClick = {
                     val charge = actual.micros() ?: return@TextButton

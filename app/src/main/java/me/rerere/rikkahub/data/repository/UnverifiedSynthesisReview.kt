@@ -44,7 +44,7 @@ internal suspend fun authorizedFullReviewCandidates(session: GalaxyReviews, prog
     val blocked = atoms.excludedSources(library, guard)
     val ids = pending.flatMapTo(linkedSetOf()) { it.allIds }
     val current = atoms.visibleAtomsById(library, ids).filter { atom ->
-        atom.id !in scopes && atom.id !in blocked && atom.state == MemoryAtomState.ACTIVE && !atom.pinned &&
+        atom.id !in scopes && atom.id !in blocked && atom.state != MemoryAtomState.TOMBSTONED && !atom.pinned &&
             atom.negativeFeedbackCount <= atom.positiveFeedbackCount &&
             atom.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE &&
             atom.reviewable() && !guard.personal(atom) && !guard.maintenanceRestricted(atom)
@@ -66,6 +66,8 @@ internal suspend fun authorizedFullReviewCandidates(session: GalaxyReviews, prog
     val valid = eligible.filter { proven[it.id] != null && proven[it.id] == live.originalStamps[it.id] }.associateBy { it.id }
     val notes = pending.filter { note ->
         note.allIds.distinct() == note.allIds && note.allIds.all(valid::containsKey) &&
+            (!note.firstHome || (live.wholeLibrary && live.frozenMembers[note.id] == emptySet<String>() &&
+                homes[note.id].orEmpty().isEmpty() && note.moveFromId == null && note.destination != null)) &&
             (note.merge == null || sameVerifiedAuthor(note.allIds.map(valid::getValue), claims)) &&
             note.destination?.let { id ->
                 galaxies[id]?.let { it.status == "ACTIVE" && it.lockLevel != "FIXED" &&

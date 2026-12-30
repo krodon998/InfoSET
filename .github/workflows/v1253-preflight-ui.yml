@@ -1,7 +1,7 @@
 name: InfoSET · preflight usage details and scope UI (no release)
 on:
   push:
-    branches: [fix/v1253-preflight-ui, fix/tool-efficiency-reliability, fix/v1253-phase0-integration, fix/1256-urgent-integration, fix/1257-memory-cache-integration, fix/1258-viewport-integration]
+    branches: [fix/v1253-preflight-ui, fix/tool-efficiency-reliability, fix/v1253-phase0-integration, fix/1256-urgent-integration, fix/1257-memory-cache-integration, fix/1258-viewport-integration, fix/1259-memory-product-integration]
     paths-ignore: ['.github/workflows/migration-recovery.yml']
 permissions:
   contents: read

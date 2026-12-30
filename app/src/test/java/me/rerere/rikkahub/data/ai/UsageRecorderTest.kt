@@ -30,6 +30,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.uuid.Uuid
+import kotlinx.serialization.json.*
+import me.rerere.ai.provider.WireRequestDebugBuffer
+import me.rerere.rikkahub.data.runtime.MemoryWireDiagnostic
+import okhttp3.Request
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 
 class UsageRecorderTest {
     private val dao = FakeUsageRecordDAO()
@@ -204,6 +210,112 @@ class UsageRecorderTest {
     }
 
     @Test
+    fun `memory compares actual wire within task scope without raw debug storage`() = runTest {
+        val recorder = recorder()
+        val memTag = UsageTag(UsageSource.MEMORY, assistantId = Uuid.random(), memoryStage = "星系复核",
+            runtimeAttemptId = "attempt-a")
+        val provider = setting.copy(baseUrl = "https://api.deepseek.com", useResponseApi = false)
+        val p = params.copy(model = model.copy(modelId = "deepseek-v4-pro"),
+            promptCacheKey = Uuid.random(), sessionId = "independent-a")
+        val scope = requireNotNull(memoryWireScope(memTag, provider, p))
+        val seen = mutableListOf<MemoryWireDiagnostic?>()
+        fun fake(candidate: String, auth: String = "fixture-account-one") = FakeProvider(
+            result = TokenUsage(promptTokens = 300, completionTokens = 5, cachedTokens = 150,
+                cacheReadReported = true, cacheWriteReported = false),
+            reportedModel = "deepseek-v4-pro", evidence = "response.model", observe = { actual ->
+                val body = buildJsonObject {
+                    put("model", "deepseek-v4-pro")
+                    putJsonArray("messages") {
+                        add(buildJsonObject { put("role", "system"); put("content", "shared-static-rule ".repeat(150)) })
+                        add(buildJsonObject { put("role", "user"); put("content", candidate) })
+                    }
+                }
+                val sent = Request.Builder().url("https://api.deepseek.com/chat/completions")
+                    .header("Authorization", "Bearer $auth").header("X-Session-ID", requireNotNull(actual.sessionId))
+                    .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+                actual.wirePrefixCapture?.observe(body, sent, sent)
+            })
+        WireRequestDebugBuffer.enable(scope)
+        try {
+            recorder.wrapMemory(fake("private-fixture-a"), memTag) { seen += it }
+                .generateText(provider, emptyList(), p)
+            recorder.wrapMemory(fake("private-fixture-b"), memTag.copy(runtimeAttemptId = "attempt-b")) { seen += it }
+                .generateText(provider, emptyList(), p.copy(sessionId = "independent-b"))
+            val second = requireNotNull(seen.last())
+            assertEquals("DEEPSEEK_CHAT", second.route)
+            assertEquals("DEEPSEEK_AUTOMATIC", second.cacheMode)
+            assertEquals("CROSS_TURN", second.relation)
+            assertEquals("USER_HISTORY", second.firstDifference)
+            assertTrue(requireNotNull(second.commonChars) > 1000)
+            assertTrue(second.sameTools == true)
+            assertTrue("Private body must not enter diagnostic", "private-fixture" !in second.toString())
+            assertNull("Even enabled memory buffer must never collect raw content",
+                WireRequestDebugBuffer.get(scope, "attempt-a"))
+            assertNull(WireRequestDebugBuffer.get(scope, "attempt-b"))
+            recorder.wrapMemory(fake("different-actor"), memTag.copy(assistantId = Uuid.random(),
+                runtimeAttemptId = "attempt-c")) { seen += it }
+                .generateText(provider, emptyList(), p.copy(sessionId = "independent-c"))
+            assertEquals("FIRST_OR_PROCESS_RESTART", seen.last()?.relation)
+            recorder.wrapMemory(fake("changed-account", auth = "fixture-account-two"),
+                memTag.copy(runtimeAttemptId = "attempt-d")) { seen += it }
+                .generateText(provider, emptyList(), p.copy(sessionId = "independent-d"))
+            assertEquals("ROUTE_CHANGED", seen.last()?.relation)
+            assertNull(seen.last()?.commonChars)
+            testScheduler.advanceUntilIdle()
+            assertEquals(4, dao.records.size)
+            assertEquals(150, dao.records[1].cachedTokens)
+            assertEquals(true, dao.records[1].cacheReadReported)
+            assertEquals(false, dao.records[1].cacheWriteReported)
+            assertTrue(requireNotNull(dao.records[1].prefixRelation).contains("DEEPSEEK_AUTOMATIC"))
+            assertTrue("private-fixture" !in dao.records[1].toString())
+        } finally {
+            WireRequestDebugBuffer.stop(scope)
+        }
+    }
+
+    @Test
+    fun `memory explicit without markers is observed not fabricated and gateway session stays distinct`() = runTest {
+        val recorder = recorder()
+        val memTag = UsageTag(UsageSource.MEMORY, assistantId = Uuid.random(), memoryStage = "星系账本",
+            runtimeAttemptId = "first")
+        val p = params.copy(model = model.copy(modelId = "gpt-5.6-sol"),
+            promptCacheKey = Uuid.random(), sessionId = "isolated-1")
+        val seen = mutableListOf<MemoryWireDiagnostic?>()
+        fun fake(url: String) = FakeProvider(result = TokenUsage(promptTokens = 4096, completionTokens = 5,
+            cachedTokens = 0, cacheReadReported = true, cacheWriteReported = true),
+            reportedModel = "gpt-5.6-sol", evidence = "response.model", observe = { actual ->
+                val body = buildJsonObject {
+                    put("model", "gpt-5.6-sol")
+                    put("store", false)
+                    putJsonObject("prompt_cache_options") { put("mode", "explicit"); put("ttl", "12h") }
+                    putJsonArray("input") {
+                        add(buildJsonObject { put("role", "developer"); put("content", "rule ".repeat(5000)) })
+                        add(buildJsonObject { put("role", "user"); put("content", "fixture-private-input") })
+                    }
+                }
+                val sent = Request.Builder().url(url).header("Authorization", "Bearer fixture-api")
+                    .header("X-Session-ID", requireNotNull(actual.sessionId))
+                    .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+                actual.wirePrefixCapture?.observe(body, sent, sent)
+            })
+        val official = setting.copy(baseUrl = "https://api.openai.com/v1", useResponseApi = true)
+        recorder.wrapMemory(fake("https://api.openai.com/v1/responses"), memTag) { seen += it }
+            .generateText(official, emptyList(), p)
+        assertEquals("EXPLICIT_NO_BREAKPOINT_SENT", seen.last()?.cacheMode)
+        val relay = official.copy(baseUrl = "https://gateway.example/v1")
+        recorder.wrapMemory(fake("https://gateway.example/v1/responses"), memTag.copy(runtimeAttemptId = "relay-1")) { seen += it }
+            .generateText(relay, emptyList(), p)
+        recorder.wrapMemory(fake("https://gateway.example/v1/responses"), memTag.copy(runtimeAttemptId = "relay-2")) { seen += it }
+            .generateText(relay, emptyList(), p.copy(sessionId = "isolated-2"))
+        assertEquals("OTHER_GATEWAY", seen.last()?.route)
+        assertEquals("ROUTE_CHANGED", seen.last()?.relation)
+        assertNull(seen.last()?.commonChars)
+        testScheduler.advanceUntilIdle()
+        assertEquals(0, dao.records.first().cachedTokens)
+        assertEquals(true, dao.records.first().cacheReadReported)
+    }
+
+    @Test
     fun `requests without usage are not recorded`() = runTest {
         val recorder = recorder()
         recorder.wrap(FakeProvider(result = null), tag).generateText(setting, emptyList(), params)
@@ -247,6 +359,7 @@ private class FakeProvider(
     private val chunks: Flow<StreamChunk> = flow {},
     private val reportedModel: String? = null,
     private val evidence: String? = null,
+    private val observe: ((TextGenerationParams) -> Unit)? = null,
 ) : Provider<ProviderSetting.OpenAI> {
     override suspend fun listModels(providerSetting: ProviderSetting.OpenAI): List<Model> = emptyList()
 
@@ -254,13 +367,16 @@ private class FakeProvider(
         providerSetting: ProviderSetting.OpenAI,
         messages: List<UIMessage>,
         params: TextGenerationParams,
-    ) = TextGenerationResult(
-        id = "result",
-        model = reportedModel ?: params.model.modelId,
-        message = UIMessage.assistant(""),
-        usage = result,
-        modelEvidenceSource = evidence
-    )
+    ): TextGenerationResult {
+        observe?.invoke(params)
+        return TextGenerationResult(
+            id = "result",
+            model = reportedModel ?: params.model.modelId,
+            message = UIMessage.assistant(""),
+            usage = result,
+            modelEvidenceSource = evidence
+        )
+    }
 
     override suspend fun streamText(
         providerSetting: ProviderSetting.OpenAI,

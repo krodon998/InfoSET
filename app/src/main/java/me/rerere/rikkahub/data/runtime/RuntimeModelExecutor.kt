@@ -149,10 +149,12 @@ class RuntimeModelExecutor(
             )
             throw waitingException(routingEngine.selectNext(taskId))
         }
-        val recorded = usageRecorder.wrap(
-            providerManager.getProviderByType(providerSetting),
-            usageTag.copy(runtimeAttemptId = attempt.id),
-        )
+        val diagnostic = java.util.concurrent.atomic.AtomicReference<MemoryWireDiagnostic?>(null)
+        val providerDelegate = providerManager.getProviderByType(providerSetting)
+        val recordedTag = usageTag.copy(runtimeAttemptId = attempt.id)
+        val recorded = if (usageTag.source == UsageSource.MEMORY)
+            usageRecorder.wrapMemory(providerDelegate, recordedTag) { diagnostic.set(it) }
+        else usageRecorder.wrap(providerDelegate, recordedTag)
         // Apply the latest task policy at dispatch, including fallbacks, streaming and approvals.
         val initialSettings = settingsStore.awaitLoaded()
         val secretary = initialSettings.assistants.singleOrNull { it.id == usageTag.assistantId }?.isSecretary == true
@@ -255,7 +257,7 @@ class RuntimeModelExecutor(
                     }
                 } finally {
                     if (!done) MemoryWorkObserver.finish(observed, settingsStore.settingsFlow.value, failed = true)
-                    spending.finish(key, usage, !done, differentActualModel)
+                    spending.finish(key, usage, !done, differentActualModel, diagnostic.get())
                 }
             }
 
@@ -303,7 +305,7 @@ class RuntimeModelExecutor(
                         done = true
                     } finally {
                         MemoryWorkObserver.finish(observed, settingsStore.settingsFlow.value, failed = !done)
-                        spending.finish(key, usage, !done, differentActualModel)
+                        spending.finish(key, usage, !done, differentActualModel, diagnostic.get())
                     }
                 }
             }

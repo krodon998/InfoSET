@@ -78,6 +78,7 @@ internal data class AtomCursor(
     val inputEpoch: String = "initial",
     val workHandoff: AtomWorkHandoff? = null,
     val suppressPrior: Boolean = false,
+    val rollingContext: List<AtomCandidate> = emptyList(),
     val lastExtractionTrigger: String = "",
     val atomAutoClock: AutoMemoryClock = AutoMemoryClock(),
     val galaxyAutoClock: AutoMemoryClock = AutoMemoryClock(),
@@ -97,7 +98,7 @@ internal fun AtomCursor.sameExtractionInput(other: AtomCursor): Boolean =
     inputEpoch == other.inputEpoch && position == other.position && anchor == other.anchor &&
         offset == other.offset && partialStamp == other.partialStamp && batchEnd == other.batchEnd &&
         windowLimit == other.windowLimit && digest == other.digest && workHandoff == other.workHandoff &&
-        suppressPrior == other.suppressPrior && idleBatch == other.idleBatch && deferredReplay == other.deferredReplay &&
+        suppressPrior == other.suppressPrior && rollingContext == other.rollingContext && idleBatch == other.idleBatch && deferredReplay == other.deferredReplay &&
         batchNumber == other.batchNumber && paused == other.paused
 
 private val extractionPrivacy = me.rerere.rikkahub.data.ai.RecallIntent("")
@@ -204,7 +205,7 @@ internal object AtomQueue {
                 val current = read(context, actor, window)
                 fun obsolete(row: AtomCandidate) = row.sources.any { it.substringAfter('#') in removed }
                 val interrupted = current.writing.any(::obsolete)
-                if (current.digest.isNotBlank() || current.offset > 0 || current.batchEnd > 0 ||
+                if (current.digest.isNotBlank() || current.rollingContext.any(::obsolete) || current.offset > 0 || current.batchEnd > 0 ||
                     interrupted || current.pending.any(::obsolete)) {
                     // Do not turn an interrupted automatic batch into unbounded manual review.
                     val recovered = if (interrupted) current.writing.filterNot(::obsolete) else emptyList()
@@ -222,6 +223,7 @@ internal object AtomQueue {
                         reviewCount = current.reviewCount + if (previouslyReviewed) 0 else offered.size,
                         skipped = current.skipped + recovered.size - offered.size,
                         digest = "", workHandoff = null, suppressPrior = false,
+                        rollingContext = current.rollingContext.filterNot(::obsolete),
                         offset = 0, batchEnd = 0, partialStamp = null,
                         writing = if (interrupted) emptyList() else current.writing,
                         batchKey = if (interrupted) null else current.batchKey,
@@ -764,9 +766,20 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
             }
             return@withContext Result.success()
         }
-        val prior = atomHandoffPrior(handoff, verifiedHandoff)
-        suspend fun leaseValid() = handoff == null ||
-            (checkedHandoff() == prior && oldState.sameExtractionInput(AtomQueue.read(applicationContext, owner, id)))
+        // A cumulative work summary consists of the already verified, source-bound
+        // semantic facts, never the opaque generated digest or another paid request.
+        suspend fun checkedRolling(): List<AtomCandidate> {
+            if (!continuing || oldState.suppressPrior || oldState.deferredReplay != null) return emptyList()
+            return AtomQueue.verifiedCandidateRows(store, archive, owner, id, oldState.rollingContext)
+                .filter(::rollingFactEligible)
+        }
+        val rolling = checkedRolling()
+        val manualPrior = atomHandoffPrior(handoff, verifiedHandoff)
+        val rollingPrior = renderRollingFacts(rolling)
+        val prior = listOf(rollingPrior, manualPrior).filter(String::isNotBlank).joinToString("\n")
+        suspend fun leaseValid() = (handoff == null || checkedHandoff() == manualPrior) &&
+            checkedRolling() == rolling &&
+            oldState.sameExtractionInput(AtomQueue.read(applicationContext, owner, id))
         setProgress(workDataOf("reading" to "第 " + (oldState.batchNumber + 1) + " 批 · " +
             (from + 1) + "–" + page.examined + " / " + snapshot.total +
             if (page.offset > 0) " · 长消息已读 " + page.offset + " 字" else ""))
@@ -801,7 +814,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                         val current = requireNotNull(store.awaitLoaded().getAssistantById(owner.id))
                         check(current.allowed() && current.memoryId == owner.memoryId)
                         check(archive.atomDispatchSourceUnchanged(initial.id, owner, snapshot, saved))
-                        check(prior.isBlank() || archive.hiddenArchive(owner.id, id).first().isEmpty())
+                        check(manualPrior.isBlank() || archive.hiddenArchive(owner.id, id).first().isEmpty())
                         val fence = AtomDispatchFence(UUID.randomUUID().toString(), snapshot.dispatchBasis(saved))
                         ownedDispatch = fence.token
                         AtomQueue.save(applicationContext, owner, id, saved.copy(extractionDispatch = fence))
@@ -947,9 +960,11 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                         verified(it)
                 }
                 val auto = fresh.filter {
-                    !it.needsInterpretation && !it.conflict && it.action == "create" && it.confidence >= .95 &&
-                        (it.speaker == null || it.tags.any { tag -> tag in setOf("约定", "共同经历", "助手", "聊天上下文", "创作设定") }) &&
-                        (it.reviewLane() == AtomLane.KEEP || it.speaker != null)
+                    !it.needsInterpretation && !it.conflict &&
+                        ((it.action == "create" && it.confidence >= .95 &&
+                            (it.speaker == null || it.tags.any { tag -> tag in setOf("约定", "共同经历", "助手", "聊天上下文", "创作设定") }) &&
+                            (it.reviewLane() == AtomLane.KEEP || it.speaker != null)) ||
+                         (it.action == "merge" && service.canAutoAttachStableFact(actor.memoryId, actor.id, it)))
                 }.take(200)
                 val review = candidatesForReview(fresh, auto,
                     reviewRoom(state.acceptedCount + auto.size, (state.reviewCount - state.interpretationReviewCount).coerceAtLeast(0)))
@@ -969,6 +984,8 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                         }
                     ) else state.idleBatch,
                     digest = digest.summary.takeIf { extractableMemory(it) }.orEmpty(),
+                    rollingContext = if (state.deferredReplay != null) state.rollingContext else
+                        compactRollingFacts(rolling, rows.filter(verified)),
                     anchor = anchor,
                     pending = pending,
                     status = if (pending.isEmpty()) "已处理" else if (state.semanticReceipt?.checkIncomplete == true) "待审阅 · 语义核对未完成" else "待审阅",
@@ -1425,6 +1442,7 @@ internal data class StarReview(
     val moveFrom: MemoryGalaxy? = null,
     val splitPieces: List<AtomSplitPart> = emptyList(),
     val unverifiedSynthesis: Boolean = false,
+    val firstHome: Boolean = false,
 )
 
 /** Emit the stable, authorised destination catalogue ahead of per-page material.
@@ -1444,6 +1462,7 @@ internal fun galaxyAuditInput(source: MemoryGalaxy, editable: List<MemoryGalaxy>
                 // The full statement is evidence too. Cutting at 800 could remove a
                 // trailing negation while still reporting the atom as fully reviewed.
                 put("n", index); put("text", atom.statement)
+                put("temperature", atom.state.name)
                 if (atom.sourceKind == "MANUAL") put("source_kind", "local_authored_note")
                 put("in_source", atom.id in source.atomIds)
                 put("homes", buildJsonArray { editable.forEachIndexed { i, g -> if (atom.id in g.atomIds) add(i) } })
@@ -1462,12 +1481,13 @@ internal fun galaxyAuditInput(source: MemoryGalaxy, editable: List<MemoryGalaxy>
         put("reference", reference)
     }
 
-internal class ReviewPageOutputFailure(message: String, val sent: Boolean = true) : IllegalStateException(message)
+internal class ReviewPageOutputFailure(message: String, val sent: Boolean = true,
+    val maySplit: Boolean = !sent) : IllegalStateException(message)
 
 internal fun galaxyAuditSystem(actor: Assistant, full: Boolean, injection: String = ""): String =
     TaskPrompt.AUDIT.resolve(actor, galaxyAuditText) + "\n" +
         "evidence_clocks 是已核验原话的发送时间及精度（可有多个来源），不是所述事件的发生日期。occurred_at 若为空表示事件日期未知；不能把提及日期当作经历日期，也不能因同一稳定偏好隔日重复提及就视为不同事实。\n" +
-                            """结构化输出补充：主动寻找同一具体主题的互补事实和重复表达，可用 {"n":0,"synthesize":{"members":[1,2,3],"text":"根据全部证据重写为一条完整、简洁、独立可读的事实","kind":"theme"}}。n 是保留项，members 仅列其余待合并星的本页序号，不得包含 n、重复或跨页引用；每颗星（保留项或成员）只能出现于一个建议。若同一颗需要改写、打标、转移中的两种或三种，一次给出 {"n":0,"edit":{"rewrite":"证据支持的新正文","tags":["阅读"],"move":1}}；edit 内只列实际需要变更的项，move 同样支持 from/to。不要把合并或删除混入 edit。旧版单成员 peer 仍可用。保留全部来源、独有信息、限定词、数字和否定含义。稳定偏好跨提及日期或发生演变时分清过去与现在，kind=evolution 用于演变；不会因历史提及再次合并而抹去时间。不同事件、不同人物、地点或矛盾事实不能统合。不要只拼接、遗漏或重复某条；使用实际证据，不设想合并数量目标。reference 只供理解，不是事实证据。local_authored_note 是实际由隐手写的独立本地原子；其正文是原始事实，没有聊天引用，不要把它与别的原子合并或拆分。可提议标记、移系或请隐核对的改写。单星系只从当前星系迁出；整库复核（可见 homes 序号）允许 {"n":0,"move":{"from":原归属序号,"to":目的序号}}，仅移除这一条归属，其他归属不变。没有确定原归属不移。其余结构仍按原任务。在全量复核中，仅当同一条原话本身是两个独立完整句子，可建议人审核对拆分：{"n":0,"split":[{"quote":"逐字第一句（不含结尾标点）","interpretation":"明确真实说话人的第一事实"},{"quote":"逐字第二句（不含结尾标点）","interpretation":"明确真实说话人的第二事实"}]}。不能增加原话没有的事实或拆多来源材料。""" + (if (!full) "" else "\n全量核对需逐项说明。在 changes 之外另给 kept 数组，每个未采取动作的 n 写一次 {\"n\":序号,\"reason\":原因码}。原因码仅用 independent（独立事件）、different_subject（主题不同）、insufficient_evidence（证据不足）、conflict（存在分歧）或 no_change（无须修改）。每一颗星必须且仅能归入一个建议或一个保留说明；组合 edit 整体算一个建议。") + "\n" + injection
+                            """结构化输出补充：主动寻找同一具体主题的互补事实和重复表达，可用 {"n":0,"synthesize":{"members":[1,2,3],"text":"根据全部证据重写为一条完整、简洁、独立可读的事实","kind":"theme"}}。n 是保留项，members 仅列其余待合并星的本页序号，不得包含 n、重复或跨页引用；每颗星（保留项或成员）只能出现于一个建议。若同一颗需要改写、打标、转移中的两种或三种，一次给出 {"n":0,"edit":{"rewrite":"证据支持的新正文","tags":["阅读"],"move":1}}；edit 内只列实际需要变更的项，move 同样支持 from/to。不要把合并或删除混入 edit。旧版单成员 peer 仍可用。保留全部来源、独有信息、限定词、数字和否定含义。稳定偏好跨提及日期或发生演变时分清过去与现在，kind=evolution 用于演变；不会因历史提及再次合并而抹去时间。不同事件、不同人物、地点或矛盾事实不能统合。不要只拼接、遗漏或重复某条；使用实际证据，不设想合并数量目标。reference 只供理解，不是事实证据。local_authored_note 是实际由隐手写的独立本地原子；其正文是原始事实，没有聊天引用，不要把它与别的原子合并或拆分。可提议标记、移系或请隐核对的改写。单星系只从当前星系迁出；整库复核（可见 homes 序号）允许 {"n":0,"move":{"from":原归属序号,"to":目的序号}}，仅移除这一条归属，其他归属不变。没有确定原归属不移。整库复核中若 homes=[]，只有证据明确时可用 {"n":0,"assign":1} 首次归入已有星系，不能用任意 from 冒充已有归属；不确定保留。其余结构仍按原任务。在全量复核中，仅当同一条原话本身是两个独立完整句子，可建议人审核对拆分：{"n":0,"split":[{"quote":"逐字第一句（不含结尾标点）","interpretation":"明确真实说话人的第一事实"},{"quote":"逐字第二句（不含结尾标点）","interpretation":"明确真实说话人的第二事实"}]}。不能增加原话没有的事实或拆多来源材料。""" + (if (!full) "" else "\n全量核对需逐项说明。温度是检索频度，不是内容正确性，COOLING、DORMANT 的原话同样可复核，不需要激活。先通读本页找可以实际减少重复的事实、重复提及和已经明确被新事实取代的旧表述；完全同一事实优先用 merge，互补或演变用 synthesize，保留仍有历史价值的变化过程。若确有错误提取、无意义碎片或无独立信息的过时重复，明确给 retire_reason 让用户核对，说明具体证据与理由，而不是仅填 no_change。不要因自动删除未获授权而省略建议；应用负责权限和确认。不同经历、具体数字、否定、人物和独有事实必须保留。整库整理以最终数量尽量不超过原来的30%为积极目标；用真实同事实/共享具体主题的证据统合、删去确实错误或冗余来达成，不能凭空制造重复或为了凑比例抹掉独有信息；不能达到时如实保留并说明。拆分只建议 ACTIVE 的独立原话。在 changes 之外另给 kept 数组，每个未采取动作的 n 写一次 {\"n\":序号,\"reason\":原因码}。原因码仅用 independent（独立事件）、different_subject（主题不同）、insufficient_evidence（证据不足）、conflict（存在分歧）或 no_change（无须修改）。每一颗星必须且仅能归入一个建议或一个保留说明；组合 edit 整体算一个建议。") + "\n" + injection
 
 /** Revalidation can keep or narrow the frozen grant, never expand it. The
  * model saw only these names/IDs, not every destination currently in the DB. */
@@ -1498,6 +1518,7 @@ internal suspend fun auditGalaxy(
     recoveredEvidence: Map<String, String> = emptyMap(),
     evidenceClocks: Map<String, JsonArray> = emptyMap(),
     beforeDispatch: (suspend () -> Unit)? = null,
+    firstHomeIds: Set<String> = emptySet(),
 ): List<StarReview> {
     require(source.status == "ACTIVE" && source.lockLevel != "FIXED")
     val editable = reviewEditableCatalog(source, galaxies, wholeLibrary, disclosedTransfers)
@@ -1547,12 +1568,12 @@ internal suspend fun auditGalaxy(
                     if (keptReasons != null) {
                         if (me.rerere.rikkahub.data.ai.compressionOutputInterrupted(response.finishReason,
                             response.usage?.completionTokens, effective.maxTokens)) {
-                            throw ReviewPageOutputFailure("复核输出被模型截断")
+                            throw ReviewPageOutputFailure("复核输出被模型截断",
+                                maySplit = reviewLengthMaySplit(response.finishReason, response.usage?.completionTokens))
                         }
-                        check(!me.rerere.rikkahub.data.ai.compressionUnsuccessfulFinish(response.finishReason) &&
-                            response.finishReason?.lowercase() !in setOf("aborted", "insufficient_system_resource")) {
-                            "复核模型未正常完成，请检查模型回执后继续"
-                        }
+                        if (me.rerere.rikkahub.data.ai.compressionUnsuccessfulFinish(response.finishReason) ||
+                            response.finishReason?.lowercase() in setOf("aborted", "insufficient_system_resource"))
+                            throw ReviewPageOutputFailure("模型拒绝或未正常完成复核，未自动重发")
                         modelEvidence?.add(response.model to response.modelEvidenceSource)
                     }
                     response.message.toText()
@@ -1580,13 +1601,17 @@ internal suspend fun auditGalaxy(
             val atom = batch[choice.index]
             if (choice.splitPieces.isNotEmpty()) {
                 if (keptReasons != null && atom.sourceKind == AtomicMemoryRepository.CHAT_SOURCE &&
-                    !atom.pinned && choice.splitPieces.size == 2)
+                    !atom.pinned && atom.state == me.rerere.rikkahub.data.model.MemoryAtomState.ACTIVE && choice.splitPieces.size == 2)
                     suggestions += StarReview(atom, splitPieces = choice.splitPieces)
                 continue
             }
             val other = choice.duplicate?.let { batch[it] }
             val donors = choice.donors.map { batch[it] }
-            val moveOrigin = if (choice.destination == null) null else {
+            val hasNoHome = atom.id in firstHomeIds && galaxies.none { atom.id in it.atomIds }
+            val firstHome = choice.firstHome || (choice.destination != null && choice.moveFrom == null && hasNoHome &&
+                choice.rewrite == null && choice.tags == null && wholeLibrary && disclosedTransfers && keptReasons != null)
+            if (firstHome && (!wholeLibrary || !disclosedTransfers || keptReasons == null || !hasNoHome || choice.destination == null)) continue
+            val moveOrigin = if (choice.destination == null || firstHome) null else {
                 val from = choice.moveFrom?.let(editable::get) ?: when {
                     atom.id in source.atomIds -> source
                     disclosedTransfers && wholeLibrary -> editable.singleOrNull { atom.id in it.atomIds }
@@ -1611,7 +1636,7 @@ internal suspend fun auditGalaxy(
             if (unverifiedSynthesis) ledger.removeAll((listOfNotNull(atom, other) + donors).map { it.id }.toSet())
             suggestions += StarReview(atom, choice.destination?.let { editable[it] }, tags, other,
                 rewrite, choice.retireReason, choice.mergeSummary, choice.mergeKind, donors, moveOrigin,
-                unverifiedSynthesis = unverifiedSynthesis)
+                unverifiedSynthesis = unverifiedSynthesis, firstHome = firstHome)
         }
     }
     // A well-formed model proposal can still fail local attribution/evidence guards.

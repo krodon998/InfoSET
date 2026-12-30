@@ -172,3 +172,37 @@ internal suspend fun changeAtomHandoff(context: Context, currentSettings: () -> 
     }
     Unit
 }
+
+
+// Source-bound semantic working context: keep the current few hundred
+// characters of useful propositions, backed by the actual current window
+// source versions. It is background only; mutation proposals still need
+// newly selected exact quotes and the native writer's evidence checks.
+internal fun rollingFactEligible(row: AtomCandidate): Boolean =
+    !row.needsInterpretation && !row.conflict && row.suggestedInterpretation == null &&
+        row.stamp != null && row.evidence.all { it.stamp != null } &&
+        row.fact.isNotBlank() && extractableMemory(row.fact) &&
+        !workGuard.maintenanceRestricted(row.fact) && !workGuard.sensitive(row.fact) &&
+        (row.interpretation == null ||
+            row.interpretation == supportedInterpretation(row.interpretation, row.statement,
+                row.context.map { it.quote }, row.speaker ?: "隐") || row.validLocalInterpretation())
+
+internal fun compactRollingFacts(prior: List<AtomCandidate>, next: List<AtomCandidate>): List<AtomCandidate> {
+    // Keep whole propositions, newest distinct formulation preferred. No
+    // character slicing of negations or individual evidence; old facts retain
+    // their original references. The normal extraction planner still applies
+    // the real provider window budget.
+    var remaining = 600
+    val result = mutableListOf<AtomCandidate>()
+    val seen = mutableSetOf<String>()
+    for (row in (prior + next).asReversed().filter(::rollingFactEligible)) {
+        val cost = row.fact.length + 1
+        if (cost > remaining || !seen.add(row.fact)) continue
+        result += row
+        remaining -= cost
+    }
+    return result.asReversed()
+}
+
+internal fun renderRollingFacts(rows: List<AtomCandidate>): String =
+    if (rows.isEmpty()) "" else rows.joinToString("\n", prefix = "本窗口已核验的工作摘要（只供理解，不是新证据）：\n") { it.fact }

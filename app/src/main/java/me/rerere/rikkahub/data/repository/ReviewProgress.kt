@@ -24,6 +24,7 @@ internal data class ReviewNote(
     // A structurally valid suggestion that failed local semantic verification.
     // It is not an executable plan or a conclusion until explicitly rewritten.
     val unverifiedSynthesis: Boolean = false,
+    val firstHome: Boolean = false,
 ) {
     val allIds: List<String> get() = listOfNotNull(id, merge) + extraDonors.keys
     fun retentionKey(): String = me.rerere.rikkahub.data.ai.memoryStamp(kotlinx.serialization.json.Json.encodeToString(serializer(), this))
@@ -161,6 +162,9 @@ internal data class ReviewProgress(
     val startBreakdown: ReviewStartBreakdown = ReviewStartBreakdown(),
     val noModelResult: Boolean = false,
     val legacyLocatorOnlyCount: Int = 0,
+    val originalFailureReasons: Map<String, Int> = emptyMap(),
+    // Observed local live library count at settled/pause checkpoint, never a quota or write instruction.
+    val wholeLibraryLiveAfter: Int? = null,
     // Prior-run undo changed part of this frozen review; no stale receipt grants reuse.
     val historyInvalidatedIds: Set<String> = emptySet(),
 ) {
@@ -220,12 +224,19 @@ internal data class ReviewProgress(
             "$label $count 页次"
         } else "")
     val summary: String get() = "合并 $merged · 归类 $placed · 补标签 $tagged" +
+        (wholeLibraryLiveAfter?.takeIf { fullReview && wholeLibrary && startBreakdown.requested > 0 }?.let { after ->
+            val reached = after.toLong() * 100 <= startBreakdown.requested.toLong() * 30
+            val ratio = after.toLong() * 1000 / startBreakdown.requested
+            " · 原库 ${startBreakdown.requested} 颗，当前 $after 颗（${ratio / 10}.${ratio % 10}%，目标30%以内" +
+                if (done && !reached) "，未达到）" else if (done && reached) "，已达到）" else "，本轮未结束）"
+        } ?: "") +
         (reuseReceiptLabel?.let { " · $it" } ?: if (reused > 0) " · 复用 $reused" else "") +
         (if (rewritten + retired == 0) "" else " · 改写 $rewritten · 移除 $retired") +
         " · 待确认 ${notes.size}" + (if (userRetained.isEmpty()) "" else " · 已选择保留 ${userRetained.size} 项") +
         (if (fullReview && unverifiableOriginals > 0) " · $unverifiableOriginals 颗缺少可核对的原话，保持原样" else "") +
+        (if (fullReview && originalFailureReasons.isNotEmpty()) "（" + originalFailureReasons.entries.sortedBy { it.key }.joinToString("、") { "${it.key} ${it.value}" } + "）" else "") +
         (if (fullReview && legacyLocatorOnlyCount > 0) " · $legacyLocatorOnlyCount 颗来源可定位、旧摘录不足以证实正文，未进入模型" else "") +
-        (if (fullReview && startBreakdown.excluded > 0) " · 初始不进入模型 ${startBreakdown.excluded} 颗（范围外 ${startBreakdown.outsideScope}、无权 ${startBreakdown.unauthorized}、保护 ${startBreakdown.protectedCount}、其他 ${startBreakdown.ineligible}）" else "") +
+        (if (fullReview && startBreakdown.excluded > 0) " · 初始不进入模型 ${startBreakdown.excluded} 颗（范围外 ${startBreakdown.outsideScope}、无权 ${startBreakdown.unauthorized}、保护 ${startBreakdown.protectedCount}、其他 ${startBreakdown.ineligible}；墓碑 ${startBreakdown.tombstoned}、Markdown投影 ${startBreakdown.markdownProjection}、未支持来源 ${startBreakdown.unsupportedSource}、文本过滤 ${startBreakdown.textFiltered}）" else "") +
         (if (fullReview && stayedIndependent > 0) " · 未提出可执行改动 ${stayedIndependent} 项次" else "") +
         (if (outputDeferredIds.isNotEmpty()) " · ${outputDeferredIds.size} 项待再次复核" else "") +
         (if (uncertainRoomIds.isNotEmpty()) " · ${uncertainRoomIds.size} 项可能已写入，回执待核对" else "") +
@@ -299,7 +310,7 @@ internal data class ReviewProgress(
             rewritten = if (item.action == "已改写" || "rewrite" in item.compoundActions) (rewritten - 1).coerceAtLeast(0) else rewritten,
             retired = if (item.action == "已移除") (retired - 1).coerceAtLeast(0) else retired,
             tagged = if (item.action == "已更新标签" || "retag" in item.compoundActions) (tagged - 1).coerceAtLeast(0) else tagged,
-            placed = if (item.action.startsWith("移到「") || "move" in item.compoundActions) (placed - 1).coerceAtLeast(0) else placed,
+            placed = if (item.action.startsWith("移到「") || item.action.startsWith("归入「") || "move" in item.compoundActions) (placed - 1).coerceAtLeast(0) else placed,
             receipts = receipts + receipt,
             changes = changes.map { if (it == item) it.copy(undo = receipt) else it },
         )
@@ -483,7 +494,7 @@ internal fun reviewOrder(selected: List<MemoryAtom>): List<MemoryAtom> {
 /** Even a confident model cannot override mismatching event metadata or a protected source. */
 internal fun canCoalesce(a: MemoryAtom, b: MemoryAtom): Boolean =
     a.id != b.id && a.memoryId == b.memoryId && !a.pinned && !b.pinned &&
-        a.state == MemoryAtomState.ACTIVE && b.state == MemoryAtomState.ACTIVE &&
+        a.state != MemoryAtomState.TOMBSTONED && b.state != MemoryAtomState.TOMBSTONED &&
         a.sourceKind == b.sourceKind && a.sourceKind != "MARKDOWN" &&
         storyMaterial.containsMatchIn(a.tags.joinToString()) == storyMaterial.containsMatchIn(b.tags.joinToString()) &&
         a.occurredAt == b.occurredAt && a.people.toSet() == b.people.toSet() &&

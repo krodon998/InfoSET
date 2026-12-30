@@ -61,7 +61,7 @@ class V85ReviewStartExclusionRoomTest {
             meter.configure { it.copy(enabled = true, paused = false, prices = emptyMap()) }
             val galaxy = galaxies.create(library, "复核起始计数", "fixture")
             val items = listOf(fixture("应用崩溃后我很伤心"), fixture("私密日记保留内容"),
-                fixture("已钉住记录", pinned = true), fixture("旧的活动记录", dormant = true),
+                fixture("已钉住记录", pinned = true), fixture("旧的活动记录", dormant = true, missing = true),
                 fixture("仅此窗口可读", scope = "conversation:only"), fixture("原话暂缺的记录", missing = true),
                 fixture("我喜欢红茶色的头发", statement = "我喜欢红茶", excerpt = "我喜欢红茶"))
             for (item in items) assertTrue(galaxies.addAtomToGalaxy(item.id, galaxy.id, "fixture"))
@@ -72,24 +72,26 @@ class V85ReviewStartExclusionRoomTest {
             reviews.start(row, items, 0, Int.MAX_VALUE, emptyList(), emptySet(), home, full = true, catalog = catalog)
             val local = requireNotNull(reviews.read())
             assertTrue(local.done && local.noModelResult); assertEquals(0, local.total)
-            assertEquals(ReviewStartBreakdown(7, 0, 3, 1, 1), local.startBreakdown)
-            assertEquals(1, local.unverifiableOriginals); assertEquals(1, local.legacyLocatorOnlyCount); assertEquals(7, local.skipped)
+            assertEquals(ReviewStartBreakdown(7, 0, 3, 1, 0), local.startBreakdown)
+            assertEquals(2, local.unverifiableOriginals); assertEquals(1, local.legacyLocatorOnlyCount); assertEquals(7, local.skipped)
             assertTrue(local.ids.isEmpty() && local.originalStamps.isEmpty() && local.versions.isEmpty())
             assertTrue(local.retentionAudit()!!.visible)
             assertTrue(WorkManager.getInstance(context).getWorkInfosForUniqueWork(reviews.name).get().isEmpty())
             for (atom in items) assertEquals(before.getValue(atom.id), atoms.revision(library, atom.id))
             val technical = fixture("应用崩溃后草稿本地保存")
+            val dormant = fixture("明确有原话的旧记录", dormant = true)
             val recovered = fixture("我喜欢红茶色的头发", statement = "隐喜欢红茶色的头发", excerpt = "我喜欢红茶")
             assertTrue(galaxies.addAtomToGalaxy(technical.id, galaxy.id, "fixture"))
-            assertTrue(galaxies.addAtomToGalaxy(recovered.id, galaxy.id, "fixture")); catalog = live(); row = catalog.single { it.id == galaxy.id }
-            reviews.start(row, items + technical + recovered, 0, Int.MAX_VALUE, emptyList(), emptySet(), home,
+            assertTrue(galaxies.addAtomToGalaxy(recovered.id, galaxy.id, "fixture"))
+            assertTrue(galaxies.addAtomToGalaxy(dormant.id, galaxy.id, "fixture")); catalog = live(); row = catalog.single { it.id == galaxy.id }
+            reviews.start(row, items + technical + recovered + dormant, 0, Int.MAX_VALUE, emptyList(), emptySet(), home,
                 full = true, catalog = catalog, replaceCompleted = local, priorLiveMembers = row.atomIds)
             val mixed = requireNotNull(reviews.read())
-            assertEquals(ReviewStartBreakdown(9, 0, 3, 1, 1), mixed.startBreakdown)
+            assertEquals(ReviewStartBreakdown(10, 0, 3, 1, 0), mixed.startBreakdown)
             assertEquals(1, mixed.legacyLocatorOnlyCount)
-            assertEquals(setOf(technical.id, recovered.id), mixed.ids.toSet())
-            assertEquals(setOf(technical.id, recovered.id), mixed.originalStamps.keys)
-            assertEquals(setOf(technical.id, recovered.id), mixed.versions.keys)
+            assertEquals(setOf(technical.id, recovered.id, dormant.id), mixed.ids.toSet())
+            assertEquals(setOf(technical.id, recovered.id, dormant.id), mixed.originalStamps.keys)
+            assertEquals(setOf(technical.id, recovered.id, dormant.id), mixed.versions.keys)
             assertEquals(local, reviews.readRun(local.run))
         } finally {
             try {

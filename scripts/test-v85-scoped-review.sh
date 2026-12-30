@@ -51,7 +51,7 @@ run_test disposition-reuse me.rerere.rikkahub.data.repository.ReviewDispositionR
 run_test deferred-page me.rerere.rikkahub.data.repository.DeferredExtractionReplayRoomTest 2
 run_test manual-proof me.rerere.rikkahub.data.repository.V1252ManualReviewOriginalTest 1
 run_test atom-interpretation me.rerere.rikkahub.data.repository.AtomInterpretationReviewRoomTest 1
-run_test atom-digest me.rerere.rikkahub.data.repository.AtomDigestRevocationWorkerTest 3
+run_test atom-digest me.rerere.rikkahub.data.repository.AtomDigestRevocationWorkerTest 4
 run_test dream-author me.rerere.rikkahub.data.repository.DreamAuthorRoomTest 1
 run_test compound-author me.rerere.rikkahub.data.repository.CompoundVerifiedRewriteRoomTest 1
 run_test split-source me.rerere.rikkahub.data.repository.V85VerifiedSplitRoomTest 1
@@ -78,7 +78,7 @@ run_test decision-outcome me.rerere.rikkahub.data.repository.V1252DecisionOutcom
 run_test paid-post me.rerere.rikkahub.data.repository.V1252SingleDispatchRoomTest 2
 
 run_test scoped-read-cost me.rerere.rikkahub.data.repository.V1252LedgerScopedReadRoomTest 1
-run_test semantic-disposition me.rerere.rikkahub.data.repository.V1252SemanticDispositionJourneyTest 1
+run_test semantic-disposition me.rerere.rikkahub.data.repository.V1252SemanticDispositionJourneyTest 3
 run_test semantic-schema me.rerere.rikkahub.data.repository.V85SemanticSchemaRoomTest 1
 run_test short-entity me.rerere.rikkahub.data.repository.ShortEntityRecallRoomTest 1
 run_test full-selection me.rerere.rikkahub.data.repository.V85ReviewStartExclusionRoomTest 1
@@ -88,7 +88,7 @@ for name in InfoSET-cross-theme-facts InfoSET-cross-galaxy-confirmation InfoSET-
   adb exec-out run-as "$app" cat "cache/v85-review-frames/$name.png" > "$dir/$name.png" || failures+=("$name-pull")
   python3 -c 'import struct,sys; p=open(sys.argv[1],"rb").read(); assert p[:8]==bytes.fromhex("89504e470d0a1a0a") and min(struct.unpack(">II",p[16:24]))>=32 and len(p)>500' "$dir/$name.png" || failures+=("$name-png")
 done
-for report in v1252-seven-galaxy-journey v1252-budget-stop-journey v1252-round-budget-stop-journey v1252-semantic-disposition-journey v1252-large-galaxy-journey; do
+for report in v1252-seven-galaxy-journey v1252-budget-stop-journey v1252-round-budget-stop-journey v1252-semantic-disposition-journey v1252-large-galaxy-journey v1259-review-output-recovery v1259-review-consolidation-target; do
   adb exec-out run-as "$app" cat "cache/$report.json" > "$dir/$report.json" || failures+=("$report-pull")
   python3 -m json.tool "$dir/$report.json" >/dev/null || failures+=("$report-json")
 done

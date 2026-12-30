@@ -321,7 +321,7 @@ internal class AtomMergeService(
             if (locks.isEmpty()) true
             else if (live?.revision?.atom?.state != MemoryAtomState.TOMBSTONED)
                 live != null && locks.all { it in live.memberships }
-            else if (mergeTarget != null && id != mergeTarget && targetAfter?.revision?.atom?.state == MemoryAtomState.ACTIVE) {
+            else if (mergeTarget != null && id != mergeTarget && targetAfter != null && targetAfter.revision.atom.state != MemoryAtomState.TOMBSTONED) {
                 locks.all { donor -> targetBefore?.memberships.orEmpty().any { retained ->
                     equivalentReviewLock(retained, donor) && retained in targetAfter?.memberships.orEmpty()
                 } }
@@ -404,6 +404,30 @@ internal class AtomMergeService(
         require(proofs.keys.containsAll(selected.map { it.id }) && sameVerifiedAuthor(selected, claims)) {
             "无法核对新旧原话属于同一说话人，请另存或重新核对"
         }
+    }
+
+    /** Automatic attachment is limited to an exact, stable personal preference
+     * with no event identity. Reuse the same native source/author gate before
+     * enqueueing; the transactional writer checks everything again. */
+    suspend fun canAutoAttachStableFact(library: String, actorId: Uuid, row: AtomCandidate): Boolean {
+        if (row.action != "merge" || row.target == null || row.confidence < .9 || row.conflict ||
+            row.needsInterpretation || row.stamp == null || row.speaker != null ||
+            !row.evidence.all { it.stamp != null } ||
+            !Regex("^(?:我|隐)(?:不喜欢|喜欢|偏好|习惯|偏爱)").containsMatchIn(row.fact) ||
+            Regex("今天|昨天|上次|当时|那次|这次|最近|现在|曾经|改成|变成|\\d{2,}年").containsMatchIn(row.fact)) return false
+        return try {
+            val before = capture(library, listOf(row.target)).getValue(row.target)
+            val old = before.revision.atom
+            if (old.updatedAt != row.version || old.statement != row.fact ||
+                old.event != null || old.place != null || old.change != null ||
+                old.people.isNotEmpty() || old.occurredAt != null ||
+                old.negativeFeedbackCount != 0 || !old.tags.any { it == "偏好" || it == "个人资料" || it == "日常" }) false
+            else {
+                authorizeCandidateTarget(library, actorId, row, before)
+                true
+            }
+        } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+        catch (_: Exception) { false }
     }
 
     suspend fun commitCandidates(

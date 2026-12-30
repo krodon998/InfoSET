@@ -126,6 +126,7 @@ internal data class ReviewChoice(
     val donors: List<Int> = emptyList(),
     val moveFrom: Int? = null,
     val splitPieces: List<AtomSplitPart> = emptyList(),
+    val firstHome: Boolean = false,
 )
 
 internal fun parseGalaxyReview(reply: String, count: Int, destinations: Int): List<ReviewChoice> {
@@ -189,6 +190,11 @@ internal fun parseGalaxyReview(reply: String, count: Int, destinations: Int): Li
                 kind in setOf("theme", "evolution") -> {
                 used.add(peer)
                 ReviewChoice(index, duplicate = peer, mergeSummary = summary, mergeKind = kind)
+            }
+            "assign" in obj && !compound -> {
+                val target = (obj["assign"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
+                    ?.takeIf { it in 0 until destinations } ?: return@mapNotNull null
+                ReviewChoice(index, destination = target, firstHome = true)
             }
             rewrite != null -> ReviewChoice(index, rewrite = rewrite)
             retire != null -> ReviewChoice(index, retireReason = retire)

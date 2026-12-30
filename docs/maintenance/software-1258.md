@@ -12,3 +12,6 @@
 | 633 | 跨页恢复、压缩、缓存共同回归 | 真实多回访、双旧页、跨页引用、会话/Activity重建，配合缓存、原子工厂、夜梦、费用及其他功能全套回归。 |
 
 独立 UI 源码 [728a93fa](https://github.com/krodon998/InfoSET/commit/728a93fa2720c876c41e1e8990a7cbf12d169a92) 的 [viewport](https://github.com/krodon998/InfoSET/actions/runs/52812768312) 与 [压缩](https://github.com/krodon998/InfoSET/actions/runs/52812768528) 已真实全绿；合并1257之后须以新 exact S完整复验，不把候选当作签发。无真实私人原文、模型付费或新家迁移。
+
+
+正式交付：2026-12-31 06:05 北京时间，S 2f5232cf81613033a6c4a62dd271451a7ee0f317 19/19，R af91cc29533cfb2653e55257c3569e5caad32246 [发行52837601614](https://github.com/krodon998/InfoSET/actions/runs/52837601614)六项全绿；release 504573810，APK 28756204 bytes SHA256 974199dbc672f9346a2bdeb879dc4030d845a4ac1950b2c79e9defa6474a426d，独立验签 v2 原证书，ARM64。真实 viewport6与compression5测试、阅读锚点偏差2px、两次实际分页、压缩单行落位≤4px。真机未验、外部费用0。
