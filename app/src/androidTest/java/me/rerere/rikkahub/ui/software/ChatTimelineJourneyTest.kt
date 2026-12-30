@@ -1347,9 +1347,18 @@ class ChatTimelineJourneyTest {
             dragForPage(72)
             list.performScrollToIndex(indexOf(20))
             assertEquals(-1, indexOf(0))
-            compose.onNode(hasText(reference.previewSnapshot)).performTouchInput { click() }
-            awaitNode(row(0))
-            compose.onNode(row(0)).assertIsDisplayed()
+            val quotedPreview = hasText(reference.previewSnapshot)
+            compose.onNode(quotedPreview).assertIsDisplayed()
+            captureJourneyWindow("v1256-quote-before-jump.png")
+            compose.onNode(quotedPreview).performTouchInput { click() }
+            try {
+                awaitNode(row(0))
+                compose.onNode(row(0)).assertIsDisplayed()
+                captureJourneyWindow("v1256-quote-after-jump.png")
+            } catch (failure: Throwable) {
+                runCatching { captureJourneyWindow("v1256-quote-failure.png") }
+                throw failure
+            }
             compose.onNode(hasText("历史消息 0")).assertIsDisplayed()
             Log.i("ChatHistory", "Opened quoted original outside both loaded pages")
         }
@@ -1970,6 +1979,8 @@ class ChatTimelineJourneyTest {
                 // ChatList uses bare UUID keys for the writable primary, but
                 // source-qualified keys for projected ordinary windows. Verify
                 // that the last ordinary row really is in the same 64-row tail.
+                Log.i("ChatHistory", "Archive initial physical projection: tailIndex=${indexForKey(tail.id)} sourceTailIndex=${indexForKey(sourceKey(nodes.last()))} olderTargetIndex=${indexForKey(sourceKey(target))}")
+                captureJourneyWindow("v1256-archive-initial-tail.png")
                 assertEquals(63, indexForKey(tail.id))
                 assertEquals(62, indexForKey(sourceKey(nodes.last())))
                 assertEquals(-1, indexForKey(nodes.last().id))

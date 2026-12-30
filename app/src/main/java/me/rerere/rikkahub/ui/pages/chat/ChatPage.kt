@@ -485,7 +485,14 @@ fun ChatPage(
             androidx.compose.runtime.snapshotFlow {
                 // At the live end, archive[0] would move Paging's refresh anchor to the
                 // oldest row. Normal item access still fills an undersized viewport.
-                vm.chatListInitialized && (archive == null || chatListState.canScrollForward) &&
+                // The interim live-only projection can report index 0 before its
+                // archive page is measured. That is not a request to fetch the
+                // preceding 64 rows. Observe actual reader intent as well as the
+                // oldest visible region; ordinary LazyColumn item access still
+                // fills an undersized viewport.
+                readingPosition.motionGeneration
+                vm.chatListInitialized && (archive == null ||
+                    !readingPosition.preferLatestRefresh && chatListState.canScrollForward) &&
                     chatListState.firstVisibleItemIndex < 6 && (chatListState.isScrollInProgress ||
                         conversation.messageNodes.size < 6 || !chatListState.canScrollBackward && vm.chatListInitialized)
             }.collect { nearTop ->
@@ -565,60 +572,98 @@ fun ChatPage(
         loadPage = { archiveInitialKey = it },
         initialized = { vm.chatListInitialized = true },
     )
-    LaunchedEffect(pendingReply, conversation, sessionReady, historyCount, archiveInitialKey) {
+    LaunchedEffect(pendingReply, conversation, sessionReady, historyCount, archiveInitialKey, archive) {
         val reference = pendingReply ?: return@LaunchedEffect
 
         if (pagedTimeline && archive != null) {
-            val loaded = archive.itemSnapshotList.items
-            val archiveIndex = loaded.indexOfFirst { node ->
+            var rows = archive.itemSnapshotList.items
+            var archiveIndex = rows.indexOfFirst { node ->
                 node.messages.any { it.id == reference.targetMessageId }
             }
-            if (archiveIndex >= 0) {
-                val node = loaded[archiveIndex]
-                val branchIndex = node.messages.indexOfFirst { it.id == reference.targetMessageId }
-                if (node.sourceConversationId == conversation.id &&
-                    branchIndex >= 0 &&
-                    conversation.messageNodes.firstOrNull { it.id == node.id }?.selectIndex != branchIndex
-                ) {
-                    vm.selectMessageNode(node.id, branchIndex)
-                    return@LaunchedEffect
-                }
-                Log.i(
-                    "ChatReplyJump",
-                    "loaded target index=$archiveIndex snapshot=${loaded.size} historyCount=$historyCount initialKey=$archiveInitialKey"
+            if (archiveIndex < 0) {
+                val directPage = repository.importedHistoryPageStart(
+                    assistantId = conversation.assistantId,
+                    current = id,
+                    hidden = hiddenWindows,
+                    targetMessageId = reference.targetMessageId,
                 )
-                chatListState.requestScrollToItem(archiveIndex)
-                pendingReply = null
-                return@LaunchedEffect
-            }
-
-            val directPage = repository.importedHistoryPageStart(
-                assistantId = conversation.assistantId,
-                current = id,
-                hidden = hiddenWindows,
-                targetMessageId = reference.targetMessageId,
-            )
-            if (directPage != null) {
-                Log.i(
-                    "ChatReplyJump",
-                    "directPage=$directPage initialKey=$archiveInitialKey snapshot=${archive.itemSnapshotList.items.size} historyCount=$historyCount"
-                )
-                if (archiveInitialKey != directPage) {
-                    archiveInitialKey = directPage
-                    return@LaunchedEffect
-                }
-                val targetIndex = androidx.compose.runtime.snapshotFlow {
-                    archive.itemSnapshotList.items.indexOfFirst { node ->
+                if (directPage != null) {
+                    Log.i("ChatReplyJump", "directPage=$directPage initialKey=$archiveInitialKey snapshot=${rows.size}")
+                    if (archiveInitialKey != directPage) {
+                        archiveInitialKey = directPage
+                        return@LaunchedEffect
+                    }
+                    // A direct-key Pager may publish its page after this effect
+                    // starts. Wait for the exact source row, not a matching count.
+                    rows = androidx.compose.runtime.snapshotFlow { archive.itemSnapshotList.items }
+                        .first { page -> page.any { node ->
+                            node.messages.any { it.id == reference.targetMessageId }
+                        } }
+                    archiveIndex = rows.indexOfFirst { node ->
                         node.messages.any { it.id == reference.targetMessageId }
                     }
-                }.first { it >= 0 }
-                Log.i(
-                    "ChatReplyJump",
-                    "target became available index=$targetIndex snapshot=${archive.itemSnapshotList.items.size} historyCount=$historyCount"
-                )
-                chatListState.requestScrollToItem(targetIndex)
-                pendingReply = null
-                return@LaunchedEffect
+                }
+            }
+            if (archiveIndex >= 0) {
+                val node = rows[archiveIndex]
+                val branchIndex = node.messages.indexOfFirst { it.id == reference.targetMessageId }
+                val currentSource = node.sourceConversationId == conversation.id
+                // A row outside the live display window still has a persisted
+                // selection. Null live lookup is not evidence of a changed
+                // branch and must not keep re-selecting an already selected one.
+                val selectedBranch = conversation.messageNodes.firstOrNull { it.id == node.id }
+                    ?.selectIndex ?: node.selectIndex
+                if (currentSource && branchIndex >= 0 && selectedBranch != branchIndex) {
+                    if (!sessionReady) vm.fullConversation()
+                    else if (vm.showsLiveConversation(conversation)) vm.selectMessageNode(node.id, branchIndex)
+                    return@LaunchedEffect
+                }
+
+                // Numeric indices belong to one Paging snapshot. Keep the
+                // explicit quote navigation active until the exact stable row
+                // has been measured; otherwise viewport restoration/paging
+                // can process a stale anchor before the requested page arrives.
+                val attempts = ReadingRepairBudget()
+                while (true) {
+                    val snapshot = archive.itemSnapshotList
+                    val history = snapshot.items
+                    val index = history.indexOfFirst { it.id == node.id &&
+                        it.sourceConversationId == node.sourceConversationId }
+                    if (index < 0) return@LaunchedEffect
+                    val liveTail = unifiedTail(history, conversation.messageNodes, archive.hasNewestPage())
+                    val liveIndex = if (currentSource) liveTail.indexOfFirst { it.id == node.id } else -1
+                    val position = if (liveIndex >= 0) history.size + liveIndex else index
+                    val key: Any = if (currentSource) node.id else "archive-${node.sourceConversationId}-${node.id}"
+                    val layout = chatListState.layoutInfo
+                    if (layout.visibleItemsInfo.any { it.key == key && it.size > 0 }) {
+                        Log.i("ChatReplyJump", "measured target index=$position snapshot=${history.size}")
+                        // Record deliberate reader motion across the asynchronous
+                        // page swap before restoring ordinary viewport tracking.
+                        readingPosition.beginReaderScroll()
+                        readingPosition.endReaderScroll()
+                        pendingReply = null
+                        return@LaunchedEffect
+                    }
+                    val projection = ReadingRepairTarget(history.firstOrNull()?.id, history.lastOrNull()?.id,
+                        position, layout.viewportStartOffset, 0)
+                    if (!attempts.take(projection)) {
+                        Log.w("ChatReplyJump", "target did not measure after bounded requests")
+                        pendingReply = null
+                        return@LaunchedEffect
+                    }
+                    chatListState.requestScrollToItem(position)
+                    val measured = kotlinx.coroutines.withTimeoutOrNull(3_000) {
+                        androidx.compose.runtime.snapshotFlow {
+                            archive.itemSnapshotList !== snapshot ||
+                                chatListState.layoutInfo.let { next ->
+                                    next !== layout && next.visibleItemsInfo.any { it.size > 0 }
+                                }
+                        }.first { it }
+                    }
+                    if (measured == null) {
+                        Log.w("ChatReplyJump", "waiting for measured target position=$position")
+                    }
+                }
             }
 
             if (historyCount > 0) {
@@ -770,7 +815,10 @@ fun ChatPage(
                 composeFrom = composeFrom,
                 hideCurrentFromTimeline = hideCurrentFromTimeline,
                 archive = archive,
-                onOpenReplyReference = { pendingReply = it },
+                onOpenReplyReference = {
+                    Log.i("ChatReplyJump", "quote input received")
+                    pendingReply = it
+                },
                 onLocateRequest = { request ->
                     val target = request.target
                     if (target.conversation != id || hideCurrentFromTimeline ||
