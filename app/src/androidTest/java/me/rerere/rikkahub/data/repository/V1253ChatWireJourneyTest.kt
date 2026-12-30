@@ -18,6 +18,8 @@ import me.rerere.ai.provider.providers.openai.OpenAIProvider
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.ChatRequestFactory
+import me.rerere.rikkahub.data.ai.account.ProviderCredentialVault
+import me.rerere.rikkahub.data.runtime.ProviderAvailabilityRepository
 import me.rerere.rikkahub.data.ai.ContextComposer
 import me.rerere.rikkahub.data.ai.ContextInsertionPoint
 import me.rerere.rikkahub.data.datastore.contextFor
@@ -54,6 +56,8 @@ class V1253ChatWireJourneyTest {
         val archive = k.get<ConversationRepository>()
         val files = k.get<MemoryRepository>()
         val factory = k.get<ChatRequestFactory>()
+        val credentialVault = k.get<ProviderCredentialVault>()
+        val availability = k.get<ProviderAvailabilityRepository>()
         val prior = store.awaitLoaded()
         val originalApi = manager.getProvider("openai")
         val originalAccount = manager.getProvider("chatgpt")
@@ -319,6 +323,14 @@ class V1253ChatWireJourneyTest {
                     // The existing 46-call journey intentionally covers the legacy agent
                     // overload (no runtime attempt IDs). Separately exercise the routed
                     // production path used by chat details, not fabricated DB rows.
+                    // Real runtime availability checks the Keystore-backed OAuth vault, not
+                    // the fixture's direct credential callback or the display-only Settings entry.
+                    // A fresh synthetic provider ID owns this disposable local credential only.
+                    if (provider is ProviderSetting.ChatGPT) {
+                        credentialVault.write(provider.id, requireNotNull(provider.credential))
+                    }
+                    val readiness = availability.status(provider)
+                    assertTrue("$route runtime fixture must be locally ready: ${readiness.reason}", readiness.ready)
                     WireRequestDebugBuffer.enable(chat.id.toString())
                     val runtimeFirst = request("Runtime request copy first fixture.", tools = true, runtime = true)
                     val runtimeSecond = request("Runtime request copy second fixture.", runtime = true)
@@ -348,6 +360,7 @@ class V1253ChatWireJourneyTest {
                     }
                 } finally {
                     WireRequestDebugBuffer.stop(chat.id.toString())
+                    if (provider is ProviderSetting.ChatGPT) credentialVault.remove(provider.id)
                     archive.deleteConversation(chat)
                     files.deleteFilesOfAssistant(actor.memoryId)
                     wire.client.dispatcher.executorService.shutdown()
