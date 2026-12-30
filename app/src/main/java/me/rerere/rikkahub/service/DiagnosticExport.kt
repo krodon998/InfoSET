@@ -39,6 +39,7 @@ internal fun ChatError.diagnosticText(): String = buildString {
                 appendLine("attempt: ${attempt.sequence} ${attempt.providerId}/${attempt.modelId} ${attempt.status}")
                 attempt.failureReason?.safeCode()?.let { appendLine("failure: $it") }
                 extractHttpStatus(attempt.failureDetail)?.let { appendLine("httpStatus: $it") }
+                extractOfficialTextCode(attempt.failureDetail)?.let { appendLine("providerErrorCode: $it") }
                 if (execution.operation == me.rerere.rikkahub.data.datastore.ModelOperation.COMPRESSION)
                     safeCompressionReceipts(attempt.failureDetail).forEach { appendLine("compression.attempt[${attempt.sequence}]: $it") }
                 appendLine("startedAt: ${attempt.startedAt}; endedAt: ${attempt.endedAt ?: "pending"}")
@@ -62,6 +63,7 @@ internal fun ChatError.diagnosticText(): String = buildString {
                 if (safe.matches(Regex("#[0-9]+ [0-9a-fA-F-]{36}/[0-9a-fA-F-]{36} [A-Z_]+(?: failure=[A-Za-z_]+)?"))) {
                     appendLine("parent.attempt: $safe")
                     extractHttpStatus(trimmed)?.let { appendLine("parent.httpStatus: $it") }
+                    extractOfficialTextCode(trimmed)?.let { appendLine("parent.providerErrorCode: $it") }
                     if (compression && causeChain.none { it is RuntimeExecutionWaitingException }) {
                         val seq = safe.substringBefore(' ')
                         safeCompressionReceipts(trimmed.substringAfter(" detail=", ""))
@@ -126,3 +128,11 @@ private fun safeCompressionReceipts(detail: String?): List<String> {
         fields.takeIf { it.isNotEmpty() }?.entries?.joinToString(" ") { (key, value) -> "$key=$value" }
     }.distinct().take(13)
 }
+
+/** Runtime wraps the transport failure into an attempt record. Only copy the same official
+ * code whitelist from our controlled error envelope, never an arbitrary upstream code. */
+internal fun extractOfficialTextCode(detail: String?): String? =
+    detail?.let {
+        Regex("""(?:OfficialTextHttpFailure:\s*HTTP|DiscountedProcessingException:\s*Flex：HTTP) [1-5][0-9]{2} · ([a-z_]{1,64})：""")
+            .find(it)?.groupValues?.get(1)?.takeIf { code -> me.rerere.ai.provider.providers.openai.isSafeOfficialTextErrorCode(code) }
+    }

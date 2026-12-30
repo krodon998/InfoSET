@@ -60,15 +60,17 @@ class OfficialTextHttpFailure internal constructor(val statusCode: Int, val safe
         else -> "请求未完成，请检查供应商状态。"
     })
 
+fun isSafeOfficialTextErrorCode(code: String): Boolean = code in setOf(
+    "flex_unavailable", "rate_limit_exceeded", "insufficient_quota", "model_not_found",
+    "invalid_api_key", "permission_denied", "unsupported_value", "invalid_request_error",
+    "context_length_exceeded", "server_error", "service_unavailable")
+
 internal fun Response.officialTextHttpFailure(): OfficialTextHttpFailure {
-    val known = setOf("flex_unavailable", "rate_limit_exceeded", "insufficient_quota", "model_not_found",
-        "invalid_api_key", "permission_denied", "unsupported_value", "invalid_request_error",
-        "context_length_exceeded", "server_error", "service_unavailable")
     val code = runCatching {
         val root = Json.parseToJsonElement(peekBody(8192).string()) as? JsonObject
         val err = root?.get("error") as? JsonObject
         ((err?.get("code") ?: root?.get("code")) as? JsonPrimitive)?.contentOrNull
-            ?.takeIf { it in known }
+            ?.takeIf(::isSafeOfficialTextErrorCode)
     }.getOrNull()
     return OfficialTextHttpFailure(this.code, code)
 }

@@ -2,6 +2,19 @@ package me.rerere.rikkahub.service
 import org.junit.Assert.*
 import org.junit.Test
 class DiagnosticExportTest {
+    @Test fun officialAttemptCopyPreservesKnownCodeNotRawProviderText() {
+        val id = "11111111-2222-3333-4444-555555555555/22222222-3333-4444-5555-666666666666"
+        val provider = "me.rerere.ai.provider.providers.openai."
+        for (receipt in listOf(provider + "OfficialTextHttpFailure: HTTP 429 · rate_limit_exceeded： private-secret", provider + "DiscountedProcessingException: Flex：HTTP 429 · rate_limit_exceeded： private-secret")) {
+            val report=ChatError(error=IllegalStateException("fixture"), runtimeDiagnostic="operation: CHAT\n#1 $id FAILED failure=RATE_LIMIT detail=$receipt").diagnosticText()
+            assertTrue(report.contains("parent.httpStatus: 429"))
+            assertTrue(report.contains("parent.providerErrorCode: rate_limit_exceeded"))
+            assertFalse(report.contains("private-secret"))
+        }
+        assertNull(extractOfficialTextCode(provider + "OfficialTextHttpFailure: HTTP 429 · private_secret： private-message"))
+        assertNull(extractOfficialTextCode("HTTP 429 · rate_limit_exceeded： untrusted"))
+    }
+
     @Test fun compressionCopyKeepsOnlyControlledReceiptFields() {
         val typed = me.rerere.rikkahub.data.ai.CompressionUnknownDispatchException(
             "preset=abcdef1234567890 call=2 pass=OUTPUT_RETRY inputEstimate=12000 outputLimit=8192 requestedEffort=HIGH context=64000 target=1600 finish=length usage(input=12000,output=8192,reasoning=7000,cache=unknown,write=0,total=20192); calls=call=1 SUMMARY failure=compression_provider IOException network timeout outputLimit=4096 | secret=Bearer bogus-body",
