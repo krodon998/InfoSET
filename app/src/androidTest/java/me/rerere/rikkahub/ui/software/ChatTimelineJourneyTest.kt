@@ -650,9 +650,17 @@ class ChatTimelineJourneyTest {
                     }
                     awaitNode(hasTestTag("chat.node.${chat.messageNodes.last().id}"))
                     if (!background) {
+                        // The preview intentionally has continuous shader/ink motion.
+                        // A real device recording showed the confirm button visible
+                        // while Espresso tried to auto-advance an infinite animation.
+                        // Keep the real UI entry; drive finite sampled frame time just
+                        // as the existing compression component journey does.
+                        compose.mainClock.autoAdvance = false
                         compose.onNode(hasTestTag("chat.compression.toggle")).performClick()
-                        awaitNode(hasTestTag("chat.compression.confirm"))
-                        compose.onNode(hasTestTag("chat.compression.confirm")).performClick()
+                        compose.mainClock.advanceTimeBy(480)
+                        val confirm = compose.onNode(hasTestTag("chat.compression.confirm"))
+                        confirm.assertIsDisplayed().assertIsEnabled().performClick()
+                        compose.mainClock.advanceTimeBy(80)
                     } else {
                         send("开启后台压缩的原话")
                     }
@@ -756,6 +764,7 @@ class ChatTimelineJourneyTest {
                     assertEquals(1, fixture.compressions.get())
                 }
             } finally {
+                compose.mainClock.autoAdvance = true
                 fixture.releaseSummary.countDown()
                 runBlocking { store.update { prior } }
             }

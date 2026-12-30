@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: infoset-v1256-chat-viewport-${{ github.ref }}
+  group: infoset-v1256-chat-viewport-${{ github.ref }}${{ github.ref == 'refs/heads/fix/v1256-chat-viewport' && format('-{0}', github.sha) || '' }}
   cancel-in-progress: false
 env:
   INFOSET_CENTRAL_MIRROR: google

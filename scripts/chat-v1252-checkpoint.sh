@@ -3,6 +3,7 @@
 set -euo pipefail
 dir=build/v1252-checkpoint
 mkdir -p "$dir"
+printf '%s\n' "${GITHUB_SHA:?}" > "$dir/source-head.txt"
 app=com.infoset.app.debug
 apk=$(find app/build/outputs/apk/github/debug -iname '*x86_64*.apk' | head -1)
 testapk=$(find app/build/outputs/apk/androidTest/github/debug -iname '*.apk' | head -1)
