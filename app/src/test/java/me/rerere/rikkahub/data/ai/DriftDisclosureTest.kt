@@ -94,6 +94,7 @@ class DriftDisclosureTest {
         val result = inspectDriftReply(response, 4096, setOf("a","b","c"), setOf("g"))
         assertEquals(2, result.response.message.getTools().size)
         assertTrue(result.response.message.getTools().none { it.input.contains("unknown") })
+        result.requireDispatchable() // the valid siblings are still dispatched
         assertTrue(result.diagnostic!!.contains("1 条格式无效"))
         assertTrue(result.diagnostic.contains("1 条超出范围"))
         assertTrue(result.kept.isEmpty())
@@ -122,6 +123,10 @@ class DriftDisclosureTest {
     @Test fun emptyMalformedAndOmittedResultsHaveDistinctSafeOutcomes() {
         val empty = inspectDriftReply(reply(),4096,setOf("a"),setOf("g"))
         assertTrue(empty.diagnostic!!.contains("空内容"))
+        val stop = runCatching { empty.requireDispatchable() }.exceptionOrNull()
+        assertTrue(stop is DriftStageStopped)
+        assertTrue(driftFailureMessage(IllegalStateException(stop)).contains("空内容"))
+        assertFalse(driftFailureMessage(java.io.IOException("synthetic transport failure")).contains("空内容"))
         val malformed = inspectDriftReply(reply("""{"kept":[ private-sample"""),4096,setOf("a"),setOf("g"))
         assertTrue(malformed.diagnostic!!.contains("格式无效"))
         assertFalse(malformed.diagnostic.contains("private-sample"))

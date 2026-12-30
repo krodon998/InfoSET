@@ -885,6 +885,10 @@ class MemoryConsolidator(
                         keptReceipts += reply.kept
                         activePageConfirmed = placedReceipts + keptReceipts
                         pageDiagnostic = reply.diagnostic
+                        // AgentLoop rejects physically empty UIMessage parts before returning Finished.
+                        // Report the inspected terminal provider receipt here, after Runtime metering,
+                        // rather than replacing it with that generic execution exception.
+                        reply.requireDispatchable()
                     }
                 },
             ).message

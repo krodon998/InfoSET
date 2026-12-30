@@ -11,7 +11,16 @@ internal data class DriftReply(
     val response: TextGenerationResult,
     val kept: Set<String>,
     val diagnostic: String? = null,
-)
+) {
+    /** The complete provider receipt can be business-invalid even when transport succeeded.
+     * Preserve this category before AgentLoop rejects an empty assistant message. Valid
+     * sibling calls and explicit kept dispositions must still run through the local guards. */
+    fun requireDispatchable() {
+        if (response.message.getTools().isEmpty() && kept.isEmpty()) {
+            diagnostic?.let { throw DriftStageStopped(it) }
+        }
+    }
+}
 
 internal fun driftResponseStop(reason: String?, completion: Int?, limit: Int?): String? {
     val status = reason?.trim()?.lowercase().orEmpty()
