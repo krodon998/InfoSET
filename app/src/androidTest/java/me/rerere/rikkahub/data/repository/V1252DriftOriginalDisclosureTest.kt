@@ -125,7 +125,12 @@ class V1252DriftOriginalDisclosureTest {
         }
     }
     @Test(timeout = 240_000)
-    fun manual323DriftersStopsAtMissingReceiptsAndOnlyExplicitRetryContinues() = runBlocking<Unit> {
+    fun manual323DriftersStopsAtMissingReceiptsAndOnlyExplicitRetryContinues() = run323Fixture(false)
+
+    @Test(timeout = 360_000)
+    fun manual323DriftersCompact4096RecoveryIsBoundedAndResumable() = run323Fixture(true)
+
+    private fun run323Fixture(compactRecovery: Boolean) = runBlocking<Unit> {
         val koin = GlobalContext.get()
         val settings = koin.get<SettingsStore>()
         val atoms = koin.get<AtomicMemoryRepository>()
@@ -144,7 +149,12 @@ class V1252DriftOriginalDisclosureTest {
         val fixtureFailure = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
         val assigned = java.util.concurrent.atomic.AtomicReference<List<String>>(emptyList())
         val target = java.util.concurrent.atomic.AtomicReference<String>("")
-        val model = Model(modelId = "drift-no-result-fixture")
+        val successful = java.util.concurrent.atomic.AtomicReference<List<String>>(emptyList())
+        val attemptSizes = java.util.concurrent.atomic.AtomicReference<List<Int>>(emptyList())
+        val keepOnResume = AtomicInteger(3)
+        val model = if (compactRecovery) Model(modelId = "drift-compact-4096-fixture", contextLength = 64_000,
+            maxOutputTokens = 4096, abilities = listOf(me.rerere.ai.provider.ModelAbility.TOOL))
+            else Model(modelId = "drift-no-result-fixture")
         val provider = ProviderSetting.OpenAI(name = "loopback only", models = listOf(model),
             baseUrl = "http://127.0.0.1:${listener.localPort}/v1", apiKey = "synthetic-fixture")
         fun line(input: BufferedInputStream): String = buildString {
@@ -162,7 +172,37 @@ class V1252DriftOriginalDisclosureTest {
                     DataInputStream(input).readFully(bytes)
                     val call = requests.incrementAndGet()
                     val request = Json.parseToJsonElement(bytes.toString(Charsets.UTF_8)).jsonObject
-                    val message = if (call in setOf(2, 4)) {
+                    val message = if (compactRecovery) {
+                        val content = request.getValue("messages").jsonArray.last().jsonObject.getValue("content")
+                        val prompt = when (content) {
+                            is JsonPrimitive -> content.content
+                            is JsonArray -> content.mapNotNull { (it as? JsonObject)?.get("text") as? JsonPrimitive }.joinToString("\n") { it.content }
+                            else -> error("Unexpected synthetic prompt structure")
+                        }
+                        require(request["max_tokens"]?.jsonPrimitive?.int == 4096)
+                        require((request["tools"] as? JsonArray)?.isNotEmpty() != true)
+                        require(prompt.contains("不复述原文"))
+                        val rows = Regex("""(?m)^([a-f0-9-]{36}) galaxy=[^\n]*? n=(\d+) """).findAll(prompt)
+                            .map { it.groupValues[1] to it.groupValues[2].toInt() }.toList()
+                        require(rows.isNotEmpty() && rows.map { it.second } == (1..rows.size).toList())
+                        val galaxy = Regex("""(?m)^g=(\d+) ${Regex.escape(target.get())} """).find(prompt)
+                            ?.groupValues?.get(1)?.toInt() ?: error("Target ordinal missing")
+                        attemptSizes.set(attemptSizes.get() + rows.size)
+                        buildJsonObject {
+                            put("role", "assistant")
+                            if (call == 1 || call == 3) put("content", """{"a":[[1,$galaxy]""")
+                            else {
+                                val codes = rows.map { (id, n) ->
+                                    val retain = if (call >= 4) keepOnResume.getAndDecrement() else 0
+                                    val code = if (retain in 1..3) 1 - retain else galaxy
+                                    successful.set(successful.get() + id)
+                                    if (code > 0) assigned.set(assigned.get() + id)
+                                    JsonArray(listOf(JsonPrimitive(n), JsonPrimitive(code)))
+                                }
+                                put("content", buildJsonObject { put("a", JsonArray(codes)) }.toString())
+                            }
+                        }
+                    } else if (call in setOf(2, 4)) {
                         val content = request.getValue("messages").jsonArray.last().jsonObject.getValue("content")
                         val prompt = when (content) {
                             is JsonPrimitive -> content.content
@@ -202,7 +242,10 @@ class V1252DriftOriginalDisclosureTest {
                             else -> put("content", "")
                         }
                     }
-                    val body = """{"id":"synthetic","model":${JsonPrimitive(model.modelId)},"choices":[{"message":$message,"finish_reason":"${when (call) { 2, 4 -> "tool_calls"; 3 -> "length"; else -> "stop" }}"}],"usage":{"prompt_tokens":500,"completion_tokens":20,"total_tokens":520}}""".toByteArray()
+                    val finish = if (compactRecovery) { if (call == 1 || call == 3) "length" else "stop" }
+                        else when (call) { 2, 4 -> "tool_calls"; 3 -> "length"; else -> "stop" }
+                    val completion = if (compactRecovery && (call == 1 || call == 3)) 4096 else 20
+                    val body = """{"id":"synthetic","model":${JsonPrimitive(model.modelId)},"choices":[{"message":$message,"finish_reason":"$finish"}],"usage":{"prompt_tokens":500,"completion_tokens":$completion,"total_tokens":${500 + completion}}}""".toByteArray()
                     socket.getOutputStream().apply {
                         write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray())
                         write(body); flush()
@@ -221,7 +264,8 @@ class V1252DriftOriginalDisclosureTest {
             meter.configure { it.copy(enabled = false, paused = false, prices = emptyMap(), roundId = null) }
             target.set(galaxies.create(library, "合成观测目录", "仅用于测试").id)
             ids.forEachIndexed { index, id ->
-                atoms.insertRevision(AtomRevision(MemoryAtom(id, library, "观测笔记第 $index 项",
+                atoms.insertRevision(AtomRevision(MemoryAtom(id, library, "观测笔记第 $index 项" +
+                    (if (compactRecovery) " 远处光斑和云层，仪器读数以当天日志为准。".repeat(index % 27) else ""),
                     createdAt = index.toLong() + 1, updatedAt = index.toLong() + 1), emptySet()))
             }
             val scheduler = koin.get<MemoryConsolidationScheduler>()
@@ -248,7 +292,7 @@ class V1252DriftOriginalDisclosureTest {
             }
             suspend fun run(): me.rerere.rikkahub.data.ai.MemoryConsolidationRun {
                 val previous = scheduler.statusOf(library).first().lastRun
-                if (firstRun) {
+                if (firstRun || compactRecovery) {
                     // Actual 原子档案 → 漂流星 control, select all and explicitly
                     // choose full scope instead of the dialog's bounded default.
                     fun click(tag: String) {
@@ -261,20 +305,21 @@ class V1252DriftOriginalDisclosureTest {
                             .performSemanticsAction(SemanticsActions.OnClick) { it() }
                         compose.waitForIdle()
                     }
+                    val expected = if (firstRun) 323 else ids.size - db.memoryGalaxyDao().getMembershipsForGalaxy(target.get()).size
                     click("memory.atom.select-all")
                     compose.runOnIdle {
-                        assertEquals("full selection must be visible in archive", 323, archiveHeader.selectedCount)
+                        assertEquals("full selection must be visible in archive", expected, archiveHeader.selectedCount)
                     }
                     click("memory.atom.action.归类")
-                    click("memory.drift.scope.${Int.MAX_VALUE}")
-                    compose.onNodeWithTag("memory.atom.action.scope").assertTextEquals("归类 · 323 颗星")
+                    if (expected > 16) click("memory.drift.scope.${Int.MAX_VALUE}")
+                    compose.onNodeWithTag("memory.atom.action.scope").assertTextEquals("归类 · $expected 颗星")
                     click("memory.atom.confirm-action")
                     firstRun = false
                 } else {
                     val remaining = ids.toSet() - db.memoryGalaxyDao().getMembershipsForGalaxy(target.get()).map { it.atomId }.toSet()
                     scheduler.organize(library, driftOnly = true, selectedAtoms = remaining, requestedBy = actor.id)
                 }
-                val done = withTimeout(60_000) { scheduler.statusOf(library).first { !it.running && it.lastRun != null && it.lastRun != previous } }
+                val done = withTimeout(if (compactRecovery) 180_000 else 60_000) { scheduler.statusOf(library).first { !it.running && it.lastRun != null && it.lastRun != previous } }
                 tick = done.lastDrift
                 return requireNotNull(done.lastRun)
             }
@@ -293,6 +338,50 @@ class V1252DriftOriginalDisclosureTest {
                 output.outputStream().use {
                     check(compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it))
                 }
+            }
+            if (compactRecovery) {
+                val partial = run()
+                fixtureFailure.get()?.let { throw AssertionError("Synthetic loopback fixture failed", it) }
+                assertEquals("one confirmed-cap adjustment and then a hard stop", 3, requests.get())
+                assertTrue(attemptSizes.get()[0] > 1)
+                assertTrue(attemptSizes.get()[1] <= attemptSizes.get()[0] / 2)
+                assertEquals(assigned.get().size, partial.placedDrifters)
+                assertEquals(assigned.get().size, partial.reviewedDrifters)
+                assertTrue(partial.reviewedDrifters > 0)
+                assertTrue(partial.error.orEmpty().contains("已尝试一次缩小批次"))
+                assertEquals(1, tick?.completed)
+                val firstPlaced = assigned.get().toSet()
+                assertEquals(firstPlaced, db.memoryGalaxyDao().getMembershipsForGalaxy(target.get()).map { it.atomId }.toSet())
+                captureDriftEvidence("drift-length-recovery", "已尝试一次缩小批次", partial.reviewedDrifters, partial.placedDrifters)
+
+                val resumed = run()
+                fixtureFailure.get()?.let { throw AssertionError("Synthetic loopback fixture failed", it) }
+                assertNull(resumed.error)
+                assertEquals(323 - firstPlaced.size, resumed.reviewedDrifters)
+                assertEquals(320 - firstPlaced.size, resumed.placedDrifters)
+                assertEquals(323, successful.get().size)
+                assertEquals(ids.toSet(), successful.get().toSet())
+                assertEquals(320, assigned.get().size)
+                assertEquals(assigned.get().toSet(), db.memoryGalaxyDao().getMembershipsForGalaxy(target.get()).map { it.atomId }.toSet())
+                assertEquals(323, atoms.getAtoms(library).size)
+                val count = hasTestTag("memory.drift.confirmed-count") and
+                    hasText("已确认 ${resumed.reviewedDrifters} 颗 · 实际归类 ${resumed.placedDrifters} 颗")
+                compose.waitUntil(15_000) { compose.onAllNodes(count).fetchSemanticsNodes().size == 1 }
+                compose.onNode(count).assertIsDisplayed()
+                compose.onNodeWithTag("memory.drift.stop-reason").assertDoesNotExist()
+                val output = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir,
+                    "v1253-drift-factory/drift-compact-complete.png")
+                output.parentFile!!.mkdirs()
+                output.outputStream().use {
+                    check(compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+                val receipts = meter.load().charges.filter { it.id !in initialCharges }
+                assertEquals(requests.get(), receipts.size)
+                assertEquals(2, receipts.count { it.output == 4096 })
+                assertTrue(receipts.all { it.input == 500 && it.responseCompleted == true })
+                assertTrue(receipts.none { it.status == "请求中" })
+                println("compact fixture requests=${requests.get()} sizes=${attemptSizes.get()} reviewed=323 placed=320 retained=3")
+                return@runBlocking
             }
             val blocked = run()
             compose.waitForIdle()

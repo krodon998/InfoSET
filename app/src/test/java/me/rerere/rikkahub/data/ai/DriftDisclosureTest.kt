@@ -135,6 +135,41 @@ class DriftDisclosureTest {
         assertTrue(omitted.kept.isEmpty())
     }
 
+    @Test fun compactAliasesMapOnlyCurrentAuthorizedPageAndKeepAllThreeRetentionCodes() {
+        val atomIds = listOf("private-uuid-1","private-uuid-2","private-uuid-3","private-uuid-4","private-uuid-5")
+        val galaxyIds = listOf("target-red","target-blue")
+        val result = inspectDriftReply(reply("""{"a":[[1,2,1],[2,2,1],[3,0],[4,-1],[5,-2]]}"""),
+            4096, atomIds.toSet(), galaxyIds.toSet(), atomIds, galaxyIds)
+        assertNull(result.diagnostic)
+        assertEquals(atomIds.drop(2).toSet(), result.kept)
+        val calls = result.response.message.getTools()
+        assertEquals(1, calls.size)
+        val args = kotlinx.serialization.json.Json.parseToJsonElement(calls.single().input).let {
+            it as kotlinx.serialization.json.JsonObject
+        }
+        assertEquals("""["private-uuid-1","private-uuid-2"]""", args["atom_ids"].toString())
+        assertEquals("""["target-blue","target-red"]""", args["galaxy_ids"].toString())
+    }
+
+    @Test fun compactRejectsDuplicateAndOutsideOrdinalsAndCannotInventOmittedDispositions() {
+        val atomIds = listOf("a","b","c","d","e","f","g")
+        val galaxyIds = listOf("x","y")
+        val result = inspectDriftReply(reply("""{"a":[[1,1],[1,-1],[2,3],[3,0,1],[4,2],[5,-1],[0,1],[8,1],["6",1]]}"""),
+            4096, atomIds.toSet(), galaxyIds.toSet(), atomIds, galaxyIds)
+        assertEquals(setOf("e"), result.kept)
+        assertEquals(1, result.response.message.getTools().size)
+        assertTrue(result.response.message.getTools().single().input.contains("""["d"]"""))
+        assertNotNull(result.diagnostic)
+        val wrongPage = inspectDriftReply(reply("""{"a":[[1,1]]}"""),4096,
+            setOf("a"),setOf("x"),listOf("different"),listOf("x"))
+        assertTrue(wrongPage.response.message.getTools().isEmpty())
+        assertNotNull(wrongPage.diagnostic)
+        val omitted = inspectDriftReply(reply("""{"a":[[1,0]]}"""),4096,
+            setOf("a","b"),setOf("x"),listOf("a","b"),listOf("x"))
+        assertEquals(setOf("a"), omitted.kept)
+        assertTrue(omitted.response.message.getTools().isEmpty())
+    }
+
     @Test fun synthetic323PageRepliesRemainBoundedAndReportOnlyActualDispositions() {
         val ids = (1..323).map { "atom-$it" }
         val plans = planDriftBatches(ids, DriftBatchLimits.fromModels(listOf(32_768 to 2048), 3000)) {

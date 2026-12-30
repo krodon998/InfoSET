@@ -43,8 +43,16 @@ internal fun inspectDriftReply(
     outputLimit: Int?,
     atoms: Set<String>,
     galaxies: Set<String>,
+    atomAliases: List<String> = emptyList(),
+    galaxyAliases: List<String> = emptyList(),
 ): DriftReply {
     driftResponseStop(response.finishReason, response.usage?.completionTokens, outputLimit)?.let {
+        // Only a confirmed charged length cutoff (reported completion reaches the actual cap)
+        // is eligible for one smaller-page recovery. Inconsistent/unknown receipts are
+        // deliberately not retried, and explicit refusal always wins.
+        if (it.startsWith("模型输出达到长度上限")) throw DriftLengthStopped(it,
+            outputLimit != null && outputLimit > 0 &&
+                (response.usage?.completionTokens ?: -1) >= outputLimit)
         throw DriftStageStopped(it)
     }
     val valid = mutableListOf<UIMessagePart.Tool>()
@@ -102,9 +110,48 @@ internal fun inspectDriftReply(
             // independent calls, but they cannot certify unassigned atoms as reviewed.
             if (native.isEmpty()) malformed++
         } else {
+            // Compact page-local format: [atom ordinal, destination ordinal...] with
+            // one negative/zero code for an explicit retention. Neither alias is authority.
+            val compact = obj["a"]
+            if (compact != null) {
+                if (native.isNotEmpty() || obj.keys != setOf("a") || compact !is JsonArray ||
+                    atomAliases.isEmpty() || atomAliases.toSet() != atoms || galaxyAliases.toSet() != galaxies ||
+                    atomAliases.distinct().size != atomAliases.size || galaxyAliases.distinct().size != galaxyAliases.size) malformed++
+                else {
+                    fun number(value: JsonElement?) = (value as? JsonPrimitive)
+                        ?.takeUnless { it.isString }?.intOrNull
+                    val duplicate = compact.mapNotNull { (it as? JsonArray)?.firstOrNull()?.let(::number) }
+                        .groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+                    val grouped = linkedMapOf<List<String>, MutableList<String>>()
+                    for (value in compact) {
+                        val row = value as? JsonArray
+                        val n = row?.firstOrNull()?.let(::number)
+                        if (row == null || n == null || row.size < 2 || n in duplicate) { malformed++; continue }
+                        val atom = atomAliases.getOrNull(n - 1)
+                        if (atom == null || n <= 0) { outside++; continue }
+                        val choices = row.drop(1).mapNotNull(::number)
+                        if (choices.size != row.size - 1) { malformed++; continue }
+                        if (choices.size == 1 && choices.single() in -2..0) {
+                            kept += atom
+                            continue
+                        }
+                        if (choices.any { it <= 0 }) { malformed++; continue }
+                        val targets = choices.mapNotNull { galaxyAliases.getOrNull(it - 1) }
+                        if (targets.size != choices.size) { outside++; continue }
+                        grouped.getOrPut(targets.distinct()) { mutableListOf() }.add(atom)
+                    }
+                    grouped.entries.forEachIndexed { index, (targets, ids) ->
+                        accept("local-compact-$index", buildJsonObject {
+                            put("mode", "add")
+                            put("atom_ids", JsonArray(ids.map(::JsonPrimitive)))
+                            put("galaxy_ids", JsonArray(targets.map(::JsonPrimitive)))
+                        }, null)
+                    }
+                }
+            }
             val assignments = obj["assignments"]
             if (assignments != null) {
-                if (native.isNotEmpty() || assignments !is JsonArray) malformed++
+                if (compact != null || native.isNotEmpty() || assignments !is JsonArray) malformed++
                 else assignments.forEachIndexed { index, value ->
                     val args = value as? JsonObject
                     if (args == null) malformed++ else accept("local-drift-$index", args, null)
@@ -112,7 +159,7 @@ internal fun inspectDriftReply(
             }
             val retained = obj["kept"]
             if (retained != null) {
-                if (retained !is JsonArray) malformed++
+                if (compact != null || retained !is JsonArray) malformed++
                 else retained.forEach { value ->
                     val row = value as? JsonObject
                     val id = string(row?.get("id"))
@@ -121,7 +168,7 @@ internal fun inspectDriftReply(
                     else if (id !in atoms) outside++ else kept += id
                 }
             }
-            if (assignments == null && retained == null && native.isEmpty()) malformed++
+            if (compact == null && assignments == null && retained == null && native.isEmpty()) malformed++
         }
     }
     val diagnostic = when {
