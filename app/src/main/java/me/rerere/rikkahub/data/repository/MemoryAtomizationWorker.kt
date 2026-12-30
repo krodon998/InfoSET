@@ -1054,6 +1054,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
      * catalog identity. Adding/removing memberships of unrelated atoms is not a
      * change to a kept disposition. A new destination or edited evidence is. */
     private suspend fun nightDriftView(owner: Assistant, ids: Set<String>? = null): NightDriftView {
+        if (ids?.isEmpty() == true) return NightDriftView(emptyMap(), emptyMap(), emptyMap())
         val library = owner.memoryId
         val active = galaxies.observe(library).first()
         val membership = membershipIds(active)
@@ -1153,7 +1154,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
         NightOutcomeNotice.started(applicationContext, noticeKey(owner, id), evening)
         val outcome = dreams.afterNightDrifters(owner.memoryId, planned.keys, owner.id, hooks)
         // A concurrent real edit/assignment is not a reason to replay stale material.
-        val live = nightDriftView(owner).drifters
+        val live = nightDriftView(owner, planned.keys).drifters
         val paused = AtomQueue.lock.withLock {
             val saved = AtomQueue.read(applicationContext, owner, id)
             val current = saved.idleBatch
@@ -1220,7 +1221,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
             val reviewRows = rows.filter { it.id in assigned }
             val delta = if (batch.selected == null) idleMemoryDelta(reviewRows, assigned, fixed, batch.sources,
                 identities, committed.idleReviewStamps, edges) else null
-            val driftView = nightDriftView(owner)
+            val driftView = nightDriftView(owner, batch.driftPending?.keys)
             val dirtyDrift = pendingNightDrifters(driftView.drifters, committed.nightDriftStamps)
             val galaxyGate = memoryTrigger(latest.galaxyAutoTrigger, committed.galaxyAutoClock,
                 (delta?.dirtyCount ?: batch.selected.orEmpty().size) +

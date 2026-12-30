@@ -18,6 +18,7 @@ import kotlin.concurrent.thread
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 import me.rerere.ai.agent.*
 import me.rerere.ai.core.ReasoningLevel
@@ -51,7 +52,7 @@ private const val ANSWER = "先把碰头地点确认下来。"
 /** Fresh disposable AVD ONLY. All external provider operations terminate on loopback. */
 @RunWith(AndroidJUnit4::class)
 class V1252FirstNightTest {
-    @Test(timeout = 420_000)
+    @Test(timeout = 540_000)
     fun concurrentScopedReviewsThenRealFirstNightThenFreshChat() = runBlocking<Unit> {
         check(InstrumentationRegistry.getArguments().getString("disposableFirstNight") == "yes" &&
             (Build.HARDWARE == "ranchu" || Build.HARDWARE == "goldfish")) { "Disposable emulator required" }
@@ -190,9 +191,35 @@ class V1252FirstNightTest {
             val now = LocalTime.now().withSecond(0).withNano(0)
             NightDreamSchedule.setWindow(ctx,window,NightDreamSchedule.Window(now.minusMinutes(5),now.plusMinutes(25)))
             val evening = requireNotNull(NightDreamSchedule.openEvening(ctx,window))
+            // Simulate the UI pause-after-paid-page control while the first real
+            // provider response is in flight. Its local receipt must commit before
+            // no more drift requests are made.
+            s.afterFirstDrift = {
+                runBlocking { AtomQueue.lock.withLock {
+                    val cursor = AtomQueue.read(ctx,dreamer,window)
+                    check(cursor.idleBatch?.driftInFlight == true)
+                    AtomQueue.save(ctx,dreamer,window,cursor.copy(pauseRequested=true))
+                } }
+            }
             // Exactly the UI's initial call (no forced test-driver or direct doWork).
             AtomQueue.enqueueTracked(ctx,main,true,"idle_main",follow=false).await()
-            observe({ NightDreamSchedule.completed(ctx,window) == evening.toString() }, 230_000)
+            observe({ AtomQueue.read(ctx,dreamer,window).let {
+                it.paused && it.idleBatch?.driftPending?.isNotEmpty() == true && !it.idleBatch!!.driftInFlight
+            } }, 230_000)
+            val paused = AtomQueue.read(ctx,dreamer,window)
+            val completedFirstPage = s.driftRows.toSet()
+            assertTrue(completedFirstPage.isNotEmpty() && completedFirstPage.size < 324)
+            assertTrue(paused.idleBatch!!.driftPending!!.keys.none { it in completedFirstPage })
+            assertEquals(1, s.posts.count { it == "dream_drift" })
+            challenges["nightDriftConfirmedBeforePause"] = completedFirstPage.size
+            // Exactly the UI's Continue action. It requeues the existing nightly
+            // checkpoint, not a new full drift selection or extraction.
+            AtomQueue.lock.withLock {
+                val saved = AtomQueue.read(ctx,dreamer,window)
+                AtomQueue.save(ctx,dreamer,window,saved.copy(paused=false,pauseRequested=false,status="等待开始"))
+            }
+            AtomQueue.enqueueTracked(ctx,main,true,"",follow=false).await()
+            observe({ NightDreamSchedule.completed(ctx,window) == evening.toString() }, 120_000)
             val result = AtomQueue.read(ctx,dreamer,window)
             assertTrue(result.paused && result.idleBatch == null && result.extractionDispatch == null)
             assertEquals(3,result.position); assertTrue(result.pending.isEmpty())
@@ -252,6 +279,18 @@ class V1252FirstNightTest {
             assertTrue("next idle worker is not due again tonight",queuedForLater)
             assertEquals("closed evening remains closed locally",null,NightDreamSchedule.openEvening(ctx,window))
             assertEquals(count,s.posts.size)
+            // In this disposable fixture only: simulate next eligible evening by
+            // seeding the previous completion day. Exercise the real WorkManager
+            // worker; no direct calls to a fake night function.
+            val currentEvening = requireNotNull(NightDreamSchedule.evening(java.time.ZonedDateTime.now(),
+                NightDreamSchedule.window(ctx,window)))
+            wmgr.cancelUniqueWork("idle-atoms/$window").await()
+            NightDreamSchedule.close(ctx,window,currentEvening.minusDays(1))
+            AtomQueue.enqueueTracked(ctx,main,true,"idle_main",follow=true).await()
+            observe({ NightDreamSchedule.completed(ctx,window) == currentEvening.toString() }, 45_000)
+            assertEquals("unchanged explicit keeps do not bill again on the following night",count,s.posts.size)
+            assertEquals(324,s.driftRows.size)
+            challenges["nextNightAdditionalPosts"] = s.posts.size - count
         }
         suspend fun verifyPreservationAndAccounting() {
             for (x in originals) assertEquals(x.currentMessages,requireNotNull(archive.getConversationById(x.id)).currentMessages)
@@ -407,6 +446,8 @@ class V1252FirstNightTest {
                     put("cursorStatus",cursor.status); put("sourcePosition",cursor.position)
                     put("nightClosed",NightDreamSchedule.completed(ctx,window) != null)
                     put("roomStatements",JsonArray(roomRows.map { JsonPrimitive(it.statement) }))
+                    put("nightDriftRows",s.driftRows.size); put("nightDriftDistinctRows",s.driftRows.toSet().size)
+                    put("nightDriftKeptReceipts",cursor.nightDriftStamps.orEmpty().size)
                     put("providerSawFactInFreshChat",chatContainsFact)
                     put("memoryReceipts",charges.size); put("estimatedMicroCny",charges.sumOf { it.counted ?: 0L })
                     put("priceMeaning","synthetic configured price, not a real bill")
@@ -454,6 +495,7 @@ private class NightServer : AutoCloseable {
     val reviewGate = CountDownLatch(2)
     @Volatile var chatSawFact = false
     @Volatile var afterNextTotal: (() -> Unit)? = null
+    @Volatile var afterFirstDrift: (() -> Unit)? = null
     private fun readLine(input: java.io.BufferedInputStream) = buildString {
         while (true) { val c=input.read(); require(c>=0 && length<8192); if(c==10) break; if(c!=13) append(c.toChar()) }
     }
@@ -521,6 +563,7 @@ private class NightServer : AutoCloseable {
                     JsonArray(listOf(JsonPrimitive(row.groupValues[2].toInt()),
                         JsonPrimitive(if (row.value.contains(FACT)) target else 0)))
                 }
+                val callback = afterFirstDrift; afterFirstDrift = null; callback?.invoke()
                 buildJsonObject { put("a", JsonArray(dispositions)) }.toString()
             }
             text.contains("空闲做梦") && messages.any { it["role"]?.jsonPrimitive?.content=="tool" } -> {

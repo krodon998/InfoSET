@@ -21,4 +21,12 @@ sleep 2
 adb shell am instrument -w -r -e disposableFirstNight yes -e class me.rerere.rikkahub.data.repository.V1252FirstNightTest "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$out/instrument.txt"
 adb exec-out run-as "$app" cat cache/v1252-first-night.json > "$out/first-night.json"
 grep -Eq '^OK \(1 test\)' "$out/instrument.txt"
-python3 -c 'import json; assert json.load(open("build/first-night/first-night.json"))["passed"] is True'
+python3 - <<'PYTHON'
+import json
+j=json.load(open("build/first-night/first-night.json"))
+assert j["passed"] is True
+assert j["nightDriftRows"] == j["nightDriftDistinctRows"] == 324
+assert j["nightDriftKeptReceipts"] == 323
+assert 0 < j["independentChallengePosts"]["nightDriftConfirmedBeforePause"] < 324
+assert j["independentChallengePosts"]["nextNightAdditionalPosts"] == 0
+PYTHON
