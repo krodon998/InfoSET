@@ -65,7 +65,7 @@ run_test atom-dispatch me.rerere.rikkahub.data.repository.AtomDispatchFenceWorke
 run_test atom-hidden me.rerere.rikkahub.data.repository.AtomHiddenSegmentWorkerTest 2
 run_test ui me.rerere.rikkahub.ui.software.MemoryUniverseV85ReviewScopeComposeTest 6
 run_test dispositions me.rerere.rikkahub.ui.software.ReviewRetentionAuditComposeTest 1
-run_test drift-originals me.rerere.rikkahub.data.repository.V1252DriftOriginalDisclosureTest 2
+run_test drift-originals me.rerere.rikkahub.data.repository.V1252DriftOriginalDisclosureTest 3
 run_test drift me.rerere.rikkahub.data.memory.MemoryUniverseP6Test#p6_backgroundConsolidationCreateAndUpdateWriteMinimalAssistantAudit 1
 
 
