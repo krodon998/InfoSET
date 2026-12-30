@@ -49,9 +49,10 @@ class PendingMemoryDeleteComposeTest {
         val prior = runBlocking { store.awaitLoaded() }
         val owner = Assistant(name = "待审删除测试", enableMemory = true, atomizationModelEnabled = true, useGlobalMemory = false)
         val library = owner.memoryId
-        val messages = listOf(UIMessage.user("我喜欢蓝色封面。"), UIMessage.user("我喜欢清楚的阅读目录。"))
+        val messages = listOf(UIMessage.user("我喜欢蓝色封面。"), UIMessage.user("我喜欢清楚的阅读目录。"),
+            UIMessage.user("我会整理书架。"), UIMessage.user("保留原书签颜色。"), UIMessage.user("这批尚未核对的观星记录。"))
         val window = Conversation.ofId(Uuid.random(), assistantId = owner.id).updateCurrentMessages(messages)
-        val ids = List(2) { UUID.randomUUID().toString() }
+        val ids = List(messages.size) { UUID.randomUUID().toString() }
         val rows = runBlocking {
             store.update { it.copy(assistants = it.assistants + owner) }
             archive.insertConversation(window)
@@ -73,9 +74,13 @@ class PendingMemoryDeleteComposeTest {
         val overlapping = GalaxyReviews(app, owner.id, library, related.id)
         val versions = runBlocking { ids.associateWith { atoms.revision(library, it).atom.updatedAt } }
         val note = ReviewNote(ids[0], versions.getValue(ids[0]), merge = ids[1], mergeVersion = versions.getValue(ids[1]))
+        val rewriteNote = ReviewNote(ids[2], versions.getValue(ids[2]), rewrite = "我会整理阅读书架。")
+        val retainNote = ReviewNote(ids[3], versions.getValue(ids[3]), rewrite = "改写书签颜色")
+        val blockedNote = ReviewNote(ids[4], versions.getValue(ids[4]), rewrite = "尚未核对的旧建议")
         val pending = ReviewProgress(UUID.randomUUID().toString(), source.id, source.revision, ids,
-            0, ids.size, completed = 1, processedCursor = ids.size, paused = true, pendingDecision = true,
-            notes = listOf(note), versions = versions)
+            0, ids.size, completed = 1, processedCursor = 4, paused = true, pendingDecision = true,
+            notes = listOf(note, rewriteNote, retainNote, blockedNote), versions = versions,
+            uncertainWork = ReviewUncertainWork.MODEL_DISPATCH, failure = "上次模型请求可能已计费")
         try {
             session.save(pending)
             val relatedPending = ReviewProgress(UUID.randomUUID().toString(), related.id, related.revision, listOf(ids[1]),
@@ -116,6 +121,23 @@ class PendingMemoryDeleteComposeTest {
             assertEquals(pending, session.read())
             assertEquals(relatedPending, overlapping.read())
             runBlocking { assertTrue(ids.all { atoms.revision(library, it).atom.state != MemoryAtomState.TOMBSTONED }) }
+            compose.onNodeWithTag("memory.review.pendingList").performScrollToNode(hasTestTag("memory.review.delete." + ids[4]))
+            compose.onNodeWithTag("memory.review.delete." + ids[4]).assertIsNotEnabled()
+            compose.onNodeWithTag("memory.review.retain." + ids[4]).assertIsNotEnabled()
+            compose.onNodeWithTag("memory.review.select." + ids[4]).assertIsNotEnabled()
+            compose.onNodeWithTag("memory.review.pendingList").performScrollToNode(hasTestTag("memory.review.retain." + ids[3]))
+            compose.onNodeWithTag("memory.review.retain." + ids[3]).performClick()
+            compose.waitUntil(10000) { session.read()?.notes?.none { it.id == ids[3] } == true }
+            assertEquals(ReviewUncertainWork.MODEL_DISPATCH, session.read()?.uncertainWork)
+            runBlocking { assertEquals(messages[3].toText(), atoms.revision(library, ids[3]).atom.statement) }
+            compose.onNodeWithTag("memory.review.pendingList").performScrollToNode(hasTestTag("memory.review.select." + ids[2]))
+            compose.onNodeWithTag("memory.review.select." + ids[2]).performClick()
+            compose.onNodeWithTag("memory.review.submit").assertIsEnabled().performClick()
+            compose.waitUntil(10000) { session.read()?.changes?.any { it.atomId == ids[2] } == true }
+            assertEquals(ReviewUncertainWork.MODEL_DISPATCH, session.read()?.uncertainWork)
+            assertEquals(1, session.read()?.completed)
+            runBlocking { assertEquals(rewriteNote.rewrite, atoms.revision(library, ids[2]).atom.statement) }
+            compose.onNodeWithTag("memory.review.pendingList").performScrollToNode(hasTestTag(button))
             compose.onNodeWithTag(button).performClick()
             compose.onNodeWithTag("memory.review.deleteConfirm").assertIsNotEnabled()
             compose.onNodeWithTag("memory.review.deleteTarget." + ids[1]).performClick()
@@ -123,7 +145,10 @@ class PendingMemoryDeleteComposeTest {
             compose.waitUntil(10000) { session.read()?.changes?.any { it.atomId == ids[1] } == true }
             runBlocking {
                 val after = requireNotNull(session.read())
-                assertTrue(after.notes.isEmpty())
+                assertEquals(listOf(blockedNote), after.notes)
+                assertEquals(ReviewUncertainWork.MODEL_DISPATCH, after.uncertainWork)
+                assertEquals(1, after.completed)
+                assertEquals(4, after.processedStart)
                 assertEquals(setOf(ids[1]), after.historyInvalidatedIds)
                 assertTrue(requireNotNull(overlapping.read()).notes.isEmpty())
                 assertEquals(setOf(ids[1]), requireNotNull(overlapping.read()).historyInvalidatedIds)
@@ -131,7 +156,7 @@ class PendingMemoryDeleteComposeTest {
                 assertNotEquals(MemoryAtomState.TOMBSTONED, atoms.revision(library, ids[0]).atom.state)
                 assertTrue(filterWorkspaceAtoms(atoms.observeVisibleAtoms(library).first(), galaxies.observeAll(library).first(),
                     "drifting", false).isEmpty())
-                val receipt = after.changes.single().receipt
+                val receipt = after.changes.single { it.atomId == ids[1] }.receipt
                 assertEquals(receipt, editor.removed(library, owner.id.toString()).first().single().id)
                 assertTrue(WorkManager.getInstance(app).getWorkInfosByTagFlow(session.name).first().all { it.state.isFinished })
                 val saved = requireNotNull(archive.getConversationById(window.id))

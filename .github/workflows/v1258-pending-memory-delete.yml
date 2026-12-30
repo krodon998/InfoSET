@@ -32,7 +32,7 @@ jobs:
       - working-directory: web-ui
         run: pnpm install --frozen-lockfile
       - uses: gradle/actions/setup-gradle@v4
-      - run: bash scripts/verify-tool-recovery.sh :app:testGithubDebugUnitTest --tests '*ReviewProgressTest' --tests '*GalaxyReviewStatusTest' :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
+      - run: bash scripts/verify-tool-recovery.sh :app:testGithubDebugUnitTest --tests '*ReviewProgressTest' --tests '*GalaxyReviewStatusTest' --tests '*ReviewPendingActionsTest' :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
       - run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules

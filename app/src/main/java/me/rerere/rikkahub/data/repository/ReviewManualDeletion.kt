@@ -25,14 +25,12 @@ internal suspend fun GalaxyReviews.deletePendingMemory(
     settings: SettingsStore, db: AppDatabase, atoms: AtomicMemoryRepository,
     archive: ConversationRepository, service: MemoryGalaxyService, editor: MemoryAtomEditService,
 ): PendingMemoryDeletion = GalaxyReviews.lock.withLock {
-    fun stable(session: GalaxyReviews, report: ReviewProgress) =
-        (report.done || report.paused) && !report.pauseRequested && report.uncertainWork == null &&
-            report.scopedLedgerHold == null && GalaxyReviews.activity.value.keys.none { it.startsWith(session.name + "/") }
     currentCoroutineContext().ensureActive()
     withContext(NonCancellable) {
         val receipt = db.withTransaction {
             val live = requireNotNull(read())
-            check(live == displayed && stable(this@deletePendingMemory, live) && note in live.notes)
+            check(live == displayed && note in live.notes &&
+                allowsLocalPendingAction(live, note.allIds.toSet()))
             check(selected.id in note.allIds)
             val version = when (selected.id) {
                 note.id -> note.version
@@ -72,7 +70,7 @@ internal suspend fun GalaxyReviews.deletePendingMemory(
                 val report = session.read() ?: return@mapNotNull null
                 if (report.historyOverlap(affected).isEmpty()) null else session to report
             }
-            check(touched.any { it.first.name == name } && touched.all { (session, report) -> stable(session, report) })
+            check(touched.any { it.first.name == name } && touched.all { (session, report) -> session.allowsLocalPendingAction(report, affected, completedOnly = false) })
             val result = editor.delete(library, fresh.id, fresh.updatedAt, owner = actor.toString())
             check(result is MemoryAtomEditResult.Success)
             val receipt = result.operationId

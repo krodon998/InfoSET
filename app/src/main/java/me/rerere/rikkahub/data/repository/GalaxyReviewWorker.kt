@@ -70,7 +70,10 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
     fun commitDisposition(ids: List<String>, proof: ReviewNoChangeDisposition) = noChangeDispositions.write(ids, proof)
     /** Explicit keep requires no destructive operation, database permission, or model call. */
     fun retainProposals(old: ReviewProgress, ids: Set<String>): ReviewProgress {
-        check(old == read() && (old.done || old.paused) && ids.isNotEmpty() && ids.all { id -> old.notes.any { it.id == id } })
+        check(old == read() && ids.isNotEmpty() && ids.all { id -> old.notes.any { it.id == id } })
+        check(allowsLocalPendingAction(old, old.notes.filter { it.id in ids }.flatMap { it.allIds }.toSet())) {
+            "这条建议关联尚未核对的请求，请先核对本批"
+        }
         val kept = old.dismiss(ids)
         save(kept)
         for (page in kept.humanPages) page.retainedBy(kept.retainedProposalKeys)?.let { commitDisposition(page.ids, it) }

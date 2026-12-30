@@ -96,6 +96,7 @@ import me.rerere.rikkahub.data.repository.ReviewHistoryUndoUnavailable
 import me.rerere.rikkahub.data.repository.ReviewChange
 import me.rerere.rikkahub.data.repository.ReviewProgress
 import me.rerere.rikkahub.data.repository.deletePendingMemory
+import me.rerere.rikkahub.data.repository.allowsLocalPendingAction
 import me.rerere.rikkahub.data.repository.reviewable
 import me.rerere.rikkahub.data.repository.reviewText
 import me.rerere.rikkahub.data.repository.restore
@@ -1074,7 +1075,9 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
             authorizedPending?.let { proof -> proof.first == p && note.id in proof.second.noteIds } == true
         }.mapNotNull { it.restore(byId, byGalaxy) }
     }
-    val bulk = reviewBulkIds(changes)
+    fun locallyActionable(proposal: StarReview) = p?.allowsLocalPendingAction(proposal.note().allIds.toSet()) == true
+    val actionable = changes.filter(::locallyActionable)
+    val bulk = reviewBulkIds(actionable)
     var drafts by remember(session) { mutableStateOf<Map<StarReview, ReviewCandidateDraft>>(emptyMap()) }
     var editingProposal by remember(session) { mutableStateOf<StarReview?>(null) }
     var editText by remember(session) { mutableStateOf("") }
@@ -1165,7 +1168,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
     }
     fun submitCandidates(selection: List<Pair<StarReview, StarReview>>) {
         val displayed = p ?: return
-        if (selection.isEmpty() || selection.any { (original, edited) -> !unverifiedSynthesisReady(original, edited) } ||
+        if (selection.isEmpty() || selection.any { (original, edited) -> !locallyActionable(original) || !unverifiedSynthesisReady(original, edited) } ||
             selection.any { it.first.unverifiedSynthesis } && selection.size != 1) return
         launchChange {
             val applied = linkedSetOf<String>()
@@ -1185,6 +1188,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                             check(live.run == displayed.run)
                             val originalNote = requireNotNull(originalNotes[original.atom.id])
                             check(live.notes.singleOrNull { it.id == original.atom.id } == originalNote)
+                            check(session.allowsLocalPendingAction(live, originalNote.allIds.toSet()))
                             val current = requireNotNull(store.awaitLoaded().getAssistantById(assistant.id))
                             check(current.enableMemory && current.atomizationModelEnabled && current.memoryId == library)
                             val strict = live.fullReview || original.donors.isNotEmpty()
@@ -1312,6 +1316,8 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                                             row.id !in originalNote.allIds && row.state != MemoryAtomState.TOMBSTONED &&
                                                 row.relations.any { it in donorIds }
                                         }
+                                        check(session.allowsLocalPendingAction(live,
+                                            (inputs + linked).map { it.id }.toSet(), completedOnly = false))
                                         historyProofs = reviewHistoryProofs(session, repository, library, inputs + linked)
                                         receipt = merge.merge(library, atom.id, donorIds, statement, preserveReviewLocks = true)
                                     }
@@ -1756,14 +1762,19 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                         Text("待审 ${changes.size}")
                         TextButton(onClick = {
                             val shown = p ?: return@TextButton
+                            val ids = actionable.mapTo(hashSetOf()) { it.atom.id }.let { eligible ->
+                                if (chosen.isEmpty()) eligible else chosen.intersect(eligible)
+                            }
                             launchChange { withContext(Dispatchers.IO) { GalaxyReviews.lock.withLock {
-                                session.retainProposals(shown, if (chosen.isEmpty()) shown.notes.mapTo(mutableSetOf()) { it.id } else chosen)
+                                session.retainProposals(shown, ids)
                             } }; chosen = emptySet() }
-                        }, enabled = !busy && stable) { Text(if (chosen.isEmpty()) "全部保留原状" else "所选保留原状") }
+                        }, enabled = !busy && actionable.any { chosen.isEmpty() || it.atom.id in chosen }) {
+                            Text(if (chosen.isNotEmpty()) "所选保留原状" else if (actionable.size < changes.size) "保留可处理项" else "全部保留原状")
+                        }
                         TextButton(onClick = { chosen = if (chosen.containsAll(bulk)) emptySet() else bulk },
                             enabled = !busy) { Text(if (chosen.containsAll(bulk)) "取消全选" else "全选") }
                     }
-                    androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f, fill = false),
+                    androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f, fill = false).testTag("memory.review.pendingList"),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(changes.size, key = { changes[it].atom.id }) { i ->
                             val original = changes[i]
@@ -1772,7 +1783,8 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                             val id = atom.id
                             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
                                 .background(MaterialTheme.colorScheme.surfaceContainer)
-                                .combinedClickable(enabled = !busy, onClick = {
+                                .testTag("memory.review.select." + id)
+                                .combinedClickable(enabled = !busy && locallyActionable(original), onClick = {
                                     if (original.unverifiedSynthesis) {
                                         if (unverifiedSynthesisReady(original, proposal)) chosen = if (id in chosen) emptySet() else setOf(id)
                                     } else {
@@ -1780,7 +1792,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                                         chosen = if (id in ordinary) ordinary - id else ordinary + id
                                     }
                                 }).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(id in chosen, onCheckedChange = null)
+                                Checkbox(id in chosen, onCheckedChange = null, enabled = locallyActionable(original) && !busy)
                                 Column(Modifier.padding(start = 10.dp)) {
                                     if (proposal.differentMentionTimes) {
                                         Text("提及时间不同，请单独核对", style = MaterialTheme.typography.labelMedium,
@@ -1813,6 +1825,8 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                                             proposal.tags.orEmpty().joinToString("、") + "」"
                                     }, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
                                     if (proposal.donors.isNotEmpty() || proposal.unverifiedSynthesis) GroupReviewEvidence(proposal)
+                                    if (!locallyActionable(original)) Text("与未核对的请求有关，暂不可处理",
+                                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     TextButton(onClick = {
                                         val displayed = p ?: return@TextButton
                                         launchChange { withContext(Dispatchers.IO) { GalaxyReviews.lock.withLock {
@@ -1820,11 +1834,12 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                                             check(live.run == displayed.run && live.notes.any { it == original.note() })
                                             session.retainProposals(live, setOf(id))
                                         } } }
-                                    }, enabled = !busy) { Text("保留原条") }
+                                    }, enabled = !busy && locallyActionable(original),
+                                        modifier = Modifier.testTag("memory.review.retain." + id)) { Text("保留原条") }
                                     TextButton(onClick = {
                                         pendingDelete = original
                                         deleteTarget = if (original.allDonors.isEmpty()) original.atom.id else null
-                                    }, enabled = !busy && stable && p?.pauseRequested != true,
+                                    }, enabled = !busy && locallyActionable(original),
                                         modifier = Modifier.testTag("memory.review.delete." + id)) {
                                         Text("删除记忆", color = MaterialTheme.colorScheme.error)
                                     }
@@ -1871,7 +1886,9 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                 else -> "继续整理"
             }) }
             if (changes.isNotEmpty()) FilledTonalButton(
-                enabled = p != null && !(p.paused && (p.uncertainWork != null || p.scopedLedgerHold != null)) && loaded && result != null && enabled && !busy && picked.isNotEmpty() && submissionReady,
+                enabled = p != null && loaded && result != null && enabled && !busy && picked.isNotEmpty() && submissionReady &&
+                    pickedOriginals.all(::locallyActionable),
+                modifier = Modifier.testTag("memory.review.submit"),
                 onClick = {
                     val selection = pickedOriginals.map { it to draftProposal(it) }
                     if (selection.any { it.second.splitPieces.isNotEmpty() || it.second.retireReason != null || it.second.donors.isNotEmpty() || p?.fullReview == true && it.second.merge != null }) confirmSelection = selection
