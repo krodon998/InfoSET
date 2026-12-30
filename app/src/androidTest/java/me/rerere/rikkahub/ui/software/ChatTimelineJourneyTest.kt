@@ -1031,80 +1031,83 @@ class ChatTimelineJourneyTest {
                 phase("visit $visit Room invalidated, awaiting idle")
                 compose.waitForIdle()
                 phase("visit $visit idle; backing out")
-                // The outgoing and incoming NavDisplay entries can both expose
-                // the same Back tag during their transition. Do not click the
-                // outgoing entry again or wait for an animation to become idle.
-                // Advance actual frames until the previous unique page has gone
-                // and the incoming page is visible, then interact only there.
+                // Keep the default automatic Compose clock during navigation. With
+                // the manual clock paused, the workbench-to-map transition reached
+                // the live galaxy viewport then stalled at an intermediate frame
+                // (CI artifact 18248899951). The real device never freezes that
+                // clock. Await each unique incoming page and the disappearance of the
+                // outgoing page before taking the next real Back action.
                 val back = hasTestTag("memory.management.back")
                 val feePage = hasText("记忆费用")
                 fun visiblePage(tag: SemanticsMatcher): Boolean =
                     compose.onAllNodes(tag).fetchSemanticsNodes().size == 1 &&
                         compose.onNode(tag).isDisplayed()
-                fun advanceRoute() {
-                    compose.mainClock.advanceTimeBy(96)
-                    SystemClock.sleep(35)
+                fun routeHidden(tag: SemanticsMatcher): Boolean {
+                    return when (compose.onAllNodes(tag).fetchSemanticsNodes().size) {
+                        0 -> true
+                        1 -> !compose.onNode(tag).isDisplayed()
+                        else -> false // an animated duplicate is not a settled route
+                    }
                 }
                 fun waitRouteGone(oldPage: SemanticsMatcher, choices: List<SemanticsMatcher>): SemanticsMatcher {
-                    val deadline = SystemClock.uptimeMillis() + 25_000
-                    while (SystemClock.uptimeMillis() < deadline) {
-                        advanceRoute()
-                        if (!visiblePage(oldPage)) {
-                            // Let the last outgoing motion finish as well.
-                            val target = choices.firstOrNull(::visiblePage)
-                            if (target != null) {
-                                compose.mainClock.advanceTimeBy(600)
-                                SystemClock.sleep(150)
-                                if (!visiblePage(oldPage) && visiblePage(target)) return target
-                            }
-                        }
+                    var settled: SemanticsMatcher? = null
+                    compose.waitUntil(25_000) {
+                        settled = if (routeHidden(oldPage)) {
+                            choices.firstOrNull(::visiblePage)
+                        } else null
+                        settled != null
                     }
-                    throw AssertionError("Real Back did not leave page $oldPage for any of $choices")
+                    return requireNotNull(settled)
                 }
                 fun toolbarBack() {
+                    // Both animated route entries may briefly expose the shared
+                    // Back tag. Only dispatch a touch after one active toolbar
+                    // exists, so no outgoing-transition hit can steal the event.
+                    compose.waitUntil(25_000) { visiblePage(back) }
                     compose.onNode(back).assertIsDisplayed().performTouchInput { click() }
                 }
-                compose.mainClock.autoAdvance = false
-                try {
-                    compose.mainClock.advanceTimeBy(600)
-                    // Compose can still inspect an underlying Activity while a system modal
-                    // owns the real input window. Retain actual pre-Back screen evidence and
-                    // require foreground focus so the physical event really reaches InfoSET.
-                    captureJourneyWindow("v1256-settings-visit-$visit-before-back.png")
-                    var focused = false
-                    scenario.onActivity { host -> focused = host.hasWindowFocus() }
-                    phase("visit $visit focused=$focused before actual Back")
-                    assertTrue("Real Back requires a focused InfoSET Activity, not a system overlay", focused)
-                    if (visit == 1) {
-                        InstrumentationRegistry.getInstrumentation().uiAutomation
-                            .executeShellCommand("input keyevent 4").use { descriptor ->
-                                android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor).readBytes()
-                            }
-                        phase("visit $visit actual system Back dispatched")
-                    } else {
-                        toolbarBack()
-                        phase("visit $visit toolbar Back dispatched")
-                    }
-                    var at = waitRouteGone(feePage, listOf(baseSettings, settingsFolder, settings))
-                    if (at === baseSettings) {
-                        phase("visit $visit intermediate settled, toolbar Back")
-                        toolbarBack()
-                        at = waitRouteGone(baseSettings, listOf(settingsFolder, settings))
-                    }
-                    if (at === settingsFolder) {
-                        phase("visit $visit workbench root settled, toolbar Back")
-                        toolbarBack()
-                        at = waitRouteGone(settingsFolder, listOf(settings))
-                    }
-                    assertTrue("Must exit workbench to the actual memory map", at === settings)
-                    compose.onNode(settings).assertIsDisplayed()
-                    phase("visit $visit returned to actual memory map")
-                    compose.onNode(narration).assertIsDisplayed().performTouchInput { click() }
-                    waitRouteGone(settings, listOf(hasTestTag("chat.timeline")))
-                    compose.onNode(narration).assertIsSelected()
-                } finally {
-                    compose.mainClock.autoAdvance = true
+                assertTrue("Navigation must run with the real advancing animation clock",
+                    compose.mainClock.autoAdvance)
+                compose.waitUntil(25_000) {
+                    visiblePage(feePage) &&
+                        routeHidden(baseSettings) &&
+                        visiblePage(back)
                 }
+                compose.waitForIdle()
+                captureJourneyWindow("v1256-settings-visit-$visit-before-back.png")
+                var focused = false
+                scenario.onActivity { host -> focused = host.hasWindowFocus() }
+                phase("visit $visit focused=$focused before actual Back")
+                assertTrue("Real Back requires a focused InfoSET Activity, not a system overlay", focused)
+                if (visit == 1) {
+                    InstrumentationRegistry.getInstrumentation().uiAutomation
+                        .executeShellCommand("input keyevent 4").use { descriptor ->
+                            android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor).readBytes()
+                        }
+                    phase("visit $visit actual system Back dispatched")
+                } else {
+                    toolbarBack()
+                    phase("visit $visit toolbar Back dispatched")
+                }
+                var at = waitRouteGone(feePage, listOf(baseSettings, settingsFolder, settings))
+                if (at === baseSettings) {
+                    phase("visit $visit intermediate settled, toolbar Back")
+                    toolbarBack()
+                    phase("visit $visit intermediate Back dispatched")
+                    at = waitRouteGone(baseSettings, listOf(settingsFolder, settings))
+                }
+                if (at === settingsFolder) {
+                    phase("visit $visit workbench root settled, toolbar Back")
+                    toolbarBack()
+                    phase("visit $visit workbench Back dispatched")
+                    at = waitRouteGone(settingsFolder, listOf(settings))
+                }
+                assertTrue("Must exit workbench to the actual memory map", at === settings)
+                compose.onNode(settings).assertIsDisplayed()
+                phase("visit $visit returned to actual memory map")
+                compose.onNode(narration).assertIsDisplayed().performTouchInput { click() }
+                waitRouteGone(settings, listOf(hasTestTag("chat.timeline")))
+                compose.onNode(narration).assertIsSelected()
                 phase("visit $visit narration selected")
             }
             awaitNode(node(199))
