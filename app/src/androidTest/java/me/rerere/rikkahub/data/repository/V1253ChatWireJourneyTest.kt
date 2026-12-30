@@ -102,20 +102,22 @@ class V1253ChatWireJourneyTest {
                 assertTrue("real persisted history ~40K characters", historyChars in 35_000..50_000)
                 var chat = Conversation.ofId(Uuid.random(), assistantId = actor.id)
                     .updateCurrentMessages(priorHistory)
-                WireRequestDebugBuffer.enable(chat.id.toString())
                 suspend fun request(cue: String, tools: Boolean = false, revokeBeforeDispatch: Boolean = false,
-                                    revokeDuringTools: Boolean = false, clock: Boolean = false): IntRange {
+                                    revokeDuringTools: Boolean = false, clock: Boolean = false,
+                                    runtime: Boolean = false): IntRange {
                     val first = wire.bodies.size
                     chat = chat.updateCurrentMessages(chat.currentMessages + UIMessage.user(cue))
                     if (first == 0) archive.insertConversation(chat) else archive.updateConversation(chat)
-                    val turn = factory.createContext(store.awaitLoaded(), chat)
+                    val taskId = if (runtime) Uuid.random().toString() else null
+                    val turn = factory.createContext(store.awaitLoaded(), chat, taskId)
                     if (revokeBeforeDispatch) {
                         actor = actor.copy(recallPolicy = actor.recallPolicy.change(actor.recallPolicy.revision, disabled))
                         saveActor()
                     }
                     wire.toolBatches = if (tools) 2 else 0
                     wire.clockNext = clock
-                    val (request, hooks) = factory.createAgent(turn, chat.currentMessages, MutableStateFlow<String?>(null))
+                    val (request, hooks) = factory.createAgent(turn, chat.currentMessages, MutableStateFlow<String?>(null),
+                        runtimeTaskId = taskId, runtimeCheckpointRef = taskId?.let { "fixture:$it" })
                     var didRevoke = false
                     val guarded = if (!revokeDuringTools) hooks else object : AgentHooks by hooks {
                         override suspend fun onStepRequestSucceeded() {
@@ -144,18 +146,19 @@ class V1253ChatWireJourneyTest {
                     }
                     chat = chat.updateCurrentMessages(chat.currentMessages + result.message)
                     archive.updateConversation(chat)
-                    val attemptIds = k.get<AppDatabase>().openHelper.readableDatabase.query(
-                        "SELECT id FROM runtime_model_attempt_fact WHERE conversation_id = ? ORDER BY started_at, sequence, rowid",
-                        arrayOf(chat.id.toString())
-                    ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getString(0)) } }
-                    assertEquals(wire.bodies.size, attemptIds.size)
-                    for (index in first until wire.bodies.size) {
-                        val captured = requireNotNull(WireRequestDebugBuffer.get(chat.id.toString(), attemptIds[index]))
-                        val copied = Json.parseToJsonElement(captured.body).jsonObject
-                        val field = if (route == "deepseek") "messages" else "input"
-                        assertEquals(wire.bodies[index].getValue(field).jsonArray.size, copied.getValue(field).jsonArray.size)
-                        assertTrue(copied.getValue(field).toString().contains(cue.take(30)))
-                        assertFalse(captured.body.contains("synthetic-only"))
+                    if (taskId != null) {
+                        val runtimeExecutor = k.get<me.rerere.rikkahub.data.runtime.RuntimeModelExecutor>()
+                        val attemptIds = requireNotNull(runtimeExecutor.taskDetail(taskId)).attempts.map { it.id }
+                        assertEquals(wire.bodies.size - first, attemptIds.size)
+                        for ((offset, attemptId) in attemptIds.withIndex()) {
+                            val captured = requireNotNull(WireRequestDebugBuffer.get(chat.id.toString(), attemptId))
+                            val copied = Json.parseToJsonElement(captured.body).jsonObject
+                            val field = if (route == "deepseek") "messages" else "input"
+                            assertEquals(wire.bodies[first + offset].getValue(field).jsonArray.size, copied.getValue(field).jsonArray.size)
+                            assertTrue(copied.getValue(field).toString().contains(cue.take(30)))
+                            assertFalse(captured.body.contains("synthetic-only"))
+                        }
+                        runtimeExecutor.completeTask(taskId)
                     }
                     return first until wire.bodies.size
                 }
@@ -313,11 +316,20 @@ class V1253ChatWireJourneyTest {
                         assertTrue(rows[1].toString().contains("encrypted-fixture-1"))
                     } else assertTrue(observed.all { it.getValue("readReported").jsonPrimitive.boolean &&
                         it.getValue("fixtureReadTokens").jsonPrimitive.int == 0 })
+                    // The existing 46-call journey intentionally covers the legacy agent
+                    // overload (no runtime attempt IDs). Separately exercise the routed
+                    // production path used by chat details, not fabricated DB rows.
+                    WireRequestDebugBuffer.enable(chat.id.toString())
+                    val runtimeFirst = request("Runtime request copy first fixture.", tools = true, runtime = true)
+                    val runtimeSecond = request("Runtime request copy second fixture.", runtime = true)
+                    assertEquals(3, runtimeFirst.count())
+                    assertEquals(1, runtimeSecond.count())
                     evidence[route] = buildJsonObject {
                         put("priorHistoryChars", historyChars)
                         put("noTimeAppendOnlyReceipt", noTimeReceipt)
                         put("actualProductionWireReceipts", JsonArray(observed))
-                        put("requests", wire.bodies.size)
+                        put("requests", observed.size)
+                        put("runtimeCaptureRequests", runtimeFirst.count() + runtimeSecond.count())
                         put("legacyTokensBefore", ContextComposer.estimateTextTokens(legacy))
                         put("sharedPrefixItems", JsonArray(rows.zipWithNext().map { (a,b) ->
                             JsonPrimitive(a.zip(b).takeWhile { (x,y) -> x == y }.count())
