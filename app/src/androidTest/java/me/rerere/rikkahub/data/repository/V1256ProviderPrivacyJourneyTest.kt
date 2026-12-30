@@ -157,24 +157,38 @@ class V1256ProviderPrivacyJourneyTest {
                     }
                     if(official){
                         val baseline=wire.bodies.size
-                        for(status in listOf(429,503)){
-                            wire.failStatus=status
-                            val errors=listOf(runCatching{api.generateText(provider,input,background)}.exceptionOrNull(),
-                                runCatching{api.streamText(provider,input,background).toList()}.exceptionOrNull())
-                            errors.forEach{ e ->
-                                val cause=generateSequence(requireNotNull(e)){it.cause}.filterIsInstance<me.rerere.ai.provider.providers.openai.OfficialTextHttpFailure>().single()
-                                assertEquals(status,cause.statusCode)
-                                assertEquals(if(status==429) "rate_limit_exceeded" else null,cause.safeErrorCode)
-                                assertTrue(cause.message!!.contains("HTTP $status"))
-                                assertFalse(e.toString().contains("PRIVATE-FIXTURE"))
-                                assertFalse(cause.toString().contains("PRIVATE-FIXTURE"))
-                                if(route!="subscription") assertTrue(e is me.rerere.ai.provider.providers.openai.DiscountedProcessingException && e.message!!.contains("HTTP $status"))
+                        val modes=if(route=="subscription") listOf(background) else listOf(background, background.copy(
+                            model=background.model.copy(officialProcessingTier=me.rerere.ai.provider.providers.openai.OfficialOpenAITier.STANDARD)))
+                        for((modeIndex, failureParams) in modes.withIndex()){
+                            val from=wire.bodies.size
+                            for(status in listOf(400,401,403,404,429,503)){
+                                wire.failStatus=status
+                                val errors=listOf(runCatching{api.generateText(provider,input,failureParams)}.exceptionOrNull(),
+                                    runCatching{api.streamText(provider,input,failureParams).toList()}.exceptionOrNull())
+                                errors.forEach{ e ->
+                                    val cause=generateSequence(requireNotNull(e)){it.cause}.filterIsInstance<me.rerere.ai.provider.providers.openai.OfficialTextHttpFailure>().single()
+                                    assertEquals(status,cause.statusCode)
+                                    assertEquals(if(status==429) "rate_limit_exceeded" else null,cause.safeErrorCode)
+                                    assertTrue(cause.message!!.contains("HTTP $status"))
+                                    assertTrue(cause.message!!.contains(when(status){
+                                        400 -> "模型、处理档位和接口参数"
+                                        401,403 -> "密钥、项目权限与模型权限"
+                                        404 -> "模型及接口"
+                                        429 -> "限额、余额或容量"
+                                        else -> "服务暂不可用"
+                                    }))
+                                    assertFalse(e.toString().contains("PRIVATE-FIXTURE"))
+                                    assertFalse(cause.toString().contains("PRIVATE-FIXTURE"))
+                                    if(route!="subscription"&&modeIndex==0) assertTrue(e is me.rerere.ai.provider.providers.openai.DiscountedProcessingException && e.message!!.contains("HTTP $status"))
+                                    else assertFalse(e is me.rerere.ai.provider.providers.openai.DiscountedProcessingException)
+                                }
                             }
+                            assertEquals(from+12,wire.bodies.size) // no automatic charge or tier fallback
+                            if(route!="subscription") assertTrue(wire.bodies.drop(from).all{it["service_tier"]==JsonPrimitive(if(modeIndex==0)"flex"else"default")})
                         }
                         wire.failStatus=null
-                        assertEquals(baseline+4,wire.bodies.size) // no automatic charge or tier fallback
-                        if(route!="subscription") assertTrue(wire.bodies.drop(baseline).all{it["service_tier"]==JsonPrimitive("flex")})
-                        evidence[route]=JsonObject(evidence.getValue(route).jsonObject+("safeHttpFailureRequests" to JsonPrimitive(4)))
+                        assertEquals(baseline+12*modes.size,wire.bodies.size)
+                        evidence[route]=JsonObject(evidence.getValue(route).jsonObject+("safeHttpFailureRequests" to JsonPrimitive(12*modes.size)))
                     }
                 } finally {
                     archive.deleteConversation(chat)
