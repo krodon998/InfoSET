@@ -1,7 +1,7 @@
 name: InfoSET · official text privacy wire
 on:
   push:
-    branches: [fix/1256-provider-privacy, fix/1256-opaque-origin, fix/tool-efficiency-reliability, fix/1256-privacy-cache-verified-combined, fix/1256-urgent-integration]
+    branches: [fix/1256-provider-privacy, fix/1256-opaque-origin, fix/tool-efficiency-reliability, fix/1256-privacy-cache-verified-combined, fix/1256-urgent-integration, fix/1257-cache-lifetime]
     paths-ignore: ['.github/workflows/migration-recovery.yml']
 permissions:
   contents: read

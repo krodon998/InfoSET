@@ -64,7 +64,7 @@ enum class ServerToolStatus {
 }
 
 /** Request-only cache hint. Never persists in chat archives, import/export, or provider-neutral messages. */
-enum class PromptCacheDirective { TTL_30M, TTL_12H, NO_BREAKPOINT }
+enum class PromptCacheDirective { TTL_30M, TTL_12H, NO_BREAKPOINT, INHERIT_REQUEST_TTL }
 
 /** The kind of text carried by a reasoning part. */
 @Serializable

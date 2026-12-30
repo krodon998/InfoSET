@@ -152,8 +152,8 @@ object ContextProviderAdapter {
                 ContextLayerKind.CURRENT_USER_MESSAGE) -> PromptCacheDirective.NO_BREAKPOINT
             item.cachePolicy == ContextCachePolicy.NO_CACHE || item.scope?.contains("once=true") == true -> PromptCacheDirective.NO_BREAKPOINT
             item.cachePolicy == ContextCachePolicy.TTL_12H -> PromptCacheDirective.TTL_12H
-            item.cachePolicy in setOf(ContextCachePolicy.TTL_30M, ContextCachePolicy.CACHEABLE) -> PromptCacheDirective.TTL_30M
-            else -> PromptCacheDirective.TTL_30M
+            item.cachePolicy == ContextCachePolicy.TTL_30M -> PromptCacheDirective.TTL_30M
+            else -> PromptCacheDirective.INHERIT_REQUEST_TTL
         }
         fun mark(part: UIMessagePart, item: ContextItem): UIMessagePart =
             if (officialResponses && optedIn && part is UIMessagePart.Text)

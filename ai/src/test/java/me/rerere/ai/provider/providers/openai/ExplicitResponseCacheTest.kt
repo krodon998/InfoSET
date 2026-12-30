@@ -7,6 +7,9 @@ import me.rerere.ai.provider.ModelPricing
 import me.rerere.ai.provider.CustomBody
 import me.rerere.ai.ui.estimatedCostMicros
 import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.ui.OpenAIReasoningMetadata
+import me.rerere.ai.ui.toMetadata
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.ui.PromptCacheDirective
 import me.rerere.ai.ui.UIMessage
@@ -95,6 +98,61 @@ class ExplicitResponseCacheTest {
             buildJsonObject { put("ttl", "12h") })))
         val unsupported = api.buildRequestBody(ResponseProviderCapabilities(), messages, modelConfigured, false, false)
         assertFalse("prompt_cache_options" in unsupported)
+    }
+
+    @Test fun genericDirectivesInheritActualOfficialDefaultAndExplicitOverride() {
+        val provider = ProviderSetting.OpenAI(baseUrl = "https://api.openai.com/v1", useResponseApi = true)
+        val model = Model(modelId = "gpt-5.6-sol")
+        val rows = listOf(
+            msg(MessageRole.SYSTEM, "stable identity ".repeat(600), PromptCacheDirective.INHERIT_REQUEST_TTL),
+            msg(MessageRole.USER, "stable raw history ".repeat(400), PromptCacheDirective.INHERIT_REQUEST_TTL),
+            msg(MessageRole.USER, "unwritten current", PromptCacheDirective.NO_BREAKPOINT))
+        fun body(model: Model) = api.buildRequestBody(ResponseProviderCapabilities(), rows,
+            TextGenerationParams(model).forOfficialProcessing(provider), false, true)
+        fun markers(b: JsonObject) = b.getValue("input").jsonArray.flatMap { row ->
+            (row.jsonObject["content"] as? JsonArray).orEmpty().mapNotNull { it.jsonObject["prompt_cache_breakpoint"] }
+        }.map { it.jsonObject.getValue("ttl").jsonPrimitive.content }
+        val long = body(model)
+        assertEquals("12h", long.getValue("prompt_cache_options").jsonObject.getValue("ttl").jsonPrimitive.content)
+        assertEquals(listOf("12h", "12h"), markers(long))
+        val short = body(model.withOfficialCacheTtl(OfficialOpenAICacheTtl.SHORT))
+        assertEquals("30m", short.getValue("prompt_cache_options").jsonObject.getValue("ttl").jsonPrimitive.content)
+        assertEquals(listOf("30m", "30m"), markers(short))
+        assertFalse(long.getValue("input").jsonArray.last().toString().contains("prompt_cache_breakpoint"))
+    }
+
+    @Test fun rollingExplicitEndpointsKeepPriorLookupAndPassOnlyCompletedHistoricalReasoning() {
+        val provider = ProviderSetting.OpenAI(baseUrl = "https://api.openai.com/v1", useResponseApi = true)
+        val p = TextGenerationParams(model = Model(modelId = "gpt-5.6-sol")).forOfficialProcessing(provider)
+        val inherited = PromptCacheDirective.INHERIT_REQUEST_TTL
+        val identity = msg(MessageRole.SYSTEM, "fixed identity ".repeat(700), inherited)
+        val user1 = msg(MessageRole.USER, "earlier question", inherited)
+        val user2 = msg(MessageRole.USER, "later historical question", inherited)
+        val answer = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(
+            UIMessagePart.Reasoning(reasoning = "", metadata = OpenAIReasoningMetadata(
+                reasoningId = "rs_fixture", encryptedContent = "encrypted-synthetic").toMetadata()),
+            UIMessagePart.Text("earlier answer", promptCacheDirective = inherited)))
+        val current = msg(MessageRole.USER, "unwritten current", PromptCacheDirective.NO_BREAKPOINT)
+        fun wire(rows: List<UIMessage>) = api.buildRequestBody(ResponseProviderCapabilities(), rows, p, false, true)
+        fun endpoints(b: JsonObject) = b.getValue("input").jsonArray.flatMap { row ->
+            (row.jsonObject["content"] as? JsonArray).orEmpty().mapNotNull {
+                if ("prompt_cache_breakpoint" in it.jsonObject) it.jsonObject["text"]?.jsonPrimitive?.content else null
+            }
+        }
+        val a = wire(listOf(identity, user1, answer, current))
+        val b = wire(listOf(identity, user1, answer, user2, current))
+        assertTrue(b.toString().contains("encrypted-synthetic"))
+        assertTrue(endpoints(b).containsAll(endpoints(a)))
+        assertTrue(endpoints(b).contains("later historical question"))
+        assertFalse(endpoints(b).contains("unwritten current"))
+        val live = answer.copy(parts = listOf((answer.parts.first() as UIMessagePart.Reasoning).copy(finishedAt = null), answer.parts.last()))
+        assertFalse(endpoints(wire(listOf(identity, user1, live, user2, current))).contains("later historical question"))
+        val noCache = answer.copy(parts = listOf(answer.parts.first(), UIMessagePart.Text("private boundary", promptCacheDirective = PromptCacheDirective.NO_BREAKPOINT)))
+        assertFalse(endpoints(wire(listOf(identity, user1, noCache, user2, current))).contains("later historical question"))
+        val longHistory = listOf(identity) + (1..10).map { msg(MessageRole.USER, "history $it", inherited) } + current
+        val markers = endpoints(wire(longHistory))
+        assertEquals(4, markers.size)
+        assertTrue(markers.contains("history 9") && markers.contains("history 10"))
     }
 
     @Test fun receiptNeverInventsCacheWrites() {
