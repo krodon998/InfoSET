@@ -1,7 +1,7 @@
 name: InfoSET · isolated wire cache diagnosis
 on:
   push:
-    branches: [test/v1252-wire-cache-diagnosis, fix/tool-efficiency-reliability, fix/v1253-chat-cache-integrity, fix/v1253-phase0-integration, fix/1256-official-leading-developer, fix/1256-privacy-cache-verified-combined]
+    branches: [test/v1252-wire-cache-diagnosis, fix/tool-efficiency-reliability, fix/v1253-chat-cache-integrity, fix/v1253-phase0-integration, fix/1256-official-leading-developer, fix/1256-privacy-cache-verified-combined, fix/1256-urgent-integration]
     paths-ignore: ['.github/workflows/migration-recovery.yml']
 permissions:
   contents: read

@@ -1,7 +1,7 @@
 name: InfoSET · 1253 drift and factory strict checks (no release)
 on:
   push:
-    branches: [fix/v1253-drift-classification, fix/tool-efficiency-reliability]
+    branches: [fix/v1253-drift-classification, fix/tool-efficiency-reliability, fix/1256-urgent-integration]
     paths-ignore: ['.github/workflows/migration-recovery.yml']
 permissions:
   contents: read
