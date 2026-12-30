@@ -154,6 +154,7 @@ class ResponseAPI(
         if (endpoint.cacheObservationProvider != null) params.sessionId?.let(PromptCacheReadObservations::clearWindow)
         (if (params.singleDispatch) memoryTransport else client).newCall(request).await().use { response ->
             if (!response.isSuccessful) {
+                if (request.url.isDirectOfficialOpenAITextEndpoint()) throw response.officialTextHttpFailure()
                 if (protectedPayload) throw java.io.IOException("Provider request failed (${response.code})")
                 throw Exception("Failed to get response: ${response.code} ${response.body.string()}")
             }
@@ -238,6 +239,10 @@ class ResponseAPI(
             }
 
             override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
+                if (request.url.isDirectOfficialOpenAITextEndpoint() && response != null && !response.isSuccessful) {
+                    close(response.officialTextHttpFailure())
+                    return
+                }
                 if (protectedPayload) {
                     close(java.io.IOException("Provider request failed (${response?.code ?: 0})"))
                     return

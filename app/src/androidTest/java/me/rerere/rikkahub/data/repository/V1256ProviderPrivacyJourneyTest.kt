@@ -155,6 +155,27 @@ class V1256ProviderPrivacyJourneyTest {
                         put("localGenericRequestLogs",Logging.getRequestLogs().size)
                         put("statefulRejectedBeforeDispatch",official)
                     }
+                    if(official){
+                        val baseline=wire.bodies.size
+                        for(status in listOf(429,503)){
+                            wire.failStatus=status
+                            val errors=listOf(runCatching{api.generateText(provider,input,background)}.exceptionOrNull(),
+                                runCatching{api.streamText(provider,input,background).toList()}.exceptionOrNull())
+                            errors.forEach{ e ->
+                                val cause=generateSequence(requireNotNull(e)){it.cause}.filterIsInstance<me.rerere.ai.provider.providers.openai.OfficialTextHttpFailure>().single()
+                                assertEquals(status,cause.statusCode)
+                                assertEquals(if(status==429) "rate_limit_exceeded" else null,cause.safeErrorCode)
+                                assertTrue(cause.message!!.contains("HTTP $status"))
+                                assertFalse(e.toString().contains("PRIVATE-FIXTURE"))
+                                assertFalse(cause.toString().contains("PRIVATE-FIXTURE"))
+                                if(route!="subscription") assertTrue(e is me.rerere.ai.provider.providers.openai.DiscountedProcessingException && e.message!!.contains("HTTP $status"))
+                            }
+                        }
+                        wire.failStatus=null
+                        assertEquals(baseline+4,wire.bodies.size) // no automatic charge or tier fallback
+                        if(route!="subscription") assertTrue(wire.bodies.drop(baseline).all{it["service_tier"]==JsonPrimitive("flex")})
+                        evidence[route]=JsonObject(evidence.getValue(route).jsonObject+("safeHttpFailureRequests" to JsonPrimitive(4)))
+                    }
                 } finally {
                     archive.deleteConversation(chat)
                     wire.client.dispatcher.executorService.shutdown()
@@ -175,6 +196,7 @@ class V1256ProviderPrivacyJourneyTest {
 
 private class PrivacyWireFixture(private val route:String,private val model:String) {
     val bodies=mutableListOf<JsonObject>()
+    @Volatile var failStatus: Int? = null
     val client=OkHttpClient.Builder().dns(Dns{throw UnknownHostException("External DNS forbidden")})
         .addInterceptor(RequestLoggingInterceptor())
         .addInterceptor{ chain ->
@@ -188,6 +210,11 @@ private class PrivacyWireFixture(private val route:String,private val model:Stri
             val body=Json.parseToJsonElement(buf.readUtf8()).jsonObject
             val index=synchronized(bodies){bodies.add(body);bodies.size}
             val stream=body["stream"]?.jsonPrimitive?.booleanOrNull==true
+            failStatus?.let { status ->
+                val code=if(status==429) "rate_limit_exceeded" else "private-fixture-code"
+                return@addInterceptor Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(status).message("Fixture failure")
+                    .header("Content-Type","application/json").body("""{"error":{"code":"$code","message":"PRIVATE-FIXTURE-PAYLOAD"}}""".toResponseBody("application/json".toMediaType())).build()
+            }
             fun responseRoot()=buildJsonObject{
                 put("id","fixture-$index");put("model",model);put("status","completed")
                 if(route=="responses")put("service_tier","flex")

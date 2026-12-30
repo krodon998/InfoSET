@@ -4,6 +4,10 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.HttpUrl
+import okhttp3.Response
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+
 
 /** Match the actual direct HTTPS destination, not a provider name, alias or compatible gateway. */
 fun HttpUrl.isDirectOfficialOpenAITextEndpoint(): Boolean =
@@ -42,4 +46,29 @@ internal fun JsonObject.withOfficialTextPrivacy(destination: HttpUrl): JsonObjec
         }
     }
     return if (this["store"] == JsonPrimitive(false)) this else JsonObject(this + ("store" to JsonPrimitive(false)))
+}
+
+/** A bounded, public diagnostic receipt, never the provider's raw error text or payload. */
+class OfficialTextHttpFailure internal constructor(val statusCode: Int, val safeErrorCode: String?) :
+    java.io.IOException("HTTP $statusCode" + (safeErrorCode?.let { " · $it" } ?: "") + "： " + when {
+        safeErrorCode == "flex_unavailable" -> "Flex 暂无容量，可以稍后手动重试。"
+        statusCode == 429 -> "请求限额、余额或容量不足，请检查供应商状态后手动重试。"
+        statusCode == 401 || statusCode == 403 -> "请检查 API 密钥、项目权限与模型权限。"
+        statusCode == 400 || statusCode == 422 -> "请检查模型、处理档位和接口参数。"
+        statusCode == 404 -> "请检查模型及接口是否可用。"
+        statusCode >= 500 -> "服务暂不可用，请稍后手动重试。"
+        else -> "请求未完成，请检查供应商状态。"
+    })
+
+internal fun Response.officialTextHttpFailure(): OfficialTextHttpFailure {
+    val known = setOf("flex_unavailable", "rate_limit_exceeded", "insufficient_quota", "model_not_found",
+        "invalid_api_key", "permission_denied", "unsupported_value", "invalid_request_error",
+        "context_length_exceeded", "server_error", "service_unavailable")
+    val code = runCatching {
+        val root = Json.parseToJsonElement(peekBody(8192).string()) as? JsonObject
+        val err = root?.get("error") as? JsonObject
+        ((err?.get("code") ?: root?.get("code")) as? JsonPrimitive)?.contentOrNull
+            ?.takeIf { it in known }
+    }.getOrNull()
+    return OfficialTextHttpFailure(this.code, code)
 }

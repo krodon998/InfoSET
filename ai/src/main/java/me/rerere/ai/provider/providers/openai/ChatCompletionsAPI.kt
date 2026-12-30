@@ -83,7 +83,7 @@ import kotlin.time.Clock
 private const val TAG = "ChatCompletionsAPI"
 
 private fun protocolError(privateTurn: Boolean, error: Throwable): Throwable = when {
-    !privateTurn || error is CancellationException -> error
+    !privateTurn || error is CancellationException || error is OfficialTextHttpFailure -> error
     error is IOException -> IOException(VAULT_UNAVAILABLE)
     else -> IllegalStateException(VAULT_UNAVAILABLE)
 }
@@ -127,6 +127,7 @@ class ChatCompletionsAPI(
             val response = (if (params.singleDispatch) memoryTransport else client).newCall(request).await()
             if (!response.isSuccessful) {
                 response.use {
+                    if (request.url.isDirectOfficialOpenAITextEndpoint()) throw it.officialTextHttpFailure()
                     if (privateTurn) throw IllegalStateException(VAULT_UNAVAILABLE)
                     throw Exception("Failed to get response: ${it.code} ${it.body?.string()}")
                 }
@@ -229,6 +230,10 @@ class ChatCompletionsAPI(
             }
 
             override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
+                if (request.url.isDirectOfficialOpenAITextEndpoint() && response != null && !response.isSuccessful) {
+                    close(response.officialTextHttpFailure())
+                    return
+                }
                 if (privateTurn) {
                     close(protocolError(true, t ?: IllegalStateException(VAULT_UNAVAILABLE)))
                     return

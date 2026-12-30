@@ -30,3 +30,6 @@
 依据官方完整价格 Markdown https://developers.openai.com/api/docs/pricing.md#text-tokens 的单独 Flex 表、https://developers.openai.com/api/docs/guides/flex-processing 和 https://developers.openai.com/api/docs/guides/prompt-caching 。支持的确切型号（5.6 Sol/Terra/Luna、6 Astra/Sol/Luna、6.1 Sol/Terra，含 gpt-5.6 官方别名）默认 Flex；保留已有显式标准/自动/自定义档位，6.2 Astra/Sol 和6.3 Astra 不支持 Flex，不发 Flex。标准价自动回退仍不存在。官方 key Responses 支持的明确型号默认请求缓存寿命12h，可在现有模型高级设置切至30m；自定义 TTL 与原有明确分段缓存策略保持优先。Chat Completions 不发12h，OAuth、兼容网关、未确认模型不新增默认 Flex/TTL。不会额外启动自动保活。缓存寿命为服务目标，不是永久保证或删除期限。
 
 官方已明确价格的直连现代型号按2026-12-30发布标准单价为默认估算，保留用户自己的定价；5.6 Sol促销到期后恢复标准价。5.6 Luna短上下文Flex input 0.10、output 0.60、read 0.01、30m write 0.125、12h write 0.25 USD/每百万Token；每请求分别用实际返回的service_tier与缓存读/写计数结算估算；未返回完整计数或未知档位不猜零、不把订阅当官Key；未知写TTL拆分仍标既有保守上界，不称账单。具体配置页面选中状态由 Android 实际生产控件测试与截图验证。
+
+### 追加：真实旧版 Flex 错误诊断
+旧 1255 将任意非取消 Flex 失败包成同一错误，HttpException 丢失 HTTP 状态；无法从旧诊断确定根因。官方直连新错误仅保留数字 HTTP 状态、严格白名单 error.code 和本地简短说明，拒绝回显上游正文或任意 code。非流式与流式均使用同一错误类型，Flex 包装保留状态；不自动转标准价。新增模拟 429 rate_limit_exceeded 与 503 任意隐私代码，覆盖三条官方路径的 generate/stream，12 次本地失败请求，无回退/重复。测试不能证明实际供应商故障原因，仍须根据用户已有故障回执判定。

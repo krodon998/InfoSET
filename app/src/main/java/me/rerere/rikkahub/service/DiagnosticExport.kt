@@ -21,6 +21,9 @@ internal fun ChatError.diagnosticText(): String = buildString {
     causeChain.forEachIndexed { i, cause ->
         appendLine("exception[$i]: ${cause.javaClass.name}")
         extractHttpStatus(cause.message)?.let { appendLine("httpStatus[$i]: $it") }
+        if (cause is me.rerere.ai.provider.providers.openai.OfficialTextHttpFailure) {
+            cause.safeErrorCode?.let { appendLine("providerErrorCode[$i]: $it") }
+        }
         cause.stackTrace.take(24).forEach { appendLine("  at ${it.className}.${it.methodName}:${it.lineNumber}") }
         if (cause is RuntimeExecutionWaitingException) {
             val execution = cause.execution
