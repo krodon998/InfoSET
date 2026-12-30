@@ -814,7 +814,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                         val current = requireNotNull(store.awaitLoaded().getAssistantById(owner.id))
                         check(current.allowed() && current.memoryId == owner.memoryId)
                         check(archive.atomDispatchSourceUnchanged(initial.id, owner, snapshot, saved))
-                        check(prior.isBlank() || archive.hiddenArchive(owner.id, id).first().isEmpty())
+                        check(manualPrior.isBlank() || archive.hiddenArchive(owner.id, id).first().isEmpty())
                         val fence = AtomDispatchFence(UUID.randomUUID().toString(), snapshot.dispatchBasis(saved))
                         ownedDispatch = fence.token
                         AtomQueue.save(applicationContext, owner, id, saved.copy(extractionDispatch = fence))
