@@ -1,5 +1,6 @@
 package me.rerere.ai.provider.providers.openai
 
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -9,6 +10,8 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.core.isProtectedVaultInvocation
+import me.rerere.ai.agent.ToolReceipt
 import me.rerere.ai.core.CacheWriteTtlUsage
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.ui.PromptCacheDirective
@@ -93,13 +96,22 @@ internal fun responseExplicitCachePlan(
         if (message.role != MessageRole.SYSTEM && !message.isValidToUpload()) break
         if (message.role != MessageRole.ASSISTANT && message.role != MessageRole.USER &&
             message.role != MessageRole.SYSTEM) break
+        fun settledOutput(text: UIMessagePart.Text): Boolean {
+            if (text.promptCacheDirective == PromptCacheDirective.NO_BREAKPOINT ||
+                ToolReceipt.fromOutput(text.text) == ToolReceipt.FAILED) return false
+            val obj = runCatching { Json.parseToJsonElement(text.text) }.getOrNull() as? JsonObject
+            val status = (obj?.get("status") as? JsonPrimitive)?.contentOrNull?.trim()?.lowercase()
+            return status !in setOf("cancel_requested", "cancelled", "canceled", "interrupted",
+                "interrupted_before_dispatch", "pending", "in_progress") &&
+                (obj?.get("outcome") as? JsonPrimitive)?.contentOrNull != "unknown"
+        }
         fun eligibleTool(part: UIMessagePart.Tool): Boolean =
-            part.promptCacheDirective != null && part.promptCacheDirective != PromptCacheDirective.NO_BREAKPOINT &&
+            !part.isProtectedVaultInvocation() &&
+                part.promptCacheDirective != null && part.promptCacheDirective != PromptCacheDirective.NO_BREAKPOINT &&
                 part.approvalState in setOf(ToolApprovalState.Auto, ToolApprovalState.Approved) &&
                 part.startedAt != null && part.finishedAt != null && part.finishedAt >= part.startedAt &&
                 part.toolCallId.isNotBlank() && part.toolName.isNotBlank() &&
-                part.output.isNotEmpty() && part.output.all { it is UIMessagePart.Text &&
-                    it.promptCacheDirective != PromptCacheDirective.NO_BREAKPOINT }
+                part.output.isNotEmpty() && part.output.all { it is UIMessagePart.Text && settledOutput(it) }
         val eligibleHistoricalAnswer = message.role == MessageRole.ASSISTANT && !message.isSynthetic &&
             message.parts.filterIsInstance<UIMessagePart.Text>().let { text ->
                 (text.isNotEmpty() || message.parts.filterIsInstance<UIMessagePart.Tool>().any(::eligibleTool)) &&

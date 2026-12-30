@@ -181,6 +181,10 @@ class ExplicitResponseCacheTest {
         for (bad in listOf(actual.copy(promptCacheDirective = null), actual.copy(promptCacheDirective = PromptCacheDirective.NO_BREAKPOINT),
             actual.copy(finishedAt = null), actual.copy(output = emptyList()), actual.copy(approvalState = ToolApprovalState.Pending),
             actual.copy(approvalState = ToolApprovalState.Denied()), actual.copy(approvalState = ToolApprovalState.Answered("manual")),
+            actual.copy(toolName = "infoset_vault_search"),
+            actual.copy(toolName = "infoset_tool_directory", input = """{"action":"execute","tool_name":"infoset_vault_search"}"""),
+            actual.copy(output = listOf(UIMessagePart.Text("""{"status":"cancel_requested"}"""))),
+            actual.copy(output = listOf(UIMessagePart.Text("""{"status":"error"}"""))),
             actual.copy(output = listOf(UIMessagePart.Text("not eligible", promptCacheDirective = PromptCacheDirective.NO_BREAKPOINT))))) {
             assertFalse(hasLater(wire(bad)))
         }
