@@ -620,9 +620,16 @@ class ChatTimelineJourneyTest {
                 streamOutput = false, localTools = emptyList(), autoConsolidateMemory = false)
             val ref = me.rerere.rikkahub.data.datastore.ModelCandidateRef(fixture.provider.id, fixture.model.id)
             val chat = Conversation.ofId(Uuid.random(), assistantId = assistant.id)
-                .copy(title = "本地压缩样本", config = ConversationConfig(chatModelId = fixture.model.id))
+                .copy(title = "本地压缩样本", config = ConversationConfig(
+                    chatModelId = fixture.model.id, windowTokenBudget = if (background) 16_000 else null,
+                ))
                 .updateCurrentMessages((0 until 8).map {
-                    val text = "压缩原话 $it"
+                    // The real pressure gate requires meaningful raw history, not
+                    // merely a large reported context receipt from schemas/prefix.
+                    // Keep the actual compression boundary compact and build genuine
+                    // hot tokens into the older part of the synthetic conversation.
+                    val text = "压缩原话 $it" + if (background && it < 4)
+                        ("\n合成旧对话中的原始内容保留在本机。".repeat(50)) else ""
                     (if (it % 2 == 0) UIMessage.user(text) else UIMessage.assistant(text)).copy(
                         createdAt = kotlinx.datetime.LocalDateTime(2025, 2, 1, 0, it))
                 })
@@ -633,7 +640,7 @@ class ChatTimelineJourneyTest {
                             chatModelId = fixture.model.id, fastModelId = fixture.model.id,
                             providers = listOf(fixture.provider), enableAutoTitle = false, enableSuggestion = false,
                             enableAutoCompress = background, enableProactiveCompress = background,
-                            autoCompressTokenThreshold = 8_000, compressKeepRecentMessages = 0,
+                            autoCompressTokenThreshold = 8_000, autoCompressHeadroomTokens = 8_000, compressKeepRecentMessages = 0,
                             displaySetting = it.displaySetting.copy(enableAutoScroll = true))
                             .withOrderedPool(me.rerere.rikkahub.data.datastore.ModelOperation.CHAT, listOf(ref), listOf(ref))
                             .withOrderedPool(me.rerere.rikkahub.data.datastore.ModelOperation.COMPRESSION, listOf(ref), listOf(ref))
@@ -662,6 +669,13 @@ class ChatTimelineJourneyTest {
                         confirm.assertIsDisplayed().assertIsEnabled().performClick()
                         compose.mainClock.advanceTimeBy(80)
                     } else {
+                        val hot = me.rerere.rikkahub.data.ai.ContextComposer.estimateTokens(chat.currentMessages)
+                        assertTrue("Quiet fixture must contain meaningful raw history: hot=$hot", hot >= 2_000)
+                        assertTrue("Fixture must satisfy the production proactive gate",
+                            me.rerere.rikkahub.service.shouldCompressHistory(
+                                hot = hot, actual = 12_020, window = null, budget = 8_000,
+                                manualLimit = me.rerere.rikkahub.service.proactiveCompressionThreshold(16_000, 8_000),
+                            ))
                         send("开启后台压缩的原话")
                     }
                     compose.waitUntil(25_000) {
