@@ -4,6 +4,7 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.providers.google.usesInteractionsApi
 import me.rerere.ai.provider.providers.openai.supportsExplicitResponseCache
+import me.rerere.ai.provider.providers.openai.supportsLeadingDeveloperCache
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.PromptCacheDirective
@@ -140,7 +141,7 @@ object ContextProviderAdapter {
         // Mark existing authority/order, never re-rank it. Actual endpoint/model validation is
         // repeated by the Responses serializer before any provider-specific fields are emitted.
         val officialResponses = provider is ProviderSetting.OpenAI && provider.useResponseApi &&
-            provider.baseUrl.trimEnd('/') == "https://api.openai.com/v1"
+            provider.baseUrl.trimEnd('/') == "https://api.openai.com/v1" && provider.responsesPath == "/responses"
         val optedIn = selected.any { item ->
             item.cachePolicy in setOf(ContextCachePolicy.CACHEABLE, ContextCachePolicy.TTL_30M, ContextCachePolicy.TTL_12H) ||
                 item.cachePolicy == ContextCachePolicy.NO_CACHE && !item.implicitNoCache && item.layer !in setOf(ContextLayerKind.RUNTIME_STATE,
@@ -163,7 +164,11 @@ object ContextProviderAdapter {
             val parts = item.messages.flatMap { it.parts }.filterIsInstance<UIMessagePart.Text>().map { mark(it, item) }
             if (parts.isNotEmpty()) {
                 val prefixTarget = if (officialResponses && optedIn && explicitCacheModelId?.let(::supportsExplicitResponseCache) == true)
-                    "input · developer (eligible explicit prefix; otherwise instructions)"
+                    if (explicitCacheModelId?.let(::supportsLeadingDeveloperCache) == true)
+                        "input · developer (explicit prefix when eligible)"
+                    else "input · developer (eligible explicit prefix; otherwise instructions)"
+                else if (officialResponses && explicitCacheModelId?.let(::supportsLeadingDeveloperCache) == true)
+                    "input · developer (stable system equivalent)"
                 else provider.systemTarget()
                 mappings[item.id] = prefixTarget + when {
                     item.authority() == ContextSlotRole.DEVELOPER -> " (degraded developer equivalent)"

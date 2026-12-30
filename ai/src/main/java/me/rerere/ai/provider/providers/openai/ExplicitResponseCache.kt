@@ -25,6 +25,17 @@ fun supportsExplicitResponseCache(modelId: String): Boolean {
     return major >= 6 || major == 5 && minor >= 6
 }
 
+/** GPT-6.2 and later bill top-level instructions as fresh input. Put the
+ * unchanged system projection in leading developer input on the official route.
+ * Unknown/compatible models retain their existing transport contract. */
+fun supportsLeadingDeveloperCache(modelId: String): Boolean {
+    val version = Regex("^gpt-(\\d+)(?:\\.(\\d+))?(?:-|$)", RegexOption.IGNORE_CASE)
+        .find(modelId) ?: return false
+    val major = version.groupValues[1].toIntOrNull() ?: return false
+    val minor = version.groupValues[2].toIntOrNull() ?: 0
+    return major > 6 || major == 6 && minor >= 2
+}
+
 internal class ExplicitResponseCachePlan(
     private val boundaries: IdentityHashMap<UIMessagePart.Text, String>,
     defaultTtl: String,
