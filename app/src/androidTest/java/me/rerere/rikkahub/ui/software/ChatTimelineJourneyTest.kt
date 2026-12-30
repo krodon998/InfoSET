@@ -1830,11 +1830,21 @@ class ChatTimelineJourneyTest {
                     .fetchSemanticsNodes()
                 assertEquals(4, values.size)
                 assertTrue(values.all { kotlin.math.abs(it.boundsInRoot.center.y - row.center.y) < 4f })
+                // The prior failure screenshot specifically showed actual speed in the line
+                // (1,392 completion tokens / 6 seconds) but fallback totals in the sheet
+                // (696 / 5). Assert the canonical persisted snapshot on BOTH surfaces.
+                val actualSpeed = hasContentDescription("生成速度 232.0 token 每秒")
+                compose.waitUntil(25_000) {
+                    compose.onAllNodes(actualSpeed, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNode(actualSpeed, useUnmergedTree = true).assertIsDisplayed()
                 captureJourneyWindow("v1253-usage-line.png")
                 compose.onNode(usage).performClick()
                 awaitNode(calls)
                 compose.onNode(hasText("消息详情")).assertIsDisplayed()
                 compose.onNode(hasText("用量")).assertIsDisplayed()
+                compose.onNode(hasText("131712 / 1392")).assertExists()
+                compose.onNode(hasText("131712 / 696")).assertDoesNotExist()
                 val attempt1 = hasTestTag("chat.usage.attempt/${attemptIds[0]}")
                 val attempt2 = hasTestTag("chat.usage.attempt/${attemptIds[1]}")
                 reachReceiptRow(attempt1)

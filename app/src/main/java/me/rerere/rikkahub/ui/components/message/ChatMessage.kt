@@ -128,6 +128,8 @@ import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.MessageReaction
 import me.rerere.rikkahub.data.model.replaceRegexes
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
+import me.rerere.rikkahub.data.runtime.RuntimeFactStore
+import me.rerere.rikkahub.data.runtime.RuntimeTaskDetail
 import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import me.rerere.rikkahub.ui.components.ai.GlassSurface
 import me.rerere.rikkahub.ui.components.ai.chatSurfaceGlass
@@ -155,6 +157,7 @@ import me.rerere.rikkahub.utils.writeClipboardText
 import me.rerere.ui.charts.ChartCard
 import me.rerere.ui.charts.ChartSpec
 import java.util.Locale
+import org.koin.compose.koinInject
 import kotlin.time.Duration.Companion.milliseconds
 
 @Composable
@@ -232,6 +235,27 @@ fun ChatMessage(
     var previewTarget by remember(message.id) { mutableStateOf<MessageBubbleTarget?>(null) }
     var previewUsage by remember(message.id) { mutableStateOf(false) }
     var directEditTarget by remember(message.id) { mutableStateOf<MessageBubbleTarget?>(null) }
+
+    // One durable receipt snapshot per message/task. Previously the usage line and its
+    // modal independently fetched the same task. A detail composition could keep the
+    // message-only fallback while the line already showed actual persisted attempts.
+    // Keep the read in the owning chat item, not the separately composed sheet.
+    val runtimeFacts = koinInject<RuntimeFactStore>()
+    val taskId = message.runtimeTaskId
+    var runtimeDetail by remember(message.id, taskId) { mutableStateOf<RuntimeTaskDetail?>(null) }
+    var runtimeDetailLoaded by remember(message.id, taskId) { mutableStateOf(false) }
+    val readRuntimeDetail = settings.showTokenUsage || previewTarget != null || directEditTarget != null
+    LaunchedEffect(message.id, taskId, readRuntimeDetail, message.modelCalls, message.finishedAt, message.usage) {
+        if (readRuntimeDetail && taskId != null) {
+            runtimeDetail = runtimeFacts.taskDetail(taskId)?.takeIf { it.taskId == taskId }
+            runtimeDetailLoaded = true
+        }
+    }
+    // Read the shared state at the owner level so both recipients receive the new
+    // immutable snapshot when it changes, even across the modal composition boundary.
+    val sharedRuntimeDetail = runtimeDetail
+    val sharedRuntimeDetailLoaded = runtimeDetailLoaded
+
     var reactionTarget by remember(message.id) { mutableStateOf<MessageBubbleTarget?>(null) }
     var showTranslateDialog by remember { mutableStateOf(false) }
     // A translation covers the complete message. Never reveal text behind a hidden segment.
@@ -397,7 +421,7 @@ fun ChatMessage(
         )
 
         ProvideTextStyle(textStyle) {
-            ChatMessageNerdLine(message = message, onOpenUsage = {
+            ChatMessageNerdLine(message = message, runtimeDetail = sharedRuntimeDetail, onOpenUsage = {
                 previewUsage = true
                 previewTarget = MessageBubbleTarget()
             })
@@ -419,6 +443,8 @@ fun ChatMessage(
             target = target,
             onCorrectText = onCorrectText,
             editImmediately = true,
+            runtimeDetail = sharedRuntimeDetail,
+            runtimeDetailLoaded = sharedRuntimeDetailLoaded,
             onDismissRequest = { directEditTarget = null }
         )
     }
@@ -431,6 +457,8 @@ fun ChatMessage(
             target = target,
             onCorrectText = onCorrectText.takeUnless { loading || shownTranslation != null },
             initiallyShowDetails = previewUsage,
+            runtimeDetail = sharedRuntimeDetail,
+            runtimeDetailLoaded = sharedRuntimeDetailLoaded,
             onDismissRequest = { previewTarget = null; previewUsage = false },
         )
     }

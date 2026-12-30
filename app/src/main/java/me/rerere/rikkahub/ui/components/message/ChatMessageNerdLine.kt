@@ -29,7 +29,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,7 +59,6 @@ import me.rerere.hugeicons.stroke.Repeat
 import me.rerere.hugeicons.stroke.Zap
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.runtime.RuntimeBillingSource
-import me.rerere.rikkahub.data.runtime.RuntimeFactStore
 import me.rerere.rikkahub.data.runtime.RuntimeModelAttemptDetail
 import me.rerere.rikkahub.data.runtime.RuntimeTaskDetail
 import me.rerere.rikkahub.ui.context.LocalSettings
@@ -70,7 +68,6 @@ import java.text.NumberFormat
 import java.time.Duration
 import java.time.Instant
 import java.util.Locale
-import org.koin.compose.koinInject
 
 /**
  * 显示消息的技术统计信息（如 token 使用量），点击查看详情
@@ -83,18 +80,10 @@ fun ChatMessageNerdLine(
     onOpenUsage: () -> Unit,
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.85f),
+    runtimeDetail: RuntimeTaskDetail? = null,
 ) {
     val settings = LocalSettings.current
     if (!settings.displaySetting.showTokenUsage) return
-    val runtimeFacts = koinInject<RuntimeFactStore>()
-    val runtimeDetail by produceState<RuntimeTaskDetail?>(
-        initialValue = null,
-        key1 = message.runtimeTaskId,
-        key2 = message.usage,
-        key3 = message.finishedAt,
-    ) {
-        value = message.runtimeTaskId?.let { runtimeFacts.taskDetail(it) }
-    }
     val usage = runtimeDetail?.totalUsage ?: message.usage ?: return
     val stats = remember(message, runtimeDetail) { message.nerdStats(usage, runtimeDetail) }
     val contextTokens = stats.lastUsage?.let { it.promptTokens + it.completionTokens }

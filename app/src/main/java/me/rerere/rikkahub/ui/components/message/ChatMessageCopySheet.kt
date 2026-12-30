@@ -22,7 +22,6 @@ import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -49,13 +48,11 @@ import me.rerere.hugeicons.stroke.InformationCircle
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.findModelById
-import me.rerere.rikkahub.data.runtime.RuntimeFactStore
 import me.rerere.rikkahub.data.runtime.RuntimeTaskDetail
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import me.rerere.rikkahub.utils.writeClipboardText
-import org.koin.compose.koinInject
 import java.util.Locale
 
 @Composable
@@ -65,20 +62,13 @@ internal fun ChatMessageCopySheet(
     onCorrectText: (suspend (kotlin.uuid.Uuid, Int, UIMessagePart.Text, String) -> Boolean)? = null,
     editImmediately: Boolean = false,
     initiallyShowDetails: Boolean = false,
+    runtimeDetail: RuntimeTaskDetail? = null,
+    runtimeDetailLoaded: Boolean = false,
     onDismissRequest: () -> Unit
 ) {
     val context = LocalContext.current
     val navController = LocalNavController.current
     val settings = LocalSettings.current
-    val runtimeFacts = koinInject<RuntimeFactStore>()
-    val runtimeDetail by produceState<RuntimeTaskDetail?>(
-        initialValue = null,
-        key1 = message.runtimeTaskId,
-        key2 = message.modelCalls,
-        key3 = message.finishedAt to message.usage,
-    ) {
-        value = message.runtimeTaskId?.let { runtimeFacts.taskDetail(it) }
-    }
     val modelName = remember(settings.providers, message.modelId, message.modelSnapshot) {
         settings.findModelById(message.modelId)?.let { it.displayName.ifBlank { it.modelId } }
             ?: message.modelSnapshot?.displayName
@@ -287,6 +277,14 @@ internal fun ChatMessageCopySheet(
                         details.lastUsage?.let { UsageReceiptDetails("末次", it) }
                         if (showTotal) details.totalUsage?.let { UsageReceiptDetails("累计", it) }
                     }
+                }
+                if (message.runtimeTaskId != null && details.attempts.isEmpty()) {
+                    // Do not imply that a message-only usage fallback is a per-call receipt.
+                    Text(
+                        if (runtimeDetailLoaded) "暂无逐次调用明细" else "读取调用明细中",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 MessageUsageAttempts(details.attempts)
                 details.modelCalls.lastOrNull()?.let { call ->
