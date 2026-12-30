@@ -991,7 +991,44 @@ class ChatTimelineJourneyTest {
 
     @Test
     fun returningFromMemorySettingsAndRecreatingKeepsNarrationViewport() {
-        fun phase(label: String) { android.util.Log.i("PreflightViewport", "settings-restore: $label") }
+        val lastPhase = java.util.concurrent.atomic.AtomicReference("fixture begin")
+        val lastProgress = java.util.concurrent.atomic.AtomicLong(SystemClock.uptimeMillis())
+        fun phase(label: String) {
+            lastPhase.set(label)
+            lastProgress.set(SystemClock.uptimeMillis())
+            android.util.Log.i("PreflightViewport", "settings-restore: $label")
+        }
+        // This watchdog observes the real UI/test threads without touching the
+        // Compose clock, navigation stack, app state, or input. Both manual and
+        // automatic clock fixtures stalled after a dispatched workbench Back
+        // (artifacts 18248899951 / 18252605968); capture the actual blocked stacks
+        // before the runner's outer timeout so we do not guess at a fix.
+        val testThread = Thread.currentThread()
+        val watchdog = java.util.Timer("viewport-stall-diagnostics", true)
+        val dump = object : java.util.TimerTask() {
+            private var lastDumpPhase: String? = null
+            override fun run() {
+                val label = lastPhase.get()
+                if (SystemClock.uptimeMillis() - lastProgress.get() < 30_000 || label == lastDumpPhase) return
+                lastDumpPhase = label
+                android.util.Log.w("PreflightViewport", "STALL after: $label")
+                Thread.getAllStackTraces().entries
+                    .sortedBy { it.key.name }
+                    .forEach { (thread, trace) ->
+                        if (thread == testThread || thread.name == "main" ||
+                            thread.state == Thread.State.BLOCKED || thread.name.contains("Render", ignoreCase = true) ||
+                            thread.name.contains("DefaultDispatcher", ignoreCase = true) ||
+                            thread.name.contains("Choreographer", ignoreCase = true)) {
+                            android.util.Log.w("PreflightViewport", "THREAD ${thread.name} ${thread.state}")
+                            trace.take(100).forEach { frame ->
+                                android.util.Log.w("PreflightViewport", "  at $frame")
+                            }
+                        }
+                    }
+            }
+        }
+        watchdog.schedule(dump, 15_000L, 15_000L)
+        try {
         phase("fixture begin")
         val owner = runBlocking { GlobalContext.get().get<SettingsStore>().awaitLoaded().assistantId }
         val chat = Conversation.ofId(Uuid.random(), assistantId = owner)
@@ -1205,6 +1242,9 @@ class ChatTimelineJourneyTest {
             phase("journey passed")
         }
         phase("fixture cleanup complete")
+        } finally {
+            watchdog.cancel()
+        }
     }
 
     @Test
