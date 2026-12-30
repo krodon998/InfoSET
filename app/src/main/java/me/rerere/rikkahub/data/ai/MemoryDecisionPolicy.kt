@@ -275,7 +275,9 @@ internal fun List<MemoryAtom>.driftBatchPlan(
     DriftAtomDemand(
         inputTokens = 160 + metadata + ContextComposer.estimateTextTokens(statement) +
             ContextComposer.estimateTextTokens(quote),
-        outputTokens = 112 + ids * 2,
+        // Use compact ordinal output; allow multi-target assignments and reasoning
+        // headroom per row. The planner separately reserves fixed reasoning overhead.
+        outputTokens = 96,
         receiptTokens = 96 + ids,
         legacyMaterial = minOf(900, atom.statement.length) +
             minOf(MAX_ATOM_EVIDENCE, atom.sourceExcerpt.orEmpty().length) + 640,

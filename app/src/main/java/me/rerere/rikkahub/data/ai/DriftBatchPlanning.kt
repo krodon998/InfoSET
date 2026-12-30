@@ -51,6 +51,10 @@ internal data class DriftBatchPlan<T>(val pages: List<DriftPage<T>>, val limits:
  */
 internal fun <T> planDriftBatches(rows: List<T>, limits: DriftBatchLimits,
     demand: (T) -> DriftAtomDemand): DriftBatchPlan<T> {
+    // Completion usage may include hidden reasoning; even a very short JSON reply
+    // needs room for that overhead. Never change the user's task/model effort or cap.
+    val reasoningHeadroom = minOf(1024L, limits.outputTokens.toLong() / 4)
+    val outputOverhead = 192L + reasoningHeadroom
     val pages = mutableListOf<DriftPage<T>>()
     var pending = mutableListOf<T>()
     var input = 0L
@@ -58,7 +62,7 @@ internal fun <T> planDriftBatches(rows: List<T>, limits: DriftBatchLimits,
     var receipt = 0L
     var legacy = 0L
     fun fits(i: Long, o: Long, r: Long, m: Long, n: Int): Boolean =
-        n <= limits.maxAtoms && o + 192L <= limits.outputTokens &&
+        n <= limits.maxAtoms && o + outputOverhead <= limits.outputTokens &&
             // A huge advertised context is not a license to send one enormous
             // expensive evidence page. Keep a bounded variable material envelope.
             i <= minOf(32_768L, limits.contextTokens.toLong() / 2) &&
@@ -67,7 +71,7 @@ internal fun <T> planDriftBatches(rows: List<T>, limits: DriftBatchLimits,
     fun flush() {
         if (pending.isEmpty()) return
         pages += DriftPage(pending, limits.fixedInputTokens.toLong() + input,
-            output + 192L, receipt, fits(input, output, receipt, legacy, pending.size))
+            output + outputOverhead, receipt, fits(input, output, receipt, legacy, pending.size))
         pending = mutableListOf()
         input = 0L; output = 0L; receipt = 0L; legacy = 0L
     }
