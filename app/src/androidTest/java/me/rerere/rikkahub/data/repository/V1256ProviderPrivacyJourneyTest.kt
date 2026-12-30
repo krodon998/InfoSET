@@ -21,6 +21,7 @@ import kotlin.time.Instant
 import me.rerere.ai.ui.StreamChunk
 import me.rerere.ai.ui.toMetadata
 import me.rerere.common.android.Logging
+import me.rerere.common.android.LogEntry
 import me.rerere.rikkahub.data.ai.ChatRequestFactory
 import me.rerere.rikkahub.data.ai.ContextConfiguration
 import me.rerere.rikkahub.data.ai.ContextCachePolicy
@@ -163,18 +164,13 @@ class V1256ProviderPrivacyJourneyTest {
                                 assertEquals(JsonPrimitive("30m"),wire.bodies.last()["prompt_cache_options"]?.jsonObject?.get("ttl"))
                             }else assertTrue(wire.bodies.all{"prompt_cache_options" !in it})
                         }else assertTrue(wire.bodies.all{"service_tier" !in it&&"prompt_cache_options" !in it})
-                        val logs=Logging.getRequestLogs()
-                        val origins=logs.map { log ->
-                            val uri=android.net.Uri.parse(log.url)
-                            "$route ${log.method} host=${uri.host} pathClass=${if(uri.path in setOf("/v1/responses","/v1/chat/completions")) uri.path else "other"} status=${log.responseCode} " +
-                                "fixtureBody=${log.requestBody?.contains("Synthetic") == true || log.requestBody?.contains("synthetic") == true}"
-                        }
-                        assertEquals("unexpected request log origins: $origins",0,logs.size)
+                        val modelLogs=Logging.getRequestLogs().filterNot(::isPublicCatalogRead)
+                        assertEquals("unexpected non-catalog request log for $route",0,modelLogs.size)
                     } else {
                         assertTrue(wire.bodies.all{"store" !in it&&"service_tier" !in it&&"prompt_cache_options" !in it})
                         api.generateText(provider,input,requestedStore)
                         assertEquals(JsonPrimitive(true),wire.bodies.last()["store"])
-                        assertTrue(Logging.getRequestLogs().isNotEmpty())
+                        assertTrue(Logging.getRequestLogs().any { !isPublicCatalogRead(it) && it.url=="https://api.deepseek.com/v1/chat/completions" && it.method=="POST" && it.requestBody?.contains("Synthetic")==true })
                     }
                     evidence[route]=buildJsonObject {
                         put("model",model.modelId)
@@ -182,7 +178,9 @@ class V1256ProviderPrivacyJourneyTest {
                         put("storeFalse",wire.bodies.count{it["store"]==JsonPrimitive(false)})
                         put("explicitStoreTrue",wire.bodies.count{it["store"]==JsonPrimitive(true)})
                         put("omittedStore",wire.bodies.count{"store" !in it})
-                        put("localGenericRequestLogs",Logging.getRequestLogs().size)
+                        val logs=Logging.getRequestLogs()
+                        put("localGenericRequestLogs",logs.count { !isPublicCatalogRead(it) })
+                        put("unrelatedPublicCatalogLogs",logs.count(::isPublicCatalogRead))
                         put("statefulRejectedBeforeDispatch",official)
                     }
                     if(official){
@@ -450,6 +448,13 @@ class V1257HistoricalToolCacheJourneyTest {
     }
 
 }
+
+/** The app's asynchronous public catalog refresh can complete during the synthetic model
+ * journey. Only this exact bodyless, credentialless GET is unrelated to model prompt privacy. */
+private fun isPublicCatalogRead(log: LogEntry.RequestLog): Boolean =
+    log.url=="https://models.dev/api.json" && log.method=="GET" && log.requestBody==null &&
+        log.requestHeaders.keys.none { key -> key.lowercase() in setOf(
+            "authorization","proxy-authorization","cookie","set-cookie","x-api-key","x-goog-api-key") }
 
 private class PrivacyWireFixture(private val route:String,private val model:String,private val expectedKey:String="synthetic-only") {
     val bodies=mutableListOf<JsonObject>()

@@ -18,11 +18,10 @@ grep -Fx 'Status: ok' "$out/launcher.txt"
 adb shell input keyevent KEYCODE_HOME
 adb shell am wait-for-broadcast-idle > "$out/broadcast-idle.txt"
 sleep 2
-privacy_failed=0
-adb shell am instrument -w -r -e disposableChatWire yes -e class me.rerere.rikkahub.data.repository.V1256ProviderPrivacyJourneyTest "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$out/instrument.txt" || privacy_failed=1
-adb exec-out run-as "$app" cat cache/v1256-provider-privacy.json > "$out/privacy-wire.json" || privacy_failed=1
-grep -Eq '^OK \(2 tests\)' "$out/instrument.txt" || privacy_failed=1
-python3 -c 'import json; d=json.load(open("build/provider-privacy/privacy-wire.json")); assert d["passed"] is True and d["externalProviderCalls"] == 0; assert all(d["routes"][r]["requests"] == d["routes"][r]["storeFalse"] == 5 and d["routes"][r]["localGenericRequestLogs"]==0 and d["routes"][r]["safeHttpFailureRequests"]==(12 if r=="subscription" else 24) for r in ["responses","completions","subscription"]); assert d["routes"]["responses"]["http200ErrorRequests"]==6 and d["routes"]["compatible"]["requests"]==6 and d["routes"]["compatible"]["omittedStore"]==5 and d["routes"]["compatible"]["explicitStoreTrue"]==1' || privacy_failed=1
+adb shell am instrument -w -r -e disposableChatWire yes -e class me.rerere.rikkahub.data.repository.V1256ProviderPrivacyJourneyTest "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$out/instrument.txt"
+adb exec-out run-as "$app" cat cache/v1256-provider-privacy.json > "$out/privacy-wire.json"
+grep -Eq '^OK \(2 tests\)' "$out/instrument.txt"
+python3 -c 'import json; d=json.load(open("build/provider-privacy/privacy-wire.json")); assert d["passed"] is True and d["externalProviderCalls"] == 0; assert all(d["routes"][r]["requests"] == d["routes"][r]["storeFalse"] == 5 and d["routes"][r]["localGenericRequestLogs"]==0 and d["routes"][r]["safeHttpFailureRequests"]==(12 if r=="subscription" else 24) for r in ["responses","completions","subscription"]); assert d["routes"]["responses"]["http200ErrorRequests"]==6 and d["routes"]["compatible"]["requests"]==6 and d["routes"]["compatible"]["omittedStore"]==5 and d["routes"]["compatible"]["explicitStoreTrue"]==1'
 
 adb shell am force-stop "$app"
 adb shell am instrument -w -r -e disposableChatWire yes -e class me.rerere.rikkahub.data.repository.V1257HistoricalToolCacheJourneyTest "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$out/tool-history-instrument.txt"
@@ -32,5 +31,3 @@ adb shell am instrument -w -r -e class me.rerere.rikkahub.ui.software.OfficialTe
 grep -Eq '^OK \(1 test\)' "$out/controls-instrument.txt"
 adb exec-out run-as "$app" cat cache/v1256-official-privacy-controls.png > "$out/official-privacy-controls.png"
 test -s "$out/official-privacy-controls.png"
-
-test "$privacy_failed" = 0
