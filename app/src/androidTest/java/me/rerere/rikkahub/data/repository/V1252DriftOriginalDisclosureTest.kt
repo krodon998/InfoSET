@@ -3,6 +3,10 @@ package me.rerere.rikkahub.data.repository
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.graphics.asAndroidBitmap
+import android.graphics.Bitmap
+import java.io.File
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
@@ -274,6 +278,22 @@ class V1252DriftOriginalDisclosureTest {
                 tick = done.lastDrift
                 return requireNotNull(done.lastRun)
             }
+            fun captureDriftEvidence(name: String, expected: String, confirmed: Int, placed: Int) {
+                val diagnostic = hasTestTag("memory.drift.stop-reason") and hasText(expected, substring = true)
+                val count = hasTestTag("memory.drift.confirmed-count") and hasText("已确认 $confirmed 颗 · 实际归类 $placed 颗")
+                compose.waitUntil(15_000) {
+                    compose.onAllNodes(diagnostic).fetchSemanticsNodes().size == 1 &&
+                        compose.onAllNodes(count).fetchSemanticsNodes().size == 1
+                }
+                compose.onNode(count).assertIsDisplayed()
+                compose.onNode(diagnostic).assertIsDisplayed()
+                val cache = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+                val output = File(cache, "v1253-drift-factory/$name.png")
+                output.parentFile!!.mkdirs()
+                output.outputStream().use {
+                    check(compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+            }
             val blocked = run()
             compose.waitForIdle()
             compose.onNodeWithTag("memory.drift.stop-reason").assertExists()
@@ -286,6 +306,7 @@ class V1252DriftOriginalDisclosureTest {
             assertEquals(MemoryWorkLane.DRIFT, tick?.lane)
             assertEquals(0, tick?.completed)
             assertEquals(323, tick?.atoms)
+            captureDriftEvidence("drift-refused", "明确拒绝", 0, 0)
             val mixed = run()
             fixtureFailure.get()?.let { throw AssertionError("Synthetic loopback fixture failed", it) }
             assertEquals(2, requests.get())
@@ -296,11 +317,13 @@ class V1252DriftOriginalDisclosureTest {
             assertTrue(mixed.error.orEmpty().contains("格式无效"))
             assertEquals(0, tick?.completed)
             assertEquals(partial, db.memoryGalaxyDao().getMembershipsForGalaxy(target.get()).map { it.atomId }.toSet())
+            captureDriftEvidence("drift-partial", "格式无效", mixed.reviewedDrifters, mixed.placedDrifters)
             val truncated = run()
             assertEquals(3, requests.get())
             assertEquals(0, truncated.placedDrifters)
             assertTrue(truncated.error.orEmpty().contains("长度上限"))
             assertEquals(partial, db.memoryGalaxyDao().getMembershipsForGalaxy(target.get()).map { it.atomId }.toSet())
+            captureDriftEvidence("drift-truncated", "长度上限", 0, 0)
             val retried = run()
             fixtureFailure.get()?.let { throw AssertionError("Synthetic loopback fixture failed", it) }
             assertEquals(5, requests.get()) // one successful page then exactly one empty response
@@ -309,6 +332,7 @@ class V1252DriftOriginalDisclosureTest {
             assertEquals(assigned.get().toSet(), db.memoryGalaxyDao().getMembershipsForGalaxy(target.get()).map { it.atomId }.toSet())
             assertTrue(retried.error.orEmpty().contains("空内容"))
             assertEquals(1, tick?.completed)
+            captureDriftEvidence("drift-empty", "空内容", retried.reviewedDrifters, retried.placedDrifters)
             val receipts = meter.load().charges.filter { it.id !in initialCharges }
             assertEquals(5, receipts.size)
             assertTrue(receipts.all { it.input == 500 && it.output == 20 && it.responseCompleted == true })

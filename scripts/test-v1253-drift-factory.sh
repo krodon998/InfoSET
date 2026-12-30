@@ -30,6 +30,10 @@ run_test () {
 }
 run_test drift me.rerere.rikkahub.data.repository.V1252DriftOriginalDisclosureTest 2
 run_test atom-factory me.rerere.rikkahub.data.repository.AtomInterpretationReviewRoomTest 1
+for name in drift-refused drift-partial drift-truncated drift-empty; do
+  adb exec-out run-as "$app" cat "cache/v1253-drift-factory/$name.png" > "$dir/$name.png" || failures+=("$name-screenshot")
+  python3 -c 'import struct,sys; p=open(sys.argv[1],"rb").read(); assert p[:8]==bytes.fromhex("89504e470d0a1a0a") and min(struct.unpack(">II",p[16:24]))>=32 and len(p)>500' "$dir/$name.png" || failures+=("$name-screenshot-invalid")
+done
 adb exec-out run-as "$app" cat cache/v1253-drift-factory/factory-selected.png > "$dir/factory-selected.png" || failures+=("screenshot")
 python3 -c 'import struct,sys; p=open(sys.argv[1],"rb").read(); assert p[:8]==bytes.fromhex("89504e470d0a1a0a") and min(struct.unpack(">II",p[16:24]))>=32 and len(p)>500' "$dir/factory-selected.png" || failures+=("screenshot-invalid")
 if (( ${#failures[@]} )); then printf "Failed gate: %s\n" "${failures[@]}"; exit 1; fi
