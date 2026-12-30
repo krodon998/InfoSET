@@ -146,7 +146,8 @@ class PendingMemoryDeleteComposeTest {
             compose.waitUntil(10_000) {
                 compose.onAllNodes(hasTestTag(select) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
             }
-            compose.onNodeWithTag(select).assertIsEnabled().performClick()
+            compose.onNodeWithTag(select).assertIsOff().assertIsEnabled().performTouchInput { click() }
+            compose.onNodeWithTag(select).assertIsOn()
             compose.onNodeWithTag("memory.review.submit").assertTextContains("1").assertIsEnabled().performClick()
             compose.waitUntil(10000) { session.read()?.changes?.any { it.atomId == ids[2] } == true }
             assertEquals(ReviewUncertainWork.MODEL_DISPATCH, session.read()?.uncertainWork)

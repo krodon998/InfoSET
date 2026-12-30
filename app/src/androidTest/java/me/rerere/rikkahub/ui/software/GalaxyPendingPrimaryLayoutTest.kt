@@ -200,7 +200,16 @@ class GalaxyPendingPrimaryLayoutTest {
             compose.onNodeWithTag("memory.review.retain." + ids[0]).assertIsDisplayed().assertIsEnabled()
                 .assertContentDescriptionEquals("保留原条")
             listNode.performScrollToNode(hasTestTag("memory.review.select." + ids[0]))
-            first.performTouchInput { click(Offset(width * .08f, center.y)) }
+            // The card body and its separate checkbox both toggle exactly once.
+            // A real tap on the text area avoids every nested icon target.
+            val cardTag = "memory.review.pendingCard." + ids[0]
+            listNode.performScrollToNode(hasTestTag(cardTag))
+            compose.onNodeWithTag(cardTag).performTouchInput { click(Offset(width * .70f, height * .14f)) }
+            first.assertIsOn()
+            first.assertIsEnabled().performTouchInput { click() }
+            first.assertIsOff()
+            first.performTouchInput { click() }
+            first.assertIsOn()
             compose.onNodeWithTag("memory.review.submit").assertContentDescriptionEquals("提交")
                 .assertTextContains("1").assertIsEnabled().performTouchInput { click() }
             compose.onNodeWithText("提交拆分候选？").assertIsDisplayed()

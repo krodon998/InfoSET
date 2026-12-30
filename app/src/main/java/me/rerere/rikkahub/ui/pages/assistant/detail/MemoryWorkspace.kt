@@ -1936,19 +1936,25 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                             val proposal = draftProposal(original)
                             val atom = proposal.atom
                             val id = atom.id
+                            val canSelect = !busy && locallyActionable(original)
+                            val toggleCandidate: () -> Unit = {
+                                if (original.unverifiedSynthesis) {
+                                    if (unverifiedSynthesisReady(original, proposal)) chosen = if (id in chosen) emptySet() else setOf(id)
+                                } else {
+                                    val ordinary = chosen - changes.filter { it.unverifiedSynthesis }.map { it.atom.id }.toSet()
+                                    chosen = if (id in ordinary) ordinary - id else ordinary + id
+                                }
+                            }
                             Row(Modifier.fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(MaterialTheme.colorScheme.surfaceContainer)
-                                .testTag("memory.review.select." + id)
-                                .combinedClickable(enabled = !busy && locallyActionable(original), onClick = {
-                                    if (original.unverifiedSynthesis) {
-                                        if (unverifiedSynthesisReady(original, proposal)) chosen = if (id in chosen) emptySet() else setOf(id)
-                                    } else {
-                                        val ordinary = chosen - changes.filter { it.unverifiedSynthesis }.map { it.atom.id }.toSet()
-                                        chosen = if (id in ordinary) ordinary - id else ordinary + id
-                                    }
-                                }).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(id in chosen, onCheckedChange = null, enabled = locallyActionable(original) && !busy)
+                                .testTag("memory.review.pendingCard." + id)
+                                .combinedClickable(enabled = canSelect, onClick = toggleCandidate)
+                                .padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                // An actual independently tappable checkbox cannot
+                                // dispatch the adjacent edit/retain/delete actions.
+                                Checkbox(id in chosen, onCheckedChange = { toggleCandidate() }, enabled = canSelect,
+                                    modifier = Modifier.testTag("memory.review.select." + id))
                                 Column(Modifier.padding(start = 10.dp)) {
                                     if (proposal.differentMentionTimes) {
                                         Text("提及时间不同，请单独核对", style = MaterialTheme.typography.labelMedium,
