@@ -20,3 +20,5 @@
 ## 正式签发验证（2026-12-30 21:56 北京）
 
 1256 S 4db3998212facbd59d8752a54fb23ae34e9578df 18项严格全绿；R f031aef76bff8518257dd426a61e269a6a2e0a63 [签发 #52759150087](https://github.com/krodon998/InfoSET/actions/runs/52759150087) 六作业全绿。Release ID504006560，28,730,900 bytes SHA256 ec8809f2980e32e204c9696af6197267e347cf469822b9d3a2323bd242bd8b1e；三资产独立回下载校验一致，Android apksig v2验证通过、原证书41c52a187f055ef3bb60009e3ecd9708c12aa5eb318355c1bf80c03249489774。真机22:06官方Responses gpt-5.6-sol/MAX/Flex SUCCEEDED，7216/9256读取实证，实际30m、缓存写入0，持续固定7.2K及80颗归类只5确认见下一版；回跳和压缩动效仍独立。
+
+历史发行同步补证：Aire-memory六份总表、参考、工程、逐版记录已同步至 `93ca694e4448f238f0761f89c6fc215bc9a94778`。原1256签发保持不动。

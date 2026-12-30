@@ -18,3 +18,10 @@
 - [夜梦漂流候选](https://github.com/krodon998/InfoSET/commit/fc68fb63f930d79018520c3b800f5c0e8ca41a1e)；[夜梦进度](../maintenance/software-1257-nightly-drift.md)
 
 无真实隐私数据、无外部付费模型、未自动迁移。用户明确只需正常使用以确认服务实际回执，不要求刷测试请求。
+
+## 正式签发证据（2026-12-31 02:08:33 北京）
+
+- 源码 S `fe9a5d86885d8b653d3a8f85c47eaf457c3ff5ab`；[精确18工作流](https://github.com/krodon998/InfoSET/commit/fe9a5d86885d8b653d3a8f85c47eaf457c3ff5ab/checks)全部绿。R `8a980b06ff6c8b0c2264212a046f3f0fd5206bb4` 门槛唯一变更两行；[实际签发#52796084976](https://github.com/krodon998/InfoSET/actions/runs/52796084976) 第二次同R六作业全绿。无跳过产品测试，无真实付费模型。
+- [Release 1257](https://github.com/krodon998/InfoSET/releases/tag/v0.1.0-preview.1257-rc.1) ID 504330464，ARM64 com.infoset.app versionCode899174460，APK 28746380 bytes、SHA256 `8edbda64d5b887be3b1a36ef941334086249f872079a5792dcdb3e7901839401`。独立回下载三资产一致，Android apksig v2 verified 原证书 `41c52a187f055ef3bb60009e3ecd9708c12aa5eb318355c1bf80c03249489774`。
+- [隐私/历史工具](https://github.com/krodon998/InfoSET/actions/runs/52785808430)、[80/323漂流与原子工厂](https://github.com/krodon998/InfoSET/actions/runs/52785808477)、[每日做梦](https://github.com/krodon998/InfoSET/actions/runs/52785808413)、[自然全会话](https://github.com/krodon998/InfoSET/actions/runs/52785808400)、[整库5448](https://github.com/krodon998/InfoSET/actions/runs/52785808412)均实际成功，合成数据。323夜梦保留与真实归类、暂停续跑和下一夜不重复POST，80无人工cap、323单颗真实长度停止及手动继续全覆盖。独立实际历史工具三轮条件端点增长及未完成保护通过。服务端真实缓存与语义质量仍须正常使用，vivo尚未核验覆盖安装。
+- [实际下载](https://github.com/krodon998/InfoSET/releases/download/v0.1.0-preview.1257-rc.1/InfoSET-0.1.0-preview.1257-rc.1-arm64-v8a.apk)。签发后只同步本文记录，原发布tag与R不改；后续独立UI合并包含本文即可。

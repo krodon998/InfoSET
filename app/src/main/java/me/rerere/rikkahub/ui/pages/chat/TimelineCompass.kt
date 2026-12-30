@@ -112,7 +112,7 @@ internal fun InfosetPalette.jumpArrow(available: Boolean): Color =
     }
 
 @Composable
-internal fun BoxScope.TimelineCompass(show: Boolean, onLeft: Boolean, state: LazyListState, backdrop: HazeState) {
+internal fun BoxScope.TimelineCompass(show: Boolean, onLeft: Boolean, state: LazyListState, backdrop: HazeState, onLatest: () -> Unit, readingPosition: ReadingPosition, newest: Boolean) {
     val p = chatJumpPalette()
     val still = Infoset.env.reducedMotion || Infoset.env.lowGpu
     val scope = rememberCoroutineScope()
@@ -132,13 +132,16 @@ internal fun BoxScope.TimelineCompass(show: Boolean, onLeft: Boolean, state: Laz
             listOf("最上方", "最下方").forEachIndexed { i, label ->
                 val press = if (i == 0) up else down
                 val dir = if (i == 0) -1f else 1f
-                val available = if (i == 0) state.canScrollBackward else state.canScrollForward
+                val available = if (i == 0) state.canScrollBackward else state.canScrollForward || !newest
                 Box(
                     Modifier.size(48.dp).semantics { contentDescription = label }
                         .clickable(press, null, enabled = available, role = Role.Button) {
-                            scope.launch {
-                                val index = if (i == 0) 0 else (state.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
-                                if (still) state.scrollToItem(index) else state.animateScrollToItem(index)
+                            if (i == 1) onLatest()
+                            else {
+                                readingPosition.beginReaderScroll()
+                                scope.launch {
+                                    if (still) state.scrollToItem(0) else state.animateScrollToItem(0)
+                                }.invokeOnCompletion { readingPosition.endReaderScroll() }
                             }
                         },
                     contentAlignment = Alignment.Center,

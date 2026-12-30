@@ -290,6 +290,9 @@ fun ChatPage(
     }
 
     val jumpRequested = messageId != null || nodeId != null || momentOrigin != null
+    var explicitTargetHandled by rememberSaveable(id.toString(), messageId?.toString(), nodeId?.toString()) {
+        mutableStateOf(false)
+    }
     val chatListState = if (pagedTimeline && branchOffset == null) {
         // Saved indices are local to a Paging generation. On return the same index
         // may belong to an entirely different window. RestoreChatViewport owns
@@ -463,18 +466,33 @@ fun ChatPage(
                 id,
                 hiddenWindows,
                 initialKey = archiveInitialKey,
+                preferLatest = { readingPosition.preferLatestRefresh },
             )
         }.collectAsLazyPagingItems()
     } else {
         null
     }
     val historyCount = archive?.itemCount ?: 0
+    fun returnToLatest() {
+        readingPosition.requestLatest()
+        if (archive != null && !archive.hasNewestPage()) {
+            if (archiveInitialKey != Int.MAX_VALUE) archiveInitialKey = Int.MAX_VALUE
+            else archive.refresh()
+        } else chatListState.requestScrollToItem(Int.MAX_VALUE / 2)
+    }
     LaunchedEffect(chatListState, vm, pagedTimeline, reachedStart, conversation.messageNodes.size, archive, viewportRouteActive) {
         if (pagedTimeline && viewportRouteActive) {
             androidx.compose.runtime.snapshotFlow {
                 // At the live end, archive[0] would move Paging's refresh anchor to the
                 // oldest row. Normal item access still fills an undersized viewport.
-                vm.chatListInitialized && (archive == null || chatListState.canScrollForward) &&
+                // The interim live-only projection can report index 0 before its
+                // archive page is measured. That is not a request to fetch the
+                // preceding 64 rows. Observe actual reader intent as well as the
+                // oldest visible region; ordinary LazyColumn item access still
+                // fills an undersized viewport.
+                readingPosition.motionGeneration
+                vm.chatListInitialized && (archive == null ||
+                    !readingPosition.preferLatestRefresh && chatListState.canScrollForward) &&
                     chatListState.firstVisibleItemIndex < 6 && (chatListState.isScrollInProgress ||
                         conversation.messageNodes.size < 6 || !chatListState.canScrollBackward && vm.chatListInitialized)
             }.collect { nearTop ->
@@ -544,7 +562,7 @@ fun ChatPage(
         routeActive = viewportRouteActive,
         followReflow = setting.displaySetting.enableAutoScroll,
         live = if (hideCurrentFromTimeline) emptyList() else conversation.messageNodes,
-        explicitJump = (!fromRequest && (messageId != null || nodeId != null) &&
+        explicitJump = (!fromRequest && !explicitTargetHandled && (messageId != null || nodeId != null) &&
             (branchOffset == null || !arrived)) ||
             (fromRequest && !requestConsumed) || momentOrigin != null || pendingReply != null || locating != null,
         initialKey = archiveInitialKey,
@@ -554,60 +572,98 @@ fun ChatPage(
         loadPage = { archiveInitialKey = it },
         initialized = { vm.chatListInitialized = true },
     )
-    LaunchedEffect(pendingReply, conversation, sessionReady, historyCount, archiveInitialKey) {
+    LaunchedEffect(pendingReply, conversation, sessionReady, historyCount, archiveInitialKey, archive) {
         val reference = pendingReply ?: return@LaunchedEffect
 
         if (pagedTimeline && archive != null) {
-            val loaded = archive.itemSnapshotList.items
-            val archiveIndex = loaded.indexOfFirst { node ->
+            var rows = archive.itemSnapshotList.items
+            var archiveIndex = rows.indexOfFirst { node ->
                 node.messages.any { it.id == reference.targetMessageId }
             }
-            if (archiveIndex >= 0) {
-                val node = loaded[archiveIndex]
-                val branchIndex = node.messages.indexOfFirst { it.id == reference.targetMessageId }
-                if (node.sourceConversationId == conversation.id &&
-                    branchIndex >= 0 &&
-                    conversation.messageNodes.firstOrNull { it.id == node.id }?.selectIndex != branchIndex
-                ) {
-                    vm.selectMessageNode(node.id, branchIndex)
-                    return@LaunchedEffect
-                }
-                Log.i(
-                    "ChatReplyJump",
-                    "loaded target index=$archiveIndex snapshot=${loaded.size} historyCount=$historyCount initialKey=$archiveInitialKey"
+            if (archiveIndex < 0) {
+                val directPage = repository.importedHistoryPageStart(
+                    assistantId = conversation.assistantId,
+                    current = id,
+                    hidden = hiddenWindows,
+                    targetMessageId = reference.targetMessageId,
                 )
-                chatListState.requestScrollToItem(archiveIndex)
-                pendingReply = null
-                return@LaunchedEffect
-            }
-
-            val directPage = repository.importedHistoryPageStart(
-                assistantId = conversation.assistantId,
-                current = id,
-                hidden = hiddenWindows,
-                targetMessageId = reference.targetMessageId,
-            )
-            if (directPage != null) {
-                Log.i(
-                    "ChatReplyJump",
-                    "directPage=$directPage initialKey=$archiveInitialKey snapshot=${archive.itemSnapshotList.items.size} historyCount=$historyCount"
-                )
-                if (archiveInitialKey != directPage) {
-                    archiveInitialKey = directPage
-                    return@LaunchedEffect
-                }
-                val targetIndex = androidx.compose.runtime.snapshotFlow {
-                    archive.itemSnapshotList.items.indexOfFirst { node ->
+                if (directPage != null) {
+                    Log.i("ChatReplyJump", "directPage=$directPage initialKey=$archiveInitialKey snapshot=${rows.size}")
+                    if (archiveInitialKey != directPage) {
+                        archiveInitialKey = directPage
+                        return@LaunchedEffect
+                    }
+                    // A direct-key Pager may publish its page after this effect
+                    // starts. Wait for the exact source row, not a matching count.
+                    rows = androidx.compose.runtime.snapshotFlow { archive.itemSnapshotList.items }
+                        .first { page -> page.any { node ->
+                            node.messages.any { it.id == reference.targetMessageId }
+                        } }
+                    archiveIndex = rows.indexOfFirst { node ->
                         node.messages.any { it.id == reference.targetMessageId }
                     }
-                }.first { it >= 0 }
-                Log.i(
-                    "ChatReplyJump",
-                    "target became available index=$targetIndex snapshot=${archive.itemSnapshotList.items.size} historyCount=$historyCount"
-                )
-                chatListState.requestScrollToItem(targetIndex)
-                pendingReply = null
-                return@LaunchedEffect
+                }
+            }
+            if (archiveIndex >= 0) {
+                val node = rows[archiveIndex]
+                val branchIndex = node.messages.indexOfFirst { it.id == reference.targetMessageId }
+                val currentSource = node.sourceConversationId == conversation.id
+                // A row outside the live display window still has a persisted
+                // selection. Null live lookup is not evidence of a changed
+                // branch and must not keep re-selecting an already selected one.
+                val selectedBranch = conversation.messageNodes.firstOrNull { it.id == node.id }
+                    ?.selectIndex ?: node.selectIndex
+                if (currentSource && branchIndex >= 0 && selectedBranch != branchIndex) {
+                    if (!sessionReady) vm.fullConversation()
+                    else if (vm.showsLiveConversation(conversation)) vm.selectMessageNode(node.id, branchIndex)
+                    return@LaunchedEffect
+                }
+
+                // Numeric indices belong to one Paging snapshot. Keep the
+                // explicit quote navigation active until the exact stable row
+                // has been measured; otherwise viewport restoration/paging
+                // can process a stale anchor before the requested page arrives.
+                val attempts = ReadingRepairBudget()
+                while (true) {
+                    val snapshot = archive.itemSnapshotList
+                    val history = snapshot.items
+                    val index = history.indexOfFirst { it.id == node.id &&
+                        it.sourceConversationId == node.sourceConversationId }
+                    if (index < 0) return@LaunchedEffect
+                    val liveTail = unifiedTail(history, conversation.messageNodes, archive.hasNewestPage())
+                    val liveIndex = if (currentSource) liveTail.indexOfFirst { it.id == node.id } else -1
+                    val position = if (liveIndex >= 0) history.size + liveIndex else index
+                    val key: Any = if (currentSource) node.id else "archive-${node.sourceConversationId}-${node.id}"
+                    val layout = chatListState.layoutInfo
+                    if (layout.visibleItemsInfo.any { it.key == key && it.size > 0 }) {
+                        Log.i("ChatReplyJump", "measured target index=$position snapshot=${history.size}")
+                        // Record deliberate reader motion across the asynchronous
+                        // page swap before restoring ordinary viewport tracking.
+                        readingPosition.beginReaderScroll()
+                        readingPosition.endReaderScroll()
+                        pendingReply = null
+                        return@LaunchedEffect
+                    }
+                    val projection = ReadingRepairTarget(history.firstOrNull()?.id, history.lastOrNull()?.id,
+                        position, layout.viewportStartOffset, 0)
+                    if (!attempts.take(projection)) {
+                        Log.w("ChatReplyJump", "target did not measure after bounded requests")
+                        pendingReply = null
+                        return@LaunchedEffect
+                    }
+                    chatListState.requestScrollToItem(position)
+                    val measured = kotlinx.coroutines.withTimeoutOrNull(3_000) {
+                        androidx.compose.runtime.snapshotFlow {
+                            archive.itemSnapshotList !== snapshot ||
+                                chatListState.layoutInfo.let { next ->
+                                    next !== layout && next.visibleItemsInfo.any { it.size > 0 }
+                                }
+                        }.first { it }
+                    }
+                    if (measured == null) {
+                        Log.w("ChatReplyJump", "waiting for measured target position=$position")
+                    }
+                }
             }
 
             if (historyCount > 0) {
@@ -661,7 +717,7 @@ fun ChatPage(
         onMomentOriginHandled()
     }
     LaunchedEffect(nodeId, messageId, partId, conversation.messageNodes.size, sessionReady, archive) {
-        if (momentOrigin != null || fromRequest) return@LaunchedEffect
+        if (momentOrigin != null || fromRequest || explicitTargetHandled) return@LaunchedEffect
         if (branchOffset != null && arrived) return@LaunchedEffect
         if ((messageId != null || nodeId != null) && !sessionReady) {
             if (branchOffset != null && conversation.messageNodes.isEmpty()) {
@@ -723,7 +779,7 @@ fun ChatPage(
                             archiveInitialKey = direct
                             return@LaunchedEffect
                         }
-                        val liveIndex = unifiedTail(rows, conversation.messageNodes).indexOfFirst { it.id == node.id }
+                        val liveIndex = unifiedTail(rows, conversation.messageNodes, archive.hasNewestPage()).indexOfFirst { it.id == node.id }
                         if (liveIndex >= 0) rows.size + liveIndex else null
                     }
                 }
@@ -736,6 +792,7 @@ fun ChatPage(
                         }
                     }
                     chatListState.scrollToItem(position, -(branchOffset ?: 0))
+                    explicitTargetHandled = true
                     if (branchOffset != null) {
                         readingPosition.record(node.currentMessage.id.toString(), id.toString(), -branchOffset)
                     }
@@ -758,11 +815,14 @@ fun ChatPage(
                 composeFrom = composeFrom,
                 hideCurrentFromTimeline = hideCurrentFromTimeline,
                 archive = archive,
-                onOpenReplyReference = { pendingReply = it },
+                onOpenReplyReference = {
+                    Log.i("ChatReplyJump", "quote input received")
+                    pendingReply = it
+                },
                 onLocateRequest = { request ->
                     val target = request.target
                     if (target.conversation != id || hideCurrentFromTimeline ||
-                        (archive != null && pendingIndex(conversation, target, archive.itemSnapshotList.items) == null)
+                        (archive != null && pendingIndex(conversation, target, archive.itemSnapshotList.items, archive.hasNewestPage()) == null)
                     ) {
                         navController.openChatSurface(Screen.Chat(
                             id = target.conversation.toString(), nodeId = target.node.toString(),
@@ -784,6 +844,8 @@ fun ChatPage(
                 vm = vm,
                 chatListState = chatListState,
                 readingPosition = readingPosition,
+                onLatest = ::returnToLatest,
+                viewportRouteActive = viewportRouteActive,
                 assistant = assistant,
                 currentChatModel = currentChatModel,
                 errors = errors,
@@ -814,6 +876,8 @@ private fun ChatPageContent(
     vm: ChatVM,
     chatListState: LazyListState,
     readingPosition: ReadingPosition,
+    onLatest: () -> Unit,
+    viewportRouteActive: Boolean,
     assistant: Assistant,
     currentChatModel: Model?,
     errors: List<ChatError>,
@@ -905,6 +969,7 @@ private fun ChatPageContent(
     var compressionOpen by remember(conversation.id, canCompress) { mutableStateOf(false) }
     val composerWidth = remember { mutableStateOf(0) }
     val compressionEvent by vm.compressionFlow.collectAsStateWithLifecycle()
+    val stagedCheckpoint by vm.stagedCheckpoint.collectAsStateWithLifecycle()
     val compressingNow = compressionEvent?.let { it.success == null } == true
     LaunchedEffect(compressingNow) {
         if (compressingNow) compressionOpen = false
@@ -1260,7 +1325,7 @@ private fun ChatPageContent(
                                             vm.handleMessageSend(outgoing(), inputState.outgoingAnnotations())
                                         }
                                     }
-                                    if (pendingFork == null) chatListState.requestScrollToItem((archive?.itemCount ?: 0)+conversation.currentMessages.size+5)
+                                    if (pendingFork == null && readingPosition.preferLatestRefresh) onLatest()
                                 },
                                 onCancelClick = {
                                     vm.stopGeneration()
@@ -1285,7 +1350,7 @@ private fun ChatPageContent(
                                             )
                                         }
                                         if (pendingFork == null && !queued && !chatListState.isScrollInProgress) {
-                                            chatListState.requestScrollToItem(Int.MAX_VALUE / 2)
+                                            if (readingPosition.preferLatestRefresh) onLatest()
                                         }
                                     }
                                 },
@@ -1309,11 +1374,7 @@ private fun ChatPageContent(
                                                 answer = false,
                                             )
                                         }
-                                        if (pendingFork == null) scope.launch {
-                                            chatListState.requestScrollToItem(
-                                                (archive?.itemCount ?: 0) + conversation.currentMessages.size + 5
-                                            )
-                                        }
+                                        if (pendingFork == null && readingPosition.preferLatestRefresh) onLatest()
                                     }
                                 },
                                 onUpdateChatModel = vm::setChatModel,
@@ -1350,11 +1411,11 @@ private fun ChatPageContent(
                     visible = compressionOpen,
                     insets = innerPadding,
                     event = compressionEvent,
+                    stagedCheckpoint = stagedCheckpoint,
+                    preparedCheckpoint = { vm.preparedCheckpoint.value },
+                    routeActive = viewportRouteActive,
                     backgroundLandings = vm.backgroundCheckpointLandings,
-                    viewportSignature = {
-                        val first = chatListState.layoutInfo.visibleItemsInfo.firstOrNull()
-                        Triple(first?.key, first?.offset, chatListState.isScrollInProgress)
-                    },
+                    viewportSignature = { readingPosition.motionGeneration },
                     reduceMotion = systemReducedMotion(),
                     composerWidth = composerWidth.value,
                     usage = used,
@@ -1393,6 +1454,7 @@ private fun ChatPageContent(
                         },
                         state = chatListState,
                         readingPosition = readingPosition,
+                        onLatest = onLatest,
                         restoreHistory = readingPosition.message != null || focusMessageId != null ||
                             LocalChatBranchUi.current.slidingFrom != null,
                         selectionState = selectionState,

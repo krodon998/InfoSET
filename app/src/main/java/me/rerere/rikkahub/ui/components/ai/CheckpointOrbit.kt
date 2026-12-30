@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,11 +35,20 @@ internal class CheckpointAnchor(
     val content: State<@Composable (() -> Unit) -> Unit>,
 ) {
     var position by mutableStateOf(Offset.Unspecified)
+    var slotHeight by mutableFloatStateOf(0f)
     val flight = Animatable(0f)
 }
 
 internal class CheckpointOrbits {
     val anchors = mutableStateMapOf<String, CheckpointAnchor>()
+    // A lazy row can be disposed/recreated during paging, even during its own
+    // short landing. Its first reservation is the only one that may grow.
+    private val reservations = linkedSetOf<String>()
+    fun claimReservation(id: String): Boolean {
+        val fresh = reservations.add(id)
+        if (reservations.size > 64) reservations.remove(reservations.first())
+        return fresh
+    }
     var selected by mutableStateOf<CheckpointAnchor?>(null)
     var expanded by mutableStateOf(false)
 
@@ -52,7 +63,9 @@ internal class CheckpointOrbits {
     }
 
     fun landing(id: String?, origin: Offset, viewport: Rect): Offset? =
-        id?.let { anchors[it]?.position }
+        id?.let { anchors[it] }
+            ?.takeIf { it.slotHeight >= 2f }
+            ?.position
             ?.takeIf { it.isSpecified }
             ?.minus(origin)
             ?.takeIf(viewport::contains)
@@ -61,6 +74,9 @@ internal class CheckpointOrbits {
 internal val LocalCheckpointOrbits = staticCompositionLocalOf<CheckpointOrbits?> { null }
 internal val LocalCheckpointEnabled = compositionLocalOf { true }
 internal val LocalArrivingCheckpoint = compositionLocalOf<String?> { null }
+internal val LocalStagedCheckpoint = compositionLocalOf<String?> { null }
+internal val LocalLiveCheckpointReservation = compositionLocalOf<(String) -> Boolean> { { false } }
+internal val LocalCheckpointStill = compositionLocalOf { false }
 internal val CheckpointRadius = 10.dp
 
 /** The same dark seed is used for a parked summary, an overview jump and an in-flight hand-off. */
@@ -89,13 +105,15 @@ internal fun CheckpointGlyph(modifier: Modifier, guide: Boolean = false, hidden:
     }
 }
 
-/** This slot is always the same height, even with a multi-page summary or an open keyboard. */
+/** One normally sized chat row, not a separate card. A newly committed exact row
+ * reserves and springs open once; historical rows are already settled. */
 @Composable
 internal fun CheckpointMarker(
     id: String,
     label: String,
     modifier: Modifier = Modifier,
     onMultiSelect: () -> Unit,
+    normalRowHeight: Dp = Dp.Unspecified,
     content: @Composable (() -> Unit) -> Unit,
 ) {
     val host = LocalCheckpointOrbits.current
@@ -105,13 +123,39 @@ internal fun CheckpointMarker(
         host?.anchors?.set(id, anchor)
         onDispose { host?.detach(anchor) }
     }
-    val moving = host?.selected === anchor || LocalArrivingCheckpoint.current == id
+    val arriving = LocalArrivingCheckpoint.current == id
+    val staging = !arriving && (LocalStagedCheckpoint.current == id ||
+        LocalLiveCheckpointReservation.current(id))
+    val still = LocalCheckpointStill.current
+    val moving = host?.selected === anchor || arriving || staging
+    val textStyle = MaterialTheme.typography.bodyLarge
+    val rowHeight = if (normalRowHeight != Dp.Unspecified) normalRowHeight else with(LocalDensity.current) {
+        // Same one-line text metric and vertical padding as a normal chat bubble,
+        // with the same minimum visual space as a small portrait.
+        maxOf(36.dp, textStyle.lineHeight.takeIf { it.isSp }?.toDp()?.plus(20.dp) ?: 40.dp)
+    }
+    // Do not collapse an already-present historical marker on an unprepared
+    // event or replay a reserved row after a paging remount. An exact new
+    // row sees the synchronous prepared ID *on its first composition*.
+    val reserveHere = remember(host, id) {
+        !still && (staging || arriving) && (host?.claimReservation(id) ?: true)
+    }
+    val open = remember(host, id) { Animatable(if (reserveHere) 0f else 1f) }
+    LaunchedEffect(id, staging, arriving, still) {
+        when {
+            still -> open.snapTo(1f)
+            reserveHere && staging -> open.snapTo(0f)
+            reserveHere && arriving -> open.animateTo(1f, spring(dampingRatio = .78f, stiffness = 350f))
+            else -> open.snapTo(1f)
+        }
+    }
     CheckpointGlyph(
         modifier
             .fillMaxWidth()
-            .height(48.dp)
+            .height(maxOf(1.dp, rowHeight * open.value.coerceIn(0f, 1.07f)))
             .testTag("chat.checkpoint.marker.$id")
             .onGloballyPositioned {
+                anchor.slotHeight = it.size.height.toFloat()
                 anchor.position = it.positionInRoot() + it.size.toSize().center
             }
             .semantics { contentDescription = label }
@@ -128,7 +172,7 @@ internal fun CheckpointMarker(
                     }
                 },
             ),
-        guide = true,
+        guide = !staging && open.value > .72f,
         hidden = moving,
     )
 }

@@ -604,6 +604,329 @@ class ChatTimelineJourneyTest {
     }
 
     @Test
+    fun actualManualCompressionFallsIntoTheCommittedOneLineRecord() = compressionLandingJourney(false)
+
+    @Test
+    fun actualQuietCompressionReservesEarlierRowWhileLaterChatContinues() = compressionLandingJourney(true)
+
+    private fun compressionLandingJourney(background: Boolean) {
+        val koin = GlobalContext.get()
+        val store = koin.get<SettingsStore>()
+        val prior = runBlocking { store.awaitLoaded() }
+        val repository = koin.get<ConversationRepository>()
+        val service = koin.get<ChatService>()
+        CompressionLandingFixture().use { fixture ->
+            val assistant = Assistant(name = "真实压缩验收", chatModelId = fixture.model.id,
+                streamOutput = false, localTools = emptyList(), autoConsolidateMemory = false)
+            val ref = me.rerere.rikkahub.data.datastore.ModelCandidateRef(fixture.provider.id, fixture.model.id)
+            val chat = Conversation.ofId(Uuid.random(), assistantId = assistant.id)
+                .copy(title = "本地压缩样本", config = ConversationConfig(
+                    chatModelId = fixture.model.id, windowTokenBudget = if (background) 16_000 else null,
+                ))
+                .updateCurrentMessages((0 until 8).map {
+                    // The real pressure gate requires meaningful raw history, not
+                    // merely a large reported context receipt from schemas/prefix.
+                    // Keep the actual compression boundary compact and build genuine
+                    // hot tokens into the older part of the synthetic conversation.
+                    val text = "压缩原话 $it" + if (background && it < 4)
+                        ("\n合成旧对话中的原始内容保留在本机。".repeat(50)) else ""
+                    (if (it % 2 == 0) UIMessage.user(text) else UIMessage.assistant(text)).copy(
+                        createdAt = kotlinx.datetime.LocalDateTime(2025, 2, 1, 0, it))
+                })
+            try {
+                runBlocking {
+                    store.update {
+                        it.copy(assistants = it.assistants + assistant, assistantId = assistant.id,
+                            chatModelId = fixture.model.id, fastModelId = fixture.model.id,
+                            providers = listOf(fixture.provider), enableAutoTitle = false, enableSuggestion = false,
+                            enableAutoCompress = background, enableProactiveCompress = background,
+                            autoCompressTokenThreshold = 8_000, autoCompressHeadroomTokens = 8_000, compressKeepRecentMessages = 0,
+                            displaySetting = it.displaySetting.copy(enableAutoScroll = true))
+                            .withOrderedPool(me.rerere.rikkahub.data.datastore.ModelOperation.CHAT, listOf(ref), listOf(ref))
+                            .withOrderedPool(me.rerere.rikkahub.data.datastore.ModelOperation.COMPRESSION, listOf(ref), listOf(ref))
+                    }
+                }
+                withPrimaryChat(chat) { scenario ->
+                    val live = service.getConversationFlow(chat.id)
+                    val timeline = compose.onNode(hasTestTag("chat.timeline"))
+                    fun currentCheckpoint() = live.value.messageNodes.firstOrNull { it.currentMessage.isContextCheckpoint }
+                    fun reply(text: String) = live.value.messageNodes.lastOrNull { it.currentMessage.toText().startsWith(text) }
+                    fun send(text: String) {
+                        compose.onNode(hasTestTag("chat_input"), useUnmergedTree = true).performTextReplacement(text)
+                        compose.onNode(hasTestTag("chat_send_button"), useUnmergedTree = true).performTouchInput { click() }
+                    }
+                    awaitNode(hasTestTag("chat.node.${chat.messageNodes.last().id}"))
+                    if (!background) {
+                        // The preview intentionally has continuous shader/ink motion.
+                        // A real device recording showed the confirm button visible
+                        // while Espresso tried to auto-advance an infinite animation.
+                        // Keep the real UI entry; drive finite sampled frame time just
+                        // as the existing compression component journey does.
+                        compose.mainClock.autoAdvance = false
+                        compose.onNode(hasTestTag("chat.compression.toggle")).performClick()
+                        compose.mainClock.advanceTimeBy(480)
+                        val confirm = compose.onNode(hasTestTag("chat.compression.confirm"))
+                        confirm.assertIsDisplayed().assertIsEnabled().performClick()
+                        compose.mainClock.advanceTimeBy(80)
+                    } else {
+                        val hot = me.rerere.rikkahub.data.ai.ContextComposer.estimateTokens(chat.currentMessages)
+                        assertTrue("Quiet fixture must contain meaningful raw history: hot=$hot", hot >= 2_000)
+                        assertTrue("Fixture must satisfy the production proactive gate",
+                            me.rerere.rikkahub.service.shouldCompressHistory(
+                                hot = hot, actual = 12_020, window = null, budget = 8_000,
+                                manualLimit = me.rerere.rikkahub.service.proactiveCompressionThreshold(16_000, 8_000),
+                            ))
+                        send("开启后台压缩的原话")
+                    }
+                    compose.waitUntil(25_000) {
+                        fixture.failure?.let { throw AssertionError("本地压缩供应商", it) }
+                        fixture.summaryRequested.count == 0L
+                    }
+                    // The actual summary HTTP request is still suspended. A second live
+                    // conversation must be able to proceed in the no-sensation case.
+                    var followingKey: Uuid? = null
+                    var earlierKey: Uuid? = null
+                    var beforeY: Float? = null
+                    var beforeGap: Float? = null
+                    fun rowY(key: Uuid): Float? = compose.onAllNodes(hasTestTag("chat.node.$key"))
+                        .fetchSemanticsNodes().singleOrNull()?.positionInRoot?.y
+                    if (background) {
+                        assertEquals(1, fixture.chats.get())
+                        send("正在压缩时继续说的话")
+                        compose.waitUntil(25_000) { reply(fixture.secondReply.take(15)) != null }
+                        runBlocking {
+                            kotlinx.coroutines.withTimeout(15_000) {
+                                service.getGenerationJobStateFlow(chat.id).first { it == null || it.isCompleted }
+                            }
+                        }
+                        assertEquals(2, fixture.chats.get())
+                        val earlier = requireNotNull(reply(fixture.firstReply))
+                        val following = requireNotNull(reply("正在压缩时继续说的话"))
+                        followingKey = following.id
+                        earlierKey = earlier.id
+                        timeline.performScrollToKey(earlier.id)
+                        awaitNode(hasTestTag("chat.node.${following.id}"))
+                        beforeY = compose.onNode(hasTestTag("chat.node.${following.id}")).assertIsDisplayed()
+                            .fetchSemanticsNode().positionInRoot.y
+                        beforeGap = requireNotNull(beforeY) - requireNotNull(rowY(earlier.id))
+                    }
+                    // Observe real intermediate Android frames, not a mock image.
+                    compose.mainClock.autoAdvance = false
+                    compose.mainClock.advanceTimeBy(32)
+                    compose.captureJourneyFrame(if (background) "v1256-quiet-before.png" else "v1256-manual-before.png")
+                    fixture.releaseSummary.countDown()
+                    val markerHeights = mutableListOf<Float>()
+                    val followingPositions = mutableListOf<Float>()
+                    val boundaryGaps = mutableListOf<Float>()
+                    var sawFlight = false
+                    var shot = false
+                    try {
+                        for (frame in 0 until 320) {
+                            compose.mainClock.advanceTimeBy(32)
+                            SystemClock.sleep(22)
+                            fixture.failure?.let { throw AssertionError("本地压缩供应商", it) }
+                            val cp = currentCheckpoint()
+                            if (cp != null) {
+                                val id = cp.currentMessage.id.toString()
+                                val marker = compose.onAllNodes(hasTestTag("chat.checkpoint.marker.$id")).fetchSemanticsNodes().singleOrNull()
+                                marker?.let { markerHeights += it.boundsInRoot.height }
+                                followingKey?.let { key ->
+                                    rowY(key)?.let { y ->
+                                        followingPositions += y
+                                        earlierKey?.let(::rowY)?.let { earlierY ->
+                                            boundaryGaps += y - earlierY
+                                        }
+                                    }
+                                }
+                                val tag = if (background) "chat.checkpoint.docking.$id" else "chat.compression.flight.$id"
+                                if (compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()) {
+                                    sawFlight = true
+                                    if (!shot) {
+                                        compose.captureJourneyFrame(if (background) "v1256-quiet-flight.png" else "v1256-manual-flight.png")
+                                        shot = true
+                                    }
+                                } else if (sawFlight && marker != null) {
+                                    // Outcome observed at the actual marker; let all final
+                                    // frames settle before checking height and row positions.
+                                    compose.mainClock.advanceTimeBy(600)
+                                    break
+                                }
+                            }
+                        }
+                    } finally {
+                        compose.mainClock.autoAdvance = true
+                    }
+                    assertTrue("Durable checkpoint never reached real visible landing", sawFlight)
+                    val checkpoint = requireNotNull(currentCheckpoint())
+                    val marker = compose.onNode(hasTestTag("chat.checkpoint.marker.${checkpoint.currentMessage.id}"))
+                    val height = marker.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.height
+                    assertTrue("Actual line reservation must grow before settling: $markerHeights height=$height",
+                        markerHeights.any { it > 0f && it < height - 2f })
+                    assertEquals(1, fixture.compressions.get())
+                    val persisted = runBlocking { requireNotNull(repository.getConversationById(chat.id)) }
+                    val i = persisted.messageNodes.indexOfFirst { it.id == checkpoint.id }
+                    assertTrue(i > 0)
+                    assertEquals(fixture.summary, checkpoint.currentMessage.toText())
+                    val rows = koin.get<AppDatabase>().openHelper.readableDatabase.query(
+                        androidx.sqlite.db.SimpleSQLiteQuery(me.rerere.rikkahub.data.repository.IMPORTED_HISTORY_SQL,
+                            arrayOf(chat.id.toString(), assistant.id.toString(), chat.id.toString(), "[]"))
+                    ).use { c ->
+                        buildList { while (c.moveToNext()) add(c.getString(c.getColumnIndexOrThrow("id"))) }
+                    }
+                    assertEquals(persisted.messageNodes.map { it.id.toString() }, rows)
+                    if (background) {
+                        assertTrue("The visible later message must be pushed by the spring reservation: $followingPositions from $beforeY",
+                            followingPositions.any { it > requireNotNull(beforeY) + 5f })
+                        val oldGap = requireNotNull(beforeGap)
+                        val settledGap = requireNotNull(rowY(requireNotNull(followingKey))) -
+                            requireNotNull(rowY(requireNotNull(earlierKey)))
+                        assertTrue("Following message must move gradually relative to its source: $boundaryGaps old=$oldGap",
+                            boundaryGaps.any { it > oldGap + 2f && it < oldGap + height - 2f })
+                        assertEquals("Exactly one row; no invented date, extra speaker gap or double insertion",
+                            height, settledGap - oldGap, 4f)
+                        assertEquals("正在压缩时继续说的话", persisted.messageNodes[i + 1].currentMessage.toText())
+                        assertEquals(fixture.secondReply, persisted.messageNodes[i + 2].currentMessage.toText())
+                    }
+                    compose.captureJourneyFrame(if (background) "v1256-quiet-landed.png" else "v1256-manual-landed.png")
+                    scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+                    scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+                    compose.waitForIdle()
+                    compose.onNode(hasTestTag("chat.compression.flight.${checkpoint.currentMessage.id}")).assertDoesNotExist()
+                    compose.onNode(hasTestTag("chat.checkpoint.docking.${checkpoint.currentMessage.id}")).assertDoesNotExist()
+                    assertEquals(1, fixture.compressions.get())
+                }
+            } finally {
+                compose.mainClock.autoAdvance = true
+                fixture.releaseSummary.countDown()
+                runBlocking { store.update { prior } }
+            }
+        }
+    }
+
+    @Test
+    fun longUnifiedTimelineKeepsLatestOrExactReadingKeyAcrossStreamingAndRoomRefresh() {
+        val koin = GlobalContext.get()
+        val store = koin.get<SettingsStore>()
+        val repository = koin.get<ConversationRepository>()
+        val service = koin.get<ChatService>()
+        val prior = runBlocking { store.awaitLoaded() }
+        TimelineStreamFixture().use { fixture ->
+            val assistant = Assistant(name = "跨页滚动验收", chatModelId = fixture.model.id,
+                streamOutput = true, localTools = emptyList(), contextMessageLimit = 30,
+                autoConsolidateMemory = false)
+            val modelRef = me.rerere.rikkahub.data.datastore.ModelCandidateRef(fixture.provider.id, fixture.model.id)
+            fun row(index: Int, day: Int, prefix: String): UIMessage {
+                val text = "$prefix $index " + "可变高度的原文。".repeat(index % 13)
+                val msg = if (index % 2 == 0) UIMessage.user(text) else UIMessage.assistant(text)
+                return msg.copy(createdAt = kotlinx.datetime.LocalDateTime(2025, 2, day, index / 60, index % 60),
+                    parts = if (index % 7 == 0) msg.parts + UIMessagePart.Text("第二个段落 $index") else msg.parts)
+            }
+            val old = Conversation.ofId(Uuid.random(), assistantId = assistant.id)
+                .copy(title = "旧窗合成样本").updateCurrentMessages((0 until 88).map { row(it, 1, "跨窗") })
+            val chat = Conversation.ofId(Uuid.random(), assistantId = assistant.id)
+                .copy(title = "主线合成样本", config = ConversationConfig(chatModelId = fixture.model.id))
+                .updateCurrentMessages((0 until 218).map { row(it, 2, "主线") })
+            val list = compose.onNode(hasTestTag("chat.timeline"))
+            fun tag(index: Int) = hasTestTag("chat.node.${chat.messageNodes[index].id}")
+            fun evidence(): String {
+                val read = list.fetchSemanticsNode().config[me.rerere.rikkahub.ui.pages.chat.ReadingViewportEvidenceKey]
+                return compose.runOnIdle { read() }
+            }
+            fun latest() {
+                val total = Regex("totalItems=(\\d+)").find(evidence())!!.groupValues[1].toInt()
+                list.performScrollToIndex(total - 1)
+            }
+            fun assertTail(id: Uuid) {
+                val marker = hasTestTag("chat.node.$id")
+                compose.waitUntil(25_000) {
+                    compose.onAllNodes(marker).fetchSemanticsNodes().isNotEmpty() &&
+                        compose.onNode(marker).isDisplayed() && evidence().contains("ScrollBottomKey")
+                }
+                compose.onNode(marker).assertIsDisplayed()
+            }
+            fun waitReply(turn: Int): MessageNode {
+                val live = service.getConversationFlow(chat.id)
+                compose.waitUntil(25_000) {
+                    fixture.failure?.let { throw AssertionError("Loopback stream failed", it) }
+                    live.value.messageNodes.lastOrNull()?.currentMessage?.toText()?.contains("结束-$turn") == true
+                }
+                runBlocking {
+                    kotlinx.coroutines.withTimeout(20_000) {
+                        service.getGenerationJobStateFlow(chat.id).first { it == null || it.isCompleted }
+                    }
+                }
+                return requireNotNull(live.value.messageNodes.lastOrNull())
+            }
+            fun invalidateOldPage(idle: Boolean = true) {
+                runBlocking {
+                    val dao = koin.get<AppDatabase>().messageNodeDao()
+                    val data = dao.getNodesOfConversation(old.id.toString()).first()
+                    dao.update(data.copy(messages = data.messages))
+                }
+                if (idle) compose.waitForIdle()
+            }
+            try {
+                runBlocking {
+                    store.update { it.copy(assistants = it.assistants + assistant, assistantId = assistant.id,
+                        chatModelId = fixture.model.id, providers = listOf(fixture.provider),
+                        enableAutoTitle = false, enableSuggestion = false,
+                        displaySetting = it.displaySetting.copy(enableAutoScroll = true)).withOrderedPool(
+                        me.rerere.rikkahub.data.datastore.ModelOperation.CHAT, listOf(modelRef), listOf(modelRef)) }
+                    repository.insertConversation(old)
+                }
+                withPrimaryChat(chat) { scenario ->
+                    assertTail(chat.messageNodes.last().id)
+                    invalidateOldPage()
+                    assertTail(chat.messageNodes.last().id)
+                    compose.onNode(hasTestTag("chat_input"), useUnmergedTree = true).performTextReplacement("第一轮合成流")
+                    compose.onNode(hasTestTag("chat_send_button"), useUnmergedTree = true).performTouchInput { click() }
+                    val firstReply = waitReply(1)
+                    assertTail(firstReply.id)
+                    compose.captureJourneyFrame("v1256-latest-after-stream.png")
+
+                    // Read across the original 64-row page, then trigger real Room refresh
+                    // and a second streaming reply while the main timeline is parked.
+                    list.performScrollToIndex(0)
+                    compose.waitUntil(25_000) {
+                        list.fetchSemanticsNode().config[SemanticsProperties.IndexForKey](chat.messageNodes[115].id) >= 0
+                    }
+                    list.performScrollToKey(chat.messageNodes[115].id)
+                    awaitNode(tag(115))
+                    compose.waitForIdle()
+                    val anchorY = compose.onNode(tag(115)).assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
+                    compose.captureJourneyFrame("v1256-reading-before-refresh.png")
+                    fun readStable() {
+                        compose.waitUntil(25_000) {
+                            val item = compose.onAllNodes(tag(115)).fetchSemanticsNodes().singleOrNull()
+                            item != null && kotlin.math.abs(item.positionInRoot.y - anchorY) <= 2f
+                        }
+                        assertEquals(anchorY, compose.onNode(tag(115)).assertIsDisplayed().fetchSemanticsNode().positionInRoot.y, 2f)
+                    }
+                    invalidateOldPage()
+                    readStable()
+                    service.sendMessage(chat.id, listOf(UIMessagePart.Text("第二轮后台合成流")))
+                    val secondReply = waitReply(2)
+                    readStable()
+                    scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+                    invalidateOldPage(idle = false)
+                    scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+                    readStable()
+                    compose.captureJourneyFrame("v1256-reading-after-refresh.png")
+                    latest()
+                    assertTail(secondReply.id)
+                    compose.captureJourneyFrame("v1256-return-to-real-latest.png")
+                    assertEquals(2, fixture.requests.get())
+                }
+            } finally {
+                runBlocking {
+                    service.deleteConversation(old.id)
+                    store.update { prior }
+                }
+            }
+        }
+    }
+
+    @Test
     fun resumeKeepsTheTailOrTheMessageBeingRead() {
         val owner = runBlocking { GlobalContext.get().get<SettingsStore>().awaitLoaded().assistantId }
         val chat = Conversation.ofId(Uuid.random(), assistantId = owner)
@@ -668,45 +991,173 @@ class ChatTimelineJourneyTest {
 
     @Test
     fun returningFromMemorySettingsAndRecreatingKeepsNarrationViewport() {
+        val lastPhase = java.util.concurrent.atomic.AtomicReference("fixture begin")
+        val lastProgress = java.util.concurrent.atomic.AtomicLong(SystemClock.uptimeMillis())
+        fun phase(label: String) {
+            lastPhase.set(label)
+            lastProgress.set(SystemClock.uptimeMillis())
+            android.util.Log.i("PreflightViewport", "settings-restore: $label")
+        }
+        // This watchdog observes the real UI/test threads without touching the
+        // Compose clock, navigation stack, app state, or input. Both manual and
+        // automatic clock fixtures stalled after a dispatched workbench Back
+        // (artifacts 18248899951 / 18252605968); capture the actual blocked stacks
+        // before the runner's outer timeout so we do not guess at a fix.
+        val testThread = Thread.currentThread()
+        val watchdog = java.util.Timer("viewport-stall-diagnostics", true)
+        val dump = object : java.util.TimerTask() {
+            private var lastDumpPhase: String? = null
+            override fun run() {
+                val label = lastPhase.get()
+                if (SystemClock.uptimeMillis() - lastProgress.get() < 30_000 || label == lastDumpPhase) return
+                lastDumpPhase = label
+                android.util.Log.w("PreflightViewport", "STALL after: $label")
+                Thread.getAllStackTraces().entries
+                    .sortedBy { it.key.name }
+                    .forEach { (thread, trace) ->
+                        if (thread == testThread || thread.name == "main" ||
+                            thread.state == Thread.State.BLOCKED || thread.name.contains("Render", ignoreCase = true) ||
+                            thread.name.contains("DefaultDispatcher", ignoreCase = true) ||
+                            thread.name.contains("Choreographer", ignoreCase = true)) {
+                            android.util.Log.w("PreflightViewport", "THREAD ${thread.name} ${thread.state}")
+                            trace.take(100).forEach { frame ->
+                                android.util.Log.w("PreflightViewport", "  at $frame")
+                            }
+                        }
+                    }
+            }
+        }
+        watchdog.schedule(dump, 15_000L, 15_000L)
+        try {
+        phase("fixture begin")
         val owner = runBlocking { GlobalContext.get().get<SettingsStore>().awaitLoaded().assistantId }
         val chat = Conversation.ofId(Uuid.random(), assistantId = owner)
             .updateCurrentMessages((0 until 200).map { UIMessage.user("设置返回位置 $it") })
         fun node(index: Int) = hasTestTag("chat.node.${chat.messageNodes[index].id}")
         withPrimaryChat(chat) { scenario ->
+            phase("primary chat open")
+            var visit = 0
             fun visitMemorySettings() {
+                visit++
+                phase("visit $visit dock memory")
                 val memory = hasTestTag("software.axis.memory")
                 val narration = hasTestTag("software.axis.chat")
                 awaitNode(memory)
                 compose.onNode(memory).performClick()
                 val settings = hasTestTag("memory.galaxy.settings")
                 awaitNode(settings)
+                phase("visit $visit memory map visible")
                 compose.onNode(settings).performClick()
                 // The workbench now separates processing and settings into folders.
                 val settingsFolder = hasTestTag("memory.settings.settings")
                 awaitNode(settingsFolder)
+                phase("visit $visit settings folder visible")
                 compose.onNode(settingsFolder).performClick()
                 val baseSettings = hasTestTag("memory.settings.base")
                 awaitNode(baseSettings)
+                phase("visit $visit base entry visible")
                 compose.onNode(baseSettings).performClick()
                 awaitNode(hasText("记忆费用"))
                 compose.onNode(hasText("记忆费用")).assertIsDisplayed()
+                phase("visit $visit base settings shown, invalidating Room")
                 val dao = GlobalContext.get().get<AppDatabase>().messageNodeDao()
                 runBlocking {
                     val row = dao.getNodesOfConversation(chat.id.toString()).first()
                     dao.update(row.copy(messages = row.messages))
                 }
+                phase("visit $visit Room invalidated, awaiting idle")
                 compose.waitForIdle()
-                // Return through base → settings → workbench → memory map, then
-                // use the same narration dock entry a user would use.
-                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-                awaitNode(baseSettings)
-                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-                awaitNode(settingsFolder)
-                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-                awaitNode(settings)
-                awaitNode(narration)
-                compose.onNode(narration).performClick()
+                phase("visit $visit idle; backing out")
+                // Keep the default automatic Compose clock during navigation. With
+                // the manual clock paused, the workbench-to-map transition reached
+                // the live galaxy viewport then stalled at an intermediate frame
+                // (CI artifact 18248899951). The real device never freezes that
+                // clock. Await each unique incoming page and the disappearance of the
+                // outgoing page before taking the next real Back action.
+                val back = hasTestTag("memory.management.back")
+                val feePage = hasText("记忆费用")
+                fun visiblePage(tag: SemanticsMatcher): Boolean =
+                    compose.onAllNodes(tag).fetchSemanticsNodes().size == 1 &&
+                        compose.onNode(tag).isDisplayed()
+                fun routeHidden(tag: SemanticsMatcher): Boolean {
+                    return when (compose.onAllNodes(tag).fetchSemanticsNodes().size) {
+                        0 -> true
+                        1 -> !compose.onNode(tag).isDisplayed()
+                        else -> false // an animated duplicate is not a settled route
+                    }
+                }
+                fun waitRouteGone(oldPage: SemanticsMatcher, choices: List<SemanticsMatcher>): SemanticsMatcher {
+                    var settled: SemanticsMatcher? = null
+                    compose.waitUntil(25_000) {
+                        settled = if (routeHidden(oldPage)) {
+                            choices.firstOrNull(::visiblePage)
+                        } else null
+                        settled != null
+                    }
+                    return requireNotNull(settled)
+                }
+                fun toolbarBack() {
+                    // Both animated route entries may briefly expose the shared
+                    // Back tag. Only dispatch a touch after one active toolbar
+                    // exists, so no outgoing-transition hit can steal the event.
+                    compose.waitUntil(25_000) { visiblePage(back) }
+                    compose.onNode(back).assertIsDisplayed().performTouchInput { click() }
+                }
+                assertTrue("Navigation must run with the real advancing animation clock",
+                    compose.mainClock.autoAdvance)
+                compose.waitUntil(25_000) {
+                    visiblePage(feePage) &&
+                        routeHidden(baseSettings) &&
+                        visiblePage(back)
+                }
+                compose.waitForIdle()
+                captureJourneyWindow("v1256-settings-visit-$visit-before-back.png")
+                var focused = false
+                scenario.onActivity { host -> focused = host.hasWindowFocus() }
+                phase("visit $visit focused=$focused before actual Back")
+                assertTrue("Real Back requires a focused InfoSET Activity, not a system overlay", focused)
+                if (visit == 1) {
+                    InstrumentationRegistry.getInstrumentation().uiAutomation
+                        .executeShellCommand("input keyevent 4").use { descriptor ->
+                            android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor).readBytes()
+                        }
+                    phase("visit $visit actual system Back dispatched")
+                } else {
+                    toolbarBack()
+                    phase("visit $visit toolbar Back dispatched")
+                }
+                var at = waitRouteGone(feePage, listOf(baseSettings, settingsFolder, settings))
+                if (at === baseSettings) {
+                    phase("visit $visit intermediate settled, toolbar Back")
+                    toolbarBack()
+                    phase("visit $visit intermediate Back dispatched")
+                    at = waitRouteGone(baseSettings, listOf(settingsFolder, settings))
+                }
+                if (at === settingsFolder) {
+                    phase("visit $visit workbench root settled, toolbar Back")
+                    toolbarBack()
+                    phase("visit $visit workbench Back dispatched")
+                    at = waitRouteGone(settingsFolder, listOf(settings))
+                }
+                assertTrue("Must exit workbench to the actual memory map", at === settings)
+                val settingsBounds = compose.onNode(settings).assertIsDisplayed()
+                    .fetchSemanticsNode().boundsInWindow
+                scenario.onActivity { host ->
+                    val decor = host.window.decorView
+                    val insets = requireNotNull(ViewCompat.getRootWindowInsets(decor))
+                        .getInsets(WindowInsetsCompat.Type.systemBars())
+                    assertTrue("Star-map settings must clear the status bar",
+                        settingsBounds.top >= insets.top - 2f)
+                    assertTrue("Star-map settings must clear horizontal system bars",
+                        settingsBounds.left >= insets.left - 2f &&
+                            settingsBounds.right <= decor.width - insets.right + 2f)
+                }
+                captureJourneyWindow("v1256-settings-visit-$visit-returned-map.png")
+                phase("visit $visit returned to actual memory map (safe-area verified)")
+                compose.onNode(narration).assertIsDisplayed().performTouchInput { click() }
+                waitRouteGone(settings, listOf(hasTestTag("chat.timeline")))
                 compose.onNode(narration).assertIsSelected()
+                phase("visit $visit narration selected")
             }
             awaitNode(node(199))
             visitMemorySettings()
@@ -714,6 +1165,7 @@ class ChatTimelineJourneyTest {
             compose.onNode(node(199)).assertIsDisplayed()
             val list = compose.onNode(hasTestTag("chat.timeline"))
             fun readAt(index: Int) {
+                phase("readAt $index begin")
                 list.performScrollToKey(chat.messageNodes[index].id)
                 val target = compose.onNode(node(index))
                 // ScrollToIndex launches its movement asynchronously. Wait for
@@ -735,6 +1187,7 @@ class ChatTimelineJourneyTest {
                 compose.waitForIdle()
                 assertTrue("The reading offset must be non-zero",
                     target.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y < aligned - 1f)
+                phase("readAt $index actual nonzero offset")
             }
             fun viewportEvidence(): String {
                 val read = compose.onAllNodes(hasTestTag("chat.timeline")).fetchSemanticsNodes().singleOrNull()
@@ -742,6 +1195,7 @@ class ChatTimelineJourneyTest {
                 return if (read != null) compose.runOnIdle { read() } else "No active timeline"
             }
             fun assertRestored(index: Int, expectedY: Float, beforeEvidence: String) {
+                phase("assertRestored $index expectedY=$expectedY")
                 // A composed item alone need not be inside the new viewport yet.
                 try {
                     compose.waitUntil(10_000) {
@@ -764,6 +1218,7 @@ class ChatTimelineJourneyTest {
                 }
                 assertEquals(expectedY, compose.onNode(node(index)).assertIsDisplayed()
                     .fetchSemanticsNode().positionInRoot.y, 2f)
+                phase("assertRestored $index passed")
             }
             // Select the actual anchor, not another row that we assume is two
             // messages above it. Leave a non-zero reading offset to restore.
@@ -771,10 +1226,13 @@ class ChatTimelineJourneyTest {
             val anchor = compose.onNode(node(158))
             val before = anchor.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
             val beforeEvidence = viewportEvidence()
+            captureJourneyWindow("v1256-settings-reading-before-158.png")
             visitMemorySettings()
             assertRestored(158, before, beforeEvidence)
+            captureJourneyWindow("v1256-settings-reading-after-158.png")
             // Leave the initial 64-row page. A new Pager starts at 136 again,
             // where the old local row index now points at a different message.
+            phase("loading earlier page")
             list.performScrollToIndex(0)
             compose.waitUntil(10_000) {
                 list.fetchSemanticsNode().config[SemanticsProperties.IndexForKey](chat.messageNodes[94].id) >= 0
@@ -783,11 +1241,21 @@ class ChatTimelineJourneyTest {
             val older = compose.onNode(node(94))
             val olderTop = older.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
             val beforeSettingsEvidence = viewportEvidence()
+            captureJourneyWindow("v1256-settings-reading-before-94.png")
             visitMemorySettings()
             assertRestored(94, olderTop, beforeSettingsEvidence)
+            captureJourneyWindow("v1256-settings-reading-after-94.png")
             val beforeRecreateEvidence = viewportEvidence()
+            phase("Activity recreation begin")
             scenario.recreate()
+            phase("Activity recreation returned")
             assertRestored(94, olderTop, beforeRecreateEvidence)
+            captureJourneyWindow("v1256-settings-recreated-94.png")
+            phase("journey passed")
+        }
+        phase("fixture cleanup complete")
+        } finally {
+            watchdog.cancel()
         }
     }
 
@@ -861,6 +1329,7 @@ class ChatTimelineJourneyTest {
         withPrimaryChat(chat) {
             awaitNode(listTag)
             awaitNode(row(199))
+            Log.i("ChatHistory", "Initial ordinary chat projection: tailIndex=${indexOf(199)} previousPageIndex=${indexOf(135)}")
             assertEquals(63, indexOf(199))
             assertEquals(-1, indexOf(135))
             val dao = koin.get<AppDatabase>().messageNodeDao()
@@ -879,9 +1348,18 @@ class ChatTimelineJourneyTest {
             dragForPage(72)
             list.performScrollToIndex(indexOf(20))
             assertEquals(-1, indexOf(0))
-            compose.onNode(hasText(reference.previewSnapshot)).performTouchInput { click() }
-            awaitNode(row(0))
-            compose.onNode(row(0)).assertIsDisplayed()
+            val quotedPreview = hasText(reference.previewSnapshot)
+            compose.onNode(quotedPreview).assertIsDisplayed()
+            captureJourneyWindow("v1256-quote-before-jump.png")
+            compose.onNode(quotedPreview).performTouchInput { click() }
+            try {
+                awaitNode(row(0))
+                compose.onNode(row(0)).assertIsDisplayed()
+                captureJourneyWindow("v1256-quote-after-jump.png")
+            } catch (failure: Throwable) {
+                runCatching { captureJourneyWindow("v1256-quote-failure.png") }
+                throw failure
+            }
             compose.onNode(hasText("历史消息 0")).assertIsDisplayed()
             Log.i("ChatHistory", "Opened quoted original outside both loaded pages")
         }
@@ -985,7 +1463,15 @@ class ChatTimelineJourneyTest {
                 compose.waitUntil(30_000) { receiptNode() != null }
                 compose.onNode(dialog).assertDoesNotExist()
                 // Reading history can keep the viewport anchored away from the reply.
-                compose.onNode(timeline).performScrollToKey(requireNotNull(receiptNode()).id)
+                val target = requireNotNull(receiptNode()).id
+                val mainList = compose.onNode(timeline)
+                if (mainList.fetchSemanticsNode().config[SemanticsProperties.IndexForKey](target) < 0) {
+                    val read = mainList.fetchSemanticsNode().config[me.rerere.rikkahub.ui.pages.chat.ReadingViewportEvidenceKey]
+                    val total = Regex("totalItems=(\\d+)").find(compose.runOnIdle { read() })!!.groupValues[1].toInt()
+                    mainList.performScrollToIndex(total - 1)
+                    compose.waitUntil(15_000) { mainList.fetchSemanticsNode().config[SemanticsProperties.IndexForKey](target) >= 0 }
+                }
+                mainList.performScrollToKey(target)
                 awaitNode(hasText(receipt))
                 compose.onNode(hasText(receipt)).assertIsDisplayed()
                 compose.onNode(dialog).assertDoesNotExist()
@@ -1494,6 +1980,8 @@ class ChatTimelineJourneyTest {
                 // ChatList uses bare UUID keys for the writable primary, but
                 // source-qualified keys for projected ordinary windows. Verify
                 // that the last ordinary row really is in the same 64-row tail.
+                Log.i("ChatHistory", "Archive initial physical projection: tailIndex=${indexForKey(tail.id)} sourceTailIndex=${indexForKey(sourceKey(nodes.last()))} olderTargetIndex=${indexForKey(sourceKey(target))}")
+                captureJourneyWindow("v1256-archive-initial-tail.png")
                 assertEquals(63, indexForKey(tail.id))
                 assertEquals(62, indexForKey(sourceKey(nodes.last())))
                 assertEquals(-1, indexForKey(nodes.last().id))

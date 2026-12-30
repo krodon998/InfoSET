@@ -11,6 +11,11 @@ import me.rerere.rikkahub.data.archive.archiveOrigin
 
 internal const val CHAT_TIME_SEPARATOR_GAP_MINUTES = 5L
 
+// A native checkpoint is a marker of an existing source boundary, not a
+// speaker turn at its later creation time. Imported source chronology is intact.
+internal val UIMessage.isNativeTimelineCheckpoint: Boolean
+    get() = isContextCheckpoint && archiveOrigin == null
+
 internal fun shouldShowChatTimeSeparator(
     previous: LocalDateTime?,
     current: LocalDateTime,

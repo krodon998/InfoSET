@@ -681,6 +681,12 @@ class ChatService(
     internal fun getCompressionFlow(conversationId: Uuid): StateFlow<CompressionEvent?> =
         sessionManager.getOrCreate(conversationId).compressionSignal.state
 
+    internal fun getStagedCheckpoint(conversationId: Uuid): StateFlow<String?> =
+        sessionManager.getOrCreate(conversationId).compressionSignal.stagedCheckpoint
+
+    internal fun getPreparedCheckpoint(conversationId: Uuid): StateFlow<String?> =
+        sessionManager.getOrCreate(conversationId).compressionSignal.preparedCheckpoint
+
     internal fun getBackgroundCheckpointLandings(conversationId: Uuid): Flow<String> =
         sessionManager.getOrCreate(conversationId).compressionSignal.backgroundLandings
 
@@ -2588,6 +2594,12 @@ class ChatService(
                                 ) ?: throw IllegalStateException(
                                     context.getString(R.string.chat_page_compress_conversation_changed)
                                 )
+                                // Announce only the actual inserted ID before publishing the
+                                // session state; the UI can reserve its exact row while saving.
+                                updated.messageNodes.getOrNull(endIndex)?.currentMessage
+                                    ?.takeIf { it.isContextCheckpoint }?.let {
+                                        session.compressionSignal.checkpointStaged(it.id.toString())
+                                    }
                                 if (!automatic) updated.copy(chatSuggestions = emptyList()) else updated
                             }
                         } while (background && committed == null)
@@ -2597,8 +2609,11 @@ class ChatService(
                         } catch (failure: Throwable) {
                             // The new summary has not been durably acknowledged. Remove only its own
                             // node, not any fresh tail or original archive.
-                            if (checkpoint != null) session.tryUpdate { latest ->
-                                latest.copy(messageNodes = latest.messageNodes.filterNot { it.id == checkpoint.id })
+                            if (checkpoint != null) {
+                                session.compressionSignal.checkpointAborted(checkpoint.currentMessage.id.toString())
+                                session.tryUpdate { latest ->
+                                    latest.copy(messageNodes = latest.messageNodes.filterNot { it.id == checkpoint.id })
+                                }
                             }
                             throw failure
                         }
@@ -2611,6 +2626,7 @@ class ChatService(
                             session.compressionSignal.checkpointCommitted(stableId, background, foregroundToken)
                             compressionLeases.clear(conversation.id, lease.id)
                         } else {
+                            checkpoint?.let { session.compressionSignal.checkpointAborted(it.currentMessage.id.toString()) }
                             error(context.getString(R.string.chat_page_compress_conversation_changed))
                         }
             }

@@ -20,11 +20,13 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.*
 import kotlin.math.*
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.service.CompressionEvent
@@ -50,12 +52,15 @@ internal fun CompressionTimeline(
     estimatedLoad: Float? = null,
     tokenLabel: String? = null,
     defaultKeep: Int? = null,
+    stagedCheckpoint: String? = null,
+    preparedCheckpoint: () -> String? = { null },
+    routeActive: Boolean = true,
     backgroundLandings: Flow<String> = emptyFlow(),
     viewportSignature: () -> Any? = { null },
     messages: @Composable (PaddingValues) -> Unit,
 ) {
     val env = Infoset.env
-    val still = reduceMotion || env.reducedMotion || env.lowGpu || env.thermalSevere || !env.active
+    val still = reduceMotion || env.reducedMotion || env.lowGpu || env.thermalSevere || !env.active || !routeActive
     var consumed by remember(field) { mutableStateOf(event?.takeIf { it.success != null }?.token) }
     val task = event?.takeUnless { it.token == consumed || (visible && it.success != null) }
     val editing = visible && task == null
@@ -92,32 +97,66 @@ internal fun CompressionTimeline(
         val currentBounds by rememberUpdatedState(quietBounds)
         val occupied by rememberUpdatedState(active || reading != null)
         val viewSignature by rememberUpdatedState(viewportSignature)
+        val preparedId by rememberUpdatedState(preparedCheckpoint)
+        val seenLandings = remember(field) { linkedSetOf<String>() }
         val lifecycle = LocalLifecycleOwner.current.lifecycle
+        // StateFlow can conflate stage -> cleared before the next Compose frame.
+        // The session publishes prepared *before* the inserted row; read that
+        // exact volatile ID synchronously on first composition. Baseline and
+        // lifecycle cut-offs exclude historical/offscreen/disabled arrivals.
+        var excludedPrepared by remember(field, still) { mutableStateOf(preparedId()) }
+        var closedPrepared by remember(field) { mutableStateOf<String?>(null) }
+        DisposableEffect(field, lifecycle, still) {
+            val observer = LifecycleEventObserver { _, e ->
+                if (e == Lifecycle.Event.ON_STOP || e == Lifecycle.Event.ON_RESUME)
+                    excludedPrepared = preparedId()
+            }
+            lifecycle.addObserver(observer)
+            onDispose { lifecycle.removeObserver(observer) }
+        }
+        val isNewPrepared: (String) -> Boolean = { id ->
+            !still && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                id == preparedId() && id != excludedPrepared && id != closedPrepared
+        }
         var quietId by remember(field) { mutableStateOf<String?>(null) }
         val drop = remember(field) { Animatable(0f) }
         LaunchedEffect(field, orbits, backgroundLandings, lifecycle, still) {
             if (still) return@LaunchedEffect
             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 backgroundLandings.collectLatest { id ->
-                    if (occupied) return@collectLatest
-                    // The DB may publish the committed row one layout later. Never scroll to it,
-                    // queue it for later viewing, or use the newest bubble as a guessed target.
-                    val viewAtCommit = viewSignature()
-                    var found = orbits.landing(id, origin, currentBounds)
-                    // Two real layout frames at most. A user scroll, an offscreen historical
-                    // page, or the next visit may never resurrect a missed landing.
-                    repeat(2) {
-                        if (found == null && !occupied && viewAtCommit == viewSignature()) {
-                            withFrameNanos { }
-                            if (viewAtCommit == viewSignature()) found = orbits.landing(id, origin, currentBounds)
-                        }
+                    if (!seenLandings.add(id)) return@collectLatest
+                    if (seenLandings.size > 64) seenLandings.remove(seenLandings.first())
+                    if (occupied) {
+                        closedPrepared = id
+                        return@collectLatest
                     }
-                    if (found == null || occupied) return@collectLatest
+                    // Room/Paging and Compose measure on separate frames. Arm the exact
+                    // persisted row immediately (including its one-line reservation),
+                    // then wait a bounded visible-only interval rather than two frames.
+                    // Only explicit user movement cancels; its natural layout reflow does not.
+                    val viewAtCommit = viewSignature()
                     try {
                         drop.snapTo(0f)
                         quietId = id
-                        drop.animateTo(1f, tween(620, easing = FastOutSlowInEasing))
+                        // Only the real insertion's prepared ID may wait for a delayed
+                        // measure. Historical or synthetic unprepared notifications
+                        // never acquire a later visible marker.
+                        val found = awaitCheckpointLanding(if (preparedId() == id) 720L else 32L,
+                            stillValid = { !occupied && viewAtCommit == viewSignature() }) {
+                            orbits.landing(id, origin, currentBounds)
+                        }
+                        if (found == null || occupied || viewAtCommit != viewSignature()) return@collectLatest
+                        kotlinx.coroutines.coroutineScope {
+                            val watch = launch {
+                                snapshotFlow { occupied || viewAtCommit != viewSignature() }.first { it }
+                                quietId = null
+                                drop.stop()
+                            }
+                            try { drop.animateTo(1f, tween(620, easing = FastOutSlowInEasing)) }
+                            finally { watch.cancel() }
+                        }
                     } finally {
+                        closedPrepared = id
                         quietId = null
                     }
                 }
@@ -126,7 +165,10 @@ internal fun CompressionTimeline(
         CompositionLocalProvider(
             LocalInkRegistry provides sources,
             LocalCheckpointOrbits provides orbits,
-            LocalArrivingCheckpoint provides (task?.checkpointId ?: quietId),
+            LocalArrivingCheckpoint provides (if (still) null else task?.checkpointId ?: quietId),
+            LocalStagedCheckpoint provides stagedCheckpoint?.takeIf(isNewPrepared),
+            LocalLiveCheckpointReservation provides isNewPrepared,
+            LocalCheckpointStill provides still,
             LocalCheckpointEnabled provides !active,
         ) {
             val behind =
@@ -144,7 +186,7 @@ internal fun CompressionTimeline(
         }
         val mark = quietId
         if (mark != null && !active && reading == null && !still &&
-            orbits.landing(mark, origin, quietBounds) != null) {
+            drop.value > 0f && orbits.landing(mark, origin, quietBounds) != null) {
             val ink = MaterialTheme.colorScheme.onSurfaceVariant
             // No full-screen touch/focus target. The icon joins the visible historical row in
             // place, even when the user is typing or another reply has already appeared below.
@@ -214,12 +256,14 @@ internal fun CompressionTimeline(
             load,
             keep,
             fade,
+            viewportSignature,
             if (editing && radius > 1f)
                 Modifier.align(Alignment.TopCenter)
                     .padding(top = top + midpoint - baseRadius * 1.40f)
                     .size(width = baseRadius * 4.4f, height = baseRadius * 2.8f)
             else null,
         ) {
+            task?.checkpointId?.let { closedPrepared = it }
             consumed = task?.token
         }
         if (editing && composerWidth > 0 && space > gap) {
@@ -245,6 +289,18 @@ internal fun CompressionTimeline(
     }
 }
 
+private suspend fun awaitCheckpointLanding(limitMs: Long,
+    stillValid: () -> Boolean = { true }, locate: () -> Offset?): Offset? {
+    var start = -1L
+    while (stillValid()) {
+        locate()?.let { return it }
+        val frame = withFrameNanos { it }
+        if (start < 0L) start = frame
+        if (frame - start >= limitMs * 1_000_000L) return null
+    }
+    return null
+}
+
 @Composable
 private fun GravityLens(
     field: GravityField,
@@ -262,6 +318,7 @@ private fun GravityLens(
     load: State<Float>,
     keep: State<Float>,
     fade: State<Float>,
+    viewportSignature: () -> Any?,
     handle: Modifier?,
     finished: () -> Unit,
 ) {
@@ -269,10 +326,15 @@ private fun GravityLens(
     val screen by rememberUpdatedState(viewport)
     val r by rememberUpdatedState(radius)
     val done by rememberUpdatedState(finished)
+    val actualOrbits by rememberUpdatedState(orbits)
+    val actualOrigin by rememberUpdatedState(origin)
+    val actualBounds by rememberUpdatedState(bounds)
+    val currentViewSignature by rememberUpdatedState(viewportSignature)
     val active = event != null
     val outcome = event?.success
     val automatic = event?.automatic == true
     var docking by remember(field, event?.token) { mutableFloatStateOf(0f) }
+    var dockAllowed by remember(field, event?.token) { mutableStateOf(false) }
     var beat by
         remember(field, event?.token) { mutableStateOf(gravityBeat(0f, null, 0f, load.value)) }
     var elapsed by remember(field, event?.token) { mutableFloatStateOf(0f) }
@@ -303,6 +365,13 @@ private fun GravityLens(
             return@LaunchedEffect
         }
         val base = elapsed
+        // A real commit may precede the archive's terminal page/row measure.
+        // Do not silently spend the flight interval before the marker exists.
+        val commitView = currentViewSignature()
+        dockAllowed = outcome == true && event?.checkpointId != null &&
+            awaitCheckpointLanding(720L, stillValid = { commitView == currentViewSignature() }) {
+                actualOrbits.landing(event.checkpointId, actualOrigin, actualBounds)
+            } != null && commitView == currentViewSignature()
         var start = -1L
         var previous = -1L
         val limit =
@@ -324,7 +393,10 @@ private fun GravityLens(
             seconds += step
             if (active) elapsed = base + dt
             val frame = gravityBeat(elapsed, outcome, dt, load.value)
-            if (outcome == true && event.checkpointId != null) docking = window(dt, 1.02f, 2.04f)
+            if (outcome == true && event.checkpointId != null) {
+                if (commitView != currentViewSignature()) dockAllowed = false
+                docking = if (dockAllowed) window(dt, 1.02f, 2.04f) else 0f
+            }
             beat = frame
             val speed =
                 if (active)
@@ -355,9 +427,13 @@ private fun GravityLens(
         Modifier.fillMaxSize()
             .graphicsLayer {
                 val anchored =
-                    docking > 0f && orbits.landing(event?.checkpointId, origin, bounds) != null
+                    dockAllowed && docking > 0f && orbits.landing(event?.checkpointId, origin, bounds) != null
                 alpha = if (still || anchored) 1f else if (active) beat.opacity else fade.value.coerceIn(0f, 1f)
             }
+            .then(
+                if (dockAllowed && docking in 0.01f..0.99f && orbits.landing(event?.checkpointId, origin, bounds) != null)
+                    Modifier.testTag("chat.compression.flight.${event?.checkpointId}") else Modifier
+            )
             .then(
                 if (active)
                     Modifier.semantics {
@@ -386,7 +462,7 @@ private fun GravityLens(
             halo(at, radius * (2.14f + 1.56f * p.mass), ground, .95f * (1f - docking))
             if (active && !still && sources != null)
                 inkStreams(sources, origin, bounds, at, radius, p.flow, p.mass, p.intake, tint)
-            val landing = orbits.landing(event?.checkpointId, origin, bounds)
+            val landing = if (dockAllowed) orbits.landing(event?.checkpointId, origin, bounds) else null
             formStar(
                 pole,
                 at,

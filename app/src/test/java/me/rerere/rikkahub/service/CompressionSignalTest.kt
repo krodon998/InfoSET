@@ -51,6 +51,26 @@ class CompressionSignalTest {
     }
 
     @Test
+    fun reservationIsExactAndNotASuccessUntilDurableCommit() = runBlocking {
+        val signal = CompressionSignal()
+        signal.checkpointStaged("failed")
+        assertEquals("failed", signal.stagedCheckpoint.value)
+        assertEquals("failed", signal.preparedCheckpoint.value)
+        assertNull(withTimeoutOrNull(50L) { signal.backgroundLandings.first() })
+        signal.checkpointAborted("different-id")
+        assertEquals("failed", signal.stagedCheckpoint.value)
+        signal.checkpointAborted("failed")
+        assertNull(signal.stagedCheckpoint.value)
+        assertNull(signal.preparedCheckpoint.value)
+        signal.checkpointStaged("actual")
+        val receipt = async(start = CoroutineStart.UNDISPATCHED) { signal.backgroundLandings.first() }
+        signal.checkpointCommitted("actual", background = true)
+        assertEquals("actual", receipt.await())
+        assertNull(signal.stagedCheckpoint.value)
+        assertEquals("actual", signal.preparedCheckpoint.value)
+    }
+
+    @Test
     fun successfulReturnClearsSourceIds() = runBlocking {
         val signal = CompressionSignal()
         assertNull(signal.state.value)

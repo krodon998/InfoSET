@@ -27,6 +27,31 @@ class TimelineCompassTest {
     }
 
     @Test
+    fun explicitReaderAndLatestIntentDrivePagingRatherThanLastAccess() {
+        val position = ReadingPosition()
+        assertTrue(position.preferLatestRefresh)
+        position.beginReaderScroll()
+        assertFalse(position.preferLatestRefresh)
+        position.endReaderScroll()
+        position.record("read-message", "source-window", 52, 301)
+        position.recordReaderIntent()
+        assertFalse(position.preferLatestRefresh)
+        val original = position.latestIntent
+        position.requestLatest()
+        assertTrue(position.preferLatestRefresh)
+        assertNull(position.message)
+        assertEquals(original + 1, position.latestIntent)
+    }
+
+    @Test
+    fun aNonterminalArchivePageDoesNotInventAContiguousLiveTail() {
+        val older = List(64) { MessageNode.of(UIMessage.user("old $it")) }
+        val current = List(12) { MessageNode.of(UIMessage.user("new $it")) }
+        assertTrue(unifiedTail(older, current, hasNewestPage = false).isEmpty())
+        assertEquals(current.map { it.id }, unifiedTail(older, current, hasNewestPage = true).map { it.id })
+    }
+
+    @Test
     fun recreatedHostRetainsTheReadingIdSourceAndOffsetButNotTheIntent() {
         val handle = androidx.lifecycle.SavedStateHandle()
         val chat = Uuid.random()

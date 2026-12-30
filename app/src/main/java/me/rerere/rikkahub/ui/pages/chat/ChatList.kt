@@ -36,6 +36,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -98,7 +99,7 @@ import kotlin.uuid.Uuid
 
 private const val TAG = "ChatList"
 private const val LoadingIndicatorKey = "LoadingIndicator"
-private const val ScrollBottomKey = "ScrollBottomKey"
+private const val ScrollBottomKey = TimelineBottomKey
 
 @Composable
 internal fun ChatList(
@@ -150,10 +151,12 @@ internal fun ChatList(
     onConversationSystemPromptChange: ((String?) -> Unit)? = null,
     restoreHistory: Boolean = false,
     readingPosition: ReadingPosition,
+    onLatest: () -> Unit,
 ) {
     ChatListNormal(
         restoreHistory = restoreHistory,
         readingPosition = readingPosition,
+        onLatest = onLatest,
         archive = archive,
         assistant = assistant,
         innerPadding = innerPadding,
@@ -245,6 +248,7 @@ internal fun ChatProcessingIndicator(status: String?) {
 private fun ChatListNormal(
     restoreHistory: Boolean,
     readingPosition: ReadingPosition,
+    onLatest: () -> Unit,
     archive: LazyPagingItems<MessageNode>?,
     assistant: Assistant,
     innerPadding: PaddingValues,
@@ -307,7 +311,9 @@ private fun ChatListNormal(
                 }
                 val scrollAmount = (state.layoutInfo.viewportSize.height - coveredPx) *
                     settings.displaySetting.volumeKeyScrollRatio
+                readingPosition.beginReaderScroll()
                 scope.launch { state.scrollBy(if (isVolumeUp) -scrollAmount else scrollAmount) }
+                    .invokeOnCompletion { readingPosition.endReaderScroll() }
                 true
             } else {
                 false
@@ -335,7 +341,7 @@ private fun ChatListNormal(
     var showExportSheet by remember { mutableStateOf(false) }
 
     // 自动跟随键盘滚动
-    ImeLazyListAutoScroller(lazyListState = state)
+    ImeLazyListAutoScroller(lazyListState = state, canFollowTail = { readingPosition.preferLatestRefresh && archive.hasNewestPage() })
 
     val modelById = remember(settings.providers) {
         settings.providers
@@ -365,7 +371,8 @@ private fun ChatListNormal(
         return { call, payload -> answer(call, payload, node.currentMessage.id) }
     }
     val loadedArchiveNodes = archive?.itemSnapshotList?.items.orEmpty()
-    val liveUnifiedTail = if (archive == null) emptyList() else unifiedTail(loadedArchiveNodes, conversation.messageNodes)
+    val hasNewestPage = archive.hasNewestPage()
+    val liveUnifiedTail = if (archive == null) emptyList() else unifiedTail(loadedArchiveNodes, conversation.messageNodes, hasNewestPage)
     val branchUi = LocalChatBranchUi.current
     val branchStart = branchUi.slidingFrom
     val split = remember(branchStart, loadedArchiveNodes, liveUnifiedTail, conversation.messageNodes) {
@@ -421,14 +428,15 @@ private fun ChatListNormal(
                 forkGap = 0.dp
             }
         }
-        LaunchedEffect(state, dragging, focusMessageId, archive, branchUi.aligning, forkGap) {
-            if (dragging || focusMessageId != null || branchUi.aligning || forkGap > 5.dp) {
+        LaunchedEffect(state, dragging, focusMessageId, archive, branchUi.aligning, forkGap, readingPosition.latestIntent) {
+            if (dragging || (focusMessageId != null && !readingPosition.preferLatestRefresh) || branchUi.aligning || forkGap > 5.dp) {
                 readingHistory = true
                 return@LaunchedEffect
             }
+            if (readingPosition.preferLatestRefresh && readingPosition.latestIntent > 0) readingHistory = false
             snapshotFlow {
                 val layout = state.layoutInfo
-                !state.isScrollInProgress && !state.canScrollForward &&
+                archive.hasNewestPage() && !state.isScrollInProgress && !state.canScrollForward &&
                     layout.totalItemsCount > 1 &&
                     layout.visibleItemsInfo.lastOrNull()?.key == ScrollBottomKey &&
                     (archive == null || archive.loadState.refresh is androidx.paging.LoadState.NotLoading)
@@ -438,8 +446,8 @@ private fun ChatListNormal(
         }
         val motion = LocalBubbleMotion.current
         val opening = motion != null && motion.opening > 0
-        LaunchedEffect(state, opening, readingHistory, dragging, settings.displaySetting.enableAutoScroll) {
-            if (!opening || readingHistory || dragging || !settings.displaySetting.enableAutoScroll) return@LaunchedEffect
+        LaunchedEffect(state, opening, readingHistory, dragging, settings.displaySetting.enableAutoScroll, hasNewestPage) {
+            if (!opening || readingHistory || dragging || !settings.displaySetting.enableAutoScroll || !hasNewestPage) return@LaunchedEffect
             snapshotFlow {
                 val layout = state.layoutInfo
                 val end = layout.visibleItemsInfo.lastOrNull()
@@ -447,17 +455,17 @@ private fun ChatListNormal(
                     end.index < layout.totalItemsCount - 3) null
                 else layout.totalItemsCount to (end.offset + end.size)
             }.collect { tail ->
-                if (tail != null && tail.first > 0 && !state.isScrollInProgress) {
+                if (tail != null && tail.first > 0 && !state.isScrollInProgress && readingPosition.preferLatestRefresh) {
                     state.requestScrollToItem(tail.first - 1)
                 }
             }
         }
         // 自动滚动到底部
-        if (settings.displaySetting.enableAutoScroll && !readingHistory && !dragging && !opening) {
+        if (settings.displaySetting.enableAutoScroll && !readingHistory && !dragging && !opening && hasNewestPage) {
             LaunchedEffect(state) {
                 snapshotFlow { state.layoutInfo.visibleItemsInfo }.collect { visibleItemsInfo ->
                     // println("is bottom = ${visibleItemsInfo.isAtBottom()}, scroll = ${state.isScrollInProgress}, can_scroll = ${state.canScrollForward}, loading = $loading")
-                    if (!state.isScrollInProgress && loadingState) {
+                    if (!state.isScrollInProgress && loadingState && readingPosition.preferLatestRefresh) {
                         if (visibleItemsInfo.isAtBottom()) {
                             state.requestScrollToItem(state.layoutInfo.totalItemsCount - 1)
                             // Log.i(TAG, "ChatList: scroll to ${conversationUpdated.messageNodes.lastIndex}")
@@ -481,8 +489,9 @@ private fun ChatListNormal(
             readingHistory,
             opening,
             dragging,
+            hasNewestPage,
         ) {
-            if (branchUi.aligning || !settings.displaySetting.enableAutoScroll || !loadingState || readingHistory || opening || dragging ||
+            if (!hasNewestPage || !readingPosition.preferLatestRefresh || branchUi.aligning || !settings.displaySetting.enableAutoScroll || !loadingState || readingHistory || opening || dragging ||
                 state.isScrollInProgress) {
                 return@LaunchedEffect
             }
@@ -521,6 +530,28 @@ private fun ChatListNormal(
             }
         }
 
+        // LazyPagingItems.get() is a load hint, not a passive row lookup.
+        // During the first live-only layout Compose can transiently measure
+        // row 0 of the incoming archive even though the user never requests it.
+        // Keep following-latest rows passive until real reader motion. Retain
+        // the one legitimate automatic case: the exact oldest row and actual
+        // tail are both measured in the same undersized physical viewport.
+        readingPosition.motionGeneration
+        val readingPage = !readingPosition.preferLatestRefresh
+        val fullPageFits by remember(state, archive, conversation.id) {
+            derivedStateOf {
+                val page = archive?.itemSnapshotList?.items.orEmpty()
+                val oldest = page.firstOrNull() ?: return@derivedStateOf false
+                val view = state.layoutInfo
+                val oldestKey = if (oldest.sourceConversationId == conversation.id) oldest.id
+                    else "archive-${oldest.sourceConversationId}-${oldest.id}"
+                view.totalItemsCount > page.size &&
+                    view.visibleItemsInfo.any { it.index == 0 && it.key == oldestKey && it.size > 0 } &&
+                    view.visibleItemsInfo.any { it.key == ScrollBottomKey } &&
+                    !state.canScrollBackward && !state.canScrollForward
+            }
+        }
+
         ChatFontProvider(displaySetting = settings.displaySetting) {
             LazyColumn(
                 state = state,
@@ -542,10 +573,15 @@ private fun ChatListNormal(
                         scrollToIndex { index ->
                             if (index !in 0 until state.layoutInfo.totalItemsCount) false
                             else {
-                                readingPosition.beginReaderScroll()
-                                readingHistory = index < state.layoutInfo.totalItemsCount - 1
-                                scope.launch { state.scrollToItem(index) }
-                                    .invokeOnCompletion { readingPosition.endReaderScroll() }
+                                if (index == state.layoutInfo.totalItemsCount - 1) {
+                                    readingHistory = false
+                                    onLatest()
+                                } else {
+                                    readingPosition.beginReaderScroll()
+                                    readingHistory = true
+                                    scope.launch { state.scrollToItem(index) }
+                                        .invokeOnCompletion { readingPosition.endReaderScroll() }
+                                }
                                 true
                             }
                         }
@@ -573,7 +609,8 @@ private fun ChatListNormal(
                                 me.rerere.rikkahub.ui.floating.HistoryLoader()
                             }
                         }
-                        archive[index]?.takeIf { it.id !in liveUnifiedTailIds }?.let { archivedNode ->
+                        val archived = if (readingPage || fullPageFits) archive[index] else archive.peek(index)
+                        archived?.takeIf { it.id !in liveUnifiedTailIds }?.let { archivedNode ->
                             val currentSource = archivedNode.sourceConversationId == conversation.id
                             val node = if (currentSource) {
                                 conversation.messageNodes.firstOrNull { it.id == archivedNode.id } ?: archivedNode
@@ -594,13 +631,14 @@ private fun ChatListNormal(
                             val snapshot = archive.itemSnapshotList
                             val previousMessage = (index - 1 downTo snapshot.placeholdersBefore).firstNotNullOfOrNull { prior ->
                                 snapshot.getOrNull(prior)?.takeIf {
-                                    it.chatReplyRow(hideThinking, streaming = false) == ChatReplyRow.MESSAGE
+                                    !it.currentMessage.isNativeTimelineCheckpoint &&
+                                        it.chatReplyRow(hideThinking, streaming = false) == ChatReplyRow.MESSAGE
                                 }?.currentMessage
                             }
-                            if (previousMessage != null) {
+                            if (previousMessage != null && !current.isNativeTimelineCheckpoint) {
                                 Spacer(Modifier.height(precedingGap(previousMessage.role, current.role)))
                             }
-                            if (shouldShowChatTimeSeparator(previousMessage?.createdAt, current.createdAt)) {
+                            if (!current.isNativeTimelineCheckpoint && shouldShowChatTimeSeparator(previousMessage?.createdAt, current.createdAt)) {
                                 Text(
                                     text = formatChatTimelineTime(current),
                                     modifier = Modifier
@@ -716,13 +754,14 @@ private fun ChatListNormal(
                                 .firstOrNull {
                                     !it.currentMessage.isHiddenFromTimeline &&
                                         !it.currentMessage.isPermanentlyDeleted &&
+                                        !it.currentMessage.isNativeTimelineCheckpoint &&
                                         it.chatReplyRow(hideThinking, streaming = false) == ChatReplyRow.MESSAGE
                                 }
                                 ?.currentMessage
-                            if (previousMessage != null) {
+                            if (previousMessage != null && !current.isNativeTimelineCheckpoint) {
                                 Spacer(Modifier.height(precedingGap(previousMessage.role, current.role)))
                             }
-                            if (shouldShowChatTimeSeparator(previousMessage?.createdAt, current.createdAt)) {
+                            if (!current.isNativeTimelineCheckpoint && shouldShowChatTimeSeparator(previousMessage?.createdAt, current.createdAt)) {
                                 Text(
                                     text = formatChatTimelineTime(current),
                                     modifier = Modifier
@@ -865,11 +904,13 @@ private fun ChatListNormal(
                             ChatReplyRow.MESSAGE -> Unit
                         }
                         val previous = liveUnifiedTail.subList(0, index).lastOrNull {
-                            it.chatReplyRow(hideThinking, streaming = false) == ChatReplyRow.MESSAGE
+                            !it.currentMessage.isNativeTimelineCheckpoint &&
+                                it.chatReplyRow(hideThinking, streaming = false) == ChatReplyRow.MESSAGE
                         } ?: loadedArchiveNodes.lastOrNull {
-                            it.chatReplyRow(hideThinking, streaming = false) == ChatReplyRow.MESSAGE
+                            !it.currentMessage.isNativeTimelineCheckpoint &&
+                                it.chatReplyRow(hideThinking, streaming = false) == ChatReplyRow.MESSAGE
                         }
-                        if (previous != null) {
+                        if (previous != null && !current.isNativeTimelineCheckpoint) {
                             Spacer(Modifier.height(precedingGap(previous.currentMessage.role, current.role)))
                         }
                         ChatBranchFrame(
@@ -941,7 +982,7 @@ private fun ChatListNormal(
                     }
                 }
 
-                if (showLoadingRow) {
+                if (showLoadingRow && hasNewestPage) {
                     item(LoadingIndicatorKey) {
                         Row(
                             modifier = if (waitingForText) Modifier.fillMaxWidth().padding(start = 16.dp, top = 6.dp)
@@ -971,7 +1012,7 @@ private fun ChatListNormal(
                 }
 
                 // 为了能正确滚动到这
-                item(ScrollBottomKey) {
+                item(if (hasNewestPage) ScrollBottomKey else TimelinePageBoundaryKey) {
                     Spacer(
                         Modifier
                             .fillMaxWidth()
@@ -1033,12 +1074,12 @@ private fun ChatListNormal(
 
             // 消息快速跳转
             val showJump = recentFlick != null && settings.displaySetting.showMessageJumper &&
-                !captureProgress && (state.canScrollBackward || state.canScrollForward)
+                !captureProgress && (state.canScrollBackward || state.canScrollForward || !hasNewestPage)
             val onLeft = settings.displaySetting.messageJumperOnLeft
             if (LocalSoftwareSurface.current) {
-                TimelineCompass(showJump, onLeft, state, hazeState)
+                TimelineCompass(showJump, onLeft, state, hazeState, onLatest, readingPosition, hasNewestPage)
             } else {
-                MessageJumper(show = showJump, onLeft = onLeft, scope = scope, state = state, backdrop = hazeState)
+                MessageJumper(show = showJump, onLeft = onLeft, scope = scope, state = state, backdrop = hazeState, onLatest = onLatest, readingPosition = readingPosition)
             }
 
             // Suggestion
@@ -1053,7 +1094,9 @@ private fun ChatListNormal(
     }
 }
 
-internal fun unifiedTail(history: List<MessageNode>, live: List<MessageNode>): List<MessageNode> {
+internal fun unifiedTail(history: List<MessageNode>, live: List<MessageNode>, hasNewestPage: Boolean = true): List<MessageNode> {
+    // Do not stitch a current window across an unloaded chronological gap.
+    if (!hasNewestPage) return emptyList()
     val loaded = history.mapTo(hashSetOf()) { it.id }
     val latest = history.lastOrNull()?.currentMessage?.createdAt
     return live.drop(live.indexOfLast { it.id in loaded } + 1).filter { node ->
