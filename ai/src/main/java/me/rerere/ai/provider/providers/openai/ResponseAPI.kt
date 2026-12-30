@@ -193,7 +193,9 @@ class ResponseAPI(
 
         if (!suppressLogging) logRequestBody(TAG, "streamText") { json.encodeToString(requestBody) }
 
-        val decoder = ResponseApiStreamDecoder()
+        val decoder = ResponseApiStreamDecoder { response ->
+            params.wirePrefixCapture?.observeResponseMetadata(response)
+        }
         var cacheUsage: TokenUsage? = null
         val cacheObserved = java.util.concurrent.atomic.AtomicBoolean(false)
 

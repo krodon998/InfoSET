@@ -59,6 +59,8 @@ import me.rerere.rikkahub.data.ai.transformers.TemplateTransformer
 import me.rerere.rikkahub.data.ai.transformers.ThinkTagTransformer
 import me.rerere.rikkahub.data.ai.transformers.WorkspaceReminderTransformer
 import me.rerere.rikkahub.data.ai.transformers.runtimeTimeReminder
+import me.rerere.rikkahub.data.ai.transformers.withStableSentTimes
+import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
 import me.rerere.rikkahub.data.ai.transformers.collectInjections
 import me.rerere.rikkahub.data.ai.transformers.messageBreakContract
 import me.rerere.rikkahub.data.ai.transformers.onGenerationFinish
@@ -467,7 +469,10 @@ class ChatRequestFactory(
                     currentSettings.contextFor(activeTurn.assistant.id).reloadGeneration,
                     // A retained approval projection cannot outlive recall permission or budget.
                     currentOwner?.let { listOf(it.enableMemory, it.memoryId, it.recallPolicy,
-                        it.contextRecallTokenBudget) },
+                        it.contextRecallTokenBudget, it.enableTimeReminder, it.timeReminderIntervalMinutes, it.localTools) },
+                    activeTurn.toolRegistry.tools.singleOrNull { it.name == "get_time_info" }?.let { clock ->
+                        runCatching { clock.needsApproval(kotlinx.serialization.json.JsonObject(emptyMap())) }.getOrDefault(true)
+                    },
                     state.context, state.current, state.selfContext, requestTime,
                 )
                 val restored = resume?.let { turn.continuation.resume(key, messages, it) }
@@ -933,8 +938,22 @@ class ChatRequestFactory(
         consumeOneRequestSlots(turn, modelHistory, effectiveSlots)
         fun activeSlot(id: String) = effectiveSlots.firstOrNull { it.id == id }
         fun ContextLayer.configured(id: String) = withSlot(activeSlot(id))
+        // The clock tool is opt-in through the user's existing local tool setting. It must
+        // be genuinely available in this request with the unedited runtime slot; otherwise
+        // retain the fresh clock path. Never restore revoked tool access for caching.
+        val liveClockEnabled = liveRecall?.localTools?.contains(LocalToolOption.TimeInfo) == true
+        val clockTool = turn.toolRegistry.tools.singleOrNull { it.name == "get_time_info" }
+        val anchoredRuntime = effectiveSlots.any { it.insertionPoint in setOf(ContextInsertionPoint.BEFORE_RUNTIME, ContextInsertionPoint.AFTER_RUNTIME) }
+        val timeEnabled = liveRecall?.enableTimeReminder == true
+        val onDemandClock = timeEnabled && liveClockEnabled && turn.toolRegistry.wake == null &&
+            turn.model.abilities.contains(ModelAbility.TOOL) &&
+            "get_time_info" in turn.toolRegistry.alwaysAvailable &&
+            clockTool != null && runCatching { !clockTool.needsApproval(kotlinx.serialization.json.JsonObject(emptyMap())) }.getOrDefault(false) &&
+            activeSlot("tool_contract")?.enabled == true &&
+            defaultRuntimeAnchor(activeSlot("runtime_state"), anchoredRuntime)
+        val requestTools = turn.toolRegistry.tools.filter { it.name != "get_time_info" || liveClockEnabled }
         val history = ContextComposer.historyLayers(
-            messages = modelHistory,
+            messages = if (onDemandClock) modelHistory.withStableSentTimes() else modelHistory,
             minimumRecentTurns = assistant.contextMinimumRecentTurns,
             conversationId = turn.conversationId.toString(),
         )
@@ -1377,7 +1396,7 @@ class ChatRequestFactory(
         }
 
         val usedToolNames = activeToolNames
-        val toolItems = turn.toolRegistry.tools.mapIndexed { index, tool ->
+        val toolItems = requestTools.mapIndexed { index, tool ->
             val prompt = tool.systemPrompt(turn.model, modelHistory).trim()
             val schemaText = buildString {
                 append(tool.name)
@@ -1415,7 +1434,7 @@ class ChatRequestFactory(
             )
         }
         val toolSlot = activeSlot("tool_contract")
-        val toolWorkflowItems = turn.toolRegistry.tools.mapIndexedNotNull { index, tool ->
+        val toolWorkflowItems = requestTools.mapIndexedNotNull { index, tool ->
             // A hint cannot introduce or retain a tool that would not actually be dispatched.
             if (tool.name !in turn.toolRegistry.alwaysAvailable && tool.name !in usedToolNames) {
                 return@mapIndexedNotNull null
@@ -1439,14 +1458,26 @@ class ChatRequestFactory(
         }
 
         val runtimeDirectory = turn.toolRegistry.tools.any { it.name == "infoset_tool_directory" }
-        val genericRuntimeHint = if (turn.toolRegistry.wake == null)
+        fun runtimeGuidance(hint: String?): String? = if (onDemandClock)
+            listOfNotNull(hint, ON_DEMAND_CLOCK_GUIDANCE).joinToString("\n") else hint
+        // With the real directory available, all interaction-result guidance can be
+        // expressed as an invariant conditional; do not repeatedly move user-specific
+        // guidance before the previous cache boundary. Non-directory catalog guidance
+        // still follows the existing query-specific path.
+        val genericUi = if (turn.toolRegistry.wake == null)
             me.rerere.rikkahub.data.ai.intelligent.uiHint(runtimeDirectory, "") else null
-        val currentRuntimeHint = if (turn.toolRegistry.wake == null)
-            me.rerere.rikkahub.data.ai.intelligent.uiHint(runtimeDirectory, currentQuery) else null
+        val stableDirectoryUi = if (onDemandClock && runtimeDirectory)
+            listOfNotNull(genericUi, "If the latest message starts with 交互结果, " +
+                me.rerere.rikkahub.data.ai.intelligent.uiHint(true, "交互结果\n")).joinToString("\n") else genericUi
+        val genericRuntimeHint = runtimeGuidance(stableDirectoryUi)
+        val currentRuntimeHint = runtimeGuidance(if (onDemandClock && runtimeDirectory) stableDirectoryUi
+            else if (turn.toolRegistry.wake == null)
+                me.rerere.rikkahub.data.ai.intelligent.uiHint(runtimeDirectory, currentQuery) else null)
         val runtimePrompts = runtimePromptItems(
             turn.providerSetting.name, turn.model.modelId, turn.contextSegmentId, turn.model.id.toString(),
-            genericRuntimeHint, currentRuntimeHint, requestTime, activeSlot("runtime_state"),
-            effectiveSlots.any { it.insertionPoint in setOf(ContextInsertionPoint.BEFORE_RUNTIME, ContextInsertionPoint.AFTER_RUNTIME) },
+            genericRuntimeHint, currentRuntimeHint,
+            if (!timeEnabled || onDemandClock) null else requestTime ?: runtimeTimeReminder(messages, liveRecall?.timeReminderIntervalMinutes ?: assistant.timeReminderIntervalMinutes),
+            activeSlot("runtime_state"), anchoredRuntime,
         )
         val eventBudget = listOfNotNull(
             coreBondSlot?.contentLimitTokens(),
@@ -1497,7 +1528,7 @@ class ChatRequestFactory(
         val selectedToolNames = compiled.selectedItems
             .filter { it.layer == ContextLayerKind.TOOL_CONTRACT && it.contentKind == ContextContentKind.TOOL }
             .mapTo(linkedSetOf()) { it.provenance.sourceId }
-        val selectedTools = turn.toolRegistry.tools.filter { it.name in selectedToolNames }
+        val selectedTools = requestTools.filter { it.name in selectedToolNames }
         val projection = ContextProviderAdapter.project(
             compiled = compiled,
             provider = turn.providerSetting,

@@ -158,7 +158,8 @@ class UsageRecorder(
             estimatedCostKnown = estimatedCost != null,
             // Versioned fixed codes in the existing diagnostic TEXT column (no schema migration).
             // Older rows retain their original projection-only relation codes.
-            prefixRelation = prefix?.let { "WIRE/" + it.relation + "/" + it.route + "/" + it.cacheMode },
+            prefixRelation = prefix?.let { "WIRE/" + it.relation + "/" + it.route + "/" + it.cacheMode +
+                "/" + it.eligibleBoundary + "/" + it.reasoningContext + "/" + (it.prefixMismatchCount?.toString() ?: "UNKNOWN") },
             prefixSameSegment = prefix?.sameSegment,
             prefixCommonChars = prefix?.commonTextChars,
             prefixPreviousChars = prefix?.previousTextChars,

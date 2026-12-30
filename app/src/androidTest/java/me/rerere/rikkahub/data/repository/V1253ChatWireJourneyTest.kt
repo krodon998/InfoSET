@@ -15,6 +15,7 @@ import me.rerere.ai.provider.*
 import me.rerere.ai.provider.providers.chatgpt.ChatGPTProvider
 import me.rerere.ai.provider.providers.openai.OpenAIProvider
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.ChatRequestFactory
 import me.rerere.rikkahub.data.ai.ContextComposer
 import me.rerere.rikkahub.data.ai.ContextInsertionPoint
@@ -65,8 +66,10 @@ class V1253ChatWireJourneyTest {
         assertTrue(legacy.toByteArray().size <= MemoryFile.MAX_BYTES)
         try {
             for (route in listOf("deepseek", "api", "subscription")) {
-                val model = Model(modelId = "synthetic-wire-model", contextLength = 128_000, maxOutputTokens = 4096,
-                    abilities = listOf(ModelAbility.TOOL))
+                val model = Model(modelId = if (route == "subscription") "gpt-6.3-astra" else "synthetic-wire-model",
+                    contextLength = 128_000, maxOutputTokens = 4096,
+                    abilities = if (route == "subscription") listOf(ModelAbility.TOOL, ModelAbility.REASONING)
+                        else listOf(ModelAbility.TOOL))
                 val provider: ProviderSetting = if (route == "subscription")
                     ProviderSetting.ChatGPT(name = "Synthetic subscription", models = listOf(model),
                         credential = OAuthCredential("synthetic-only", accountId = "fixture-account"))
@@ -99,7 +102,7 @@ class V1253ChatWireJourneyTest {
                 var chat = Conversation.ofId(Uuid.random(), assistantId = actor.id)
                     .updateCurrentMessages(priorHistory)
                 suspend fun request(cue: String, tools: Boolean = false, revokeBeforeDispatch: Boolean = false,
-                                    revokeDuringTools: Boolean = false): IntRange {
+                                    revokeDuringTools: Boolean = false, clock: Boolean = false): IntRange {
                     val first = wire.bodies.size
                     chat = chat.updateCurrentMessages(chat.currentMessages + UIMessage.user(cue))
                     if (first == 0) archive.insertConversation(chat) else archive.updateConversation(chat)
@@ -109,6 +112,7 @@ class V1253ChatWireJourneyTest {
                         saveActor()
                     }
                     wire.toolBatches = if (tools) 2 else 0
+                    wire.clockNext = clock
                     val (request, hooks) = factory.createAgent(turn, chat.currentMessages, MutableStateFlow<String?>(null))
                     var didRevoke = false
                     val guarded = if (!revokeDuringTools) hooks else object : AgentHooks by hooks {
@@ -129,6 +133,12 @@ class V1253ChatWireJourneyTest {
                         assertEquals(listOf(dispatched[0].toolCallId, dispatched[0].toolCallId,
                             dispatched[2].toolCallId), dispatched.map { it.dispatchBatchId })
                         assertTrue(dispatched.all { it.isExecuted })
+                    }
+                    if (clock) {
+                        val resultClock = result.message.getTools().single { it.toolName == "get_time_info" }
+                        val payload = Json.parseToJsonElement(resultClock.output.filterIsInstance<UIMessagePart.Text>().joinToString("") { it.text }).jsonObject
+                        assertTrue(payload.getValue("timestamp_ms").jsonPrimitive.long in (System.currentTimeMillis() - 120_000)..System.currentTimeMillis())
+                        assertTrue(payload.getValue("timezone").jsonPrimitive.content.isNotBlank())
                     }
                     chat = chat.updateCurrentMessages(chat.currentMessages + result.message)
                     archive.updateConversation(chat)
@@ -199,6 +209,27 @@ class V1253ChatWireJourneyTest {
                     assertEquals("$route real no-time payload extends unchanged",a.toList(),b.take(a.size))
                     val noTimeFirstIndex = noTimeFirst.first
                     val noTimeSecondIndex = noTimeSecond.first
+                    var clockFollowUpIndex: Int? = null
+                    if (route == "subscription") {
+                        actor = actor.copy(enableTimeReminder = true,
+                            localTools = listOf(me.rerere.rikkahub.data.ai.tools.local.LocalToolOption.TimeInfo))
+                        saveActor()
+                        val clockTurn = request("Read the current clock after a long wait.", clock = true)
+                        val follow = request("Follow-up without fetching the clock again.")
+                        val clockInput = wire.bodies[clockTurn.first].getValue(inputName).jsonArray
+                        val nextInput = wire.bodies[follow.first].getValue(inputName).jsonArray
+                        assertTrue(clockInput.toString().contains("<message_sent_at>"))
+                        assertFalse(clockInput.toString().contains("<time_reminder>"))
+                        assertTrue(clockInput.toString().contains("get_time_info"))
+                        val priorLast = wire.bodies[clockTurn.last].getValue(inputName).jsonArray
+                        assertEquals(priorLast.toList(), nextInput.take(priorLast.size))
+                        clockFollowUpIndex = follow.first
+                        actor = actor.copy(localTools = emptyList()); saveActor()
+                        val fallback = request("Clock tool is revoked.")
+                        assertTrue(wire.bodies[fallback.first].toString().contains("<time_reminder>"))
+                        assertFalse(wire.bodies[fallback.first].toString().contains("<message_sent_at>"))
+                        actor = actor.copy(enableTimeReminder = false); saveActor()
+                    }
                     // A user explicitly moved the Runtime State slot: the default optimization
                     // cannot silently move this combined block back to the leading prefix.
                     store.update { current ->
@@ -252,7 +283,20 @@ class V1253ChatWireJourneyTest {
                     val noTimeReceipt = observed[noTimeSecondIndex]
                     assertEquals("APPENDED",noTimeReceipt.getValue("change").jsonPrimitive.content)
                     assertEquals(observed[noTimeFirstIndex].getValue("currentChars"),noTimeReceipt.getValue("commonChars"))
-                    assertTrue(observed.all { it.getValue("readReported").jsonPrimitive.boolean &&
+                    if (route == "subscription") {
+                        val relation = { row: JsonObject -> row.getValue("relation").jsonPrimitive.content.split('/') }
+                        assertEquals("PREVIOUS_ENDPOINT_ABSENT", relation(cleanReceipts[first.count()])[4])
+                        assertEquals("PREVIOUS_ENDPOINT_PRESENT", relation(noTimeReceipt)[4])
+                        assertEquals("PREVIOUS_ENDPOINT_PRESENT", relation(observed[requireNotNull(clockFollowUpIndex)])[4])
+                        assertTrue(observed.all { relation(it)[5] == "ALL_TURNS" && relation(it)[6] == "0" })
+                        assertTrue(cleanReceipts[0].getValue("readReported").jsonPrimitive.boolean)
+                        assertEquals(0, cleanReceipts[0].getValue("fixtureReadTokens").jsonPrimitive.int)
+                        assertTrue(cleanReceipts[1].getValue("readReported").jsonPrimitive.boolean)
+                        assertEquals(256, cleanReceipts[1].getValue("fixtureReadTokens").jsonPrimitive.int)
+                        assertFalse(cleanReceipts[2].getValue("readReported").jsonPrimitive.boolean)
+                        assertEquals(0, cleanReceipts[2].getValue("fixtureReadTokens").jsonPrimitive.int)
+                        assertTrue(rows[1].toString().contains("encrypted-fixture-1"))
+                    } else assertTrue(observed.all { it.getValue("readReported").jsonPrimitive.boolean &&
                         it.getValue("fixtureReadTokens").jsonPrimitive.int == 0 })
                     evidence[route] = buildJsonObject {
                         put("priorHistoryChars", historyChars)
@@ -273,7 +317,7 @@ class V1253ChatWireJourneyTest {
                                 else -> "OTHER_CONTEXT"
                             })
                         }))
-                        put("cacheMeaning", "Local serialized prefix only; no provider cache observation.")
+                        put("cacheMeaning", "Local serialized prefix and synthetic usage receipts only; no paid provider cache observation.")
                     }
                 } finally {
                     archive.deleteConversation(chat)
@@ -296,6 +340,7 @@ class V1253ChatWireJourneyTest {
 private class ChatWireFixture(private val route: String, private val model: String) {
     val bodies = mutableListOf<JsonObject>()
     var toolBatches = 0
+    var clockNext = false
     private val counter = AtomicInteger()
     val client = OkHttpClient.Builder().dns(Dns { throw UnknownHostException("External DNS forbidden") })
         .addInterceptor { chain ->
@@ -306,12 +351,13 @@ private class ChatWireFixture(private val route: String, private val model: Stri
             val body = Json.parseToJsonElement(buffer.readUtf8()).jsonObject
             val step = counter.incrementAndGet()
             val batch = synchronized(bodies) { bodies.add(body); toolBatches.also { if (it > 0) toolBatches-- } }
-            val calls = if (batch == 2) listOf("catalog", "search") else if (batch == 1) listOf("search") else emptyList()
-            fun arguments(kind: String) = if (kind == "catalog") """{"action":"catalog"}""" else
+            val calls = if (clockNext) { clockNext = false; listOf("clock") }
+                else if (batch == 2) listOf("catalog", "search") else if (batch == 1) listOf("search") else emptyList()
+            fun arguments(kind: String) = if (kind == "clock") "{}" else if (kind == "catalog") """{"action":"catalog"}""" else
                 """{"action":"search","query":"fixture-$step"}"""
             fun function(id: String, kind: String) = buildJsonObject {
                 put("type","function_call"); put("id","item-$id"); put("call_id",id)
-                put("name","infoset_tool_directory"); put("arguments",arguments(kind))
+                put("name",if (kind == "clock") "get_time_info" else "infoset_tool_directory"); put("arguments",arguments(kind))
             }
             val ids = calls.mapIndexed { i, kind -> "call-$step-$i" to kind }
             fun responseRoot() = buildJsonObject {
@@ -323,8 +369,16 @@ private class ChatWireFixture(private val route: String, private val model: Stri
                         }) })
                     }) else ids.forEach { (id, kind) -> add(function(id,kind)) }
                 })
+                if (route == "subscription") {
+                    put("reasoning",buildJsonObject { put("context","all_turns") })
+                    put("input_transformations",buildJsonArray {})
+                }
                 put("usage",buildJsonObject { put("input_tokens",1000); put("output_tokens",20)
-                    put("total_tokens",1020); put("input_tokens_details",buildJsonObject { put("cached_tokens",0) }) })
+                    put("total_tokens",1020)
+                    if (route != "subscription" || step != 3) put("input_tokens_details",buildJsonObject {
+                        put("cached_tokens",if (route == "subscription" && step == 2) 256 else 0)
+                    })
+                })
             }
             val (mime, raw) = when (route) {
                 "deepseek" -> "application/json" to buildJsonObject {
@@ -351,6 +405,15 @@ private class ChatWireFixture(private val route: String, private val model: Stri
                         append("event: $type\ndata: ")
                         append(JsonObject(fields + ("type" to JsonPrimitive(type))))
                         append("\n\n")
+                    }
+                    if (route == "subscription") {
+                        val reasoning = buildJsonObject {
+                            put("type","reasoning"); put("id","reasoning-$step")
+                            put("summary",buildJsonArray {})
+                            put("encrypted_content","encrypted-fixture-$step")
+                        }
+                        event("response.output_item.added",buildJsonObject { put("item",reasoning) })
+                        event("response.output_item.done",buildJsonObject { put("item",reasoning) })
                     }
                     if (calls.isEmpty()) {
                         event("response.output_text.delta", buildJsonObject {

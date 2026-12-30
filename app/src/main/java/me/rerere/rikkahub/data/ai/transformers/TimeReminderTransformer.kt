@@ -6,6 +6,7 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.utils.toLocalDateTime
 import java.time.ZoneId
 import java.time.format.TextStyle
@@ -110,4 +111,15 @@ private fun formatGap(seconds: Long): String {
         seconds < 86400 -> "${seconds / 3600} h"
         else -> "${seconds / 86400} d"
     }
+}
+
+/** A projection only: a stored local wall-clock date describes when this message was
+ * recorded, never the present clock or an inferred historical timezone. Same message
+ * has the exact same metadata when current, after a tool call, and in later history. */
+internal fun List<UIMessage>.withStableSentTimes(): List<UIMessage> = map { message ->
+    if (message.role != MessageRole.USER || message.isSynthetic || message.isContextCheckpoint ||
+        message.developerInstruction || message.parts.isEmpty()) message
+    else message.copy(parts = listOf(UIMessagePart.Text(
+        "<message_sent_at>Recorded local send time: ${message.createdAt}; original timezone not recorded; not current device time.</message_sent_at>"
+    )) + message.parts)
 }
