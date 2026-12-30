@@ -27,6 +27,7 @@ import me.rerere.rikkahub.data.db.dao.UsageRecordDAO
 import me.rerere.rikkahub.data.db.entity.UsageRecordEntity
 import me.rerere.rikkahub.data.runtime.RuntimeBillingSource
 import me.rerere.rikkahub.data.runtime.RuntimeUsageLink
+import me.rerere.rikkahub.data.runtime.MemoryWireDiagnostic
 import java.net.URI
 import kotlin.uuid.Uuid
 import kotlin.time.TimeSource
@@ -68,6 +69,20 @@ data class UsageTag(
     val memoryTask: String? = null,
 )
 
+/** The reusable MEMORY scope follows the actual cache key; unrelated actors/providers/stages
+ * never share a comparison. A missing key is one isolated request, not a guessed prefix.
+ * This is a local tracking key only and is never copied, logged or sent.
+ */
+internal fun memoryWireScope(tag: UsageTag, setting: ProviderSetting, params: TextGenerationParams): String? {
+    if (tag.source != UsageSource.MEMORY) return null
+    val actor = tag.assistantId ?: return null
+    val reuse = params.promptCacheKey?.toString()
+    val single = if (reuse == null) tag.runtimeAttemptId ?: return null else null
+    val scope = listOf(actor.toString(), setting.id.toString(), tag.memoryStage.orEmpty(),
+        reuse ?: "single:$single").joinToString("") { "${it.length}:$it" }
+    return "memory/" + java.util.UUID.nameUUIDFromBytes(scope.toByteArray(Charsets.UTF_8))
+}
+
 /**
  * 把每次模型请求的 usage 写进 usage_record。
  *
@@ -80,10 +95,20 @@ class UsageRecorder(
     private val runtimeFacts: RuntimeUsageLink,
 ) {
     private val wire = WirePrefixTracker()
+    // Keep background work from evicting the chat conversation's bounded history.
+    private val memoryWire = WirePrefixTracker()
     private fun capture(tag: UsageTag, setting: ProviderSetting, params: TextGenerationParams,
-        messages: List<UIMessage>): WirePrefixTracker.Capture? {
-        if (tag.source != UsageSource.CHAT ||
-            setting !is ProviderSetting.ChatGPT && setting !is ProviderSetting.OpenAI) return null
+        messages: List<UIMessage>, isolatedMemoryTransport: Boolean = false): WirePrefixTracker.Capture? {
+        if (setting !is ProviderSetting.ChatGPT && setting !is ProviderSetting.OpenAI) return null
+        if (tag.source == UsageSource.MEMORY) {
+            val scope = memoryWireScope(tag, setting, params) ?: return null
+            // Never provide a debug-buffer attempt ID for private memory work.
+            // Only the HMAC comparison and fixed codes/counts may leave the tracker.
+            return memoryWire.begin(scope, setting.id.toString(), setting is ProviderSetting.ChatGPT,
+                params.promptCacheKey?.toString(), tag.runtimeAttemptId, attemptId = null,
+                isolatedMemorySessionId = params.sessionId.takeIf { isolatedMemoryTransport })
+        }
+        if (tag.source != UsageSource.CHAT) return null
         val conversation = tag.conversationId?.toString() ?: return null
         val turn = messages.lastOrNull {
             it.role == MessageRole.USER && !it.isSynthetic && !it.developerInstruction
@@ -97,6 +122,12 @@ class UsageRecorder(
 
     fun <T : ProviderSetting> wrap(provider: Provider<T>, tag: UsageTag): Provider<T> =
         UsageRecordingProvider(provider, tag)
+
+    internal fun <T : ProviderSetting> wrapMemory(provider: Provider<T>, tag: UsageTag,
+        diagnostic: (MemoryWireDiagnostic?) -> Unit): Provider<T> {
+        require(tag.source == UsageSource.MEMORY)
+        return UsageRecordingProvider(provider, tag, diagnostic)
+    }
 
     /** Use only an actual provider receipt; a missing response must remain unknown in the dispatch budget. */
     internal fun recordObservedUsage(tag: UsageTag, providerSetting: ProviderSetting,
@@ -206,25 +237,32 @@ class UsageRecorder(
     private inner class UsageRecordingProvider<T : ProviderSetting>(
         private val delegate: Provider<T>,
         private val tag: UsageTag,
+        private val memoryDiagnostic: ((MemoryWireDiagnostic?) -> Unit)? = null,
     ) : Provider<T> by delegate {
+        private fun publishMemoryDiagnostic(evidence: WirePrefixEvidence?) =
+            usageDiagnostic { memoryDiagnostic?.invoke(MemoryWireDiagnostic.from(evidence)) }
         override suspend fun generateText(
             providerSetting: T,
             messages: List<UIMessage>,
             params: TextGenerationParams,
         ): TextGenerationResult {
-            val capture = capture(tag, providerSetting, params, messages)
+            publishMemoryDiagnostic(null)
+            val capture = capture(tag, providerSetting, params, messages, isolatedMemoryTransport = memoryDiagnostic != null)
             val started = TimeSource.Monotonic.markNow()
             try {
                 return delegate.generateText(providerSetting, messages, params.copy(wirePrefixCapture = capture)).also { result ->
                     val actual = providerReportedModel(result.model, result.modelEvidenceSource)
                     val contradictory = invalidReportedModel(result.model, result.modelEvidenceSource)
                     val evidence = capture.finish(actual.takeUnless { contradictory })
+                    publishMemoryDiagnostic(evidence)
                     result.usage?.let {
                         record(tag, providerSetting, params, it, started.elapsedNow().inWholeMilliseconds, evidence,
                             actual, contradictory)
                     }
                 }
-            } finally { capture.finish(null) }
+            } finally {
+                capture.finish(null)?.let { publishMemoryDiagnostic(it) }
+            }
         }
 
         override suspend fun streamText(
@@ -237,7 +275,8 @@ class UsageRecorder(
                 var usage: TokenUsage? = null
                 var actual: ProviderReportedModel? = null
                 var contradictory = false
-                val capture = capture(tag, providerSetting, params, messages)
+                publishMemoryDiagnostic(null)
+                val capture = capture(tag, providerSetting, params, messages, isolatedMemoryTransport = memoryDiagnostic != null)
                 val started = TimeSource.Monotonic.markNow()
                 try {
                     delegate.streamText(providerSetting, messages, params.copy(wirePrefixCapture = capture)).collect { chunk ->
@@ -253,6 +292,7 @@ class UsageRecorder(
                     }
                 } finally {
                     val evidence = capture.finish(actual.takeUnless { contradictory })
+                    publishMemoryDiagnostic(evidence)
                     usage?.let { record(tag, providerSetting, params, it, started.elapsedNow().inWholeMilliseconds, evidence,
                         actual, contradictory) }
                 }

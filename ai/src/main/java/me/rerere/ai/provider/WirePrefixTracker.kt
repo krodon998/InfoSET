@@ -63,10 +63,12 @@ class WirePrefixTracker {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean = size > 16
     }
     @Synchronized
-    fun begin(conversation: String, providerId: String, subscription: Boolean, segment: String?, turn: String?, attemptId: String? = null): Capture {
+    fun begin(conversation: String, providerId: String, subscription: Boolean, segment: String?, turn: String?,
+        attemptId: String? = null, isolatedMemorySessionId: String? = null): Capture {
         val ordinal = ++generation
         latest[conversation] = ordinal
-        return Capture(conversation, providerId, subscription, segment, turn, ordinal, history.remove(conversation), attemptId)
+        return Capture(conversation, providerId, subscription, segment, turn, ordinal, history.remove(conversation),
+            attemptId, isolatedMemorySessionId)
     }
 
     /** A receipt always uses its actual successful HTTP request, not the initial auth attempt.
@@ -76,6 +78,7 @@ class WirePrefixTracker {
         private val subscription: Boolean, private val segment: String?, private val turn: String?,
         private val ordinal: Long, private var prior: Snapshot?,
         private val attemptId: String?,
+        private val isolatedMemorySessionId: String?,
     ) {
         private var pending: Snapshot? = null
         private var reasoningContext = "UNREPORTED"
@@ -114,7 +117,7 @@ class WirePrefixTracker {
             pending = null
             if (sent.body == null || sent.body !== accepted.body || sent.method != accepted.method || sent.url != accepted.url)
                 return
-            pending = runCatching { snapshot(body, accepted, provider, subscription, segment, turn) }.getOrNull()
+            pending = runCatching { snapshot(body, accepted, provider, subscription, segment, turn, isolatedMemorySessionId) }.getOrNull()
             if (!protectedPayload) attemptId?.let { id -> runCatching { WireRequestDebugBuffer.observe(conversation, id, accepted) } }
         }
 
@@ -345,7 +348,7 @@ class WirePrefixTracker {
     }
 
     private fun snapshot(body: JsonObject, request: Request, provider: String, subscription: Boolean,
-        segment: String?, turn: String?): Snapshot? {
+        segment: String?, turn: String?, isolatedMemorySessionId: String?): Snapshot? {
         // No reusable evidence for an unauthenticated/unknown account. Fingerprint ALL
         // final request headers (including org/project/custom auth) and exact endpoint.
         // Rotating tokens/headers are conservatively treated as route changes.
@@ -387,10 +390,22 @@ class WirePrefixTracker {
             route == "OPENAI_RESPONSES" -> "API_DEFAULT"
             else -> "UNCONFIRMED_DEFAULT"
         }
+        // Only the app-generated header of an independently dispatched, known
+        // stateless memory request is ignored in the LOCAL comparison. It is
+        // still transmitted. Never ignore arbitrary gateway session/account
+        // headers or infer provider reuse from this comparison.
+        val statelessMemory = isolatedMemorySessionId != null &&
+            request.headers.values("X-Session-ID").singleOrNull() == isolatedMemorySessionId &&
+            body.keys.none { it in setOf("conversation", "previous_response_id", "session_id", "previous_interaction_id") } &&
+            ((route == "OPENAI_RESPONSES" && body["store"] == JsonPrimitive(false) && body["input"] is JsonArray) ||
+                (route == "DEEPSEEK_CHAT" && body["messages"] is JsonArray))
         val routeHash = hash(buildString {
             append(provider.length).append(':').append(provider)
             append(request.url.toString().length).append(':').append(request.url)
-            request.headers.names().filterNot { it.lowercase() in setOf("content-length", "content-type", "host", "accept", "accept-encoding", "connection", "user-agent", "transfer-encoding") }.sorted().forEach { name ->
+            request.headers.names().filterNot {
+                it.lowercase() in setOf("content-length", "content-type", "host", "accept", "accept-encoding", "connection", "user-agent", "transfer-encoding") ||
+                    (statelessMemory && it.equals("X-Session-ID", ignoreCase = true))
+            }.sorted().forEach { name ->
                 // OkHttp's native header names are case-insensitive.
                 append(name.lowercase()).append(':')
                 request.headers.values(name).forEach { append(it.length).append(':').append(it) }

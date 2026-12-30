@@ -7,12 +7,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.repository.GalaxyReviews
@@ -20,6 +23,8 @@ import me.rerere.rikkahub.data.repository.ReviewProgress
 import me.rerere.rikkahub.data.repository.memoryId
 import me.rerere.rikkahub.data.runtime.MemoryMeter
 import me.rerere.rikkahub.data.runtime.scopedReviewUsage
+import me.rerere.rikkahub.data.runtime.scopedReviewRequestDiagnostic
+import me.rerere.rikkahub.data.runtime.reviewChargeKey
 import org.koin.compose.koinInject
 import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 
@@ -59,6 +64,10 @@ internal fun GalaxyReviewUsageReceipt(session: GalaxyReviews, progress: ReviewPr
             catch (_: Exception) { readFailed = true }
         }
         val current = snapshot
+        val clipboard = LocalClipboardManager.current
+        val copyScope = rememberCoroutineScope()
+        val hasDiagnostic = verified == true && !readFailed && current != null &&
+            reviewChargeKey(progress.run)?.let { key -> current.charges.any { it.task == key } } == true
         // Keep the pending-review list layout unchanged on small screens.
         SoftwareAlertDialog(
             onDismissRequest = { expanded = false },
@@ -96,6 +105,29 @@ internal fun GalaxyReviewUsageReceipt(session: GalaxyReviews, progress: ReviewPr
                 }
             },
             confirmButton = { TextButton(onClick = { expanded = false }) { Text("收起") } },
+            dismissButton = {
+                TextButton(enabled = hasDiagnostic, modifier = Modifier.testTag("memory.review.usage.copy-diagnostic"),
+                    onClick = {
+                        copyScope.launch {
+                            try {
+                                val sameRun = withContext(Dispatchers.IO) {
+                                    session.read()?.let { it.run == progress.run && it.fullReview } == true
+                                }
+                                val live = store.settingsFlow.value
+                                val liveActor = live.getAssistantById(session.actor)
+                                if (!sameRun || live.assistantId != session.actor ||
+                                    liveActor == null || liveActor.memoryId != session.library || !liveActor.enableMemory ||
+                                    !liveActor.atomizationModelEnabled || liveActor.isSecretary) return@launch
+                                meter.state.value?.let { latest ->
+                                    scopedReviewRequestDiagnostic(latest, progress.run)?.let { text ->
+                                        clipboard.setText(AnnotatedString(text))
+                                    }
+                                }
+                            } catch (cancel: CancellationException) { throw cancel }
+                            catch (_: Exception) { /* No unverifiable receipt copied. */ }
+                        }
+                    }) { Text("复制请求诊断") }
+            },
         )
     }
 }

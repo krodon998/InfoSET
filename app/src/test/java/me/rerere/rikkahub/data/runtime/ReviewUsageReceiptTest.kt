@@ -74,4 +74,42 @@ class ReviewUsageReceiptTest {
         assertEquals(5L, receipt.hits)
         assertEquals(0.05, receipt.hitRate!!, 0.0)
     }
+    @Test fun wireDiagnosticCopiesOnlyVerifiedRunAndExactReceiptFlags() {
+        val safe = MemoryWireDiagnostic("CROSS_TURN", "DEEPSEEK_CHAT", "DEEPSEEK_AUTOMATIC",
+            commonChars = 1200, priorChars = 2300, currentChars = 2400, firstDifference = "USER_HISTORY",
+            sameTools = true)
+        val first = charge("private-request-id").copy(model = "private-provider/private-model/private-name")
+        val second = charge("other-request", "星系账本")
+        val outside = charge("outside").copy(task = "outside-private-run", input = 1234567, hits = 999999)
+        val state = MemorySpending(charges = listOf(first, second, outside))
+            .finish(first.id, prompt = 2400, output = 100, hits = 1200, reasoning = 2, failed = false,
+                writeTotal = 0, readReported = true, writeReported = false, wireDiagnostic = safe)
+            .finish(second.id, prompt = 100, output = 20, hits = 0, reasoning = 0, failed = false,
+                writeTotal = 40, writes30m = 10, writes12h = 30, readReported = false, writeReported = true)
+        val copied = requireNotNull(scopedReviewRequestDiagnostic(state, run))
+        assertTrue(copied.contains("Cache read: 1200；Cache write: 未报告"))
+        assertTrue(copied.contains("Cache read: 未报告；Cache write: 40"))
+        assertTrue(copied.contains("30m 写入：10；12h 写入：30"))
+        assertTrue(copied.contains("DEEPSEEK_CHAT/DEEPSEEK_AUTOMATIC/CROSS_TURN"))
+        assertTrue(copied.contains("相同字符/前次/本次：1200/2300/2400"))
+        listOf(first.id, first.model, run, task, outside.id, outside.task, "1234567", "999999").forEach {
+            assertFalse("No foreign or internal identifiers in copy", copied.contains(it))
+        }
+        assertNull(scopedReviewRequestDiagnostic(state, "not-a-run"))
+        assertEquals(false, state.charges.first().cacheWriteReported)
+    }
+
+    @Test fun restoredArbitraryDiagnosticCodesNeverLeakIntoCopy() {
+        val malicious = MemoryWireDiagnostic("private-body", "private-url", "private-cache-key",
+            commonChars = -4, currentChars = Int.MAX_VALUE, firstDifference = "private-source",
+            boundary = "private-conversation")
+        val row = charge("hidden-id", "private-stage").copy(wireDiagnostic = malicious,
+            serviceTier = "private-tier", model = "private-model")
+        val copied = requireNotNull(memoryRequestDiagnostics(listOf(row)))
+        assertFalse(copied.contains("private-"))
+        assertTrue(copied.contains("UNKNOWN/UNKNOWN/UNKNOWN"))
+        assertTrue(copied.contains("Cache read: 未报告"))
+        assertTrue(copied.contains("Cache write: 未报告"))
+    }
+
 }
