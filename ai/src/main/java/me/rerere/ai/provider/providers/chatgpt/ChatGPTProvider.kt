@@ -14,6 +14,9 @@ import kotlinx.serialization.json.longOrNull
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.AccountCredentialProvider
 import me.rerere.ai.provider.CustomHeader
+import me.rerere.ai.provider.providers.openai.ResponsesOpaqueScope
+import me.rerere.ai.provider.providers.openai.responsesOpaqueScope
+import me.rerere.ai.util.mergeCustomHeaders
 import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
@@ -150,6 +153,8 @@ class ChatGPTProvider(
         customHeaders: List<CustomHeader> = emptyList(),
     ) = configureAccountAuth(credentials, setting, customHeaders) { credential ->
         check(credential.accessToken.isNotBlank()) { "ChatGPT credential is unavailable" }
+        tag(ResponsesOpaqueScope::class.java, responsesOpaqueScope("chatgpt:$OPENAI_API_BASE_URL/responses", setting.id.toString(),
+            credential.accountId?.takeIf(String::isNotBlank) ?: credential.email?.takeIf(String::isNotBlank), setting.mergeCustomHeaders(customHeaders)))
     }
 }
 

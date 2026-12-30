@@ -5,7 +5,7 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
-import me.rerere.ai.provider.effectivePricing
+import me.rerere.ai.provider.officialApiPricing
 import me.rerere.ai.provider.providers.openai.isOfficialOpenAI
 import me.rerere.ai.provider.providers.openai.supportsOfficialFlex
 import me.rerere.ai.provider.providers.openai.supportsExplicitResponseCache
@@ -84,7 +84,7 @@ internal data class MemoryCostPolicy(
                 supportsExplicitResponseCache(params.model.modelId)
             val tier = params.model.officialProcessingTier?.wire ?: params.customBody.lastOrNull { it.key == "service_tier" }
                 ?.value?.let { (it as? JsonPrimitive)?.contentOrNull }
-            val rates = params.model.effectivePricing()
+            val rates = if (official) params.model.officialApiPricing() else params.model.pricing
             val reasoningPrice = rates.reasoningPerMillion
             val outputPrice = rates.outputPerMillion
             val reasoning = if (reasoningPrice != null && outputPrice != null && outputPrice > 0)
