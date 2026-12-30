@@ -1878,7 +1878,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                             val atom = proposal.atom
                             val id = atom.id
                             val canSelect = !busy && locallyActionable(original)
-                            val toggleCandidate = {
+                            val toggleCandidate: () -> Unit = {
                                 if (original.unverifiedSynthesis) {
                                     if (unverifiedSynthesisReady(original, proposal)) chosen = if (id in chosen) emptySet() else setOf(id)
                                 } else {
