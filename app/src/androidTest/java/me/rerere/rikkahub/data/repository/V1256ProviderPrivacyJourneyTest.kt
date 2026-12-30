@@ -163,7 +163,13 @@ class V1256ProviderPrivacyJourneyTest {
                                 assertEquals(JsonPrimitive("30m"),wire.bodies.last()["prompt_cache_options"]?.jsonObject?.get("ttl"))
                             }else assertTrue(wire.bodies.all{"prompt_cache_options" !in it})
                         }else assertTrue(wire.bodies.all{"service_tier" !in it&&"prompt_cache_options" !in it})
-                        assertEquals(0,Logging.getRequestLogs().size)
+                        val logs=Logging.getRequestLogs()
+                        val origins=logs.map { log ->
+                            val uri=android.net.Uri.parse(log.url)
+                            "$route ${log.method} host=${uri.host} pathClass=${if(uri.path in setOf("/v1/responses","/v1/chat/completions")) uri.path else "other"} status=${log.responseCode} " +
+                                "fixtureBody=${log.requestBody?.contains("Synthetic") == true || log.requestBody?.contains("synthetic") == true}"
+                        }
+                        assertEquals("unexpected request log origins: $origins",0,logs.size)
                     } else {
                         assertTrue(wire.bodies.all{"store" !in it&&"service_tier" !in it&&"prompt_cache_options" !in it})
                         api.generateText(provider,input,requestedStore)
