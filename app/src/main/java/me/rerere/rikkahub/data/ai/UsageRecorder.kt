@@ -89,7 +89,7 @@ class UsageRecorder(
             it.role == MessageRole.USER && !it.isSynthetic && !it.developerInstruction
         }?.id?.toString()
         return wire.begin(conversation, setting.id.toString(),
-            setting is ProviderSetting.ChatGPT, params.contextSegmentId, turn)
+            setting is ProviderSetting.ChatGPT, params.contextSegmentId, turn, tag.runtimeAttemptId)
     }
 
     private fun WirePrefixTracker.Capture?.finish(actual: ProviderReportedModel?): WirePrefixEvidence? =
@@ -159,7 +159,9 @@ class UsageRecorder(
             // Versioned fixed codes in the existing diagnostic TEXT column (no schema migration).
             // Older rows retain their original projection-only relation codes.
             prefixRelation = prefix?.let { "WIRE/" + it.relation + "/" + it.route + "/" + it.cacheMode +
-                "/" + it.eligibleBoundary + "/" + it.reasoningContext + "/" + (it.prefixMismatchCount?.toString() ?: "UNKNOWN") },
+                "/" + it.eligibleBoundary + "/" + it.reasoningContext + "/" + (it.prefixMismatchCount?.toString() ?: "UNKNOWN") +
+                "/" + (it.commonInputItems ?: -1) + "/" + (it.previousInputItems ?: -1) +
+                "/" + (it.currentInputItems ?: -1) + "/" + (it.firstChangedInputKind ?: "UNKNOWN") },
             prefixSameSegment = prefix?.sameSegment,
             prefixCommonChars = prefix?.commonTextChars,
             prefixPreviousChars = prefix?.previousTextChars,

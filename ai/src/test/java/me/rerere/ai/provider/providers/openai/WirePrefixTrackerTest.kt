@@ -45,6 +45,44 @@ class WirePrefixTrackerTest {
         return requireNotNull(capture.complete(model))
     }
 
+    @Test fun requestCaptureUsesAcceptedBytesOnlyWhenOptedInAndKeepsCorrectAttempt() {
+        val conversation = "capture-test"
+        val other = "other-conversation"
+        val uri = "https://api.openai.com/v1/responses"
+        val raw = """{"input":[{"role":"user","content":"fixture"}],"api_key":"secret-fixture","prompt_cache_key":"session-fixture"}"""
+        val body = Json.parseToJsonElement(raw).jsonObject
+        val req = Request.Builder().url(uri).header("Authorization", "Bearer synthetic-only")
+            .post(raw.toRequestBody("application/json".toMediaType())).build()
+        val capture0 = tracker.begin(conversation, "fixture", true, "seg", "turn", "old")
+        capture0.observe(body, req, req); capture0.complete("gpt-6.3-astra")
+        assertNull(WireRequestDebugBuffer.get(conversation, "old"))
+        WireRequestDebugBuffer.enable(conversation)
+        try {
+            val a = tracker.begin(conversation, "fixture", true, "seg", "turn", "one")
+            a.observe(body, req, req); a.complete("gpt-6.3-astra")
+            val one = requireNotNull(WireRequestDebugBuffer.get(conversation, "one"))
+            assertTrue(one.redacted)
+            assertTrue(one.body.contains("fixture"))
+            assertFalse(one.body.contains("secret-fixture"))
+            assertFalse(one.body.contains("session-fixture"))
+            assertFalse(one.body.contains("synthetic-only"))
+            val raw2 = """{ "input": [{"role":"user","content":"different"}] }"""
+            val req2 = req.newBuilder().post(raw2.toRequestBody("application/json".toMediaType())).build()
+            val b = tracker.begin(conversation, "fixture", true, "seg", "turn", "two")
+            b.observe(Json.parseToJsonElement(raw2).jsonObject, req2, req2); b.complete("gpt-6.3-astra")
+            assertEquals(raw2, WireRequestDebugBuffer.get(conversation, "two")?.body)
+            assertEquals(one, WireRequestDebugBuffer.get(conversation, "one"))
+            val c = tracker.begin(conversation, "fixture", true, "seg", "turn", "protected")
+            c.observe(body, req, req, protectedPayload = true); c.complete("gpt-6.3-astra")
+            assertNull(WireRequestDebugBuffer.get(conversation, "protected"))
+            val d = tracker.begin(conversation, "fixture", true, "seg", "turn", "rewritten")
+            d.observe(body, req, req2); d.complete("gpt-6.3-astra")
+            assertNull(WireRequestDebugBuffer.get(conversation, "rewritten"))
+            assertNull(WireRequestDebugBuffer.get(other, "one"))
+        } finally { WireRequestDebugBuffer.stop(conversation) }
+        assertNull(WireRequestDebugBuffer.get(conversation, "one"))
+    }
+
     @Test fun realDsSerializerShowsDynamicTailVersusAppendOnlyAcrossThreeTurns() {
         val fixed = listOf(identity) + previous
         fun runtime(clock: String) = UIMessage.user("<runtime_state>$clock</runtime_state>").copy(isSynthetic = true)
@@ -164,6 +202,9 @@ class WirePrefixTrackerTest {
         val c = observe(tracker, "endpoint", wire(first + assistantWithTools("opaque-fixture-two")), current, url, signIn = true)
         assertEquals("PREVIOUS_ENDPOINT_ABSENT", c.eligibleBoundary)
         assertEquals("LIMIT_REACHED", c.changeKind)
+        assertEquals("REASONING", c.firstChangedInputKind)
+        assertTrue(c.commonInputItems!! > 300)
+        assertTrue(c.previousInputItems!! > c.commonInputItems!!)
         assertFalse(c.toString().contains("opaque-fixture"))
         val changedRuntime = listOf(identity) + longHistory + runtime("minute1") + current + tool
         val d = observe(tracker, "endpoint", wire(changedRuntime), current, url, signIn = true)

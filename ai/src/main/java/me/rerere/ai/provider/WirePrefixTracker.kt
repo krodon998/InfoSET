@@ -30,18 +30,24 @@ data class WirePrefixEvidence(
     val eligibleBoundary: String = "UNOBSERVED",
     val reasoningContext: String = "UNREPORTED",
     val prefixMismatchCount: Int? = null,
+    val commonInputItems: Int? = null,
+    val previousInputItems: Int? = null,
+    val currentInputItems: Int? = null,
+    val firstChangedInputKind: String? = null,
 )
 
 class WirePrefixTracker {
     private val secret = ByteArray(32).also(SecureRandom()::nextBytes)
     internal data class UnitDigest(val hash: ByteArray, val length: Int, val kind: String)
     internal data class EligibleEndpoint(val digest: ByteArray, val initialDeveloper: Boolean)
+    internal data class ExactInputItem(val digest: ByteArray, val kind: String)
     internal data class Snapshot(
         val routeHash: ByteArray, val requestModel: ByteArray, val actualModel: String,
         val segment: String?, val turn: String?, val units: List<UnitDigest>,
         val tools: ByteArray?, val options: ByteArray, val chars: Int, val limited: Boolean,
         val route: String, val mode: String,
         val eligibleEndpoints: List<EligibleEndpoint>?,
+        val exactInputs: List<ExactInputItem>?,
     )
     private val history = object : LinkedHashMap<String, Snapshot>(16, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Snapshot>?): Boolean = size > 16
@@ -52,10 +58,10 @@ class WirePrefixTracker {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean = size > 16
     }
     @Synchronized
-    fun begin(conversation: String, providerId: String, subscription: Boolean, segment: String?, turn: String?): Capture {
+    fun begin(conversation: String, providerId: String, subscription: Boolean, segment: String?, turn: String?, attemptId: String? = null): Capture {
         val ordinal = ++generation
         latest[conversation] = ordinal
-        return Capture(conversation, providerId, subscription, segment, turn, ordinal, history.remove(conversation))
+        return Capture(conversation, providerId, subscription, segment, turn, ordinal, history.remove(conversation), attemptId)
     }
 
     /** A receipt always uses its actual successful HTTP request, not the initial auth attempt.
@@ -64,6 +70,7 @@ class WirePrefixTracker {
         private val conversation: String, private val provider: String,
         private val subscription: Boolean, private val segment: String?, private val turn: String?,
         private val ordinal: Long, private var prior: Snapshot?,
+        private val attemptId: String?,
     ) {
         private var pending: Snapshot? = null
         private var reasoningContext = "UNREPORTED"
@@ -85,11 +92,12 @@ class WirePrefixTracker {
             }
         }
         @Synchronized
-        fun observe(body: JsonObject, sent: Request, accepted: Request) {
+        fun observe(body: JsonObject, sent: Request, accepted: Request, protectedPayload: Boolean = false) {
             pending = null
             if (sent.body == null || sent.body !== accepted.body || sent.method != accepted.method || sent.url != accepted.url)
                 return
             pending = runCatching { snapshot(body, accepted, provider, subscription, segment, turn) }.getOrNull()
+            if (!protectedPayload && attemptId != null) runCatching { WireRequestDebugBuffer.observe(conversation, attemptId, accepted) }
         }
 
         @Synchronized
@@ -146,9 +154,21 @@ class WirePrefixTracker {
         }
         val eligible = compareEligibleEndpoints(previous.eligibleEndpoints, next.eligibleEndpoints,
             previous.options.contentEquals(next.options) && sameTools == true)
+        val oldItems = previous.exactInputs
+        val newItems = next.exactInputs
+        val commonItems = if (oldItems == null || newItems == null) null else
+            oldItems.zip(newItems).takeWhile { (a, b) -> a.digest.contentEquals(b.digest) }.size
+        val changedKind = if (commonItems == null || oldItems == null || newItems == null) null else when {
+            commonItems < minOf(oldItems.size, newItems.size) -> newItems[commonItems].kind
+            commonItems == oldItems.size && commonItems < newItems.size -> "APPENDED"
+            commonItems == newItems.size && commonItems < oldItems.size -> "REMOVED_SUFFIX"
+            else -> "IDENTICAL"
+        }
         return WirePrefixEvidence(relation, next.route, next.mode,
             previous.segment?.let { old -> next.segment?.let { old == it } }, chars, previous.chars, next.chars,
-            change, sameTools, previous.limited || next.limited, eligible)
+            change, sameTools, previous.limited || next.limited, eligible,
+            commonInputItems = commonItems, previousInputItems = oldItems?.size,
+            currentInputItems = newItems?.size, firstChangedInputKind = changedKind)
     }
 
     /** All complete known implicit endpoints, independent of the legacy character sampler.
@@ -199,6 +219,30 @@ class WirePrefixTracker {
         if (current[index].initialDeveloper || index >= (current.size - 21).coerceAtLeast(0))
             return "PREVIOUS_ENDPOINT_PRESENT"
         return "PREVIOUS_ENDPOINT_OLDER"
+    }
+
+    private fun exactInputItems(body: JsonObject, hash: (String) -> ByteArray): List<ExactInputItem>? {
+        val input = (body["input"] ?: body["messages"]) as? JsonArray ?: return null
+        if (input.size > 8192) return null
+        var size = 0L
+        return input.map { item ->
+            if (item !is JsonObject) return null
+            val rendered = item.toString()
+            size += rendered.toByteArray(Charsets.UTF_8).size
+            if (size > 16L * 1024 * 1024) return null
+            val kind = when ((item["type"] as? JsonPrimitive)?.contentOrNull) {
+                "reasoning" -> "REASONING"
+                "function_call", "function_call_output" -> "TOOL_HISTORY"
+                else -> when ((item["role"] as? JsonPrimitive)?.contentOrNull) {
+                    "developer", "system" -> "SYSTEM"
+                    "user" -> "USER_HISTORY"
+                    "assistant" -> "ASSISTANT_HISTORY"
+                    "tool" -> "TOOL_HISTORY"
+                    else -> "OTHER"
+                }
+            }
+            ExactInputItem(hash(rendered), kind)
+        }
     }
 
     private fun snapshot(body: JsonObject, request: Request, provider: String, subscription: Boolean,
@@ -330,6 +374,6 @@ class WirePrefixTracker {
         val model = (body["model"] as? JsonPrimitive)?.contentOrNull ?: return null
         return Snapshot(routeHash, hash(model), "", segment, turn, units, chars = chars, tools = tools,
             options = hash(options.toString()), limited = limited || tools == null, route = route, mode = mode,
-            eligibleEndpoints = eligibleEndpoints(body, route))
+            eligibleEndpoints = eligibleEndpoints(body, route), exactInputs = exactInputItems(body, ::hash))
     }
 }

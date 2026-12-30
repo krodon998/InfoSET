@@ -11,6 +11,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
 import me.rerere.ai.agent.*
+import me.rerere.ai.provider.WireRequestDebugBuffer
 import me.rerere.ai.provider.*
 import me.rerere.ai.provider.providers.chatgpt.ChatGPTProvider
 import me.rerere.ai.provider.providers.openai.OpenAIProvider
@@ -101,6 +102,7 @@ class V1253ChatWireJourneyTest {
                 assertTrue("real persisted history ~40K characters", historyChars in 35_000..50_000)
                 var chat = Conversation.ofId(Uuid.random(), assistantId = actor.id)
                     .updateCurrentMessages(priorHistory)
+                WireRequestDebugBuffer.enable(chat.id.toString())
                 suspend fun request(cue: String, tools: Boolean = false, revokeBeforeDispatch: Boolean = false,
                                     revokeDuringTools: Boolean = false, clock: Boolean = false): IntRange {
                     val first = wire.bodies.size
@@ -142,6 +144,19 @@ class V1253ChatWireJourneyTest {
                     }
                     chat = chat.updateCurrentMessages(chat.currentMessages + result.message)
                     archive.updateConversation(chat)
+                    val attemptIds = k.get<AppDatabase>().openHelper.readableDatabase.query(
+                        "SELECT id FROM runtime_model_attempt_fact WHERE conversation_id = ? ORDER BY started_at, sequence, rowid",
+                        arrayOf(chat.id.toString())
+                    ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getString(0)) } }
+                    assertEquals(wire.bodies.size, attemptIds.size)
+                    for (index in first until wire.bodies.size) {
+                        val captured = requireNotNull(WireRequestDebugBuffer.get(chat.id.toString(), attemptIds[index]))
+                        val copied = Json.parseToJsonElement(captured.body).jsonObject
+                        val field = if (route == "deepseek") "messages" else "input"
+                        assertEquals(wire.bodies[index].getValue(field).jsonArray.size, copied.getValue(field).jsonArray.size)
+                        assertTrue(copied.getValue(field).toString().contains(cue.take(30)))
+                        assertFalse(captured.body.contains("synthetic-only"))
+                    }
                     return first until wire.bodies.size
                 }
                 try {
@@ -320,6 +335,7 @@ class V1253ChatWireJourneyTest {
                         put("cacheMeaning", "Local serialized prefix and synthetic usage receipts only; no paid provider cache observation.")
                     }
                 } finally {
+                    WireRequestDebugBuffer.stop(chat.id.toString())
                     archive.deleteConversation(chat)
                     files.deleteFilesOfAssistant(actor.memoryId)
                     wire.client.dispatcher.executorService.shutdown()
