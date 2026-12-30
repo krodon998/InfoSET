@@ -1031,14 +1031,42 @@ class ChatTimelineJourneyTest {
                 phase("visit $visit Room invalidated, awaiting idle")
                 compose.waitForIdle()
                 phase("visit $visit idle; backing out")
-                // Return through base → settings → workbench → memory map, then
-                // use the same narration dock entry a user would use.
-                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-                awaitNode(baseSettings)
-                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-                awaitNode(settingsFolder)
-                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                // On an actual device NavDisplay singleTop can pop a nested memory
+                // setting straight to its workbench root, not the intermediate
+                // folder. The old test waited forever for an invisible route.
+                // Use a real system Back on the first visit, and the same toolbar
+                // a user would tap on subsequent visits. Follow the actual visible
+                // route; never manufacture a page or jump directly to chat.
+                val back = hasTestTag("memory.management.back")
+                fun onPage(tag: SemanticsMatcher) =
+                    compose.onAllNodes(tag).fetchSemanticsNodes().isNotEmpty()
+                fun returnOne() {
+                    awaitNode(back)
+                    compose.onNode(back).assertIsDisplayed().performClick()
+                }
+                if (visit == 1) {
+                    InstrumentationRegistry.getInstrumentation().uiAutomation
+                        .executeShellCommand("input keyevent 4").use { descriptor ->
+                            android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor).readBytes()
+                        }
+                    phase("visit $visit actual system Back dispatched")
+                } else {
+                    returnOne()
+                    phase("visit $visit toolbar Back dispatched")
+                }
+                awaitNode(baseSettings or settingsFolder or settings)
+                if (onPage(baseSettings)) {
+                    phase("visit $visit returned to intermediate settings")
+                    returnOne()
+                    awaitNode(settingsFolder or settings)
+                }
+                if (onPage(settingsFolder)) {
+                    phase("visit $visit returned to workbench root")
+                    returnOne()
+                }
                 awaitNode(settings)
+                compose.onNode(settings).assertIsDisplayed()
+                phase("visit $visit returned to actual memory map")
                 awaitNode(narration)
                 compose.onNode(narration).performClick()
                 compose.onNode(narration).assertIsSelected()
