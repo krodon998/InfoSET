@@ -262,8 +262,9 @@ internal fun List<MemoryAtom>.memoryPages(): List<List<MemoryAtom>> = buildList 
  * and dream pages retain their established material boundaries and semantics. */
 internal fun List<MemoryAtom>.driftBatchPlan(
     models: List<me.rerere.ai.provider.Model>, fixedInputTokens: Int = 12_000,
+    inputBudget: Int? = null,
 ): DriftBatchPlan<MemoryAtom> = planDriftBatches(
-    this, DriftBatchLimits.fromModels(models.map { it.contextLength to it.maxOutputTokens }, fixedInputTokens),
+    this, DriftBatchLimits.fromModels(models.map { it.contextLength to it.maxOutputTokens }, fixedInputTokens, inputBudget),
 ) { atom ->
     // Match the bounded projection in MemoryConsolidator; add conservative space
     // for membership, time provenance, delimiters, and IDs in assignment arguments.
@@ -279,7 +280,5 @@ internal fun List<MemoryAtom>.driftBatchPlan(
         // headroom per row. The planner separately reserves fixed reasoning overhead.
         outputTokens = 96,
         receiptTokens = 96 + ids,
-        legacyMaterial = minOf(900, atom.statement.length) +
-            minOf(MAX_ATOM_EVIDENCE, atom.sourceExcerpt.orEmpty().length) + 640,
     )
 }

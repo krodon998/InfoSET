@@ -118,6 +118,13 @@ data class MemoryConsolidationStatus(
 data class ReviewLedgerOutcome(val complete: Boolean, val globalDeferred: Boolean = false)
 
 /** 调度器依赖的整理能力，由 [MemoryConsolidator] 实现 */
+/** The night worker checkpoints each dispatched page and its exact local dispositions.
+ * No prompt contents or source permissions are carried through these callbacks. */
+class NightDriftHooks(
+    val beforePage: suspend (Set<String>, String) -> Unit,
+    val pageConfirmed: suspend (Set<String>, Set<String>) -> Unit,
+)
+
 interface MemoryConsolidationWorker {
     suspend fun publishReviewStep(memoryId: String, actor: Uuid, galaxyId: String): Boolean =
         error("未配置星系上交")
@@ -144,6 +151,8 @@ interface MemoryConsolidationWorker {
     suspend fun organizeLedgerDelta(memoryId: String, selected: Set<String>, owner: Uuid): MemoryConsolidationRun? =
         organizeSelection(memoryId, selected, owner)
     suspend fun organizeDrifters(memoryId: String, requestedBy: Uuid? = null): MemoryConsolidationRun? = error("未配置星系整理")
+    suspend fun organizeNightDrifters(memoryId: String, selected: Set<String>, owner: Uuid,
+        hooks: NightDriftHooks): MemoryConsolidationRun? = error("未配置夜梦漂流整理")
 
     /** [conversation] 里还没整理的轮次；助手没开记忆或没有新的轮次时返回 null，没开自动整理也照样返回 */
     suspend fun pendingOf(conversation: Conversation): PendingMemoryConversation?
@@ -235,6 +244,13 @@ class MemoryConsolidationScheduler(
                 updateStatus(memoryId) { it.copy(active = null) }
             }
         } }
+
+    internal suspend fun afterNightDrifters(memoryId: String, selection: Set<String>, owner: Uuid,
+        hooks: NightDriftHooks): MemoryConsolidationRun? {
+        if (selection.isEmpty()) return null
+        return run(memoryId, manual = false, driftOnly = true, selection = selection, owner = owner,
+            nightDrift = hooks)
+    }
 
     internal suspend fun afterAtomBatch(memoryId: String, selection: Set<String>, owner: Uuid): MemoryConsolidationRun? {
         if (selection.isEmpty()) return null
@@ -458,6 +474,7 @@ class MemoryConsolidationScheduler(
         driftOnly: Boolean = false,
         selection: Set<String>? = null,
         owner: Uuid? = null,
+        nightDrift: NightDriftHooks? = null,
     ): MemoryConsolidationRun? = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity { synchronized(lock) { runLocks.getOrPut(memoryId) { Mutex() } }.withLock {
         // 失败后不自动重试，免得模型一直出错时每次切走应用、离开对话都再调用一遍；
         // 待整理的内容留着，等下一轮对话结束或用户手动触发
@@ -482,7 +499,7 @@ class MemoryConsolidationScheduler(
                     // A stage may refine GENERAL into DREAM, but never reclassify explicit drift/review work.
                     updateStatus(memoryId) { state -> state.copy(active = progress) }
                 }) { runOnce(memoryId, if (driftOnly || selection != null) emptySet() else pendingOf(memoryId, manual).keys,
-                    fullReview, driftOnly, selection, owner) }
+                    fullReview, driftOnly, selection, owner, nightDrift) }
                 reviewed = true
                 if (pass != null) run = run?.let { it + pass } ?: pass
                 if (selection != null || driftOnly || pass?.error != null) break
@@ -516,10 +533,12 @@ class MemoryConsolidationScheduler(
         driftOnly: Boolean,
         selection: Set<String>?,
         owner: Uuid?,
+        nightDrift: NightDriftHooks?,
     ): MemoryConsolidationRun? {
         val started = TimeSource.Monotonic.markNow()
         val result = try {
             when {
+                nightDrift != null -> worker.organizeNightDrifters(memoryId, requireNotNull(selection), requireNotNull(owner), nightDrift)
                 selection != null && !driftOnly -> worker.organizeCycle(memoryId, selection, requireNotNull(owner))
                 selection != null -> worker.organizeSelection(memoryId, selection, owner)
                 driftOnly -> worker.organizeDrifters(memoryId, owner)

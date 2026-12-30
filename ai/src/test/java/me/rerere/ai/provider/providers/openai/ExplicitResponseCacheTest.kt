@@ -7,8 +7,13 @@ import me.rerere.ai.provider.ModelPricing
 import me.rerere.ai.provider.CustomBody
 import me.rerere.ai.ui.estimatedCostMicros
 import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.ui.OpenAIReasoningMetadata
+import me.rerere.ai.ui.toMetadata
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.ui.PromptCacheDirective
+import me.rerere.ai.ui.ToolApprovalState
+import kotlin.time.Instant
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import okhttp3.OkHttpClient
@@ -95,6 +100,96 @@ class ExplicitResponseCacheTest {
             buildJsonObject { put("ttl", "12h") })))
         val unsupported = api.buildRequestBody(ResponseProviderCapabilities(), messages, modelConfigured, false, false)
         assertFalse("prompt_cache_options" in unsupported)
+    }
+
+    @Test fun genericDirectivesInheritActualOfficialDefaultAndExplicitOverride() {
+        val provider = ProviderSetting.OpenAI(baseUrl = "https://api.openai.com/v1", useResponseApi = true)
+        val model = Model(modelId = "gpt-5.6-sol")
+        val rows = listOf(
+            msg(MessageRole.SYSTEM, "stable identity ".repeat(600), PromptCacheDirective.INHERIT_REQUEST_TTL),
+            msg(MessageRole.USER, "stable raw history ".repeat(400), PromptCacheDirective.INHERIT_REQUEST_TTL),
+            msg(MessageRole.USER, "unwritten current", PromptCacheDirective.NO_BREAKPOINT))
+        fun body(model: Model) = api.buildRequestBody(ResponseProviderCapabilities(), rows,
+            TextGenerationParams(model).forOfficialProcessing(provider), false, true)
+        fun markers(b: JsonObject) = b.getValue("input").jsonArray.flatMap { row ->
+            (row.jsonObject["content"] as? JsonArray).orEmpty().mapNotNull { it.jsonObject["prompt_cache_breakpoint"] }
+        }.map { it.jsonObject.getValue("ttl").jsonPrimitive.content }
+        val long = body(model)
+        assertEquals("12h", long.getValue("prompt_cache_options").jsonObject.getValue("ttl").jsonPrimitive.content)
+        assertEquals(listOf("12h", "12h"), markers(long))
+        val short = body(model.withOfficialCacheTtl(OfficialOpenAICacheTtl.SHORT))
+        assertEquals("30m", short.getValue("prompt_cache_options").jsonObject.getValue("ttl").jsonPrimitive.content)
+        assertEquals(listOf("30m", "30m"), markers(short))
+        assertFalse(long.getValue("input").jsonArray.last().toString().contains("prompt_cache_breakpoint"))
+    }
+
+    @Test fun rollingExplicitEndpointsKeepPriorLookupAndPassOnlyCompletedHistoricalReasoning() {
+        val provider = ProviderSetting.OpenAI(baseUrl = "https://api.openai.com/v1", useResponseApi = true)
+        val p = TextGenerationParams(model = Model(modelId = "gpt-5.6-sol")).forOfficialProcessing(provider)
+        val inherited = PromptCacheDirective.INHERIT_REQUEST_TTL
+        val identity = msg(MessageRole.SYSTEM, "fixed identity ".repeat(700), inherited)
+        val user1 = msg(MessageRole.USER, "earlier question", inherited)
+        val user2 = msg(MessageRole.USER, "later historical question", inherited)
+        val answer = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(
+            UIMessagePart.Reasoning(reasoning = "", metadata = OpenAIReasoningMetadata(
+                reasoningId = "rs_fixture", encryptedContent = "encrypted-synthetic").toMetadata()),
+            UIMessagePart.Text("earlier answer", promptCacheDirective = inherited)))
+        val current = msg(MessageRole.USER, "unwritten current", PromptCacheDirective.NO_BREAKPOINT)
+        fun wire(rows: List<UIMessage>) = api.buildRequestBody(ResponseProviderCapabilities(), rows, p, false, true)
+        fun endpoints(b: JsonObject) = b.getValue("input").jsonArray.flatMap { row ->
+            (row.jsonObject["content"] as? JsonArray).orEmpty().mapNotNull {
+                if ("prompt_cache_breakpoint" in it.jsonObject) it.jsonObject["text"]?.jsonPrimitive?.content else null
+            }
+        }
+        val a = wire(listOf(identity, user1, answer, current))
+        val b = wire(listOf(identity, user1, answer, user2, current))
+        assertTrue(b.toString().contains("encrypted-synthetic"))
+        assertTrue(endpoints(b).containsAll(endpoints(a)))
+        assertTrue(endpoints(b).contains("later historical question"))
+        assertFalse(endpoints(b).contains("unwritten current"))
+        val live = answer.copy(parts = listOf((answer.parts.first() as UIMessagePart.Reasoning).copy(finishedAt = null), answer.parts.last()))
+        assertFalse(endpoints(wire(listOf(identity, user1, live, user2, current))).contains("later historical question"))
+        val noCache = answer.copy(parts = listOf(answer.parts.first(), UIMessagePart.Text("private boundary", promptCacheDirective = PromptCacheDirective.NO_BREAKPOINT)))
+        assertFalse(endpoints(wire(listOf(identity, user1, noCache, user2, current))).contains("later historical question"))
+        val longHistory = listOf(identity) + (1..10).map { msg(MessageRole.USER, "history $it", inherited) } + current
+        val markers = endpoints(wire(longHistory))
+        assertEquals(4, markers.size)
+        assertTrue(markers.contains("history 9") && markers.contains("history 10"))
+    }
+
+    @Test fun completedHistoricalToolsOnlyPassThroughToLaterAuthorizedUserMarker() {
+        val directive = PromptCacheDirective.TTL_12H
+        val identity = msg(MessageRole.SYSTEM, "stable identity ".repeat(700), directive)
+        val question = msg(MessageRole.USER, "original user", directive)
+        val later = msg(MessageRole.USER, "following historical user", directive)
+        val current = msg(MessageRole.USER, "current", PromptCacheDirective.NO_BREAKPOINT)
+        val now = Instant.parse("2026-01-01T00:00:00Z")
+        val actual = UIMessagePart.Tool("call_fixture", "read_fixture", "{}", listOf(UIMessagePart.Text("stable result")),
+            ToolApprovalState.Approved, startedAt = now, finishedAt = now, promptCacheDirective = directive)
+        fun wire(tool: UIMessagePart.Tool, synthetic: Boolean = false) = api.buildRequestBody(
+            ResponseProviderCapabilities(), listOf(identity, question, UIMessage(role = MessageRole.ASSISTANT,
+                parts = listOf(tool, UIMessagePart.Text("complete answer", promptCacheDirective = directive)),
+                isSynthetic = synthetic), later, current), params, false, true).getValue("input").jsonArray
+        fun hasLater(rows: JsonArray) = rows.any { "following historical user" in it.toString() &&
+            "prompt_cache_breakpoint" in it.toString() }
+        val allowed = wire(actual)
+        assertTrue(hasLater(allowed))
+        assertTrue(allowed.any { it.jsonObject["type"] == JsonPrimitive("function_call_output") &&
+            it.jsonObject["output"] == JsonPrimitive("stable result") })
+        assertFalse(allowed.filter { it.jsonObject["type"] in setOf(JsonPrimitive("function_call"), JsonPrimitive("function_call_output")) }
+            .any { "prompt_cache_breakpoint" in it.toString() })
+        for (bad in listOf(actual.copy(promptCacheDirective = null), actual.copy(promptCacheDirective = PromptCacheDirective.NO_BREAKPOINT),
+            actual.copy(finishedAt = null), actual.copy(output = emptyList()), actual.copy(approvalState = ToolApprovalState.Pending),
+            actual.copy(approvalState = ToolApprovalState.Denied()), actual.copy(approvalState = ToolApprovalState.Answered("manual")),
+            actual.copy(toolName = "infoset_vault_search"),
+            actual.copy(toolName = "infoset_tool_directory", input = """{"action":"execute","tool_name":"infoset_vault_search"}"""),
+            actual.copy(output = listOf(UIMessagePart.Text("""{"status":"cancel_requested"}"""))),
+            actual.copy(output = listOf(UIMessagePart.Text("""{"status":"error"}"""))),
+            actual.copy(output = listOf(UIMessagePart.Text("not eligible", promptCacheDirective = PromptCacheDirective.NO_BREAKPOINT))))) {
+            assertFalse(hasLater(wire(bad)))
+        }
+        assertFalse(hasLater(wire(actual, synthetic = true)))
+        assertFalse(Json.encodeToString(UIMessagePart.serializer(), actual).contains("promptCacheDirective"))
     }
 
     @Test fun receiptNeverInventsCacheWrites() {

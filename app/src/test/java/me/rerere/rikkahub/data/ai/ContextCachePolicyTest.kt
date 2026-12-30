@@ -41,7 +41,7 @@ class ContextCachePolicyTest {
         val data = official.messages.first { it.toText().startsWith("PROJECT_CONTEXT") }
         assertEquals(MessageRole.USER, data.role)
         assertFalse(data.developerInstruction)
-        assertEquals(PromptCacheDirective.TTL_30M, hint(data))
+        assertEquals(PromptCacheDirective.INHERIT_REQUEST_TTL, hint(data))
         assertEquals(PromptCacheDirective.NO_BREAKPOINT, hint(official.messages.first { it.toText().startsWith("RUNTIME_STATE") }))
         val generic = ContextProviderAdapter.project(compiled, ProviderSetting.OpenAI(useResponseApi = true,
             baseUrl = "https://example.invalid/v1"))

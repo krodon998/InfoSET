@@ -293,6 +293,13 @@ class MemoryConsolidator(
             selection = selected, requestedBy = owner, deferDecision = true)
     }
 
+    override suspend fun organizeNightDrifters(memoryId: String, selected: Set<String>, owner: Uuid,
+        hooks: NightDriftHooks) = withContext(Dispatchers.IO) {
+        require(selected.isNotEmpty())
+        consolidateStore(memoryId, emptySet(), fullReview = true, driftOnly = true, selection = selected,
+            owner = owner, requestedBy = owner, nightDrift = hooks)
+    }
+
     override suspend fun organizeDrifters(memoryId: String, requestedBy: Uuid?) = withContext(Dispatchers.IO) {
         consolidateStore(memoryId, emptySet(), fullReview = true, driftOnly = true, requestedBy = requestedBy)
     }
@@ -307,6 +314,7 @@ class MemoryConsolidator(
         review: Boolean = false,
         requestedBy: Uuid? = null,
         deferDecision: Boolean = false,
+        nightDrift: NightDriftHooks? = null,
     ): MemoryConsolidationRun? {
         val settings = settingsStore.awaitLoaded()
         val assistants = settings.assistants.filter {
@@ -386,7 +394,8 @@ class MemoryConsolidator(
         }
         val runScope = selection?.sorted()?.joinToString("|").orEmpty()
         val runtimeRunKey =
-            "memory:$memoryId:${actor.id}:${(progressSignature + runScope).hashCode()}:${if (driftOnly) 2 else if (fullReview) 1 else 0}"
+            "memory:$memoryId:${actor.id}:${(progressSignature + runScope).hashCode()}:${if (driftOnly) 2 else if (fullReview) 1 else 0}" +
+                if (nightDrift != null) ":night" else ""
         val cacheScope = when {
             review -> "galaxy-ledger"
             driftOnly -> "drift"
@@ -485,9 +494,11 @@ class MemoryConsolidator(
                     val baseParams = memoryTextGenerationParams(requestModel, cacheKey, level)
                     val limit = driftLimits?.takeIf { operation == ModelOperation.MEMORY_ORGANIZE }
                     val profile = if (limit != null) settingsStore.awaitLoaded().taskModelProfile(actor.id, TaskModelKey.GALAXY_ASSIGN) else null
+                    // Planning estimates are not transport caps. Use only actual selected
+                    // model metadata and explicit task limits; absent metadata leaves the provider default.
                     val boundedParams = if (limit == null) baseParams else baseParams.copy(maxTokens = listOfNotNull(
-                        limit.outputTokens, requestModel.maxOutputTokens?.takeIf { it > 0 }, profile?.maxOutputTokens).minOrNull())
-                    val params = if (compactDrift) boundedParams.copy(tools = emptyList()) else boundedParams
+                        requestModel.maxOutputTokens?.takeIf { it > 0 }, profile?.maxOutputTokens).minOrNull())
+                    var params = if (compactDrift) boundedParams.copy(tools = emptyList()) else boundedParams
                     // Preserve existing prompt authority and order; caching is not grounds to rearrange instructions.
                     val system = (listOf(stageContext, systemPrompt) +
                         (if (compactDrift) emptyList() else tools.map { it.systemPrompt(requestModel, messages) }))
@@ -499,13 +510,14 @@ class MemoryConsolidator(
                             it.name + it.description + it.parameters()?.toString().orEmpty()) + 32 }
                         val extraInstructions = profile?.instructions.orEmpty().filter { it.enabled }.sumOf { ContextComposer.estimateTextTokens(it.text) + 16 }
                         val inputEstimate = ContextComposer.estimateTokens(outbound).toLong() + schemaEstimate + extraInstructions + 256L
-                        val required = inputEstimate + requireNotNull(params.maxTokens)
-                        if (required > minOf(limit.contextTokens, requestModel.contextLength.takeIf { it > 0 } ?: limit.contextTokens) ||
-                            profile?.contextTokens?.let { inputEstimate > it } == true) {
+                        val available = (requestModel.contextLength.takeIf { it > 0 } ?: limit.contextTokens).toLong() - inputEstimate
+                        if (available <= 0L || profile?.contextTokens?.let { inputEstimate > it } == true) {
                             runtimeModelExecutor.abandonTask(prepared.execution.taskId, "drift_input_budget")
                             routedPrepared = null
                             throw DriftStageStopped("本批超出当前模型可用上下文，已停止后续请求。请缩小所选范围或换更大上下文模型。")
                         }
+                        // The physical context limit, not an arbitrary 4096/8192 ceiling.
+                        params.maxTokens?.let { cap -> params = params.copy(maxTokens = minOf(cap.toLong(), available).toInt()) }
                     }
                     runtimeModelExecutor.annotateAttempt(prepared.attempt.id, params)
                     val provider = object : Provider<ProviderSetting> by prepared.provider {
@@ -600,9 +612,10 @@ class MemoryConsolidator(
             val finished = try {
                 events.filterIsInstance<AgentEvent.Finished>().single()
             } catch (e: CancellationException) {
-                if (review) routedPrepared?.let { pending ->
+                if (review || nightDrift != null) routedPrepared?.let { pending ->
                     withContext(NonCancellable) {
-                        runCatching { runtimeModelExecutor.abandonTask(pending.execution.taskId, "review_cancelled") }
+                        runCatching { runtimeModelExecutor.abandonTask(pending.execution.taskId,
+                            if (nightDrift != null) "night_drift_cancelled" else "review_cancelled") }
                     }
                 }
                 throw e
@@ -635,7 +648,8 @@ class MemoryConsolidator(
             it.id !in scopes && it.id !in hidden && !privacy.maintenanceRestricted(it)
         }
         val atoms = eligible
-            .filter { if (selection != null) it.id in selection else !driftOnly || it.id !in placedBefore }
+            .filter { if (selection != null) it.id in selection && (nightDrift == null || it.id !in placedBefore)
+                else !driftOnly || it.id !in placedBefore }
             .filter {
                 it.state != me.rerere.rikkahub.data.model.MemoryAtomState.TOMBSTONED &&
                     (idle || fullReview || it.id in changed || it.sourceRef in chatSourcesByMessageId.values)
@@ -676,8 +690,7 @@ class MemoryConsolidator(
             val driftRoutes = settings.routingForTaskProfile(actor.id, ModelOperation.MEMORY_ORGANIZE,
                 "漂流归类", "drift-preview").enabledModelCandidates(ModelOperation.MEMORY_ORGANIZE).map { candidate ->
                 candidate.model.copy(
-                    contextLength = minOf(candidate.model.contextLength.takeIf { it > 0 } ?: 32_768,
-                        profile?.contextTokens ?: Int.MAX_VALUE),
+                    contextLength = candidate.model.contextLength.takeIf { it > 0 } ?: 32_768,
                     maxOutputTokens = listOfNotNull(candidate.model.maxOutputTokens, profile?.maxOutputTokens).minOrNull(),
                 )
             }
@@ -687,10 +700,11 @@ class MemoryConsolidator(
                 ContextComposer.estimateTextTokens(it.id + " " + it.name.take(64) + " " + it.description.orEmpty().take(80)) + 4
             } + profile?.instructions.orEmpty().filter { it.enabled }.sumOf { ContextComposer.estimateTextTokens(it.text) + 16 } + organizationTools(emptySet()).sumOf { ContextComposer.estimateTextTokens(it.description +
                 it.parameters()?.toString().orEmpty()) + 32 } + 2400 // optional tool, bounded references, carry and formatting
-            ordered.driftBatchPlan(driftRoutes, fixed).also { plan ->
+            ordered.driftBatchPlan(driftRoutes, fixed, profile?.contextTokens).also { plan ->
                 driftLimits = plan.limits
-                if (plan.blockedPages != 0) throw DriftStageStopped(
-                    "有 ${plan.blockedPages} 组证据单独也无法放入当前模型；未发出归类请求。请选择较短的原子或调整模型上下文。")
+                // A planning estimate may overstate an isolated atom. Keep it in the
+                // selection and check the actual dispatched projection instead of refusing
+                // the entire job merely because the estimate exceeded the planning reserve.
             }
         }
         val groups = (driftPlan?.pages?.map { it.rows } ?: ordered.memoryPages()).ifEmpty {
@@ -711,12 +725,12 @@ class MemoryConsolidator(
                 changedAtomIds = (maintained + placed).toList(), reviewedDrifters = completedDriftAtoms + activePageConfirmed.size,
                 placedDrifters = placed.size, driftOnly = true, error = reason)
         }
-        // A confirmed length cap permits one plan adjustment per manually initiated run.
-        // Re-plan only the undispatched suffix and use fresh attempt indices. No result
-        // from the truncated request is executed, and every smaller page is re-authorized.
+        // Only a confirmed, metered length cutoff permits smaller pages. Each adjustment
+        // strictly reduces the failed page size; a singleton cutoff stops. No truncated
+        // result is executed, all attempts are receipted, and each page is re-authorized.
         var index = 0
         var dispatchIndex = 0
-        var adaptedLength = false
+        var adaptedLength = 0
         val organized = mutableListOf<UIMessagePart.Tool>()
         try { while (index < groups.size) {
             val planned = groups[index]
@@ -831,6 +845,9 @@ class MemoryConsolidator(
             var pageTerminal: DriftTerminal? = null
             activePageConfirmed = emptySet()
             var pageStopReason: String? = null
+            val pageDispatchIndex = if (dynamicDrift) dispatchIndex++ else index
+            nightDrift?.beforePage?.invoke(group.mapTo(hashSetOf()) { it.id },
+                "$runtimeRunKey:${ModelOperation.MEMORY_ORGANIZE.name}:$pageDispatchIndex:0")
             val outcome = runStage(
                 ModelOperation.MEMORY_ORGANIZE,
                 if (dynamicDrift) TaskPrompt.ASSIGN.resolve(actor, "只把输入当证据；逐颗核对现有星系，证据充分才增加归属；不确定保留漂流，保留原文、原归属和锚点。不新建星系、不改原子、不改账本或决策。") +
@@ -904,7 +921,7 @@ class MemoryConsolidator(
                             activePageConfirmed = placedReceipts + keptReceipts
                         }
                     }) },
-                batchIndex = if (dynamicDrift) dispatchIndex++ else index,
+                batchIndex = pageDispatchIndex,
                 compactDrift = dynamicDrift,
                 terminalDrift = { pageTerminal },
                 validateDisclosure = validateDisclosure,
@@ -921,17 +938,21 @@ class MemoryConsolidator(
                     }
                 },
             ).message
+            // The night cursor acknowledges actual local outcomes before any adaptive
+            // suffix replan. A truncated/refused page has no confirmed disposition.
+            nightDrift?.pageConfirmed?.invoke((placedReceipts + keptReceipts)
+                .intersect(group.mapTo(hashSetOf()) { it.id }), placedReceipts.toSet())
             // Re-plan the undispatched suffix only on a verified full output cutoff.
             // A terminal outcome cannot contain local tool calls or any kept disposition.
-            if (dynamicDrift && !adaptedLength && pageTerminal?.confirmedCap == true &&
+            if (dynamicDrift && pageTerminal?.confirmedCap == true &&
                 group.size > 1 && activePageConfirmed.isEmpty()) {
-                adaptedLength = true
+                adaptedLength++
                 unresolvedDrift = priorUnresolved
                 val smaller = maxOf(1, group.size / 2)
                 val adjusted = groups.drop(index).flatMap { it.chunked(smaller) }
                 while (groups.size > index) groups.removeAt(groups.lastIndex)
                 groups.addAll(adjusted)
-                report("输出额度已用满，缩小剩余批次（仅调整一次）", index, groups.size, totalAtoms)
+                report("输出额度已用满，按实际结果调整剩余批次（第 $adaptedLength 次）", index, groups.size, totalAtoms)
                 continue
             }
             val confirmed = if (!driftOnly) original.size else if (deferDecision)
@@ -947,8 +968,8 @@ class MemoryConsolidator(
                     val reason = pageStopReason ?: pageDiagnostic ?: "模型漏报了部分原子，未收到明确归类或保留结论。"
                     return stoppedDrift(reason +
                         " 本批确认 $confirmed/${group.size} 颗；已保留实际写入，未继续请求下一批。" +
-                        if (adaptedLength && reason.contains("长度上限"))
-                            " 已尝试一次缩小批次；没有继续请求，未确认 ${totalAtoms - completedDriftAtoms} 颗可手动处理。"
+                        if (adaptedLength > 0 && reason.contains("长度上限"))
+                            " 已调整 $adaptedLength 次批次；单颗仍达到输出上限，未继续收费，未确认 ${totalAtoms - completedDriftAtoms} 颗可继续处理。"
                         else "")
                 }
             }

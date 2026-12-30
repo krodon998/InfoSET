@@ -96,4 +96,55 @@ class IdleMemorySliceTest {
         assertFalse(retryIdleFailure("503 Subscription Sharing usage limit"))
         assertFalse(retryIdleFailure("额度已用完"))
     }
+    @Test fun nightlyDriftPlansAll323AndNeverBlessesLegacyGenericReviewOrUnconfirmedReceipts() {
+        val live = (1..323).associate { "drift-$it" to "evidence-$it" }
+        val prior = mapOf("drift-1" to "evidence-1", "drift-2" to "old-evidence")
+        val requested = pendingNightDrifters(live, prior)
+        assertEquals(322, requested.size)
+        assertFalse("drift-1" in requested)
+        assertTrue("drift-2" in requested)
+        val batch = IdleReviewBatch("night", emptySet(), driftPending = requested, driftInFlight = true,
+            driftRuntimeTask = "memory:lib:actor:123:2:night:MEMORY_ORGANIZE:0:0")
+        var cursor = AtomCursor(position = 7, idleBatch = batch, nightDriftStamps = prior,
+            idleReviewStamps = live)
+        val first = requested.keys.take(60).toSet()
+        val placed = first.take(20).associateWith { "new-membership" }
+        val kept = (first - placed.keys).associateWith { requested.getValue(it) }
+        cursor = cursor.confirmNightDriftPage("night", first, kept, placed)
+        assertEquals(262, cursor.idleBatch!!.driftPending!!.size)
+        assertFalse(cursor.idleBatch!!.driftInFlight)
+        assertNull(cursor.idleBatch!!.driftRuntimeTask)
+        assertTrue(first.none { it in cursor.idleBatch!!.driftPending!! })
+        assertEquals("new-membership", cursor.idleReviewStamps!![placed.keys.first()])
+        val next = requireNotNull(cursor.idleBatch).copy(driftInFlight = true)
+        cursor = cursor.copy(idleBatch = next)
+        // Unknown, interrupted, or denied output is not a local disposition.
+        assertEquals(cursor, cursor.confirmNightDriftPage("another-night", next.driftPending!!.keys, emptyMap(), emptyMap()))
+        assertEquals(cursor, cursor.copy(paused = true).let {
+            it.confirmNightDriftPage("night", next.driftPending!!.keys, emptyMap(), emptyMap())
+        }.copy(paused = false))
+        val before = cursor.nightDriftStamps
+        cursor = cursor.confirmNightDriftPage("night", emptySet(), next.driftPending!!, emptyMap())
+        assertEquals(before, cursor.nightDriftStamps)
+        assertEquals(262, cursor.idleBatch!!.driftPending!!.size)
+        val liveUnassigned = live - placed.keys
+        assertEquals(262, pendingNightDrifters(liveUnassigned, cursor.nightDriftStamps).size)
+        val changed = liveUnassigned + (kept.keys.first() to "changed")
+        assertEquals(263, pendingNightDrifters(changed, cursor.nightDriftStamps).size)
+        val stale = next.driftPending!!.keys.first()
+        val changedSource = liveUnassigned + (stale to "changed")
+        assertFalse(stale in next.liveNightDrifters(changedSource))
+    }
+
+    @Test fun onlyExactNightOwnedRuntimeTaskCanBeReconciled() {
+        val task = "memory:library:owner:-123:2:night:MEMORY_ORGANIZE:4:0"
+        assertTrue(nightDriftTaskOwnedBy(task,"library","owner"))
+        assertFalse(nightDriftTaskOwnedBy(task,"library","other"))
+        assertFalse(nightDriftTaskOwnedBy(task,"other","owner"))
+        assertFalse(nightDriftTaskOwnedBy(task.replace(":night:", ":"),"library","owner"))
+        assertFalse(nightDriftTaskOwnedBy(task.replace("MEMORY_ORGANIZE", "CHAT"),"library","owner"))
+        assertFalse(nightDriftTaskOwnedBy(task + ":extra","library","owner"))
+        assertFalse(nightDriftTaskOwnedBy(null,"library","owner"))
+    }
+
 }

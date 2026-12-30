@@ -152,13 +152,17 @@ object ContextProviderAdapter {
                 ContextLayerKind.CURRENT_USER_MESSAGE) -> PromptCacheDirective.NO_BREAKPOINT
             item.cachePolicy == ContextCachePolicy.NO_CACHE || item.scope?.contains("once=true") == true -> PromptCacheDirective.NO_BREAKPOINT
             item.cachePolicy == ContextCachePolicy.TTL_12H -> PromptCacheDirective.TTL_12H
-            item.cachePolicy in setOf(ContextCachePolicy.TTL_30M, ContextCachePolicy.CACHEABLE) -> PromptCacheDirective.TTL_30M
-            else -> PromptCacheDirective.TTL_30M
+            item.cachePolicy == ContextCachePolicy.TTL_30M -> PromptCacheDirective.TTL_30M
+            else -> PromptCacheDirective.INHERIT_REQUEST_TTL
         }
         fun mark(part: UIMessagePart, item: ContextItem): UIMessagePart =
-            if (officialResponses && optedIn && part is UIMessagePart.Text)
-                part.copy(promptCacheDirective = cacheDirective(item))
-            else part
+            if (!officialResponses || !optedIn) part else when (part) {
+                is UIMessagePart.Text -> part.copy(promptCacheDirective = cacheDirective(item))
+                // Only the selected historical dialogue layer can opt in tool replay.
+                is UIMessagePart.Tool -> part.copy(promptCacheDirective = if (item.layer == ContextLayerKind.RECENT_RAW)
+                    cacheDirective(item) else PromptCacheDirective.NO_BREAKPOINT)
+                else -> part
+            }
 
         val systemParts = ordered.filter(::top).flatMap { item ->
             val parts = item.messages.flatMap { it.parts }.filterIsInstance<UIMessagePart.Text>().map { mark(it, item) }

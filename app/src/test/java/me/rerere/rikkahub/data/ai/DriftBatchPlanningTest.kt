@@ -25,23 +25,25 @@ class DriftBatchPlanningTest {
         val smallPlan = tiny.driftBatchPlan(listOf(model))
         val densePlan = dense.driftBatchPlan(listOf(model))
         assertTrue(smallPlan.pages.first().rows.size > 16)
-        assertTrue(densePlan.pages.first().rows.size < 16)
+        assertTrue(densePlan.pages.first().rows.size < smallPlan.pages.first().rows.size)
         assertTrue(densePlan.pages.size > smallPlan.pages.size)
         assertEquals(tiny, smallPlan.pages.flatMap { it.rows })
         assertEquals(dense, densePlan.pages.flatMap { it.rows })
         assertEquals(0, smallPlan.blockedPages)
         assertEquals(0, densePlan.blockedPages)
-        val hugeWindow = model.copy(contextLength = 1_000_000)
-        assertTrue(dense.driftBatchPlan(listOf(hugeWindow)).pages.first().rows.size < 16)
+        val hugeWindow = model.copy(contextLength = 1_000_000, maxOutputTokens = 65_536)
+        assertEquals(65_536, tiny.driftBatchPlan(listOf(hugeWindow)).limits.outputTokens)
+        assertEquals(120, tiny.driftBatchPlan(listOf(hugeWindow)).pages.single().rows.size)
+        assertTrue(dense.driftBatchPlan(listOf(hugeWindow)).pages.first().rows.size > densePlan.pages.first().rows.size)
         for (page in (smallPlan.pages + densePlan.pages)) {
             assertTrue(page.outputTokens <= smallPlan.limits.outputTokens)
-            assertTrue(page.inputTokens + page.outputTokens + page.receiptTokens + smallPlan.limits.outputTokens + 256 <= model.contextLength)
+            assertTrue(page.inputTokens + page.outputTokens + page.receiptTokens + 256 <= model.contextLength)
         }
     }
 
-    @Test fun missingOutputMetadataRetainsLegacyCeilingAndFallbackRouteIsRespected() {
+    @Test fun unknownOutputIsOnlyPlanningAndRealFallbackRouteIsRespected() {
         val tiny = List(100) { atom(it) }
-        assertTrue(tiny.driftBatchPlan(emptyList()).pages.all { it.rows.size <= 16 })
+        assertTrue(tiny.driftBatchPlan(emptyList()).pages.first().rows.size > 16)
         val primary = Model(contextLength = 65_536, maxOutputTokens = 8_192)
         val fallback = Model(contextLength = 24_000, maxOutputTokens = 2_048)
         val plan = tiny.driftBatchPlan(listOf(primary, fallback))
@@ -49,6 +51,12 @@ class DriftBatchPlanningTest {
         assertEquals(24_000, plan.limits.contextTokens)
         assertTrue(plan.pages.all { it.fits && it.rows.size <= 16 })
         assertEquals(tiny, plan.pages.flatMap { it.rows })
+        val full = List(323) { atom(it) }
+        val configured = Model(contextLength = 1_000_000, maxOutputTokens = 65_536)
+        assertEquals(full, full.driftBatchPlan(listOf(configured)).pages.single().rows)
+        val inputLimited = full.driftBatchPlan(listOf(configured), 3000, 6000)
+        assertTrue(inputLimited.pages.all { it.inputTokens <= 6000 })
+        assertEquals(full, inputLimited.pages.flatMap { it.rows })
     }
 
     @Test fun impossiblePageRemainsExplicitlyBlockedRatherThanTruncatingOrDroppingEvidence() {

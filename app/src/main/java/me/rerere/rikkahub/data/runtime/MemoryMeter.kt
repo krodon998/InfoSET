@@ -86,8 +86,8 @@ class MemoryMeter(context: Context) {
 
     internal suspend fun bounded(params: TextGenerationParams, provider: ProviderSetting): TextGenerationParams {
         if (!load().limits.anyCeiling) return params
-        val max = minOf(params.maxTokens?.takeIf { it > 0 } ?: 8192,
-            params.model.maxOutputTokens?.takeIf { it > 0 } ?: 8192)
+        val max = listOfNotNull(params.maxTokens?.takeIf { it > 0 },
+            params.model.maxOutputTokens?.takeIf { it > 0 }).minOrNull() ?: 8192
         val capped = params.enforceOutputTokenCap(provider, max, requireVerifiedTransport = true)
         return capped.copy(customBody = capped.customBody.filterNot { it.key.equals("n", ignoreCase = true) })
     }

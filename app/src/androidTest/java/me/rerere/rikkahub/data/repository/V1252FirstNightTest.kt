@@ -18,6 +18,7 @@ import kotlin.concurrent.thread
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 import me.rerere.ai.agent.*
 import me.rerere.ai.core.ReasoningLevel
@@ -51,7 +52,7 @@ private const val ANSWER = "先把碰头地点确认下来。"
 /** Fresh disposable AVD ONLY. All external provider operations terminate on loopback. */
 @RunWith(AndroidJUnit4::class)
 class V1252FirstNightTest {
-    @Test(timeout = 420_000)
+    @Test(timeout = 540_000)
     fun concurrentScopedReviewsThenRealFirstNightThenFreshChat() = runBlocking<Unit> {
         check(InstrumentationRegistry.getArguments().getString("disposableFirstNight") == "yes" &&
             (Build.HARDWARE == "ranchu" || Build.HARDWARE == "goldfish")) { "Disposable emulator required" }
@@ -82,6 +83,7 @@ class V1252FirstNightTest {
         val reviews = mutableListOf<GalaxyReviews>()
         val originals = mutableListOf<Conversation>()
         val snapshots = mutableListOf<AtomRevision>()
+        val legacyDrifters = linkedSetOf<String>()
         val galaxyIds = mutableListOf<String>()
         val evidence = File(ctx.cacheDir,"v1252-first-night.json")
         var phase = "starting"
@@ -165,6 +167,20 @@ class V1252FirstNightTest {
         }
         suspend fun driveNight() {
             mark("dream")
+            // Real pre-existing backlog, not from tonight's source page. Every row
+            // has a live ordinary source; the model explicitly keeps these separate.
+            val olderMessages = (1..323).map { UIMessage.user("纸样记录第 ${it} 页为蓝白图案") }
+            val older = Conversation.ofId(Uuid.random(), assistantId = actor.id).updateCurrentMessages(olderMessages)
+            archive.insertConversation(older); originals += older
+            for (message in olderMessages) {
+                val text = message.toText()
+                val ref = AtomicMemoryRepository.chatSourceRef(older.id.toString(), message.id.toString())
+                val id = UUID.randomUUID().toString()
+                atoms.insertRevision(AtomRevision(MemoryAtom(id, lib, text, sourceKind = "CHAT", sourceRef = ref,
+                    sourceExcerpt = "隐：「$text」", createdAt = 1720000000000L, updatedAt = 1720000000000L),
+                    setOf("CHAT" to ref)))
+                legacyDrifters += id
+            }
             val mainChat = Conversation.ofId(main, assistantId = actor.id).updateCurrentMessages(listOf(
                 UIMessage.user(RAW), UIMessage.assistant("好哦"), UIMessage.user("嗯嗯")))
             archive.insertConversation(mainChat); originals += mainChat
@@ -175,23 +191,56 @@ class V1252FirstNightTest {
             val now = LocalTime.now().withSecond(0).withNano(0)
             NightDreamSchedule.setWindow(ctx,window,NightDreamSchedule.Window(now.minusMinutes(5),now.plusMinutes(25)))
             val evening = requireNotNull(NightDreamSchedule.openEvening(ctx,window))
+            // Simulate the UI pause-after-paid-page control while the first real
+            // provider response is in flight. Its local receipt must commit before
+            // no more drift requests are made.
+            s.afterFirstDrift = {
+                runBlocking { AtomQueue.lock.withLock {
+                    val cursor = AtomQueue.read(ctx,dreamer,window)
+                    check(cursor.idleBatch?.driftInFlight == true)
+                    AtomQueue.save(ctx,dreamer,window,cursor.copy(pauseRequested=true))
+                } }
+            }
             // Exactly the UI's initial call (no forced test-driver or direct doWork).
             AtomQueue.enqueueTracked(ctx,main,true,"idle_main",follow=false).await()
-            observe({ NightDreamSchedule.completed(ctx,window) == evening.toString() }, 230_000)
+            observe({ AtomQueue.read(ctx,dreamer,window).let {
+                it.paused && it.idleBatch?.driftPending?.isNotEmpty() == true && !it.idleBatch!!.driftInFlight
+            } }, 230_000)
+            val paused = AtomQueue.read(ctx,dreamer,window)
+            val completedFirstPage = s.driftRows.toSet()
+            assertTrue(completedFirstPage.isNotEmpty() && completedFirstPage.size < 324)
+            assertTrue(paused.idleBatch!!.driftPending!!.keys.none { it in completedFirstPage })
+            assertEquals(1, s.posts.count { it == "dream_drift" })
+            challenges["nightDriftConfirmedBeforePause"] = completedFirstPage.size
+            // Exactly the UI's Continue action. It requeues the existing nightly
+            // checkpoint, not a new full drift selection or extraction.
+            AtomQueue.lock.withLock {
+                val saved = AtomQueue.read(ctx,dreamer,window)
+                AtomQueue.save(ctx,dreamer,window,saved.copy(paused=false,pauseRequested=false,status="等待开始"))
+            }
+            AtomQueue.enqueueTracked(ctx,main,true,"",follow=false).await()
+            observe({ NightDreamSchedule.completed(ctx,window) == evening.toString() }, 120_000)
             val result = AtomQueue.read(ctx,dreamer,window)
             assertTrue(result.paused && result.idleBatch == null && result.extractionDispatch == null)
             assertEquals(3,result.position); assertTrue(result.pending.isEmpty())
             val saved = atoms.getAtoms(lib).filter { it.state != MemoryAtomState.TOMBSTONED }
             val fact = saved.single { it.statement == FACT }
             assertEquals("约定",fact.topic)
-            assertEquals(3,saved.size)
+            assertEquals(326,saved.size)
             assertTrue(saved.none { it.statement == RAW })
             val source = AtomicMemoryRepository.chatSourceRef(window,mainChat.currentMessages.first().id.toString())
             assertTrue("original evidence link intact",("CHAT" to source) in atoms.revision(lib,fact.id).sources)
             assertTrue(galaxyIds.last() in groups.observeAll(lib).first().filter { fact.id in it.atomIds }.map { it.id })
             assertTrue("decision really includes newly distilled fact",requireNotNull(files.getFile(lib,MEMORY_DECISION_PATH)).content.contains(FACT))
             assertEquals(1,s.posts.count { it == "extraction" }); assertEquals(1,s.posts.count { it == "verification" })
-            assertEquals(1,s.posts.count { it == "dream_assignment" }); assertEquals(1,s.posts.count { it == "dream_ack" })
+            assertTrue("entire old backlog participates in this actual scheduled night",
+                s.driftRows.toSet() == legacyDrifters + fact.id)
+            assertEquals("no paid duplicate disposition", 324, s.driftRows.size)
+            assertEquals(legacyDrifters, result.nightDriftStamps.orEmpty().keys)
+            assertTrue("all explicit keeps remain unassigned", groups.observeAll(lib).first()
+                .flatMap { it.atomIds }.none { it in legacyDrifters })
+            assertTrue("compact explicit drift path", s.posts.count { it == "dream_drift" } > 0)
+            assertEquals(0,s.posts.count { it == "dream_assignment" || it == "dream_ack" })
         }
         suspend fun freshChatAndReuse() {
             mark("next_chat"); audit("before_read")
@@ -230,6 +279,18 @@ class V1252FirstNightTest {
             assertTrue("next idle worker is not due again tonight",queuedForLater)
             assertEquals("closed evening remains closed locally",null,NightDreamSchedule.openEvening(ctx,window))
             assertEquals(count,s.posts.size)
+            // In this disposable fixture only: simulate next eligible evening by
+            // seeding the previous completion day. Exercise the real WorkManager
+            // worker; no direct calls to a fake night function.
+            val currentEvening = requireNotNull(NightDreamSchedule.evening(java.time.ZonedDateTime.now(),
+                NightDreamSchedule.window(ctx,window)))
+            wmgr.cancelUniqueWork("idle-atoms/$window").await()
+            NightDreamSchedule.close(ctx,window,currentEvening.minusDays(1))
+            AtomQueue.enqueueTracked(ctx,main,true,"idle_main",follow=true).await()
+            observe({ NightDreamSchedule.completed(ctx,window) == currentEvening.toString() }, 45_000)
+            assertEquals("unchanged explicit keeps do not bill again on the following night",count,s.posts.size)
+            assertEquals(324,s.driftRows.size)
+            challenges["nextNightAdditionalPosts"] = s.posts.size - count
         }
         suspend fun verifyPreservationAndAccounting() {
             for (x in originals) assertEquals(x.currentMessages,requireNotNull(archive.getConversationById(x.id)).currentMessages)
@@ -244,7 +305,8 @@ class V1252FirstNightTest {
             assertTrue(charges.all { !it.unresolved && it.input == 300 && it.output == 40 && it.hits == 20 })
             assertTrue(charges.all { it.estimate == 370L })
             assertTrue(charges.sumOf { it.counted ?: error("Missing estimate") } in 1..1_000_000L)
-            assertTrue("bounded requests for this particular two-scope/one-new-fact case",s.posts.size <= 16)
+            assertTrue("bounded non-drift requests for this particular two-scope/one-new-fact case",
+                s.posts.count { it != "dream_drift" } <= 16)
             s.errors.peek()?.let { throw AssertionError("Unexpected provider request",it) }
         }
         suspend fun challengeInterruptedConfiguration() {
@@ -384,6 +446,8 @@ class V1252FirstNightTest {
                     put("cursorStatus",cursor.status); put("sourcePosition",cursor.position)
                     put("nightClosed",NightDreamSchedule.completed(ctx,window) != null)
                     put("roomStatements",JsonArray(roomRows.map { JsonPrimitive(it.statement) }))
+                    put("nightDriftRows",s.driftRows.size); put("nightDriftDistinctRows",s.driftRows.toSet().size)
+                    put("nightDriftKeptReceipts",cursor.nightDriftStamps.orEmpty().size)
                     put("providerSawFactInFreshChat",chatContainsFact)
                     put("memoryReceipts",charges.size); put("estimatedMicroCny",charges.sumOf { it.counted ?: 0L })
                     put("priceMeaning","synthetic configured price, not a real bill")
@@ -425,11 +489,13 @@ private class NightServer : AutoCloseable {
             chain.proceed(req.newBuilder().url("http://127.0.0.1:" + listener.localPort + "/v1/chat/completions").build())
         }.build()
     val posts = ConcurrentLinkedQueue<String>()
+    val driftRows = ConcurrentLinkedQueue<String>()
     val ledgerCaps = ConcurrentLinkedQueue<Int>()
     val errors = ConcurrentLinkedQueue<Throwable>()
     val reviewGate = CountDownLatch(2)
     @Volatile var chatSawFact = false
     @Volatile var afterNextTotal: (() -> Unit)? = null
+    @Volatile var afterFirstDrift: (() -> Unit)? = null
     private fun readLine(input: java.io.BufferedInputStream) = buildString {
         while (true) { val c=input.read(); require(c>=0 && length<8192); if(c==10) break; if(c!=13) append(c.toChar()) }
     }
@@ -484,6 +550,21 @@ private class NightServer : AutoCloseable {
                         put("topic","约定"); put("confidence",0.99)
                     }) })
                 }.toString()
+            }
+            text.contains("只返回紧凑 JSON") -> {
+                posts.add("dream_drift")
+                check((body["tools"] as? JsonArray)?.isNotEmpty() != true)
+                val rows = Regex("""(?m)^([a-f0-9-]{36}) galaxy=[^\n]*? n=(\d+) [^\n]*""").findAll(text).toList()
+                check(rows.isNotEmpty())
+                val target = Regex("""(?m)^g=(\d+) [a-f0-9-]{36} 日常约定(?: |$)""").find(text)
+                    ?.groupValues?.get(1)?.toInt() ?: error("Missing nightly target")
+                val dispositions = rows.map { row ->
+                    driftRows.add(row.groupValues[1])
+                    JsonArray(listOf(JsonPrimitive(row.groupValues[2].toInt()),
+                        JsonPrimitive(if (row.value.contains(FACT)) target else 0)))
+                }
+                val callback = afterFirstDrift; afterFirstDrift = null; callback?.invoke()
+                buildJsonObject { put("a", JsonArray(dispositions)) }.toString()
             }
             text.contains("空闲做梦") && messages.any { it["role"]?.jsonPrimitive?.content=="tool" } -> {
                 posts.add("dream_ack"); "本轮只归类了见面约定。"

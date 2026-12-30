@@ -14,10 +14,17 @@ import me.rerere.ai.provider.*
 import me.rerere.ai.provider.providers.chatgpt.ChatGPTProvider
 import me.rerere.ai.provider.providers.openai.OpenAIProvider
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.ToolApprovalState
+import me.rerere.ai.core.MessageRole
+import kotlin.time.Instant
 import me.rerere.ai.ui.StreamChunk
 import me.rerere.ai.ui.toMetadata
 import me.rerere.common.android.Logging
 import me.rerere.rikkahub.data.ai.ChatRequestFactory
+import me.rerere.rikkahub.data.ai.ContextConfiguration
+import me.rerere.rikkahub.data.ai.ContextCachePolicy
+import me.rerere.rikkahub.data.ai.defaultContextSlots
 import me.rerere.rikkahub.data.ai.RequestLoggingInterceptor
 import me.rerere.rikkahub.data.ai.backgroundTextGenerationParams
 import me.rerere.rikkahub.data.ai.compressionTextGenerationParams
@@ -72,14 +79,17 @@ class V1256ProviderPrivacyJourneyTest {
                 manager.registerProvider("openai",OpenAIProvider(wire.client,ctx))
                 manager.registerProvider("chatgpt",ChatGPTProvider(wire.client,
                     AccountCredentialProvider { setting, _ -> checkNotNull(setting.credential) }))
-                val actor = Assistant(name="Privacy fixture",systemPrompt="Synthetic identity.",
+                val actor = Assistant(name="Privacy fixture",systemPrompt=if(route=="responses") "Synthetic identity. ".repeat(640) else "Synthetic identity.",
                     enableMemory=false,autoConsolidateMemory=false,streamOutput=false,
                     recallPolicy=RecallPolicy(RecallPreferences(includeSegments=false,includeAtoms=false,
                         includeArchive=false,includeGalaxyLedgers=false,semanticRecall=false)),
                     enableTimeReminder=false,contextTokenBudget=16000,localTools=emptyList(),mcpServers=emptySet())
                 settings.update { it.copy(assistants=it.assistants.filter{ a -> a.id!=actor.id }+actor,
                     assistantId=actor.id,providers=listOf(provider),chatModelId=model.id,
-                    fastModelId=model.id,memoryModelId=model.id,modelRoutingPolicy=ModelRoutingPolicy()) }
+                    fastModelId=model.id,memoryModelId=model.id,modelRoutingPolicy=ModelRoutingPolicy(),
+                    contextConfiguration=if(route=="responses") ContextConfiguration(slots=defaultContextSlots().map { slot ->
+                        if(slot.id=="core_identity") slot.copy(cachePolicy=ContextCachePolicy.CACHEABLE) else slot
+                    }) else prior.contextConfiguration) }
                 // Existing generic log capture remains useful for compatible gateways, but must
                 // not collect direct official prompts even when explicitly enabled globally.
                 Logging.clear()
@@ -138,6 +148,18 @@ class V1256ProviderPrivacyJourneyTest {
                             assertTrue(wire.bodies.all{it["service_tier"]==JsonPrimitive("flex")})
                             if(route=="responses"){
                                 assertTrue(wire.bodies.take(4).all{it["prompt_cache_options"]?.jsonObject?.get("ttl")==JsonPrimitive("12h")})
+                                // Exercise the actual app context projection, official model default,
+                                // and final body; request-level ttl alone cannot prove marker inheritance.
+                                for (chatBody in wire.bodies.take(2)) {
+                                    assertEquals(JsonPrimitive("explicit"), chatBody["prompt_cache_options"]?.jsonObject?.get("mode"))
+                                    val markers = chatBody["input"]!!.jsonArray.flatMap { item ->
+                                        (item.jsonObject["content"] as? JsonArray).orEmpty().mapNotNull { entry ->
+                                            entry.jsonObject["prompt_cache_breakpoint"]
+                                        }
+                                    }
+                                    assertTrue("actual context opt-in marker missing", markers.isNotEmpty())
+                                    assertTrue("generic context must inherit 12h", markers.all { it.jsonObject["ttl"] == JsonPrimitive("12h") })
+                                }
                                 assertEquals(JsonPrimitive("30m"),wire.bodies.last()["prompt_cache_options"]?.jsonObject?.get("ttl"))
                             }else assertTrue(wire.bodies.all{"prompt_cache_options" !in it})
                         }else assertTrue(wire.bodies.all{"service_tier" !in it&&"prompt_cache_options" !in it})
@@ -248,6 +270,83 @@ class V1256ProviderPrivacyJourneyTest {
             manager.registerProvider("chatgpt",oldAccount)
         }
     }
+    @Test(timeout=120_000)
+    fun completedPersistedToolDialogueRetainsOriginalWireAndGrowingExplicitUserMarkers() = runBlocking<Unit> {
+        check(InstrumentationRegistry.getArguments().getString("disposableChatWire")=="yes" && Build.HARDWARE in setOf("ranchu","goldfish"))
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val k = GlobalContext.get()
+        val settings = k.get<SettingsStore>()
+        val manager = k.get<ProviderManager>()
+        val archive = k.get<ConversationRepository>()
+        val factory = k.get<ChatRequestFactory>()
+        val prior = settings.awaitLoaded()
+        val oldApi = manager.getProvider("openai")
+        val model = Model(modelId="gpt-5.6-sol", contextLength=32000, maxOutputTokens=4096,
+            abilities=listOf(ModelAbility.TOOL, ModelAbility.REASONING))
+        val provider = ProviderSetting.OpenAI(name="Synthetic tools", models=listOf(model), apiKey="synthetic-only",
+            baseUrl="https://api.openai.com/v1", useResponseApi=true)
+        val wire=PrivacyWireFixture("responses",model.modelId)
+        manager.registerProvider("openai",OpenAIProvider(wire.client,ctx))
+        val actor = Assistant(name="Historical tools fixture",systemPrompt="Synthetic stable identity. ".repeat(600),
+            enableMemory=false,autoConsolidateMemory=false,streamOutput=false,enableTimeReminder=false,contextTokenBudget=16000,
+            recallPolicy=RecallPolicy(RecallPreferences(includeSegments=false,includeAtoms=false,includeArchive=false,
+                includeGalaxyLedgers=false,semanticRecall=false)),localTools=emptyList(),mcpServers=emptySet())
+        try {
+            settings.update { it.copy(assistants=it.assistants.filter{ a -> a.id!=actor.id }+actor,
+                assistantId=actor.id,providers=listOf(provider),chatModelId=model.id,fastModelId=model.id,memoryModelId=model.id,
+                modelRoutingPolicy=ModelRoutingPolicy(),contextConfiguration=ContextConfiguration(slots=defaultContextSlots().map { slot ->
+                    if(slot.id=="core_identity") slot.copy(cachePolicy=ContextCachePolicy.CACHEABLE) else slot
+                })) }
+            val instant=Instant.parse("2026-01-01T00:00:00Z")
+            val tool=UIMessagePart.Tool("fixture-history-call","fixture_read","{}",listOf(UIMessagePart.Text("original stored tool output")),
+                ToolApprovalState.Approved,startedAt=instant,finishedAt=instant)
+            for (completed in listOf(true,false)) {
+                var chat=Conversation.ofId(Uuid.random(),assistantId=actor.id).updateCurrentMessages(listOf(
+                    UIMessage.user("Historical question with tool."),
+                    UIMessage(role=MessageRole.ASSISTANT,parts=listOf(if(completed) tool else tool.copy(finishedAt=null),
+                        UIMessagePart.Text("Historical final answer."))),
+                    UIMessage.user("Historical question after tool."),UIMessage.assistant("Historical subsequent answer."),
+                    UIMessage.user("Live fixture turn 0")))
+                archive.insertConversation(chat)
+                val start=wire.bodies.size
+                try {
+                    repeat(3) { i ->
+                        val turn=factory.createContext(settings.awaitLoaded(),chat)
+                        val(request,hooks)=factory.createAgent(turn,chat.currentMessages,MutableStateFlow<String?>(null))
+                        val result=runAgent(request,hooks).filterIsInstance<AgentEvent.Finished>().single()
+                        assertEquals("fixture response",result.message.toText().trim())
+                        chat=chat.updateCurrentMessages(chat.currentMessages+result.message+UIMessage.user("Live fixture turn "+(i+1)))
+                        archive.updateConversation(chat)
+                    }
+                    val bodies=wire.bodies.drop(start)
+                    assertEquals(3,bodies.size)
+                    fun tools(b:JsonObject)=b.getValue("input").jsonArray.filter { row ->
+                        row.jsonObject["type"] in setOf(JsonPrimitive("function_call"),JsonPrimitive("function_call_output"))
+                    }
+                    fun endpoints(b:JsonObject)=b.getValue("input").jsonArray.flatMap { row ->
+                        (row.jsonObject["content"] as? JsonArray).orEmpty().mapNotNull { entry ->
+                            if("prompt_cache_breakpoint" in entry.jsonObject) entry.jsonObject["text"]?.jsonPrimitive?.content else null
+                        }
+                    }
+                    assertEquals(2,tools(bodies.first()).size)
+                    for((i,body) in bodies.withIndex()) {
+                        assertEquals(tools(bodies.first()),tools(body))
+                        assertEquals(bodies.first()["tools"],body["tools"])
+                        assertTrue(tools(body).any { it.jsonObject["output"]==JsonPrimitive("original stored tool output") })
+                        assertEquals(completed,endpoints(body).contains("Historical question after tool."))
+                        assertFalse(endpoints(body).contains("Live fixture turn "+i))
+                        if(completed && i>0) assertTrue(endpoints(body).contains("Live fixture turn "+(i-1)))
+                    }
+                } finally { archive.deleteConversation(chat) }
+            }
+        } finally {
+            settings.update{prior}
+            manager.registerProvider("openai",oldApi)
+            wire.client.dispatcher.executorService.shutdown()
+            wire.client.connectionPool.evictAll()
+        }
+    }
+
     @Test(timeout=100_000)
     fun opaqueOriginSurvivesTierSwitchButNeverCrossesCredentials() = runBlocking<Unit> {
         check(InstrumentationRegistry.getArguments().getString("disposableChatWire")=="yes" && Build.HARDWARE in setOf("ranchu","goldfish"))
