@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.recalculateWindowInsets
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -1241,7 +1240,13 @@ fun MemoryUniverseScreen(
                 else -> archiveGround
             }
             Box(
-                modifier.fillMaxSize().background(ground).recalculateWindowInsets()
+                // This full-window route already receives system insets from
+                // its edge-to-edge host. Recalculating consumed insets from
+                // transient global placement inside NavDisplay's Lookahead
+                // re-enters measure on pop-to-map (CI artifact 18254384781).
+                // Use ordinary inset consumption below; preserve the top,
+                // horizontal, navigation-bar and floating-dock clearances.
+                modifier.fillMaxSize().background(ground)
                     .then(if (canPage) Modifier.recordSwipe(record, toolbarHeight.toFloat(), (height - recordDetailFooterHeight).coerceAtLeast(toolbarHeight).toFloat()) else Modifier)
                     .windowInsetsPadding(
                         WindowInsets.systemBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)

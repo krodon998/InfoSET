@@ -1140,8 +1140,20 @@ class ChatTimelineJourneyTest {
                     at = waitRouteGone(settingsFolder, listOf(settings))
                 }
                 assertTrue("Must exit workbench to the actual memory map", at === settings)
-                compose.onNode(settings).assertIsDisplayed()
-                phase("visit $visit returned to actual memory map")
+                val settingsBounds = compose.onNode(settings).assertIsDisplayed()
+                    .fetchSemanticsNode().boundsInWindow
+                scenario.onActivity { host ->
+                    val decor = host.window.decorView
+                    val insets = requireNotNull(ViewCompat.getRootWindowInsets(decor))
+                        .getInsets(WindowInsetsCompat.Type.systemBars())
+                    assertTrue("Star-map settings must clear the status bar",
+                        settingsBounds.top >= insets.top - 2f)
+                    assertTrue("Star-map settings must clear horizontal system bars",
+                        settingsBounds.left >= insets.left - 2f &&
+                            settingsBounds.right <= decor.width - insets.right + 2f)
+                }
+                captureJourneyWindow("v1256-settings-visit-$visit-returned-map.png")
+                phase("visit $visit returned to actual memory map (safe-area verified)")
                 compose.onNode(narration).assertIsDisplayed().performTouchInput { click() }
                 waitRouteGone(settings, listOf(hasTestTag("chat.timeline")))
                 compose.onNode(narration).assertIsSelected()

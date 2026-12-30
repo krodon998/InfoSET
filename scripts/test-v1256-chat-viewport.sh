@@ -15,7 +15,7 @@ collect_diagnostics() {
   timeout 25s adb shell dumpsys activity exit-info "$app" > "$dir/exit-info.txt" || true
   timeout 25s adb shell dumpsys window windows > "$dir/windows.txt" || true
   timeout 25s adb exec-out screencap -p > "$dir/final-screen.png" || true
-  for shot in latest-after-stream reading-before-refresh reading-after-refresh return-to-real-latest settings-visit-1-before-back settings-visit-2-before-back settings-visit-3-before-back settings-reading-before-158 settings-reading-after-158 settings-reading-before-94 settings-reading-after-94 settings-recreated-94; do
+  for shot in latest-after-stream reading-before-refresh reading-after-refresh return-to-real-latest settings-visit-1-before-back settings-visit-2-before-back settings-visit-3-before-back settings-visit-1-returned-map settings-visit-2-returned-map settings-visit-3-returned-map settings-reading-before-158 settings-reading-after-158 settings-reading-before-94 settings-reading-after-94 settings-recreated-94; do
     if [[ ! -s "$dir/$shot.png" ]] && timeout 25s adb shell test -s "/sdcard/Download/InfoSET-native-preview/v1256-$shot.png"; then
       timeout 25s adb pull "/sdcard/Download/InfoSET-native-preview/v1256-$shot.png" "$dir/$shot.png" || true
     fi
@@ -86,7 +86,7 @@ run_test settings-recreate "$suite#returningFromMemorySettingsAndRecreatingKeeps
 run_test long-unified-stream "$suite#longUnifiedTimelineKeepsLatestOrExactReadingKeyAcrossStreamingAndRoomRefresh" 1
 run_test resume "$suite#resumeKeepsTheTailOrTheMessageBeingRead,$suite#switchingBetweenNarrationAndMemoryKeepsTheTailAndReadingAnchor" 2
 run_test pages-search "$suite#readTwoOlderPagesAndOpenAnArchivedQuote,$suite#archiveSearchOpensOlderUnselectedMessage" 2
-for shot in latest-after-stream reading-before-refresh reading-after-refresh return-to-real-latest settings-visit-1-before-back settings-visit-2-before-back settings-visit-3-before-back settings-reading-before-158 settings-reading-after-158 settings-reading-before-94 settings-reading-after-94 settings-recreated-94; do
+for shot in latest-after-stream reading-before-refresh reading-after-refresh return-to-real-latest settings-visit-1-before-back settings-visit-2-before-back settings-visit-3-before-back settings-visit-1-returned-map settings-visit-2-returned-map settings-visit-3-returned-map settings-reading-before-158 settings-reading-after-158 settings-reading-before-94 settings-reading-after-94 settings-recreated-94; do
   adb pull "/sdcard/Download/InfoSET-native-preview/v1256-$shot.png" "$dir/$shot.png"
   python3 -c 'import struct,sys; p=open(sys.argv[1],"rb").read(); assert p[:8]==bytes.fromhex("89504e470d0a1a0a") and min(struct.unpack(">II",p[16:24]))>=32 and len(p)>500' "$dir/$shot.png"
 done
