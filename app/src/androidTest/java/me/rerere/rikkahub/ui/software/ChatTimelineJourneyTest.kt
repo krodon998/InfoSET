@@ -991,34 +991,46 @@ class ChatTimelineJourneyTest {
 
     @Test
     fun returningFromMemorySettingsAndRecreatingKeepsNarrationViewport() {
+        fun phase(label: String) { android.util.Log.i("PreflightViewport", "settings-restore: $label") }
+        phase("fixture begin")
         val owner = runBlocking { GlobalContext.get().get<SettingsStore>().awaitLoaded().assistantId }
         val chat = Conversation.ofId(Uuid.random(), assistantId = owner)
             .updateCurrentMessages((0 until 200).map { UIMessage.user("设置返回位置 $it") })
         fun node(index: Int) = hasTestTag("chat.node.${chat.messageNodes[index].id}")
         withPrimaryChat(chat) { scenario ->
+            phase("primary chat open")
+            var visit = 0
             fun visitMemorySettings() {
+                visit++
+                phase("visit $visit dock memory")
                 val memory = hasTestTag("software.axis.memory")
                 val narration = hasTestTag("software.axis.chat")
                 awaitNode(memory)
                 compose.onNode(memory).performClick()
                 val settings = hasTestTag("memory.galaxy.settings")
                 awaitNode(settings)
+                phase("visit $visit memory map visible")
                 compose.onNode(settings).performClick()
                 // The workbench now separates processing and settings into folders.
                 val settingsFolder = hasTestTag("memory.settings.settings")
                 awaitNode(settingsFolder)
+                phase("visit $visit settings folder visible")
                 compose.onNode(settingsFolder).performClick()
                 val baseSettings = hasTestTag("memory.settings.base")
                 awaitNode(baseSettings)
+                phase("visit $visit base entry visible")
                 compose.onNode(baseSettings).performClick()
                 awaitNode(hasText("记忆费用"))
                 compose.onNode(hasText("记忆费用")).assertIsDisplayed()
+                phase("visit $visit base settings shown, invalidating Room")
                 val dao = GlobalContext.get().get<AppDatabase>().messageNodeDao()
                 runBlocking {
                     val row = dao.getNodesOfConversation(chat.id.toString()).first()
                     dao.update(row.copy(messages = row.messages))
                 }
+                phase("visit $visit Room invalidated, awaiting idle")
                 compose.waitForIdle()
+                phase("visit $visit idle; backing out")
                 // Return through base → settings → workbench → memory map, then
                 // use the same narration dock entry a user would use.
                 scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
@@ -1030,6 +1042,7 @@ class ChatTimelineJourneyTest {
                 awaitNode(narration)
                 compose.onNode(narration).performClick()
                 compose.onNode(narration).assertIsSelected()
+                phase("visit $visit narration selected")
             }
             awaitNode(node(199))
             visitMemorySettings()
@@ -1037,6 +1050,7 @@ class ChatTimelineJourneyTest {
             compose.onNode(node(199)).assertIsDisplayed()
             val list = compose.onNode(hasTestTag("chat.timeline"))
             fun readAt(index: Int) {
+                phase("readAt $index begin")
                 list.performScrollToKey(chat.messageNodes[index].id)
                 val target = compose.onNode(node(index))
                 // ScrollToIndex launches its movement asynchronously. Wait for
@@ -1058,6 +1072,7 @@ class ChatTimelineJourneyTest {
                 compose.waitForIdle()
                 assertTrue("The reading offset must be non-zero",
                     target.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y < aligned - 1f)
+                phase("readAt $index actual nonzero offset")
             }
             fun viewportEvidence(): String {
                 val read = compose.onAllNodes(hasTestTag("chat.timeline")).fetchSemanticsNodes().singleOrNull()
@@ -1065,6 +1080,7 @@ class ChatTimelineJourneyTest {
                 return if (read != null) compose.runOnIdle { read() } else "No active timeline"
             }
             fun assertRestored(index: Int, expectedY: Float, beforeEvidence: String) {
+                phase("assertRestored $index expectedY=$expectedY")
                 // A composed item alone need not be inside the new viewport yet.
                 try {
                     compose.waitUntil(10_000) {
@@ -1087,6 +1103,7 @@ class ChatTimelineJourneyTest {
                 }
                 assertEquals(expectedY, compose.onNode(node(index)).assertIsDisplayed()
                     .fetchSemanticsNode().positionInRoot.y, 2f)
+                phase("assertRestored $index passed")
             }
             // Select the actual anchor, not another row that we assume is two
             // messages above it. Leave a non-zero reading offset to restore.
@@ -1098,6 +1115,7 @@ class ChatTimelineJourneyTest {
             assertRestored(158, before, beforeEvidence)
             // Leave the initial 64-row page. A new Pager starts at 136 again,
             // where the old local row index now points at a different message.
+            phase("loading earlier page")
             list.performScrollToIndex(0)
             compose.waitUntil(10_000) {
                 list.fetchSemanticsNode().config[SemanticsProperties.IndexForKey](chat.messageNodes[94].id) >= 0
@@ -1109,9 +1127,13 @@ class ChatTimelineJourneyTest {
             visitMemorySettings()
             assertRestored(94, olderTop, beforeSettingsEvidence)
             val beforeRecreateEvidence = viewportEvidence()
+            phase("Activity recreation begin")
             scenario.recreate()
+            phase("Activity recreation returned")
             assertRestored(94, olderTop, beforeRecreateEvidence)
+            phase("journey passed")
         }
+        phase("fixture cleanup complete")
     }
 
     @Test
