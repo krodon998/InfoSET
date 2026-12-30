@@ -1067,6 +1067,14 @@ class ChatTimelineJourneyTest {
                 compose.mainClock.autoAdvance = false
                 try {
                     compose.mainClock.advanceTimeBy(600)
+                    // Compose can still inspect an underlying Activity while a system modal
+                    // owns the real input window. Retain actual pre-Back screen evidence and
+                    // require foreground focus so the physical event really reaches InfoSET.
+                    captureJourneyWindow("v1256-settings-visit-$visit-before-back.png")
+                    var focused = false
+                    scenario.onActivity { host -> focused = host.hasWindowFocus() }
+                    phase("visit $visit focused=$focused before actual Back")
+                    assertTrue("Real Back requires a focused InfoSET Activity, not a system overlay", focused)
                     if (visit == 1) {
                         InstrumentationRegistry.getInstrumentation().uiAutomation
                             .executeShellCommand("input keyevent 4").use { descriptor ->
@@ -1166,8 +1174,10 @@ class ChatTimelineJourneyTest {
             val anchor = compose.onNode(node(158))
             val before = anchor.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
             val beforeEvidence = viewportEvidence()
+            captureJourneyWindow("v1256-settings-reading-before-158.png")
             visitMemorySettings()
             assertRestored(158, before, beforeEvidence)
+            captureJourneyWindow("v1256-settings-reading-after-158.png")
             // Leave the initial 64-row page. A new Pager starts at 136 again,
             // where the old local row index now points at a different message.
             phase("loading earlier page")
@@ -1179,13 +1189,16 @@ class ChatTimelineJourneyTest {
             val older = compose.onNode(node(94))
             val olderTop = older.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
             val beforeSettingsEvidence = viewportEvidence()
+            captureJourneyWindow("v1256-settings-reading-before-94.png")
             visitMemorySettings()
             assertRestored(94, olderTop, beforeSettingsEvidence)
+            captureJourneyWindow("v1256-settings-reading-after-94.png")
             val beforeRecreateEvidence = viewportEvidence()
             phase("Activity recreation begin")
             scenario.recreate()
             phase("Activity recreation returned")
             assertRestored(94, olderTop, beforeRecreateEvidence)
+            captureJourneyWindow("v1256-settings-recreated-94.png")
             phase("journey passed")
         }
         phase("fixture cleanup complete")
