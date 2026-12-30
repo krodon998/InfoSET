@@ -49,8 +49,10 @@ internal fun JsonObject.withOfficialTextPrivacy(destination: HttpUrl): JsonObjec
 }
 
 /** A bounded, public diagnostic receipt, never the provider's raw error text or payload. */
-class OfficialTextHttpFailure internal constructor(val statusCode: Int, val safeErrorCode: String?) :
+class OfficialTextHttpFailure internal constructor(val statusCode: Int, val safeErrorCode: String?, val missingScope: String? = null) :
     java.io.IOException("HTTP $statusCode" + (safeErrorCode?.let { " · $it" } ?: "") + "： " + when {
+        missingScope == "api.responses.write" -> "此密钥缺少 Responses 写入权限（api.responses.write），请由项目管理员确认授权。"
+        missingScope == "api.chat_completions.write" -> "此密钥缺少 Chat Completions 写入权限（api.chat_completions.write），请由项目管理员确认授权。"
         safeErrorCode == "flex_unavailable" -> "Flex 暂无容量，可以稍后手动重试。"
         statusCode == 429 -> "请求限额、余额或容量不足，请检查供应商状态后手动重试。"
         statusCode == 401 || statusCode == 403 -> "请检查 API 密钥、项目权限与模型权限。"
@@ -63,14 +65,22 @@ class OfficialTextHttpFailure internal constructor(val statusCode: Int, val safe
 fun isSafeOfficialTextErrorCode(code: String): Boolean = code in setOf(
     "flex_unavailable", "rate_limit_exceeded", "insufficient_quota", "model_not_found",
     "invalid_api_key", "permission_denied", "unsupported_value", "invalid_request_error",
-    "context_length_exceeded", "server_error", "service_unavailable")
+    "context_length_exceeded", "server_error", "service_unavailable", "insufficient_permissions",
+    "invalid_encrypted_content", "unsupported_parameter", "invalid_json_schema", "invalid_prompt",
+    "server_is_overloaded", "credit_balance_exhausted", "organization_spend_limit_exceeded", "api_key_spend_limit_exceeded")
 
 internal fun Response.officialTextHttpFailure(): OfficialTextHttpFailure {
-    val code = runCatching {
+    val fields = runCatching {
         val root = Json.parseToJsonElement(peekBody(8192).string()) as? JsonObject
         val err = root?.get("error") as? JsonObject
-        ((err?.get("code") ?: root?.get("code")) as? JsonPrimitive)?.contentOrNull
+        val code = ((err?.get("code") ?: root?.get("code")) as? JsonPrimitive)?.contentOrNull
             ?.takeIf(::isSafeOfficialTextErrorCode)
+        val message = (err?.get("message") as? JsonPrimitive)?.contentOrNull.orEmpty()
+        val scope = if (this.code == 401 || this.code == 403) {
+            Regex("""(?i)\bMissing scopes:\s*(api\.responses\.write|api\.chat_completions\.write)(?![A-Za-z0-9_.])""")
+                .find(message)?.groupValues?.get(1)?.lowercase()
+        } else null
+        code to scope
     }.getOrNull()
-    return OfficialTextHttpFailure(this.code, code)
+    return OfficialTextHttpFailure(this.code, fields?.first, fields?.second)
 }

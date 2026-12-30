@@ -13,6 +13,9 @@ class DiagnosticExportTest {
         }
         assertNull(extractOfficialTextCode(provider + "OfficialTextHttpFailure: HTTP 429 · private_secret： private-message"))
         assertNull(extractOfficialTextCode("HTTP 429 · rate_limit_exceeded： untrusted"))
+        val scopeReceipt=provider + "OfficialTextHttpFailure: HTTP 403 · insufficient_permissions： 此密钥缺少 Responses 写入权限（api.responses.write），请由项目管理员确认授权。"
+        assertEquals("api.responses.write",extractOfficialMissingScope(scopeReceipt))
+        assertNull(extractOfficialMissingScope(scopeReceipt.replace("api.responses.write","private.scope")))
     }
 
     @Test fun compressionCopyKeepsOnlyControlledReceiptFields() {

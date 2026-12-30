@@ -170,15 +170,17 @@ class V1256ProviderPrivacyJourneyTest {
                                 errors.forEach{ e ->
                                     val cause=generateSequence(requireNotNull(e)){it.cause}.filterIsInstance<me.rerere.ai.provider.providers.openai.OfficialTextHttpFailure>().single()
                                     assertEquals(status,cause.statusCode)
-                                    assertEquals(if(status==429) "rate_limit_exceeded" else null,cause.safeErrorCode)
+                                    assertEquals(when(status){429->"rate_limit_exceeded";403->"insufficient_permissions";else->null},cause.safeErrorCode)
                                     assertTrue(cause.message!!.contains("HTTP $status"))
                                     assertTrue(cause.message!!.contains(when(status){
                                         400 -> "模型、处理档位和接口参数"
-                                        401,403 -> "密钥、项目权限与模型权限"
+                                        401 -> "密钥、项目权限与模型权限"
+                                        403 -> "api.responses.write"
                                         404 -> "模型及接口"
                                         429 -> "限额、余额或容量"
                                         else -> "服务暂不可用"
                                     }))
+                                    assertEquals(if(status==403) "api.responses.write" else null,cause.missingScope)
                                     assertFalse(e.toString().contains("PRIVATE-FIXTURE"))
                                     assertFalse(cause.toString().contains("PRIVATE-FIXTURE"))
                                     if(route!="subscription"&&modeIndex==0) assertTrue(e is me.rerere.ai.provider.providers.openai.DiscountedProcessingException && e.message!!.contains("HTTP $status"))
@@ -227,9 +229,10 @@ private class PrivacyWireFixture(private val route:String,private val model:Stri
             val index=synchronized(bodies){bodies.add(body);bodies.size}
             val stream=body["stream"]?.jsonPrimitive?.booleanOrNull==true
             failStatus?.let { status ->
-                val code=if(status==429) "rate_limit_exceeded" else "private-fixture-code"
+                val code=when(status){429->"rate_limit_exceeded";403->"insufficient_permissions";else->"private-fixture-code"}
+                val scopeMessage=if(status==403) "Missing scopes: api.responses.write. " else ""
                 return@addInterceptor Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(status).message("Fixture failure")
-                    .header("Content-Type","application/json").body("""{"error":{"code":"$code","message":"PRIVATE-FIXTURE-PAYLOAD"}}""".toResponseBody("application/json".toMediaType())).build()
+                    .header("Content-Type","application/json").body("""{"error":{"code":"$code","message":"${scopeMessage}PRIVATE-FIXTURE-PAYLOAD"}}""".toResponseBody("application/json".toMediaType())).build()
             }
             fun responseRoot()=buildJsonObject{
                 put("id","fixture-$index");put("model",model);put("status","completed")

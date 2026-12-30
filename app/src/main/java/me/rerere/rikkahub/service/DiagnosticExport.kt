@@ -23,6 +23,7 @@ internal fun ChatError.diagnosticText(): String = buildString {
         extractHttpStatus(cause.message)?.let { appendLine("httpStatus[$i]: $it") }
         if (cause is me.rerere.ai.provider.providers.openai.OfficialTextHttpFailure) {
             cause.safeErrorCode?.let { appendLine("providerErrorCode[$i]: $it") }
+            cause.missingScope?.let { appendLine("missingScope[$i]: $it") }
         }
         cause.stackTrace.take(24).forEach { appendLine("  at ${it.className}.${it.methodName}:${it.lineNumber}") }
         if (cause is RuntimeExecutionWaitingException) {
@@ -40,6 +41,7 @@ internal fun ChatError.diagnosticText(): String = buildString {
                 attempt.failureReason?.safeCode()?.let { appendLine("failure: $it") }
                 extractHttpStatus(attempt.failureDetail)?.let { appendLine("httpStatus: $it") }
                 extractOfficialTextCode(attempt.failureDetail)?.let { appendLine("providerErrorCode: $it") }
+                extractOfficialMissingScope(attempt.failureDetail)?.let { appendLine("missingScope: $it") }
                 if (execution.operation == me.rerere.rikkahub.data.datastore.ModelOperation.COMPRESSION)
                     safeCompressionReceipts(attempt.failureDetail).forEach { appendLine("compression.attempt[${attempt.sequence}]: $it") }
                 appendLine("startedAt: ${attempt.startedAt}; endedAt: ${attempt.endedAt ?: "pending"}")
@@ -64,6 +66,7 @@ internal fun ChatError.diagnosticText(): String = buildString {
                     appendLine("parent.attempt: $safe")
                     extractHttpStatus(trimmed)?.let { appendLine("parent.httpStatus: $it") }
                     extractOfficialTextCode(trimmed)?.let { appendLine("parent.providerErrorCode: $it") }
+                    extractOfficialMissingScope(trimmed)?.let { appendLine("parent.missingScope: $it") }
                     if (compression && causeChain.none { it is RuntimeExecutionWaitingException }) {
                         val seq = safe.substringBefore(' ')
                         safeCompressionReceipts(trimmed.substringAfter(" detail=", ""))
@@ -135,4 +138,10 @@ internal fun extractOfficialTextCode(detail: String?): String? =
     detail?.let {
         Regex("""(?:OfficialTextHttpFailure:\s*HTTP|DiscountedProcessingException:\s*Flex：HTTP) [1-5][0-9]{2} · ([a-z_]{1,64})：""")
             .find(it)?.groupValues?.get(1)?.takeIf { code -> me.rerere.ai.provider.providers.openai.isSafeOfficialTextErrorCode(code) }
+    }
+
+internal fun extractOfficialMissingScope(detail: String?): String? =
+    detail?.let {
+        Regex("""(?:OfficialTextHttpFailure:\s*HTTP|DiscountedProcessingException:\s*Flex：HTTP) (?:401|403)[^\n]{0,200}权限（(api\.responses\.write|api\.chat_completions\.write)）""")
+            .find(it)?.groupValues?.get(1)
     }
