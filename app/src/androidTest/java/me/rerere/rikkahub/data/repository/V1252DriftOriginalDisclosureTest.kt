@@ -255,7 +255,11 @@ class V1252DriftOriginalDisclosureTest {
                     }
                     val finish = if (compactRecovery) { if (lengthCutoff) "length" else "stop" }
                         else when (call) { 2, 4 -> "tool_calls"; 3 -> "length"; else -> "stop" }
-                    val completion = if (compactRecovery && lengthCutoff) 4096 else 20
+                    val completion = when {
+                        compactRecovery && lengthCutoff -> 4096
+                        !compactRecovery && call == 3 -> 0 // contradictory/unknown output receipt: must stop, never adapt
+                        else -> 20
+                    }
                     val body = """{"id":"synthetic","model":${JsonPrimitive(model.modelId)},"choices":[{"message":$message,"finish_reason":"$finish"}],"usage":{"prompt_tokens":500,"completion_tokens":$completion,"total_tokens":${500 + completion}}}""".toByteArray()
                     socket.getOutputStream().apply {
                         write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray())
@@ -451,7 +455,8 @@ class V1252DriftOriginalDisclosureTest {
             assertEquals(partial, db.memoryGalaxyDao().getMembershipsForGalaxy(target.get()).map { it.atomId }.toSet())
             captureDriftEvidence("drift-partial", "格式无效", mixed.reviewedDrifters, mixed.placedDrifters)
             val truncated = run()
-            assertEquals(3, requests.get())
+            assertEquals("length status without a positive output receipt must not retry", 3, requests.get())
+            assertEquals(0, truncated.reviewedDrifters)
             assertEquals(0, truncated.placedDrifters)
             assertTrue(truncated.error.orEmpty().contains("长度上限"))
             assertEquals(partial, db.memoryGalaxyDao().getMembershipsForGalaxy(target.get()).map { it.atomId }.toSet())
@@ -467,7 +472,9 @@ class V1252DriftOriginalDisclosureTest {
             captureDriftEvidence("drift-empty", "空内容", retried.reviewedDrifters, retried.placedDrifters)
             val receipts = meter.load().charges.filter { it.id !in initialCharges }
             assertEquals(5, receipts.size)
-            assertTrue(receipts.all { it.input == 500 && it.output == 20 && it.responseCompleted == true })
+            assertTrue(receipts.all { it.input == 500 && it.responseCompleted == true })
+            assertEquals(1, receipts.count { it.output == 0 })
+            assertEquals(4, receipts.count { it.output == 20 })
             assertTrue(receipts.none { it.status == "请求中" })
         } finally {
             listener.close(); reader.join(1_000)
