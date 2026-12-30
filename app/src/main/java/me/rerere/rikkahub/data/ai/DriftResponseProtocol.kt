@@ -7,18 +7,25 @@ import me.rerere.rikkahub.data.ai.tools.MemoryGalaxyToolNames
 
 /** Strict assignment proposals, not authority or write receipts. Never expose raw model content
  * in diagnostics. Explicit provider refusal and interrupted output authorize no writes. */
+internal data class DriftTerminal(val reason: String, val confirmedCap: Boolean = false)
+
 internal data class DriftReply(
     val response: TextGenerationResult,
     val kept: Set<String>,
     val diagnostic: String? = null,
+    val terminal: DriftTerminal? = null,
 ) {
-    /** The complete provider receipt can be business-invalid even when transport succeeded.
-     * Preserve this category before AgentLoop rejects an empty assistant message. Valid
-     * sibling calls and explicit kept dispositions must still run through the local guards. */
-    fun requireDispatchable() {
-        if (response.message.getTools().isEmpty() && kept.isEmpty()) {
-            diagnostic?.let { throw DriftStageStopped(it) }
-        }
+    /** A business terminal is not a transport error. Feed a nonempty, sanitized local
+     * completion to the single-step AgentLoop rather than throw through its suspended
+     * response callback. The original Provider usage was already recorded. No tools,
+     * reasoning, partial model text or retry is allowed from a terminal response. */
+    fun forLocalDispatch(): DriftReply {
+        val stop = terminal ?: diagnostic?.takeIf {
+            response.message.getTools().isEmpty() && kept.isEmpty()
+        }?.let { DriftTerminal(it) } ?: return this
+        return copy(response = response.copy(message = response.message.copy(
+            parts = listOf(UIMessagePart.Text(stop.reason)))),
+            diagnostic = stop.reason, terminal = stop, kept = emptySet())
     }
 }
 
@@ -50,10 +57,10 @@ internal fun inspectDriftReply(
         // Only a confirmed charged length cutoff (reported completion reaches the actual cap)
         // is eligible for one smaller-page recovery. Inconsistent/unknown receipts are
         // deliberately not retried, and explicit refusal always wins.
-        if (it.startsWith("模型输出达到长度上限")) throw DriftLengthStopped(it,
+        val confirmedCap = it.startsWith("模型输出达到长度上限") &&
             outputLimit != null && outputLimit > 0 &&
-                (response.usage?.completionTokens ?: -1) >= outputLimit)
-        throw DriftStageStopped(it)
+            (response.usage?.completionTokens ?: -1) >= outputLimit
+        return DriftReply(response, emptySet(), it, DriftTerminal(it, confirmedCap)).forLocalDispatch()
     }
     val valid = mutableListOf<UIMessagePart.Tool>()
     val kept = linkedSetOf<String>()

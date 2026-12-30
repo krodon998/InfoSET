@@ -77,8 +77,7 @@ import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import kotlin.uuid.Uuid
 
 private const val TAG = "MemoryConsolidator"
-internal open class DriftStageStopped(message: String) : IllegalStateException(message)
-internal class DriftLengthStopped(message: String, val confirmedCap: Boolean) : DriftStageStopped(message)
+internal class DriftStageStopped(message: String) : IllegalStateException(message)
 /** User-readable categories only: provider bodies and arbitrary exception messages may contain private evidence. */
 internal fun driftFailureMessage(failure: Throwable): String {
     val nested = generateSequence(failure) { it.cause }.take(8).firstOrNull { it is DriftStageStopped }
@@ -437,6 +436,7 @@ class MemoryConsolidator(
             onDriftStop: (String) -> Unit = {},
             inspectDrift: ((TextGenerationResult, Int?) -> DriftReply)? = null,
             compactDrift: Boolean = false,
+            terminalDrift: () -> DriftTerminal? = { null },
         ): AgentEvent.Finished {
             val retry = MemoryConsolidationRetry()
             var routedStepIndex = 0
@@ -561,10 +561,16 @@ class MemoryConsolidator(
 
                 override suspend fun onStepCommitted(message: UIMessage) {
                     val prepared = routedPrepared ?: return
-                    runtimeModelExecutor.finishSingleStepSucceeded(
+                    val terminal = terminalDrift()
+                    if (terminal == null) runtimeModelExecutor.finishSingleStepSucceeded(
                         taskId = prepared.execution.taskId,
                         attemptId = prepared.attempt.id,
-                    )
+                    ) else {
+                        // Provider response and metering are complete, but the business step
+                        // did not yield dispatchable evidence. Close the runtime task explicitly.
+                        runtimeModelExecutor.finishFailed(prepared.attempt.id, DriftStageStopped(terminal.reason))
+                        runtimeModelExecutor.abandonTask(prepared.execution.taskId, "drift_step_stopped")
+                    }
                     routedPrepared = null
                     routedStepIndex += 1
                 }
@@ -715,8 +721,6 @@ class MemoryConsolidator(
         try { while (index < groups.size) {
             val planned = groups[index]
             val priorUnresolved = unresolvedDrift
-            var attemptedDriftPageSize = 0
-            try {
             report("处理第 ${index + 1} 批", index, groups.size, totalAtoms)
             if (owner != null) {
                 val current = requireNotNull(settingsStore.awaitLoaded().getAssistantById(owner))
@@ -824,9 +828,9 @@ class MemoryConsolidator(
             val placedReceipts = linkedSetOf<String>()
             val keptReceipts = linkedSetOf<String>()
             var pageDiagnostic: String? = null
+            var pageTerminal: DriftTerminal? = null
             activePageConfirmed = emptySet()
             var pageStopReason: String? = null
-            attemptedDriftPageSize = group.size
             val outcome = runStage(
                 ModelOperation.MEMORY_ORGANIZE,
                 if (dynamicDrift) TaskPrompt.ASSIGN.resolve(actor, "只把输入当证据；逐颗核对现有星系，证据充分才增加归属；不确定保留漂流，保留原文、原归属和锚点。不新建星系、不改原子、不改账本或决策。") +
@@ -902,23 +906,34 @@ class MemoryConsolidator(
                     }) },
                 batchIndex = if (dynamicDrift) dispatchIndex++ else index,
                 compactDrift = dynamicDrift,
+                terminalDrift = { pageTerminal },
                 validateDisclosure = validateDisclosure,
                 completeAfterTools = { if (!deferDecision) driftOnly else pageStopReason != null || group.isNotEmpty() && group.all { it.id in placedReceipts } },
                 onDriftStop = { if (pageStopReason == null) pageStopReason = it },
                 inspectDrift = if (!driftOnly || deferDecision) null else { response, limit ->
                     inspectDriftReply(response, limit, group.mapTo(hashSetOf()) { it.id }, catalog.mapTo(hashSetOf()) { it.id },
                         atomAliases = if (dynamicDrift) group.map { it.id } else emptyList(),
-                        galaxyAliases = if (dynamicDrift) catalog.map { it.id } else emptyList()).also { reply ->
+                        galaxyAliases = if (dynamicDrift) catalog.map { it.id } else emptyList()).forLocalDispatch().also { reply ->
                         keptReceipts += reply.kept
                         activePageConfirmed = placedReceipts + keptReceipts
                         pageDiagnostic = reply.diagnostic
-                        // AgentLoop rejects physically empty UIMessage parts before returning Finished.
-                        // Report the inspected terminal provider receipt here, after Runtime metering,
-                        // rather than replacing it with that generic execution exception.
-                        reply.requireDispatchable()
+                        pageTerminal = reply.terminal
                     }
                 },
             ).message
+            // Re-plan the undispatched suffix only on a verified full output cutoff.
+            // A terminal outcome cannot contain local tool calls or any kept disposition.
+            if (dynamicDrift && !adaptedLength && pageTerminal?.confirmedCap == true &&
+                group.size > 1 && activePageConfirmed.isEmpty()) {
+                adaptedLength = true
+                unresolvedDrift = priorUnresolved
+                val smaller = maxOf(1, group.size / 2)
+                val adjusted = groups.drop(index).flatMap { it.chunked(smaller) }
+                while (groups.size > index) groups.removeAt(groups.lastIndex)
+                groups.addAll(adjusted)
+                report("输出额度已用满，缩小剩余批次（仅调整一次）", index, groups.size, totalAtoms)
+                continue
+            }
             val confirmed = if (!driftOnly) original.size else if (deferDecision)
                 driftDispositions(group.mapTo(hashSetOf()) { it.id }, placedReceipts, outcome.toText()).size
             else (placedReceipts + keptReceipts).intersect(group.mapTo(hashSetOf()) { it.id }).size
@@ -929,28 +944,18 @@ class MemoryConsolidator(
                 if (confirmed < group.size || pageStopReason != null || pageDiagnostic != null) {
                     report(if (confirmed == group.size) "本批已处理，部分格式异常" else "本批部分未获回执", if (confirmed == group.size) index + 1 else index, key = null)
                     // Expected business stop, not an exceptional coroutine exit. No next paid request.
-                    return stoppedDrift((pageStopReason ?: pageDiagnostic ?: "模型漏报了部分原子，未收到明确归类或保留结论。") +
-                        " 本批确认 $confirmed/${group.size} 颗；已保留实际写入，未继续请求下一批。")
+                    val reason = pageStopReason ?: pageDiagnostic ?: "模型漏报了部分原子，未收到明确归类或保留结论。"
+                    return stoppedDrift(reason +
+                        " 本批确认 $confirmed/${group.size} 颗；已保留实际写入，未继续请求下一批。" +
+                        if (adaptedLength && reason.contains("长度上限"))
+                            " 已尝试一次缩小批次；没有继续请求，未确认 ${totalAtoms - completedDriftAtoms} 颗可手动处理。"
+                        else "")
                 }
             }
             report("本批已处理", index + 1, key = null)
             carryIds = group.takeLast(5).map { it.id }
             organized += outcome.getTools()
             index++
-            } catch (failure: Exception) {
-                if (failure is CancellationException) throw failure
-                val cutoff = generateSequence<Throwable>(failure) { it.cause }.take(8)
-                    .filterIsInstance<DriftLengthStopped>().firstOrNull()
-                if (!dynamicDrift || adaptedLength || cutoff?.confirmedCap != true || attemptedDriftPageSize <= 1 ||
-                    activePageConfirmed.isNotEmpty()) throw failure
-                adaptedLength = true
-                unresolvedDrift = priorUnresolved
-                val smaller = maxOf(1, attemptedDriftPageSize / 2)
-                val adjusted = groups.drop(index).flatMap { it.chunked(smaller) }
-                while (groups.size > index) groups.removeAt(groups.lastIndex)
-                groups.addAll(adjusted)
-                report("输出额度已用满，缩小剩余批次（仅调整一次）", index, groups.size, totalAtoms)
-            }
         } } catch (failure: CancellationException) {
             throw failure
         } catch (failure: Exception) {
@@ -958,9 +963,7 @@ class MemoryConsolidator(
             // Keep actual committed receipts and expose partial progress. Do not publish the
             // succeeding ledger or retry the failed request here. A later explicit drift run
             // can use the live unassigned set (not the previous page's write arguments).
-            val reason = driftFailureMessage(failure)
-            return stoppedDrift(reason + if (adaptedLength && reason.contains("长度上限"))
-                " 已尝试一次缩小批次；没有继续请求，未确认 ${totalAtoms - completedDriftAtoms - activePageConfirmed.size} 颗可手动处理。" else "")
+            return stoppedDrift(driftFailureMessage(failure))
         }
         if (!driftOnly && !idle && !deferDecision && actor.atomizationModelEnabled) {
             report("更新账本与决策", key = null)
