@@ -58,9 +58,9 @@ class V1256ProviderPrivacyJourneyTest {
             for (route in listOf("responses","completions","subscription","compatible")) {
                 val official = route != "compatible"
                 val responses = route == "responses" || route == "subscription"
-                val model = Model(modelId=if (route == "subscription") "gpt-6.3-astra" else if (official) "gpt-5.6-luna" else "synthetic-privacy-model",
+                val model = Model(modelId=if (route == "subscription") "gpt-6.3-astra" else if (route=="responses") "gpt-5.6-sol" else if (official) "gpt-5.6-luna" else "synthetic-privacy-model",
                     contextLength=32000,maxOutputTokens=4096,
-                    abilities=if(route=="subscription") listOf(ModelAbility.TOOL,ModelAbility.REASONING) else listOf(ModelAbility.TOOL))
+                    abilities=if(route=="subscription"||route=="responses") listOf(ModelAbility.TOOL,ModelAbility.REASONING) else listOf(ModelAbility.TOOL))
                 val provider: ProviderSetting = if (route=="subscription") {
                     ProviderSetting.ChatGPT(name="Synthetic account",models=listOf(model),
                         credential=OAuthCredential("synthetic-only",accountId="fixture-account"))
@@ -148,6 +148,7 @@ class V1256ProviderPrivacyJourneyTest {
                         assertTrue(Logging.getRequestLogs().isNotEmpty())
                     }
                     evidence[route]=buildJsonObject {
+                        put("model",model.modelId)
                         put("requests",wire.bodies.size)
                         put("storeFalse",wire.bodies.count{it["store"]==JsonPrimitive(false)})
                         put("explicitStoreTrue",wire.bodies.count{it["store"]==JsonPrimitive(true)})
@@ -157,8 +158,9 @@ class V1256ProviderPrivacyJourneyTest {
                     }
                     if(official){
                         val baseline=wire.bodies.size
-                        val modes=if(route=="subscription") listOf(background) else listOf(background, background.copy(
-                            model=background.model.copy(officialProcessingTier=me.rerere.ai.provider.providers.openai.OfficialOpenAITier.STANDARD)))
+                        val solParams=background.copy(model=background.model.copy(modelId="gpt-5.6-sol",abilities=listOf(ModelAbility.TOOL,ModelAbility.REASONING)))
+                        val modes=if(route=="subscription") listOf(background) else listOf(solParams, solParams.copy(
+                            model=solParams.model.copy(officialProcessingTier=me.rerere.ai.provider.providers.openai.OfficialOpenAITier.STANDARD)))
                         for((modeIndex, failureParams) in modes.withIndex()){
                             val from=wire.bodies.size
                             for(status in listOf(400,401,403,404,429,503)){
@@ -184,7 +186,7 @@ class V1256ProviderPrivacyJourneyTest {
                                 }
                             }
                             assertEquals(from+12,wire.bodies.size) // no automatic charge or tier fallback
-                            if(route!="subscription") assertTrue(wire.bodies.drop(from).all{it["service_tier"]==JsonPrimitive(if(modeIndex==0)"flex"else"default")})
+                            if(route!="subscription") assertTrue(wire.bodies.drop(from).all{it["model"]==JsonPrimitive("gpt-5.6-sol") && it["service_tier"]==JsonPrimitive(if(modeIndex==0)"flex"else"default")})
                         }
                         wire.failStatus=null
                         assertEquals(baseline+12*modes.size,wire.bodies.size)
