@@ -60,7 +60,7 @@ class GalaxyWorkspaceRowComposeTest {
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                         ) {
                             Text("星系 · 7", Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                style = MaterialTheme.typography.headlineSmall)
+                                style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
                             samples.forEachIndexed { i, sample ->
                                 GalaxyWorkspaceRow(sample.name, "当前 ${sample.count} 颗星", sample.status,
                                     tag = tag(i), onOpen = { opened += i })
@@ -100,8 +100,12 @@ class GalaxyWorkspaceRowComposeTest {
         assertEquals("Status may use all inner row space", row.width - inset * 2, status.width, 2f)
         assertTrue("Status must never overlap name or count",
             status.top >= maxOf(name.bottom, count.bottom) - 1f)
-        listOf(nameText, countText, statusText).forEach {
-            assertFalse("No text may be clipped or ellipsized", it.hasVisualOverflow)
+        listOf("name" to nameText, "count" to countText, "status" to statusText).forEach { (part, layout) ->
+            val diagnostic = "row=$i part=$part size=${layout.size} paragraph=${layout.multiParagraph.width}x${layout.multiParagraph.height} " +
+                "lines=${layout.lineCount} overflowW=${layout.didOverflowWidth} overflowH=${layout.didOverflowHeight} " +
+                "text=${layout.layoutInput.text} final=${layout.getLineEnd(layout.lineCount - 1)}"
+            android.util.Log.i("GalaxyLayout", diagnostic)
+            assertFalse("No text may be clipped or ellipsized: $diagnostic", layout.hasVisualOverflow)
         }
         if (narrow) {
             assertTrue("Large-font count must reflow instead of squeezing the title",
