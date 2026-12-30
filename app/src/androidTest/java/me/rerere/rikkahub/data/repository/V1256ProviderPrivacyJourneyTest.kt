@@ -194,6 +194,43 @@ class V1256ProviderPrivacyJourneyTest {
                         wire.failStatus=null
                         assertEquals(baseline+12*modes.size,wire.bodies.size)
                         evidence[route]=JsonObject(evidence.getValue(route).jsonObject+("safeHttpFailureRequests" to JsonPrimitive(12*modes.size)))
+                        if(route=="responses"){
+                            val before=wire.bodies.size
+                            for((modeIndex, mode) in modes.withIndex()){
+                                val full=mode.copy(model=mode.model.copy(tools=setOf(BuiltInTools.Search)),
+                                    temperature=0.5f,topP=1f,reasoningLevel=me.rerere.ai.core.ReasoningLevel.MAX)
+                                for(event in listOf("response.failed","error")){
+                                    wire.successTransportError=event
+                                    val errors=if(event=="response.failed") listOf(
+                                        runCatching{api.generateText(provider,input,full)}.exceptionOrNull(),
+                                        runCatching{api.streamText(provider,input,full).toList()}.exceptionOrNull())
+                                        else listOf(runCatching{api.streamText(provider,input,full).toList()}.exceptionOrNull())
+                                    errors.forEach{ e ->
+                                        val cause=generateSequence(requireNotNull(e)){it.cause}
+                                            .filterIsInstance<me.rerere.ai.provider.providers.openai.OfficialResponsesFailure>().single()
+                                        assertEquals(event,cause.event)
+                                        assertEquals(if(event=="response.failed")"invalid_encrypted_content" else "unsupported_parameter",cause.safeErrorCode)
+                                        assertEquals(if(event=="response.failed")"input[401].encrypted_content" else "top_p",cause.safeParam)
+                                        assertFalse(cause.message!!.contains("HTTP"))
+                                        assertFalse(cause.message!!.contains("PRIVATE-FIXTURE"))
+                                        assertFalse(e.toString().contains("PRIVATE-FIXTURE"))
+                                        if(modeIndex==0) assertTrue(e is me.rerere.ai.provider.providers.openai.DiscountedProcessingException &&
+                                            e.message!!.contains(event))
+                                        else assertTrue(e is me.rerere.ai.provider.providers.openai.OfficialResponsesFailure)
+                                    }
+                                }
+                            }
+                            wire.successTransportError=null
+                            assertEquals(before+6,wire.bodies.size)
+                            wire.bodies.drop(before).forEach{
+                                assertEquals(JsonPrimitive("max"),it["reasoning"]?.jsonObject?.get("effort"))
+                                assertEquals(JsonPrimitive("web_search"),it["tools"]?.jsonArray?.single()?.jsonObject?.get("type"))
+                                assertFalse("temperature" in it || "top_p" in it)
+                                assertEquals(JsonPrimitive(false),it["store"])
+                                assertEquals(JsonPrimitive("12h"),it["prompt_cache_options"]?.jsonObject?.get("ttl"))
+                            }
+                            evidence[route]=JsonObject(evidence.getValue(route).jsonObject+("http200ErrorRequests" to JsonPrimitive(6)))
+                        }
                     }
                 } finally {
                     archive.deleteConversation(chat)
@@ -291,6 +328,7 @@ class V1256ProviderPrivacyJourneyTest {
 private class PrivacyWireFixture(private val route:String,private val model:String,private val expectedKey:String="synthetic-only") {
     val bodies=mutableListOf<JsonObject>()
     @Volatile var failStatus: Int? = null
+    @Volatile var successTransportError: String? = null
     val client=OkHttpClient.Builder().dns(Dns{throw UnknownHostException("External DNS forbidden")})
         .addInterceptor(RequestLoggingInterceptor())
         .addInterceptor{ chain ->
@@ -309,6 +347,16 @@ private class PrivacyWireFixture(private val route:String,private val model:Stri
                 val scopeMessage=if(status==403) "Missing scopes: api.responses.write. " else ""
                 return@addInterceptor Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(status).message("Fixture failure")
                     .header("Content-Type","application/json").body("""{"error":{"code":"$code","message":"${scopeMessage}PRIVATE-FIXTURE-PAYLOAD"}}""".toResponseBody("application/json".toMediaType())).build()
+            }
+            successTransportError?.let { event ->
+                val err=if(event=="response.failed") """{"code":"invalid_encrypted_content","param":"input[401].encrypted_content","message":"PRIVATE-FIXTURE-PAYLOAD"}"""
+                    else """{"code":"unsupported_parameter","param":"top_p","message":"PRIVATE-FIXTURE-PAYLOAD"}"""
+                val failed="""{"status":"failed","error":$err,"usage":null,"output":[]}"""
+                val mime=if(stream)"text/event-stream" else "application/json"
+                val raw=if(!stream) failed else if(event=="response.failed") "event: response.failed\ndata: "+"""{"type":"response.failed","response":$failed}"""+"\n\n"
+                    else "event: error\ndata: "+"""{"type":"error","error":$err}"""+"\n\n"
+                return@addInterceptor Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("Fixture failed event")
+                    .header("Content-Type",mime).body(raw.toResponseBody(mime.toMediaType())).build()
             }
             fun responseRoot()=buildJsonObject{
                 put("id","fixture-$index");put("model",model);put("status","completed")

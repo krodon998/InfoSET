@@ -33,3 +33,11 @@
 
 ### 追加：真实旧版 Flex 错误诊断
 旧 1255 将任意非取消 Flex 失败包成同一错误，HttpException 丢失 HTTP 状态；无法从旧诊断确定根因。官方直连新错误仅保留数字 HTTP 状态、严格白名单 error.code 和本地简短说明，拒绝回显上游正文或任意 code。非流式与流式均使用同一错误类型，Flex 包装保留状态；不自动转标准价。新增模拟 400/401/403/404/429/503，429 rate_limit_exceeded，其余任意隐私代码，覆盖两条官方 Key 路径的 Flex 和标准档、订阅路径及 generate/stream，60 次本地失败请求，无回退/重复。测试不能证明实际供应商故障原因，仍须根据用户已有故障回执判定。
+
+
+### 独立审计合入：Sol MAX 与流内安全回执
+
+6.3a 独立提交 d7be21e111a6c647d865ff6264239b31a2d54c2f 和 230eb02d6a41b553c54406455e37149af837794c 经核对：官方 Responses 在 reasoning 非 none（Sol省略effort默认medium）时可能拒绝 temperature/top_p，甚至显式 top_p=1；仅移除继承的默认助手采样参数，显式custom body仍保留，MAX、函数工具、服务档、上下文本身不动。参见[官方 Responses API reference](https://developers.openai.com/api/reference/resources/responses/methods/create)及[GPT-5.6 Sol模型](https://developers.openai.com/api/docs/models/gpt-5.6-sol)。
+HTTP 200可收到 `response.failed`、`error`，也可非流正常transport但status=failed；安全回执保留准确event/限定code/已知短字段param（如input[401].encrypted_content），不把字段下标401误判成HTTP认证错误，不回显供应商正文，不生成空成功回复/虚构HTTP状态。新增两个JVM suite与生产Android实际local wire六个失败调用（Flex、Standard，对应HTTP200 stream/nonstream），且验证MAX/web_search、store:false/12h及不兼容继承采样字段不存在。无额外付费请求。
+缓存现行代码：无任何directive→默认TTL不强制explicit；有明确NO_BREAKPOINT或按现有规则无可用边界→explicit零断点是既有用户配置的有意无写入。保留，不强制新增边界/重复付费。不将本次源码缺陷推断为全部实机故障根因；需实际合法安全回执确认。
+

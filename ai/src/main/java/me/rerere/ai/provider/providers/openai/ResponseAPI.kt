@@ -177,6 +177,7 @@ class ResponseAPI(
             if (!suppressLogging) Log.i(TAG, "generateText: $bodyStr")
             val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
             runCatching { params.wirePrefixCapture?.observeResponseMetadata(bodyJson) }
+            if (request.url.isDirectOfficialOpenAITextEndpoint()) bodyJson.checkOfficialResponseStatus()
             parseResponseOutput(bodyJson, response.request.tag(ResponsesOpaqueScope::class.java)?.value.takeIf { response.request.url == request.url }).also { result ->
                 endpoint.cacheObservationProvider?.let { provider ->
                     runCatching { PromptCacheReadObservations.observe(provider, params, requestBody, result.model,
@@ -218,7 +219,10 @@ class ResponseAPI(
 
         if (!suppressLogging) logRequestBody(TAG, "streamText") { json.encodeToString(requestBody) }
 
-        val decoder = ResponseApiStreamDecoder(opaqueReplayScope = preparedScope?.value) { response ->
+        val decoder = ResponseApiStreamDecoder(
+            opaqueReplayScope = preparedScope?.value,
+            directOfficial = request.url.isDirectOfficialOpenAITextEndpoint(),
+        ) { response ->
             params.wirePrefixCapture?.observeResponseMetadata(response)
         }
         var cacheUsage: TokenUsage? = null
@@ -493,7 +497,9 @@ class ResponseAPI(
             it.key == "prompt_cache_breakpoint" ||
                 (it.key == "prompt_cache_options" && (cache != null || !explicitSupported))
         })
-            .normalizeEffort(params.model.modelId).let { request ->
+            .normalizeEffort(params.model.modelId)
+            .let { if (explicitPromptCacheSupported) it.forOfficialSolSampling(params) else it }
+            .let { request ->
                 if (cache == null) request else JsonObject(request + ("prompt_cache_options" to cache.options))
             }
     }
@@ -1042,4 +1048,16 @@ internal fun JsonObject.normalizeEffort(model: String): JsonObject {
         fields["reasoning"] = JsonObject(reasoning + ("effort" to low))
     }
     return JsonObject(fields)
+}
+
+// The general GPT_5 selector excludes dotted versions. Sol defaults to medium when
+// effort is omitted. Narrow only the inherited assistant sampling controls, using
+// the final model/effort after merging. Preserve explicit custom wire overrides.
+private fun JsonObject.forOfficialSolSampling(params: TextGenerationParams): JsonObject {
+    if (params.temperature == null && params.topP == null) return this
+    val model = (get("model") as? JsonPrimitive)?.contentOrNull
+    if (model != "gpt-5.6-sol" && model != "gpt-5.6") return this
+    if ((get("reasoning") as? JsonObject)?.get("effort") == JsonPrimitive("none")) return this
+    val inherited = setOf("temperature", "top_p") - params.customBody.map { it.key }.toSet()
+    return JsonObject(this - inherited)
 }

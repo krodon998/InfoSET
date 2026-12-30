@@ -49,7 +49,8 @@ internal fun JsonObject.withOfficialTextPrivacy(destination: HttpUrl): JsonObjec
 }
 
 /** A bounded, public diagnostic receipt, never the provider's raw error text or payload. */
-class OfficialTextHttpFailure internal constructor(val statusCode: Int, val safeErrorCode: String?, val missingScope: String? = null) :
+class OfficialTextHttpFailure internal constructor(val statusCode: Int, val safeErrorCode: String?, val missingScope: String? = null,
+    val safeParam: String? = null) :
     java.io.IOException("HTTP $statusCode" + (safeErrorCode?.let { " · $it" } ?: "") + "： " + when {
         missingScope == "api.responses.write" -> "此密钥缺少 Responses 写入权限（api.responses.write），请由项目管理员确认授权。"
         missingScope == "api.chat_completions.write" -> "此密钥缺少 Chat Completions 写入权限（api.chat_completions.write），请由项目管理员确认授权。"
@@ -60,7 +61,7 @@ class OfficialTextHttpFailure internal constructor(val statusCode: Int, val safe
         statusCode == 404 -> "请检查模型及接口是否可用。"
         statusCode >= 500 -> "服务暂不可用，请稍后手动重试。"
         else -> "请求未完成，请检查供应商状态。"
-    })
+    } + (safeParam?.let { " param=$it" } ?: ""))
 
 fun isSafeOfficialTextErrorCode(code: String): Boolean = code in setOf(
     "flex_unavailable", "rate_limit_exceeded", "insufficient_quota", "model_not_found",
@@ -80,7 +81,38 @@ internal fun Response.officialTextHttpFailure(): OfficialTextHttpFailure {
             Regex("""(?i)\bMissing scopes:\s*(api\.responses\.write|api\.chat_completions\.write)(?![A-Za-z0-9_]|\.[A-Za-z0-9_])""")
                 .find(message)?.groupValues?.get(1)?.lowercase()
         } else null
-        code to scope
+        Triple(code, scope, (err ?: root)?.safeParam())
     }.getOrNull()
-    return OfficialTextHttpFailure(this.code, fields?.first, fields?.second)
+    return OfficialTextHttpFailure(this.code, fields?.first, fields?.second, fields?.third)
+}
+
+// Only protocol field names. Never copy user-defined keys from schemas or tool arguments.
+private val safeParamPath = Regex(
+    """(?:input|tools)(?:\[[0-9]{1,6}])?(?:\.(?:type|role|phase|content|text|call_id|id|arguments|name|output|summary|encrypted_content|parameters|prompt_cache_breakpoint)(?:\[[0-9]{1,6}])?){0,4}"""
+)
+
+fun isSafeOfficialTextParam(value: String): Boolean = value in setOf(
+    "model", "temperature", "top_p", "service_tier", "store", "max_output_tokens",
+    "reasoning", "reasoning.effort", "reasoning.summary", "reasoning.mode", "reasoning.context",
+    "prompt_cache_key", "prompt_cache_options", "prompt_cache_options.mode", "prompt_cache_options.ttl",
+    "include", "instructions", "tool_choice", "parallel_tool_calls",
+) || safeParamPath.matches(value)
+
+private fun JsonObject.safeParam() =
+    (get("param") as? JsonPrimitive)?.contentOrNull?.takeIf(::isSafeOfficialTextParam)
+
+/** A failed Responses payload can arrive on a successful transport. It has no HTTP error status. */
+class OfficialResponsesFailure internal constructor(
+    val event: String, val safeErrorCode: String?, val safeParam: String?,
+) : RuntimeException("Responses $event" + (safeErrorCode?.let { " · $it" } ?: "") +
+    "：请求失败。" + (safeParam?.let { " param=$it" } ?: ""))
+
+internal fun officialResponsesFailure(error: JsonObject?, streamError: Boolean = false): OfficialResponsesFailure {
+    val fields = error?.get("error") as? JsonObject ?: error
+    val code = (fields?.get("code") as? JsonPrimitive)?.contentOrNull?.takeIf(::isSafeOfficialTextErrorCode)
+    return OfficialResponsesFailure(if (streamError) "error" else "response.failed", code, fields?.safeParam())
+}
+
+internal fun JsonObject.checkOfficialResponseStatus() {
+    if (get("status") == JsonPrimitive("failed")) throw officialResponsesFailure(this)
 }
