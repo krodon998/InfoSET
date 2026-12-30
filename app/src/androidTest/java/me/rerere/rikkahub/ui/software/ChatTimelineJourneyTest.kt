@@ -1287,9 +1287,18 @@ class ChatTimelineJourneyTest {
         }
 
         fun dragForPage(oldStart: Int, restorePage: (() -> Unit)? = null) {
+            // A Room update may briefly replace the Paging generation. Await
+            // the exact same page before issuing the one real scroll; do not
+            // mistake an empty interim semantics projection for its loaded page.
+            compose.waitUntil(25_000) { indexOf(oldStart) == 0 }
             list.performScrollToIndex(6)
-            assertEquals(0, indexOf(oldStart))
             val anchor = compose.onNode(row(oldStart + 8))
+            compose.waitUntil(25_000) {
+                indexOf(oldStart) == 0 &&
+                    compose.onAllNodes(row(oldStart + 8)).fetchSemanticsNodes().size == 1 &&
+                    anchor.isDisplayed()
+            }
+            assertEquals(0, indexOf(oldStart))
             val before = anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
             list.performTouchInput {
                 down(center)
@@ -1308,6 +1317,7 @@ class ChatTimelineJourneyTest {
                     assertEquals(-1, indexOf(oldStart - 1))
                     retryTop = anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
                     compose.captureJourneyFrame("chat-history-retry.png")
+                    captureJourneyWindow("v1256-history-retry.png")
                     restorePage()
                     compose.onNode(retry).performClick()
                 }
@@ -1333,18 +1343,51 @@ class ChatTimelineJourneyTest {
             assertEquals(63, indexOf(199))
             assertEquals(-1, indexOf(135))
             val dao = koin.get<AppDatabase>().messageNodeDao()
+            val repository = koin.get<ConversationRepository>()
             val row = runBlocking { dao.getNodesOfConversation(chat.id.toString()).first { it.nodeIndex == 100 } }
-            runBlocking { dao.update(row.copy(messages = "{")) }
+            // Deliberately invalidate UIMessage decoding, not SQLite's global
+            // selected-message JSON projection. A syntactically truncated "{"
+            // poisoned COUNT for *all* pages, including the already loaded tail
+            // (artifact 18269458067), so the old-page retry was never exercised.
+            // Keep id/role/time/annotations valid, changing only the parts field
+            // to a scalar that cannot deserialize into List<UIMessagePart>.
+            val originalPayload = Json.parseToJsonElement(row.messages)
+            fun badParts(messages: JsonArray): JsonArray = JsonArray(messages.mapIndexed { index, message ->
+                if (index == row.selectIndex) JsonObject(
+                    message.jsonObject + ("parts" to JsonPrimitive("fixture-not-a-parts-list"))
+                ) else message
+            })
+            val brokenPayload = when (originalPayload) {
+                is JsonArray -> badParts(originalPayload)
+                else -> JsonObject(originalPayload.jsonObject +
+                    ("messages" to badParts(originalPayload.jsonObject.getValue("messages").jsonArray)))
+            }
+            val broken = row.copy(messages = brokenPayload.toString())
+            assertTrue("Corrupt row must fail the real UIMessage payload decoder",
+                runCatching { me.rerere.rikkahub.data.repository.decodeMessageNodePayload(broken.messages) }.isFailure)
             var repaired = false
             try {
+                runBlocking {
+                    dao.update(broken)
+                    // Both the currently loaded tail and the intentionally
+                    // broken preceding page are still valid SQL projections.
+                    assertEquals(136, repository.importedHistoryPageStart(
+                        owner, chat.id, targetMessageId = chat.messageNodes[199].currentMessage.id
+                    ))
+                    assertEquals(72, repository.importedHistoryPageStart(
+                        owner, chat.id, targetMessageId = chat.messageNodes[100].currentMessage.id
+                    ))
+                }
+                Log.i("ChatHistory", "Broken UIMessage only: SQL tail 136 and previous page 72 still valid")
                 dragForPage(136) {
                     runBlocking { dao.update(row) }
                     repaired = true
                 }
+                assertEquals("The repaired old row must actually re-enter Paging", 28, indexOf(100))
             } finally {
                 if (!repaired) runBlocking { dao.update(row) }
             }
-            Log.i("ChatHistory", "Retried the same failed page and kept the original bubble position")
+            Log.i("ChatHistory", "Retried the same failed page, loaded repaired row, and kept the original bubble position")
             dragForPage(72)
             list.performScrollToIndex(indexOf(20))
             assertEquals(-1, indexOf(0))
