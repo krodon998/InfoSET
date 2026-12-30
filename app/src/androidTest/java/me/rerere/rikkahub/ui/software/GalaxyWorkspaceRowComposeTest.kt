@@ -105,7 +105,30 @@ class GalaxyWorkspaceRowComposeTest {
                 "lines=${layout.lineCount} overflowW=${layout.didOverflowWidth} overflowH=${layout.didOverflowHeight} " +
                 "text=${layout.layoutInput.text} final=${layout.getLineEnd(layout.lineCount - 1)}"
             android.util.Log.i("GalaxyLayout", diagnostic)
-            assertFalse("No text may be clipped or ellipsized: $diagnostic", layout.hasVisualOverflow)
+            // getTextLayoutResult returns the paragraph measured to its incoming
+            // max width even when Text deliberately wraps to its narrower actual
+            // glyph width. Compose's didOverflowWidth compares those two widths
+            // (e.g. row0 "我们": 376px paragraph, 96px actual), not painted glyphs.
+            // Check every actual line/glyph against the real measured box.
+            assertFalse("Text height cannot be truncated: $diagnostic", layout.didOverflowHeight)
+            assertEquals("The complete text must be laid out", layout.layoutInput.text.length,
+                layout.getLineEnd(layout.lineCount - 1, visibleEnd = false))
+            val tolerance = 1f // subpixel glyph layout and integer measurement
+            for (line in 0 until layout.lineCount) {
+                assertFalse("Never ellipsize: $diagnostic", layout.isLineEllipsized(line))
+                assertTrue("Line $line is fully within measured text width: $diagnostic",
+                    layout.getLineLeft(line) >= -tolerance &&
+                        layout.getLineRight(line) <= layout.size.width + tolerance)
+                assertTrue("Line $line is fully within measured text height: $diagnostic",
+                    layout.getLineTop(line) >= -tolerance &&
+                        layout.getLineBottom(line) <= layout.size.height + tolerance)
+            }
+            for (offset in 0 until layout.layoutInput.text.length) {
+                val box = layout.getBoundingBox(offset)
+                assertTrue("Glyph $offset $box is fully visible: $diagnostic",
+                    box.left >= -tolerance && box.right <= layout.size.width + tolerance &&
+                        box.top >= -tolerance && box.bottom <= layout.size.height + tolerance)
+            }
         }
         if (narrow) {
             assertTrue("Large-font count must reflow instead of squeezing the title",
