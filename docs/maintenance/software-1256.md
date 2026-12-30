@@ -16,3 +16,7 @@
 - 官方 Key／缓存／隐私候选 [271f352b](https://github.com/krodon998/InfoSET/commit/271f352b1ef3e9c5c7ec1fe1d010c564fa4ceae7)，通过合成真实生产路径验证的目标是协议、安全回执和准确序列化；不声称供应商已恢复或真实命中率已达到目标。完整组合须另行严格验绿。
 - 漂流长度候选 [9cecade2](https://github.com/krodon998/InfoSET/commit/9cecade2dae78d9013b26fcf3acf34d06e0ad3a0)，独立171项JVM＋4项Android实际本机请求回归已验绿。没有真实私人数据或外部付费模型调用。
 - 已知长期聊天回跳及压缩过渡继续在隔离分支处理，保留已绿的主动/无感真实证据。不要把本次拆版理解为放弃修复或已交付前述UI。
+
+## 正式签发验证（2026-12-30 21:56 北京）
+
+1256 S 4db3998212facbd59d8752a54fb23ae34e9578df 18项严格全绿；R f031aef76bff8518257dd426a61e269a6a2e0a63 [签发 #52759150087](https://github.com/krodon998/InfoSET/actions/runs/52759150087) 六作业全绿。Release ID504006560，28,730,900 bytes SHA256 ec8809f2980e32e204c9696af6197267e347cf469822b9d3a2323bd242bd8b1e；三资产独立回下载校验一致，Android apksig v2验证通过、原证书41c52a187f055ef3bb60009e3ecd9708c12aa5eb318355c1bf80c03249489774。真机22:06官方Responses gpt-5.6-sol/MAX/Flex SUCCEEDED，7216/9256读取实证，实际30m、缓存写入0，持续固定7.2K及80颗归类只5确认见下一版；回跳和压缩动效仍独立。

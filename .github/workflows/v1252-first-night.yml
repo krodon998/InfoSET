@@ -1,7 +1,7 @@
 name: InfoSET · first normal memory night
 on:
   push:
-    branches: [preview/v1252-first-night, fix/tool-efficiency-reliability, fix/v1253-phase0-integration, fix/1256-urgent-integration, fix/1257-dream-drift]
+    branches: [preview/v1252-first-night, fix/tool-efficiency-reliability, fix/v1253-phase0-integration, fix/1256-urgent-integration, fix/1257-dream-drift, fix/1257-memory-cache-integration]
     paths-ignore: ['.github/workflows/migration-recovery.yml']
 permissions:
   contents: read
