@@ -15,6 +15,7 @@ import me.rerere.ai.provider.providers.chatgpt.ChatGPTProvider
 import me.rerere.ai.provider.providers.openai.OpenAIProvider
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.StreamChunk
+import me.rerere.ai.ui.toMetadata
 import me.rerere.common.android.Logging
 import me.rerere.rikkahub.data.ai.ChatRequestFactory
 import me.rerere.rikkahub.data.ai.RequestLoggingInterceptor
@@ -99,9 +100,9 @@ class V1256ProviderPrivacyJourneyTest {
                     }
                     assertTrue(wire.bodies[1].toString().contains("First synthetic conversation turn."))
                     assertTrue(wire.bodies[1].toString().contains("Second synthetic conversation turn."))
-                    if(route=="subscription") {
+                    if(responses) {
                         assertTrue(wire.bodies[0].toString().contains("reasoning.encrypted_content"))
-                        assertTrue(wire.bodies[1].toString().contains("encrypted-fixture-1"))
+                        assertTrue(wire.bodies[1].toString().contains(if(route=="subscription")"encrypted-fixture-1" else "encrypted-responses-fixture-1"))
                     }
                     val api=manager.getProviderByType(provider)
                     val background=backgroundTextGenerationParams(model,Uuid.random())
@@ -210,9 +211,84 @@ class V1256ProviderPrivacyJourneyTest {
             manager.registerProvider("chatgpt",oldAccount)
         }
     }
+    @Test(timeout=100_000)
+    fun opaqueOriginSurvivesTierSwitchButNeverCrossesCredentials() = runBlocking<Unit> {
+        check(InstrumentationRegistry.getArguments().getString("disposableChatWire")=="yes" && Build.HARDWARE in setOf("ranchu","goldfish"))
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        val sol=Model(modelId="gpt-5.6-sol",abilities=listOf(ModelAbility.REASONING,ModelAbility.TOOL))
+        val luna=sol.copy(modelId="gpt-5.6-luna")
+        val keyProvider=ProviderSetting.OpenAI(name="synthetic Direct Sol",baseUrl="https://api.openai.com/v1",useResponseApi=true,
+            apiKey="synthetic-only",models=listOf(sol,luna))
+        val subscription=ProviderSetting.ChatGPT(name="synthetic subscription",models=listOf(luna),
+            credential=OAuthCredential("synthetic-only",accountId="first-account"))
+        val subscription2=subscription.copy(credential=OAuthCredential("synthetic-only",accountId="second-account"))
+        val directWire=PrivacyWireFixture("responses",sol.modelId)
+        val accountWire=PrivacyWireFixture("subscription",luna.modelId)
+        val changedKeyWire=PrivacyWireFixture("responses",sol.modelId,expectedKey="synthetic-other")
+        val direct=OpenAIProvider(directWire.client,ctx)
+        val account=ChatGPTProvider(accountWire.client,AccountCredentialProvider{ setting,_ -> checkNotNull(setting.credential) })
+        val changedKey=OpenAIProvider(changedKeyWire.client,ctx)
+        val base=TextGenerationParams(model=sol)
+        val visible="legacy visible text survives"
+        val legacy=UIMessage(role=me.rerere.ai.core.MessageRole.ASSISTANT,parts=listOf(
+            me.rerere.ai.ui.UIMessagePart.Reasoning(reasoning="",metadata=me.rerere.ai.ui.OpenAIReasoningMetadata(
+                reasoningId="legacy-id",encryptedContent="legacy-opaque-fixture").toMetadata()),
+            me.rerere.ai.ui.UIMessagePart.Text(visible)
+        ))
+        var history=listOf(UIMessage.user("Synthetic original user request."),legacy,UIMessage.user("First covered turn."))
+        fun addTurn(result:TextGenerationResult, text:String){
+            val durable=me.rerere.ai.util.json.encodeToString(UIMessage.serializer(),result.message)
+            val persisted=me.rerere.ai.util.json.decodeFromString(UIMessage.serializer(),durable)
+            history=history+persisted+UIMessage.user(text)
+        }
+        fun bodyContains(body:JsonObject, token:String)=body.toString().contains(token)
+        fun assertSafe(body:JsonObject){
+            assertTrue(bodyContains(body,visible))
+            assertFalse(bodyContains(body,"legacy-opaque-fixture"))
+            assertFalse(bodyContains(body,"response_origin_scope"))
+            assertFalse(bodyContains(body,"synthetic-only"))
+            assertFalse(bodyContains(body,"synthetic-other"))
+            assertFalse(bodyContains(body,"first-account"))
+            assertFalse(bodyContains(body,"second-account"))
+        }
+        try{
+            // Same main timeline: subscription → Sol Standard → Sol Flex → Luna using same key
+            // → Sol Standard → subscription (same account) → another account → rotated API key.
+            addTurn(account.generateText(subscription,history,base.copy(model=luna)),"Now use Sol on a direct key.")
+            assertSafe(accountWire.bodies.last())
+            assertTrue(history.toString().contains("encrypted-fixture-1"))
+            val standard=base.copy(model=sol.copy(officialProcessingTier=me.rerere.ai.provider.providers.openai.OfficialOpenAITier.STANDARD))
+            addTurn(direct.generateText(keyProvider,history,standard),"Switch tier to Flex.")
+            assertSafe(directWire.bodies.last())
+            assertFalse(bodyContains(directWire.bodies.last(),"encrypted-fixture-1"))
+            addTurn(direct.generateText(keyProvider,history,base),"Switch to same-key Luna.")
+            assertSafe(directWire.bodies.last())
+            assertTrue(bodyContains(directWire.bodies.last(),"encrypted-responses-fixture-1"))
+            addTurn(direct.generateText(keyProvider,history,base.copy(model=luna)),"Back to Sol standard.")
+            assertTrue(bodyContains(directWire.bodies.last(),"encrypted-responses-fixture-2"))
+            addTurn(direct.generateText(keyProvider,history,standard),"Return to the same subscription account.")
+            assertTrue(bodyContains(directWire.bodies.last(),"encrypted-responses-fixture-3"))
+            addTurn(account.generateText(subscription,history,base.copy(model=luna)),"Switch subscription account.")
+            assertSafe(accountWire.bodies.last())
+            assertTrue(bodyContains(accountWire.bodies.last(),"encrypted-fixture-1"))
+            assertFalse(bodyContains(accountWire.bodies.last(),"encrypted-responses-fixture"))
+            account.generateText(subscription2,history,base.copy(model=luna))
+            assertSafe(accountWire.bodies.last())
+            assertFalse(bodyContains(accountWire.bodies.last(),"encrypted-fixture-"))
+            changedKey.generateText(keyProvider.copy(apiKey="synthetic-other"),history,standard)
+            assertSafe(changedKeyWire.bodies.last())
+            assertFalse(bodyContains(changedKeyWire.bodies.last(),"encrypted-responses-fixture"))
+            assertTrue(history.toString().contains("encrypted-fixture-1"))
+            assertTrue(history.toString().contains("encrypted-responses-fixture-3"))
+            assertTrue(history.toString().contains("legacy-opaque-fixture")) // the local archive remains intact
+        }finally{
+            listOf(directWire,accountWire,changedKeyWire).forEach{it.client.dispatcher.executorService.shutdown();it.client.connectionPool.evictAll()}
+        }
+    }
+
 }
 
-private class PrivacyWireFixture(private val route:String,private val model:String) {
+private class PrivacyWireFixture(private val route:String,private val model:String,private val expectedKey:String="synthetic-only") {
     val bodies=mutableListOf<JsonObject>()
     @Volatile var failStatus: Int? = null
     val client=OkHttpClient.Builder().dns(Dns{throw UnknownHostException("External DNS forbidden")})
@@ -223,7 +299,7 @@ private class PrivacyWireFixture(private val route:String,private val model:Stri
             val responses=route=="responses"||route=="subscription"
             check(req.url.scheme=="https"&&req.url.host==host&&req.url.encodedPath==
                 if(responses)"/v1/responses" else "/v1/chat/completions")
-            check(req.method=="POST"&&req.header("Authorization")=="Bearer synthetic-only")
+            check(req.method=="POST"&&req.header("Authorization")=="Bearer $expectedKey")
             val buf=Buffer();checkNotNull(req.body).writeTo(buf)
             val body=Json.parseToJsonElement(buf.readUtf8()).jsonObject
             val index=synchronized(bodies){bodies.add(body);bodies.size}
@@ -237,7 +313,11 @@ private class PrivacyWireFixture(private val route:String,private val model:Stri
             fun responseRoot()=buildJsonObject{
                 put("id","fixture-$index");put("model",model);put("status","completed")
                 if(route=="responses")put("service_tier","flex")
-                put("output",buildJsonArray{add(buildJsonObject{
+                put("output",buildJsonArray{
+                    if(responses)add(buildJsonObject{
+                        put("type","reasoning");put("id","reasoning-$route-$index");put("summary",buildJsonArray{});put("encrypted_content",if(route=="subscription")"encrypted-fixture-$index"else"encrypted-$route-fixture-$index")
+                    })
+                    add(buildJsonObject{
                     put("type","message");put("content",buildJsonArray{add(buildJsonObject{
                         put("type","output_text");put("text","fixture response")
                     })})
@@ -262,9 +342,9 @@ private class PrivacyWireFixture(private val route:String,private val model:Stri
                 fun event(type:String,fields:JsonObject){
                     append("event: $type\ndata: ");append(JsonObject(fields+("type" to JsonPrimitive(type))));append("\n\n")
                 }
-                if(route=="subscription"){
+                if(responses){
                     val reasoning=buildJsonObject{
-                        put("type","reasoning");put("id","reasoning-$index");put("summary",buildJsonArray{});put("encrypted_content","encrypted-fixture-$index")
+                        put("type","reasoning");put("id","reasoning-$route-$index");put("summary",buildJsonArray{});put("encrypted_content",if(route=="subscription")"encrypted-fixture-$index"else"encrypted-$route-fixture-$index")
                     }
                     event("response.output_item.added",buildJsonObject{put("item",reasoning)})
                     event("response.output_item.done",buildJsonObject{put("item",reasoning)})

@@ -13,6 +13,7 @@ import me.rerere.ai.provider.officialApiPricing
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.toMetadata
 import me.rerere.ai.util.KeyRoulette
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -20,6 +21,48 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OfficialTextPrivacyTest {
+
+    @Test fun scopesBindCredentialAndProjectWithoutTransmittingIdentity() {
+        val route="https://api.openai.com/v1/responses"
+        val none=okhttp3.Headers.Builder().build()
+        val first=responsesOpaqueScope(route,"provider","synthetic-key-one",none).value
+        assertNotNull(first)
+        assertEquals(first,responsesOpaqueScope(route,"provider","synthetic-key-one",none).value)
+        assertNotEquals(first,responsesOpaqueScope(route,"provider","synthetic-key-two",none).value)
+        assertNotEquals(first,responsesOpaqueScope("chatgpt:$route","provider","synthetic-key-one",none).value)
+        assertNotEquals(first,responsesOpaqueScope(route,"provider","synthetic-key-one",okhttp3.Headers.Builder().add("OpenAI-Project","new-project").build()).value)
+        assertNull(responsesOpaqueScope(route,"provider","synthetic-key-one",okhttp3.Headers.Builder().add("Authorization","override").build()).value)
+        assertNull(responsesOpaqueScope(route,"provider",null,none).value)
+        assertFalse(first!!.contains("synthetic"))
+    }
+    @Test fun opaqueReasoningAndServerCallsAreFilteredOnlyFromWire() {
+        val api=ResponseAPI(OkHttpClient(),KeyRoulette.default())
+        val local=me.rerere.ai.ui.UIMessage(role=me.rerere.ai.core.MessageRole.ASSISTANT,parts=listOf(
+            me.rerere.ai.ui.UIMessagePart.Text("visible-assistant"),
+            me.rerere.ai.ui.UIMessagePart.Reasoning(reasoning="",metadata=me.rerere.ai.ui.OpenAIReasoningMetadata(
+                reasoningId="rs_local",encryptedContent="local-opaque",responseOriginScope="scope-a").toMetadata()),
+            me.rerere.ai.ui.UIMessagePart.Reasoning(reasoning="",metadata=me.rerere.ai.ui.OpenAIReasoningMetadata(
+                reasoningId="rs_foreign",encryptedContent="foreign-opaque",responseOriginScope="scope-b").toMetadata()),
+            me.rerere.ai.ui.UIMessagePart.Reasoning(reasoning="",metadata=me.rerere.ai.ui.OpenAIReasoningMetadata(
+                reasoningId="rs_legacy",encryptedContent="legacy-opaque").toMetadata()),
+            me.rerere.ai.ui.UIMessagePart.ServerTool(toolCallId="ws_local",toolName="web_search",status=me.rerere.ai.ui.ServerToolStatus.COMPLETED,metadata=
+                me.rerere.ai.ui.ServerToolMetadata(me.rerere.ai.ui.ServerToolProtocol.OPENAI_RESPONSES,
+                    call=obj("""{"type":"web_search_call","id":"ws_local"}"""),responseOriginScope="scope-a").toMetadata()),
+            me.rerere.ai.ui.UIMessagePart.ServerTool(toolCallId="ws_foreign",toolName="web_search",status=me.rerere.ai.ui.ServerToolStatus.COMPLETED,metadata=
+                me.rerere.ai.ui.ServerToolMetadata(me.rerere.ai.ui.ServerToolProtocol.OPENAI_RESPONSES,
+                    call=obj("""{"type":"web_search_call","id":"ws_foreign"}"""),responseOriginScope="scope-b").toMetadata()),
+            me.rerere.ai.ui.UIMessagePart.Tool(toolCallId="local-function",toolName="note",input="{}",output=listOf(me.rerere.ai.ui.UIMessagePart.Text("local result")))
+        ))
+        val messages=listOf(UIMessage.user("first"),local,UIMessage.user("next"))
+        val wire=api.buildMessages(messages,ResponseProviderCapabilities(enforceOpaqueReplayScope=true,opaqueReplayScope="scope-a")).toString()
+        assertTrue(wire.contains("visible-assistant"));assertTrue(wire.contains("local-opaque"));assertTrue(wire.contains("ws_local"))
+        listOf("foreign-opaque","legacy-opaque","ws_foreign","scope-a","scope-b","response_origin_scope").forEach{assertFalse(wire.contains(it))}
+        val unknown=api.buildMessages(messages,ResponseProviderCapabilities(enforceOpaqueReplayScope=true)).toString()
+        assertTrue(unknown.contains("visible-assistant"));assertFalse(unknown.contains("opaque"));assertFalse(unknown.contains("ws_local"))
+        assertTrue(unknown.contains("function_call"));assertTrue(unknown.contains("local-function"));assertTrue(unknown.contains("local result"))
+        assertTrue(local.toString().contains("legacy-opaque"));assertTrue(local.toString().contains("foreign-opaque"))
+    }
+
     private val officialResponses = "https://api.openai.com/v1/responses".toHttpUrl()
     private val officialChat = "https://api.openai.com/v1/chat/completions".toHttpUrl()
     private fun obj(json: String) = Json.parseToJsonElement(json).jsonObject
