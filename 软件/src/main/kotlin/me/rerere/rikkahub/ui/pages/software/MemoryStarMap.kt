@@ -1585,27 +1585,8 @@ private fun galaxyLocalScale(count: Int): Float = when {
 private fun starLocalRadiusScale(localScale: Float): Float =
     (.76f + localScale * .28f).coerceIn(.78f, 1f)
 
-private fun galaxyColor(colorKey: String?, fallbackKey: String): Color {
-    val named = colorKey?.trim()?.lowercase()
-    return when (named) {
-        "gold", "amber", "金" -> Color(0xFFC8AE6A)
-        "ice", "cyan", "冰" -> Color(0xFF75B6D7)
-        "violet", "purple", "紫" -> Color(0xFFB0A7D5)
-        "silver", "银" -> Color(0xFFA5B8E8)
-        "blue", "cobalt", "蓝" -> Color(0xFF6F9CFF)
-        else -> {
-            val palette = listOf(
-                Color(0xFF6F9CFF),
-                Color(0xFF75B6D7),
-                Color(0xFFA5B8E8),
-                Color(0xFFC8AE6A),
-                Color(0xFF7FA4C4),
-                Color(0xFFB0A7D5),
-            )
-            palette[(colorKey ?: fallbackKey).hashCode().ushr(1) % palette.size]
-        }
-    }
-}
+private fun galaxyColor(colorKey: String?, fallbackKey: String): Color =
+    me.rerere.rikkahub.ui.pages.software.universe.galaxyIdentityColor(colorKey, fallbackKey)
 
 private fun projectGalaxyPoint(
     x: Float,

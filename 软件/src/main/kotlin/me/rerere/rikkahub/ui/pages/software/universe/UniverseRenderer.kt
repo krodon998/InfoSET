@@ -127,7 +127,7 @@ fun Modifier.universeRenderer(
                 radius = 1f,
             )
         }
-        val clouds = SpiralClouds()
+        val clouds = Array(scene.galaxyIds.size) { SpiralClouds(galaxyColor(scene.galaxyColorBuckets[it].toInt(), palette)) }
         val armRadius = FloatArray(ARM_STEPS + 1)
         val armCos = Array(2) { FloatArray(ARM_STEPS + 1) }
         val armSin = Array(2) { FloatArray(ARM_STEPS + 1) }
@@ -483,7 +483,7 @@ private fun DrawScope.drawUniverseBackground(
 
 private fun DrawScope.drawGalaxies(
     seconds: Float,
-    clouds: SpiralClouds,
+    clouds: Array<SpiralClouds>,
     phases: FloatArray,
     scene: Scene,
     projection: ProjectionBuffer,
@@ -521,11 +521,11 @@ private fun DrawScope.drawGalaxies(
         val tint =
             when {
                 flags and GalaxySceneFlags.DORMANT != 0 ->
-                    lerp(baseTint, Color(0xFF8B7180), .46f)
+                    galaxyNeutralShade(baseTint, .47f, .46f)
                 flags and GalaxySceneFlags.NEAR_FIELD != 0 ->
                     lerp(baseTint, palette.ink, .16f)
                 flags and GalaxySceneFlags.FAR_FIELD != 0 ->
-                    lerp(baseTint, palette.steel, .42f)
+                    galaxyNeutralShade(baseTint, .53f, .42f)
                 else -> baseTint
             }
         val baseAlpha =
@@ -645,7 +645,7 @@ private fun DrawScope.drawGalaxies(
                         if (!lowGpu && extentPx >= 32.dp.toPx() &&
                             step % (if (focused) 4 else 12) == 0 && step < ARM_STEPS
                         ) {
-                            clouds.draw(
+                            clouds[galaxyIndex].draw(
                                 this, previous, at, nucleus, extentPx, opening, armLight,
                                 step, arm, phase, if (luminous) seconds else 0f, focused,
                             )
@@ -1402,20 +1402,6 @@ private class ReusableOffsetBucket(
     }
 }
 
-internal fun galaxyColor(
-    bucket: Int,
-    palette: UniverseRenderPalette,
-): Color =
-    when (bucket) {
-        0 -> Color(0xFF6F9CFF)
-        1 -> Color(0xFF75B6D7)
-        2 -> Color(0xFFA5B8E8)
-        3 -> Color(0xFFC8AE6A)
-        4 -> Color(0xFF586DE6)
-        5 -> Color(0xFFB0A7D5)
-        else -> palette.accent
-    }
-
 private fun localToWorld(
     plane: GalaxyPlane,
     originX: Float,
@@ -1459,9 +1445,8 @@ internal fun spiralLight(wave: Float, step: Int): Float {
 }
 
 private const val ARM_STEPS = 96
-private const val GALAXY_COLOR_BUCKETS = 6
-private const val ACCENT_COLOR_INDEX = 6
-private const val COLOR_BUCKETS = 7
+private const val ACCENT_COLOR_INDEX = GALAXY_COLOR_BUCKETS
+private const val COLOR_BUCKETS = GALAXY_COLOR_BUCKETS + 1
 private const val SIZE_BUCKETS = 3
 private const val P9_RELATION_TOP_LIMIT = 40
 private val P9_COOLING = Color(0xFFE0A05B)

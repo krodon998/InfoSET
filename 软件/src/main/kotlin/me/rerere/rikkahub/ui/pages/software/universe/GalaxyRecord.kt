@@ -379,7 +379,7 @@ private fun GalaxyQueue(
                         onClick = { select(row.id) }).padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     IText(row.name, Infoset.type.bodyLong, Modifier.weight(1f).testTag("memory.record.queue.name"),
-                        color = if (current == row.id) p.accent else p.ink)
+                        color = if (current == row.id) galaxySelectionTint(galaxyIdentityColor(row.colorKey, row.id), p.night) else p.ink)
                     if (current == row.id) RecordWave(false, playing)
                 }
                 HorizontalDivider(color = p.lineFaint)
