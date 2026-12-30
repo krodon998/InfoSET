@@ -24,6 +24,7 @@ import me.rerere.common.http.jsonObjectOrNull
 
 internal class ResponseApiStreamDecoder(
     private var opaqueReplayScope: String? = null,
+    private val directOfficial: Boolean = false,
     private val observeMetadata: ((JsonObject) -> Unit)? = null,
 ) : StreamChunkDecoder {
     private val state = ResponseStreamState()
@@ -238,16 +239,18 @@ internal class ResponseApiStreamDecoder(
     }
 
     private fun failWithResponseError(payload: JsonObject): Nothing {
-        val response = payload["response"]?.jsonObject
+        val response = payload["response"] as? JsonObject
         return failWithError(
             response?.get("error")?.takeUnless { it is JsonNull }
                 ?: response
-                ?: payload
+                ?: payload,
+            responseFailed = true,
         )
     }
 
-    private fun failWithError(error: JsonElement): Nothing {
+    private fun failWithError(error: JsonElement, responseFailed: Boolean = false): Nothing {
         state.abort()
+        if (directOfficial) throw officialResponsesFailure(error as? JsonObject, streamError = !responseFailed)
         throw error.parseErrorDetail()
     }
 

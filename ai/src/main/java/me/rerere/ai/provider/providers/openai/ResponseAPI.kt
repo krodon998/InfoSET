@@ -177,6 +177,7 @@ class ResponseAPI(
             if (!suppressLogging) Log.i(TAG, "generateText: $bodyStr")
             val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
             runCatching { params.wirePrefixCapture?.observeResponseMetadata(bodyJson) }
+            if (request.url.isDirectOfficialOpenAITextEndpoint()) bodyJson.checkOfficialResponseStatus()
             parseResponseOutput(bodyJson, response.request.tag(ResponsesOpaqueScope::class.java)?.value.takeIf { response.request.url == request.url }).also { result ->
                 endpoint.cacheObservationProvider?.let { provider ->
                     runCatching { PromptCacheReadObservations.observe(provider, params, requestBody, result.model,
@@ -218,7 +219,10 @@ class ResponseAPI(
 
         if (!suppressLogging) logRequestBody(TAG, "streamText") { json.encodeToString(requestBody) }
 
-        val decoder = ResponseApiStreamDecoder(opaqueReplayScope = preparedScope?.value) { response ->
+        val decoder = ResponseApiStreamDecoder(
+            opaqueReplayScope = preparedScope?.value,
+            directOfficial = request.url.isDirectOfficialOpenAITextEndpoint(),
+        ) { response ->
             params.wirePrefixCapture?.observeResponseMetadata(response)
         }
         var cacheUsage: TokenUsage? = null

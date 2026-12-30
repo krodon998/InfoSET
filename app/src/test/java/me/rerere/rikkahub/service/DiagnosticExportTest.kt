@@ -2,6 +2,22 @@ package me.rerere.rikkahub.service
 import org.junit.Assert.*
 import org.junit.Test
 class DiagnosticExportTest {
+    @Test fun failedEventsSurviveWaitingAndFlexWithoutInventingHttpStatus() {
+        val id = "11111111-2222-3333-4444-555555555555/22222222-3333-4444-5555-666666666666"
+        fun copy(detail: String) = ChatError(error = IllegalStateException("fixture"),
+            runtimeDiagnostic = "operation: CHAT\n#1 $id FAILED failure=UNKNOWN detail=$detail").diagnosticText()
+        for (prefix in listOf("OfficialResponsesFailure: ", "DiscountedProcessingException: Flex：")) {
+            val report = copy("${prefix}Responses response.failed · invalid_encrypted_content：请求失败。 param=input[401].encrypted_content private")
+            assertTrue(report.contains("parent.providerEvent: response.failed"))
+            assertTrue(report.contains("parent.providerErrorCode: invalid_encrypted_content"))
+            assertTrue(report.contains("parent.providerParam: input[401].encrypted_content"))
+            assertFalse(report.contains("httpStatus"))
+            assertFalse(report.contains("private"))
+        }
+        assertTrue(copy("OfficialTextHttpFailure: HTTP 400： 拒绝。 param=top_p").contains("parent.providerParam: top_p"))
+        assertFalse(copy("OfficialResponsesFailure: Responses error：请求失败。 param=tools[0].secret").contains("providerParam"))
+    }
+
     @Test fun officialAttemptCopyPreservesKnownCodeNotRawProviderText() {
         val id = "11111111-2222-3333-4444-555555555555/22222222-3333-4444-5555-666666666666"
         val provider = "me.rerere.ai.provider.providers.openai."

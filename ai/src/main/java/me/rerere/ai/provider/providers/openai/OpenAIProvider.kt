@@ -53,7 +53,7 @@ private const val TAG = "OpenAIProvider"
 
 private fun flexFailureMessage(error: Throwable): String {
     val detail = when (error) {
-        is OfficialTextHttpFailure -> error.message.orEmpty()
+        is OfficialTextHttpFailure, is OfficialResponsesFailure -> error.message.orEmpty()
         is java.net.SocketTimeoutException -> "网络或响应超时，请稍后手动重试。"
         is java.io.IOException -> "网络或协议异常，请检查连接后手动重试。"
         else -> "请求未完成，请检查模型设置后手动重试。"
