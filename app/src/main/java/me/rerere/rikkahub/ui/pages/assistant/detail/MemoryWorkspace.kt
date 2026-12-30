@@ -325,14 +325,14 @@ internal fun GalaxyWorkspaceRow(
             // flow beneath the name rather than squash either into a sliver.
             if (availableWidth < 220.dp * fontScale) {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(name, Modifier.testTag("$tag/name"), style = MaterialTheme.typography.bodyLarge)
+                    Text(name, Modifier.testTag("$tag/name"), style = MaterialTheme.typography.bodyLarge, color = colors.onSurface)
                     Text(countLabel, Modifier.testTag("$tag/count"),
                         style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
                 }
             } else {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(name, Modifier.weight(1f).alignByBaseline().testTag("$tag/name"),
-                        style = MaterialTheme.typography.bodyLarge)
+                        style = MaterialTheme.typography.bodyLarge, color = colors.onSurface)
                     // Preserve at least half the usable row for an arbitrary
                     // galaxy name, even with a very large membership count.
                     Text(countLabel, Modifier.widthIn(max = availableWidth * .45f).alignByBaseline().testTag("$tag/count"),
