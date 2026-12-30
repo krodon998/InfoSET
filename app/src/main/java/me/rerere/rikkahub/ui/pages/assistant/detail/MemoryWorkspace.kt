@@ -22,6 +22,7 @@ import me.rerere.rikkahub.ui.pages.software.localPageTravel
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -296,6 +297,53 @@ private fun currentGalaxySizes(db: AppDatabase, library: String): Map<String, In
     }.collectAsStateWithLifecycle(initialValue = null).value
 }
 
+/**
+ * The workbench's actual galaxy list row, shared by the seven-galaxy route
+ * and its layout journey. Progress never competes with the name for width.
+ */
+@Composable
+internal fun GalaxyWorkspaceRow(
+    name: String,
+    countLabel: String,
+    detail: String,
+    tag: String,
+    onOpen: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val fontScale = LocalDensity.current.fontScale
+    Column(
+        Modifier.fillMaxWidth()
+            .testTag(tag)
+            .clip(RoundedCornerShape(14.dp))
+            .combinedClickable(onClick = onOpen, onLongClick = onOpen)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // At accessibility font scales or on a narrow pane, the count may
+            // flow beneath the name rather than squash either into a sliver.
+            if (maxWidth < 220.dp * fontScale) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(name, Modifier.testTag("$tag/name"), style = MaterialTheme.typography.bodyLarge)
+                    Text(countLabel, Modifier.testTag("$tag/count"),
+                        style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                }
+            } else {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(name, Modifier.weight(1f).alignByBaseline().testTag("$tag/name"),
+                        style = MaterialTheme.typography.bodyLarge)
+                    // Preserve at least half the usable row for an arbitrary
+                    // galaxy name, even with a very large membership count.
+                    Text(countLabel, Modifier.widthIn(max = maxWidth * .45f).alignByBaseline().testTag("$tag/count"),
+                        style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                }
+            }
+        }
+        Text(detail, Modifier.fillMaxWidth().testTag("$tag/status"),
+            style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+    }
+}
+
 @Composable
 internal fun GalaxyWorkspace(header: ArchiveActions, library: String, rows: List<MemoryGalaxy>, assistant: Assistant,
     running: Boolean = false, open: (String, String) -> Unit) {
@@ -328,16 +376,13 @@ internal fun GalaxyWorkspace(header: ArchiveActions, library: String, rows: List
                 report.paused -> "已暂停"
                 else -> report.label
             }
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).combinedClickable(
-                onClick = { open(galaxy.id, "review") }, onLongClick = { open(galaxy.id, "review") })
-                .padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(galaxy.name)
-                    Text(visibleCounts?.let { "当前 ${it[galaxy.id] ?: 0} 颗星" } ?: "读取星数",
-                        style = MaterialTheme.typography.labelSmall)
-                }
-                Text(detail, style = MaterialTheme.typography.labelMedium)
-            }
+            GalaxyWorkspaceRow(
+                name = galaxy.name,
+                countLabel = visibleCounts?.let { "当前 ${it[galaxy.id] ?: 0} 颗星" } ?: "读取星数",
+                detail = detail,
+                tag = "memory.galaxy.workspace.row/${galaxy.id}",
+                onOpen = { open(galaxy.id, "review") },
+            )
         }
     }
     if (active.isEmpty()) Text("暂无星系")
