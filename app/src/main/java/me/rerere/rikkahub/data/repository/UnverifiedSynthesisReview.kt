@@ -44,7 +44,7 @@ internal suspend fun authorizedFullReviewCandidates(session: GalaxyReviews, prog
     val blocked = atoms.excludedSources(library, guard)
     val ids = pending.flatMapTo(linkedSetOf()) { it.allIds }
     val current = atoms.visibleAtomsById(library, ids).filter { atom ->
-        atom.id !in scopes && atom.id !in blocked && atom.state == MemoryAtomState.ACTIVE && !atom.pinned &&
+        atom.id !in scopes && atom.id !in blocked && atom.state != MemoryAtomState.TOMBSTONED && !atom.pinned &&
             atom.negativeFeedbackCount <= atom.positiveFeedbackCount &&
             atom.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE &&
             atom.reviewable() && !guard.personal(atom) && !guard.maintenanceRestricted(atom)

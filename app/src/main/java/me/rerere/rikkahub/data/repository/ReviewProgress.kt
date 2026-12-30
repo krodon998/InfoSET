@@ -161,6 +161,7 @@ internal data class ReviewProgress(
     val startBreakdown: ReviewStartBreakdown = ReviewStartBreakdown(),
     val noModelResult: Boolean = false,
     val legacyLocatorOnlyCount: Int = 0,
+    val originalFailureReasons: Map<String, Int> = emptyMap(),
     // Prior-run undo changed part of this frozen review; no stale receipt grants reuse.
     val historyInvalidatedIds: Set<String> = emptySet(),
 ) {
@@ -224,8 +225,9 @@ internal data class ReviewProgress(
         (if (rewritten + retired == 0) "" else " · 改写 $rewritten · 移除 $retired") +
         " · 待确认 ${notes.size}" + (if (userRetained.isEmpty()) "" else " · 已选择保留 ${userRetained.size} 项") +
         (if (fullReview && unverifiableOriginals > 0) " · $unverifiableOriginals 颗缺少可核对的原话，保持原样" else "") +
+        (if (fullReview && originalFailureReasons.isNotEmpty()) "（" + originalFailureReasons.entries.sortedBy { it.key }.joinToString("、") { "${it.key} ${it.value}" } + "）" else "") +
         (if (fullReview && legacyLocatorOnlyCount > 0) " · $legacyLocatorOnlyCount 颗来源可定位、旧摘录不足以证实正文，未进入模型" else "") +
-        (if (fullReview && startBreakdown.excluded > 0) " · 初始不进入模型 ${startBreakdown.excluded} 颗（范围外 ${startBreakdown.outsideScope}、无权 ${startBreakdown.unauthorized}、保护 ${startBreakdown.protectedCount}、其他 ${startBreakdown.ineligible}）" else "") +
+        (if (fullReview && startBreakdown.excluded > 0) " · 初始不进入模型 ${startBreakdown.excluded} 颗（范围外 ${startBreakdown.outsideScope}、无权 ${startBreakdown.unauthorized}、保护 ${startBreakdown.protectedCount}、其他 ${startBreakdown.ineligible}；墓碑 ${startBreakdown.tombstoned}、Markdown投影 ${startBreakdown.markdownProjection}、未支持来源 ${startBreakdown.unsupportedSource}、文本过滤 ${startBreakdown.textFiltered}）" else "") +
         (if (fullReview && stayedIndependent > 0) " · 未提出可执行改动 ${stayedIndependent} 项次" else "") +
         (if (outputDeferredIds.isNotEmpty()) " · ${outputDeferredIds.size} 项待再次复核" else "") +
         (if (uncertainRoomIds.isNotEmpty()) " · ${uncertainRoomIds.size} 项可能已写入，回执待核对" else "") +

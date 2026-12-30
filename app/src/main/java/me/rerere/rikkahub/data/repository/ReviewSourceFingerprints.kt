@@ -50,6 +50,15 @@ internal fun sameVerifiedAuthor(rows: List<MemoryAtom>, claims: Map<String, Revi
         it.primarySource == atom.sourceRef && it.claimStamp == atomDigest(atom.statement)
     }?.authorKey ?: return false }.distinct().size == 1
 
+/** Candidate only, never automatic merge proof. Events and changed circumstances stay distinct. */
+internal fun reviewStableDuplicateCandidate(a: MemoryAtom, b: MemoryAtom): Boolean =
+    a.state != me.rerere.rikkahub.data.model.MemoryAtomState.TOMBSTONED &&
+    b.state != me.rerere.rikkahub.data.model.MemoryAtomState.TOMBSTONED &&
+    stableDuplicate(a) && stableDuplicate(b) &&
+    a.reviewText() == b.reviewText() &&
+    canCoalesce(a.copy(state = me.rerere.rikkahub.data.model.MemoryAtomState.ACTIVE),
+        b.copy(state = me.rerere.rikkahub.data.model.MemoryAtomState.ACTIVE, occurredAt = a.occurredAt))
+
 internal fun verifiedTimelessDuplicate(a: MemoryAtom, b: MemoryAtom, claims: Map<String, ReviewClaimAttribution>): Boolean {
     if (!sameVerifiedAuthor(listOf(a,b), claims) || !stableDuplicate(a) || !stableDuplicate(b) ||
         !canCoalesce(a, b.copy(occurredAt = a.occurredAt))) return false
@@ -271,6 +280,7 @@ internal suspend fun liveReviewSourceFingerprints(
     legacyLocators: MutableMap<String, String>? = null,
     recoveredEvidence: MutableMap<String, String>? = null,
     evidenceClocks: MutableMap<String, JsonArray>? = null,
+    failureReasons: MutableMap<String, String>? = null,
 ): Map<String,String> {
     val library = owner.memoryId
     val liveOwner = settings.getAssistantById(owner.id)
@@ -288,14 +298,29 @@ internal suspend fun liveReviewSourceFingerprints(
                     }
             }
     }
+    val candidateIds = candidates.mapTo(hashSetOf()) { it.id }
+    atoms.filter { it.sourceKind == AtomicMemoryRepository.CHAT_SOURCE && it.id !in candidateIds }.forEach { atom ->
+        failureReasons?.set(atom.id, when {
+            atom.sourceRef.isNullOrBlank() -> "缺少来源指针"
+            atom.sourceExcerpt.isNullOrBlank() -> "缺少原话摘录"
+            else -> "来源指针或关联无效/不可访问"
+        })
+    }
+    val refFailures = mutableMapOf<String, String>()
     val requested = candidates.flatMap { atom -> edges[atom.id].orEmpty().map { it.second } }
         .distinct().groupBy { it.substringBefore('#') }
     val proof = mutableMapOf<String, ReviewSourceProof>()
     for ((window, refs) in requested) {
         val id = reviewUuid(window) ?: continue
-        val header = archive.atomHeader(id) ?: continue
+        val header = archive.atomHeader(id)
+        if (header == null) {
+            refs.forEach { refFailures[it] = "原会话不存在" }; continue
+        }
         val sourceOwner = settings.getAssistantById(header.assistantId)
-            ?.takeIf { reviewAssistantAllowed(it, library, requireModelEnabled) } ?: continue
+            ?.takeIf { reviewAssistantAllowed(it, library, requireModelEnabled) }
+        if (sourceOwner == null) {
+            refs.forEach { refFailures[it] = "来源无权访问" }; continue
+        }
         val permission = atomDigest(permissionStamp(liveOwner) + permissionStamp(sourceOwner))
         val requestedIds = refs.map { it.substringAfter('#') }.toSet()
         val sources = try {
@@ -308,9 +333,13 @@ internal suspend fun liveReviewSourceFingerprints(
                         val message = read(indices.single().index)
                         // Partial hides also revoke the stored proof; the whole old
                         // turn is not valid evidence when a part has been hidden.
-                        if (message.hiddenSegments.isNotEmpty()) continue
+                        if (message.hiddenSegments.isNotEmpty()) {
+                            refFailures["$window#$key"] = "原话有隐藏内容"; continue
+                        }
                         val line = message.evidenceLine(window, sourceOwner) ?: continue
-                        if (guard.sensitive(line.text)) continue
+                        if (guard.sensitive(line.text)) {
+                            refFailures["$window#$key"] = "来源文本不可披露"; continue
+                        }
                         val ref = "$window#$key"
                         if (line.source != ref) continue
                         put(ref, ReviewSourceProof(line, permission, message.createdAt.toString(),
@@ -322,6 +351,7 @@ internal suspend fun liveReviewSourceFingerprints(
         catch (_: IllegalArgumentException) { null }
         catch (_: IllegalStateException) { null }
         proof.putAll(sources.orEmpty())
+        refs.filterNot { it in proof }.forEach { refFailures.putIfAbsent(it, "原消息不存在或无法读取") }
     }
     return candidates.mapNotNull { atom ->
         val sourceEdges = edges[atom.id].orEmpty()
@@ -329,6 +359,8 @@ internal suspend fun liveReviewSourceFingerprints(
             onRecovered = recoveredEvidence?.let { target -> { text -> target[atom.id] = text } })
         if (strict == null && legacyLocators != null)
             reviewSourceLocatorFingerprint(atom, sourceEdges, proof)?.let { legacyLocators[atom.id] = it }
+        if (strict == null) failureReasons?.set(atom.id,
+            sourceEdges.mapNotNull { refFailures[it.second] }.firstOrNull() ?: "摘录或正文不能由现存原话核实")
         strict?.let { stamp ->
             if (claimAuthors != null) reviewClaimAttribution(atom, sourceEdges, proof)?.let { claimAuthors[atom.id] = it }
             if (evidenceClocks != null) evidenceClocks[atom.id] = JsonArray(sourceEdges.sortedBy { it.second }

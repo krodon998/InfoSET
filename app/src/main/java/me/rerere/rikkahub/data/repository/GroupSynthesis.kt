@@ -66,6 +66,12 @@ internal fun groupThemeCompatible(a: MemoryAtom, b: MemoryAtom): Boolean {
 internal fun groupSynthesisText(
     anchor: MemoryAtom, donors: List<MemoryAtom>, summary: String, kind: String?,
 ): String? {
+    val all = listOf(anchor) + donors
+    if (all.any { it.state == MemoryAtomState.TOMBSTONED }) return null
+    // Only proposal shape screening can ignore temperature. The real rows are
+    // used for verified-source checks and writes; autoGroupSynthesis still requires ACTIVE.
+    if (all.any { it.state != MemoryAtomState.ACTIVE }) return groupSynthesisText(
+        anchor.copy(state = MemoryAtomState.ACTIVE), donors.map { it.copy(state = MemoryAtomState.ACTIVE) }, summary, kind)
     // Preserve old binary synthesis for established same-theme callers; the new
     // bridge also permits an explicitly reviewed cross-topic binary proposal.
     if (donors.size == 1 && themeEligible(anchor, donors.single()))

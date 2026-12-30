@@ -1215,7 +1215,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                                     val fresh = requireNotNull(repository.getAtom(library, atom.id))
                                     check(atom.id !in scopes && atom.id !in archived && !guard.maintenanceRestricted(fresh) &&
                                         fresh.updatedAt == atom.updatedAt && fresh.reviewable())
-                                    if (strict) check(!fresh.pinned && fresh.state == MemoryAtomState.ACTIVE &&
+                                    if (strict) check(!fresh.pinned && fresh.state != MemoryAtomState.TOMBSTONED &&
                                         !guard.personal(fresh) && fresh.negativeFeedbackCount <= fresh.positiveFeedbackCount &&
                                         fresh.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE)
                                     val ids = service.memberships(library, atom.id).map { it.galaxyId }

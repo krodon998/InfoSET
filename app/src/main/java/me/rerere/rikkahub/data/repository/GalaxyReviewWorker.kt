@@ -149,7 +149,8 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
         recoveredEvidence: MutableMap<String, String>? = null,
         evidenceClocks: MutableMap<String, kotlinx.serialization.json.JsonArray>? = null,
         ledgerProofs: MutableMap<String, String>? = null,
-        ledgerLegacyStates: MutableMap<String,Set<String>>? = null): Map<String, String> {
+        ledgerLegacyStates: MutableMap<String,Set<String>>? = null,
+        failureReasons: MutableMap<String, String>? = null): Map<String, String> {
         if (rows.isEmpty()) return emptyMap()
         val prefs = settingsStore.awaitLoaded()
         val assistant = prefs.getAssistantById(actor) ?: return emptyMap()
@@ -173,21 +174,26 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
         val clocks = if (evidenceClocks == null) null else mutableMapOf<String, kotlinx.serialization.json.JsonArray>()
         val scopes = atomRepo.recallScopes(library, byId.keys)
         val chat = liveReviewSourceFingerprints(archiveRepo, prefs, assistant, rows, complete,
-            scopes, windows, backed.keys + justMerged, verifiedAuthors, requireModelEnabled, legacyLocators, recovered, clocks)
+            scopes, windows, backed.keys + justMerged, verifiedAuthors, requireModelEnabled, legacyLocators, recovered, clocks, failureReasons)
         val manual = buildMap<String, String> {
             for (atom in rows) {
                 if (atom.sourceKind != "MANUAL") continue
                 val stamp = verifiedManualReviewOriginal(manualEditor, prefs, assistant, atom,
-                    complete.getValue(atom.id), scopes, requireModelEnabled) ?: continue
+                    complete.getValue(atom.id), scopes, requireModelEnabled)
+                if (stamp == null) { failureReasons?.set(atom.id, "手写来源凭据缺失或无效"); continue }
                 put(atom.id, stamp)
             }
         }
+        val temperatureCompatible = mutableSetOf<String>()
         val found = (chat + manual).mapValues { (id, raw) ->
             val row = byId.getValue(id)
             val base = raw + "/" + segmentEvidenceVersion(row, complete.getValue(id), "library") + "/"
             fun stamp(state: MemoryAtomState) = me.rerere.rikkahub.data.ai.memoryStamp(base +
                 listOf(state, row.pinned, row.importance, row.negativeFeedbackCount, row.tags, row.relations))
             val actual = stamp(row.state)
+            if (row.state != MemoryAtomState.TOMBSTONED && backed[id] != null &&
+                listOf(MemoryAtomState.ACTIVE, MemoryAtomState.COOLING, MemoryAtomState.DORMANT)
+                    .any { backed[id] == stamp(it) }) temperatureCompatible += id
             // Verify the saved lineage before producing any ledger signature. An existing anchor
             // may have been made at a different live temperature. Accept ONLY an exact historical
             // stamp with that temperature; source permissions, content, and all other inputs must match.
@@ -207,7 +213,11 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
         }
         // Previously truncated originals cannot be silently re-approved on a later sweep
         // after their source text, actor, or permission changed.
-        return found.filter { (id, stamp) -> id in justMerged || id !in backed || backed[id] == stamp }.also { valid ->
+        return found.filter { (id, stamp) -> id in justMerged || id !in backed || backed[id] == stamp ||
+            // Temperature is not a source permission. A previous exact lineage proof may
+            // differ only in live temperature; retain the current temperature-specific stamp.
+            (id in temperatureCompatible) }.also { valid ->
+            (found.keys - valid.keys).forEach { failureReasons?.set(it, "已保存来源版本与现存来源不同") }
             claimAuthors?.putAll(verifiedAuthors.orEmpty().filterKeys(valid::containsKey))
             recoveredEvidence?.putAll(recovered.orEmpty().filterKeys(valid::containsKey))
             evidenceClocks?.putAll(clocks.orEmpty().filterKeys(valid::containsKey))
@@ -258,8 +268,11 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
         val legacyLocators = mutableMapOf<String, String>()
         val recoveredEvidence = mutableMapOf<String, String>()
         val evidenceClocks = mutableMapOf<String, kotlinx.serialization.json.JsonArray>()
+        val originalFailures = mutableMapOf<String, String>()
         val original = if (full) liveSources(candidates, actualEvidence, legacyLocators = legacyLocators,
-            recoveredEvidence = recoveredEvidence, evidenceClocks = evidenceClocks) else emptyMap()
+            recoveredEvidence = recoveredEvidence, evidenceClocks = evidenceClocks, failureReasons = originalFailures) else emptyMap()
+        val failureCounts = if (full) candidates.filter { it.id !in original && it.id !in legacyLocators }
+            .groupingBy { originalFailures[it.id] ?: "来源不可核验或无权访问" }.eachCount() else emptyMap()
         val eligible = if (full) candidates.filter { it.id in original } else candidates
         val legacyLocatorCount = if (full) legacyLocators.keys.count { it !in original } else 0
         if (full && eligible.isEmpty()) {
@@ -271,7 +284,7 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
             val local = ReviewProgress(UUID.randomUUID().toString(), source, row.revision, emptyList(), offset, portion,
                 skipped = breakdown.requested, fullReview = true,
                 wholeLibrary = wholeLibrary, unverifiableOriginals = candidates.size - legacyLocatorCount,
-                legacyLocatorOnlyCount = legacyLocatorCount,
+                legacyLocatorOnlyCount = legacyLocatorCount, originalFailureReasons = failureCounts,
                 startBreakdown = breakdown, noModelResult = true, globalDecisionDeferred = true, bridgePlanned = true)
             if (replaceCompleted != null) {
                 storePast(replaceCompleted)
@@ -281,7 +294,7 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
             return@withLock
         }
         require(eligible.isNotEmpty())
-        val policy = me.rerere.rikkahub.data.ai.memoryStamp("v2-evidence-clock/$allowDelete/$promptVersion/" +
+        val policy = me.rerere.rikkahub.data.ai.memoryStamp("v3-complete-review-temperature/$allowDelete/$promptVersion/" +
             catalog.filter { it.memoryId == library }.sortedBy { it.id }.joinToString("\n") {
                 listOf(it.id, it.name, it.description, it.status, it.lockLevel).joinToString("\u0000")
             })
@@ -314,7 +327,7 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
             fullReview = full, wholeLibrary = wholeLibrary, originalStamps = original,
             transferCatalog = if (full) destinations.associate { it.id to it.name } else null,
             unverifiableOriginals = if (full) candidates.size - eligible.size - legacyLocatorCount else 0,
-            legacyLocatorOnlyCount = legacyLocatorCount,
+            legacyLocatorOnlyCount = legacyLocatorCount, originalFailureReasons = failureCounts,
             startBreakdown = fullStart?.breakdown ?: ReviewStartBreakdown(),
             frozenMembers = if (full) input.associate { it.id to memberships[it.id].orEmpty().toSet() } else emptyMap(),
             pageEnds = pages.runningFold(0) { sum, pageIds -> sum + pageIds.size }.drop(1),
@@ -870,7 +883,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
         val proof = atoms.ledgerSourceEdges(library)
         val currentRows = atoms.visibleAtomsById(library, p.frozenMembers.keys).filter { atom ->
             val m = memberships[atom.id].orEmpty()
-            atom.id !in blocked && atom.state == MemoryAtomState.ACTIVE && !atom.pinned &&
+            atom.id !in blocked && atom.state != MemoryAtomState.TOMBSTONED && !atom.pinned &&
                 atom.reviewable() && !guard.personal(atom) && p.ownsReviewMember(atom.id, m) && m.all { it in open } &&
                 atom.updatedAt == p.versions[atom.id] &&
                 p.stamps[atom.id] == reviewIdentity(atom, source, m, proof[atom.id].orEmpty()).stamp
@@ -1335,7 +1348,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                 // Scope, provenance, actual authors and versions were checked above.
                 // This unresolved suggestion never authorizes an automatic write.
                 if (!p.fullReview || note.mergeSummary.isNullOrBlank() || note.mergeKind !in setOf("theme", "evolution") ||
-                    mergeRows.any { it.pinned || it.state != MemoryAtomState.ACTIVE }) return skip()
+                    mergeRows.any { it.pinned || it.state == MemoryAtomState.TOMBSTONED }) return skip()
                 return ask().copy(ledgerIds = p.ledgerIds.filterNot(affected::contains), verified = p.verified - affected.toSet())
             }
             if (note.mergeSummary != null) {
@@ -1344,7 +1357,12 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
             } else {
                 if (peers.size != 1) return skip()
                 val timelessDuplicate = verifiedTimelessDuplicate(a, b, claimAuthors)
-                if (a.occurredAt != b.occurredAt && !timelessDuplicate && !repeatedLedgerPreference(a, b)) return skip()
+                if (a.occurredAt != b.occurredAt && !timelessDuplicate && !repeatedLedgerPreference(a, b)) {
+                    // A bare cross-date merge is not authorized for eventful records.
+                    // Stable eventless repeated claims may be shown for explicit review.
+                    if (p.fullReview && reviewStableDuplicateCandidate(a, b)) return ask()
+                    return skip()
+                }
                 if (a.occurredAt != b.occurredAt && !timelessDuplicate) return ask()
                 if (!sameFact(a, b) && (a.statement.length > 800 || b.statement.length > 800)) return skip()
                 if (!verifiedSameFact(a, b, claimAuthors)) return ask()

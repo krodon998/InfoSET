@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.repository
 
 import me.rerere.rikkahub.data.model.MemoryAtom
+import me.rerere.rikkahub.data.model.MemoryAtomState
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -8,6 +9,16 @@ class GroupSynthesisTest {
     private fun atom(id: String, text: String) = MemoryAtom(id, "library", text, topic = "视觉偏好",
         sourceKind = "CHAT", sourceRef = "w#$id", sourceExcerpt = "隐：「$text」", tags = listOf("偏好"),
         createdAt = 1L, updatedAt = 1L)
+
+    @Test fun oldTemperaturesCanProduceAReviewedProposalButCannotAutoMerge() {
+        val a = atom("a", "阅读时喜欢柔和灯光").copy(state = MemoryAtomState.COOLING)
+        val b = atom("b", "阅读时喜欢安静环境").copy(state = MemoryAtomState.DORMANT)
+        val summary = "阅读时喜欢柔和灯光、安静环境"
+        assertEquals(summary, groupSynthesisText(a, listOf(b), summary, "theme"))
+        assertFalse(autoGroupSynthesis(a, listOf(b), summary, "theme"))
+        assertNull(groupSynthesisText(a, listOf(b.copy(state = MemoryAtomState.TOMBSTONED)), summary, "theme"))
+        assertNull(groupSynthesisText(a, listOf(b.copy(pinned = true)), summary, "theme"))
+    }
 
     @Test fun schemaPreservesEverySubjectPolarityConditionAndPhaseAcrossNaturalPhrasings() {
         fun sourced(id: String, statement: String, original: String, author: String = "隐") =
