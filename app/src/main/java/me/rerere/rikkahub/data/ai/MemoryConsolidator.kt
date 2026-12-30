@@ -525,6 +525,7 @@ class MemoryConsolidator(
                             val response = prepared.provider.generateText(providerSetting, messages, params)
                             // The runtime records the original cost/usage receipt before inspection.
                             // No automatic paid continuation: one explicit response per drift page.
+                            if (inspectDrift != null) validateDisclosure()
                             return inspectDrift?.invoke(response, params.maxTokens)?.response ?: response
                         }
                     }
@@ -564,7 +565,7 @@ class MemoryConsolidator(
                 }
 
                 override suspend fun onToolExecutionCommitted(message: UIMessage, toolName: String, toolKey: String) {
-                    if (!driftOnly || operation != ModelOperation.MEMORY_ORGANIZE) return
+                    if (!driftOnly || operation != ModelOperation.MEMORY_ORGANIZE || deferDecision && driftLimits == null) return
                     val last = message.getTools().lastOrNull { it.toolName == toolName && it.isExecuted }
                     val raw = (last?.output?.singleOrNull() as? UIMessagePart.Text)?.text
                     driftToolFailure(raw)?.let(onDriftStop)
@@ -814,7 +815,8 @@ class MemoryConsolidator(
                     .resolve(actor, buildMemoryOrganizationPrompt(fullReview, review, processSources)),
                 if (driftOnly) buildString {
                     appendLine("以下是可参考的现有星系 ID 与名称。逐条检查本批，结合同窗前后条目和标签选择归属并调用工具。游戏、身份互换、聊天上下文和创作设定优先归同名星系或长期板块，游戏自称不能归为个人资料。共同经历与约定归我们，阶段计划归当前关注。资料不足、手动移除、锁定或存在冲突时保留漂流。")
-                    appendLine("本任务只允许按现有清单增加归属，不读取其他资料、不改写、不合并、不删除、不更新账本。本批只请求一次：必须在同一次响应中给出每颗结论。相同目标合并 atom_ids，减少重复工具参数。可调用归类工具并同时用 JSON kept 数组记录不归类的原子；也可以仅返回 JSON 对象，格式为 {\"assignments\":[{\"atom_ids\":[\"原子ID\"],\"galaxy_ids\":[\"星系ID\"],\"mode\":\"add\"}],\"kept\":[{\"id\":\"原子ID\",\"reason\":\"insufficient_evidence\"}]}。kept 原因只能为 no_match、insufficient_evidence、manual_choice。不输出解释或其他文字。不得凭空猜测。")
+                    if (deferDecision) appendLine("本任务只允许按现有清单增加归属，不读取其他资料、不改写、不合并、不删除、不更新账本。对未归入任何星系的原子，最终仅列 JSON kept 数组，每项含该原子的 id 和 reason（no_match、insufficient_evidence 或 manual_choice）。")
+                    else appendLine("本任务只允许按现有清单增加归属，不读取其他资料、不改写、不合并、不删除、不更新账本。本批只请求一次：必须在同一次响应中给出每颗结论。相同目标合并 atom_ids，减少重复工具参数。可调用归类工具并同时用 JSON kept 数组记录不归类的原子；也可以仅返回 JSON 对象，格式为 {\"assignments\":[{\"atom_ids\":[\"原子ID\"],\"galaxy_ids\":[\"星系ID\"],\"mode\":\"add\"}],\"kept\":[{\"id\":\"原子ID\",\"reason\":\"insufficient_evidence\"}]}。kept 原因只能为 no_match、insufficient_evidence、manual_choice。不输出解释或其他文字。不得凭空猜测。")
                     if (selection != null) appendLine("本批是选定原子，包含有归属的星。核对错放并保留仍有效的归属。")
                     catalog.forEach {
                         appendLine(it.id + " " + it.name.take(64) + " " + it.description.orEmpty().take(80))
@@ -876,9 +878,9 @@ class MemoryConsolidator(
                     }) },
                 batchIndex = index,
                 validateDisclosure = validateDisclosure,
-                completeAfterTools = { driftOnly },
+                completeAfterTools = { if (!deferDecision) driftOnly else pageStopReason != null || group.isNotEmpty() && group.all { it.id in placedReceipts } },
                 onDriftStop = { if (pageStopReason == null) pageStopReason = it },
-                inspectDrift = if (!driftOnly) null else { response, limit ->
+                inspectDrift = if (!driftOnly || deferDecision) null else { response, limit ->
                     inspectDriftReply(response, limit, group.mapTo(hashSetOf()) { it.id }, catalog.mapTo(hashSetOf()) { it.id }).also { reply ->
                         keptReceipts += reply.kept
                         activePageConfirmed = placedReceipts + keptReceipts
@@ -886,7 +888,9 @@ class MemoryConsolidator(
                     }
                 },
             ).message
-            val confirmed = if (driftOnly) (placedReceipts + keptReceipts).intersect(group.mapTo(hashSetOf()) { it.id }).size else original.size
+            val confirmed = if (!driftOnly) original.size else if (deferDecision)
+                driftDispositions(group.mapTo(hashSetOf()) { it.id }, placedReceipts, outcome.toText()).size
+            else (placedReceipts + keptReceipts).intersect(group.mapTo(hashSetOf()) { it.id }).size
             completedDriftAtoms += confirmed
             activePageConfirmed = emptySet()
             if (driftOnly) {

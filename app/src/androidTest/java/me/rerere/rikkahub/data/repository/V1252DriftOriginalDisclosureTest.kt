@@ -1,6 +1,27 @@
 package me.rerere.rikkahub.data.repository
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.CompositionLocalProvider
+import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.ui.toast.rememberToasterState
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import me.rerere.rikkahub.ui.pages.assistant.detail.ArchiveActions
+import me.rerere.rikkahub.ui.pages.assistant.detail.AtomWorkspace
+import me.rerere.rikkahub.ui.pages.software.visual.InfosetVisualTheme
+import me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler
+import me.rerere.rikkahub.data.ai.MemoryConsolidationStatus
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
+import org.junit.Rule
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.UUID
@@ -33,6 +54,7 @@ import org.koin.core.context.GlobalContext
 
 @RunWith(AndroidJUnit4::class)
 class V1252DriftOriginalDisclosureTest {
+    @get:Rule val compose = createComposeRule()
     @Test(timeout = 60_000)
     fun manualDriftNeverSendsStaleTextFromHiddenEditedOrUnverifiedManualSources() = runBlocking<Unit> {
         val koin = GlobalContext.get()
@@ -106,7 +128,9 @@ class V1252DriftOriginalDisclosureTest {
         val db = koin.get<AppDatabase>()
         val meter = koin.get<MemoryMeter>()
         val old = settings.awaitLoaded()
-        val limits = meter.load().limits
+        val initialSpending = meter.load()
+        val limits = initialSpending.limits
+        val initialCharges = initialSpending.charges.mapTo(hashSetOf()) { it.id }
         val actor = Assistant(name = "合成漂流回归", useGlobalMemory = false, enableMemory = true,
             atomizationEnabled = true, atomizationModelEnabled = true, autoConsolidateMemory = false)
         val library = actor.memoryId
@@ -195,11 +219,49 @@ class V1252DriftOriginalDisclosureTest {
                 atoms.insertRevision(AtomRevision(MemoryAtom(id, library, "观测笔记第 $index 项",
                     createdAt = index.toLong() + 1, updatedAt = index.toLong() + 1), emptySet()))
             }
+            val scheduler = koin.get<MemoryConsolidationScheduler>()
+            val fixtureAtoms = atoms.getAtoms(library)
             var tick: MemoryLaneProgress? = null
-            suspend fun run() = withContext(MemoryLaneReporter { tick = it }) {
-                requireNotNull(koin.get<MemoryConsolidator>().organizeDrifters(library, actor.id))
+            var firstRun = true
+            compose.setContent {
+                InfosetVisualTheme(night = true) {
+                    val toastState = rememberToasterState()
+                    CompositionLocalProvider(LocalToaster provides toastState) {
+                    val current by scheduler.statusOf(library).collectAsState(initial = MemoryConsolidationStatus())
+                    val directory by galaxies.observe(library).collectAsState(initial = emptyList())
+                    val header = remember { ArchiveActions() }
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                        header.selectionActions?.invoke()
+                        AtomWorkspace(header, library, fixtureAtoms, directory, null, "drifting",
+                            true, current.running, actor.id.toString(), current,
+                            classify = { scheduler.organize(library, driftOnly = true, selectedAtoms = it, requestedBy = actor.id) },
+                            onDecide = {})
+                    }
+                    }
+                }
+            }
+            suspend fun run(): me.rerere.rikkahub.data.ai.MemoryConsolidationRun {
+                val previous = scheduler.statusOf(library).first().lastRun
+                if (firstRun) {
+                    // Actual 原子档案 → 漂流星 control, select all and explicitly
+                    // choose full scope instead of the dialog's bounded default.
+                    compose.onNodeWithText("全选").performClick()
+                    compose.onNodeWithText("归类").performClick()
+                    compose.onNodeWithText("全部", useUnmergedTree = true).performClick()
+                    compose.onNodeWithText("确认归类").performClick()
+                    firstRun = false
+                } else {
+                    val remaining = ids.toSet() - db.memoryGalaxyDao().getMembershipsForGalaxy(target.get()).map { it.atomId }.toSet()
+                    scheduler.organize(library, driftOnly = true, selectedAtoms = remaining, requestedBy = actor.id)
+                }
+                val done = withTimeout(60_000) { scheduler.statusOf(library).first { !it.running && it.lastRun != null && it.lastRun != previous } }
+                tick = done.lastDrift
+                return requireNotNull(done.lastRun)
             }
             val blocked = run()
+            compose.waitForIdle()
+            compose.onNodeWithTag("memory.drift.stop-reason").assertExists()
+            compose.onNodeWithTag("memory.drift.confirmed-count").assertExists()
             fixtureFailure.get()?.let { throw AssertionError("Synthetic loopback fixture failed", it) }
             assertEquals(1, requests.get())
             assertEquals(0, blocked.reviewedDrifters)
@@ -231,6 +293,10 @@ class V1252DriftOriginalDisclosureTest {
             assertEquals(assigned.get().toSet(), db.memoryGalaxyDao().getMembershipsForGalaxy(target.get()).map { it.atomId }.toSet())
             assertTrue(retried.error.orEmpty().contains("空内容"))
             assertEquals(1, tick?.completed)
+            val receipts = meter.load().charges.filter { it.id !in initialCharges }
+            assertEquals(5, receipts.size)
+            assertTrue(receipts.all { it.input == 500 && it.output == 20 && it.responseCompleted == true })
+            assertTrue(receipts.none { it.status == "请求中" })
         } finally {
             listener.close(); reader.join(1_000)
             try { atoms.deleteAll(library); galaxies.deleteAll(library) }
