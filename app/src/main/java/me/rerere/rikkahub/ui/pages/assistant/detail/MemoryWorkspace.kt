@@ -320,9 +320,10 @@ internal fun GalaxyWorkspaceRow(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val availableWidth = maxWidth
             // At accessibility font scales or on a narrow pane, the count may
             // flow beneath the name rather than squash either into a sliver.
-            if (maxWidth < 220.dp * fontScale) {
+            if (availableWidth < 220.dp * fontScale) {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(name, Modifier.testTag("$tag/name"), style = MaterialTheme.typography.bodyLarge)
                     Text(countLabel, Modifier.testTag("$tag/count"),
@@ -334,7 +335,7 @@ internal fun GalaxyWorkspaceRow(
                         style = MaterialTheme.typography.bodyLarge)
                     // Preserve at least half the usable row for an arbitrary
                     // galaxy name, even with a very large membership count.
-                    Text(countLabel, Modifier.widthIn(max = maxWidth * .45f).alignByBaseline().testTag("$tag/count"),
+                    Text(countLabel, Modifier.widthIn(max = availableWidth * .45f).alignByBaseline().testTag("$tag/count"),
                         style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
                 }
             }
