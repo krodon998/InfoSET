@@ -17,7 +17,7 @@ import kotlin.random.Random
 internal class FocusedGalaxyLight(
     private val economical: Boolean = false,
     galaxyId: String = "",
-    tint: Int = 0xFF6F9CFF.toInt(),
+    tint: Int,
 ) {
     private val plane = GalaxyPlane(galaxyId)
     private val hues = lightBands(tint)
@@ -117,9 +117,9 @@ internal class FocusedGalaxyLight(
         val oz = camera.targetZ
         val stride = if (economical) 5 else 1
         scope.drawIntoCanvas { canvas ->
-            for (band in populations.indices) {
+            for (band in 0 until discBandCount) {
                 if (economical && band == 6) continue
-                val xyz = populations[band]
+                val xyz = discPopulation(band)
                 // Rotate the luminous populations within the inclined galaxy, not the
                 // projected bitmap. The cooler gas spans a wider, slower arc than the knots.
                 val turn = if (economical) 0f else dustDrift(seconds, band)
@@ -162,7 +162,7 @@ internal class FocusedGalaxyLight(
                     val light = .88f + .12f * sin(seconds * (.71f + band * .17f) + band * 2.1f)
                     skyPaint.alpha = (skyPaint.alpha * light).toInt()
                 }
-                skyPaint.strokeWidth = widths[band] * scope.density * camera.zoom.coerceIn(.62f, 1.65f)
+                skyPaint.strokeWidth = discWidth(band) * scope.density * camera.zoom.coerceIn(.62f, 1.65f)
                 val alpha = skyPaint.alpha
                 for (layer in usedByDepth.indices) {
                     if (usedByDepth[layer] == 0) continue
@@ -273,6 +273,13 @@ internal class FocusedGalaxyLight(
                 positions
             }
         }
+        // The total sky and miniature record read these exact same normalized XYZ
+        // populations. Distance may decimate samples; no second generator or shape.
+        internal val discBandCount get() = counts.size
+        internal val discBands get() = 0 until discBandCount
+        internal fun discPopulation(band: Int): FloatArray = populations[band]
+        internal fun discWidth(band: Int): Float = widths[band]
+
         fun prepare() {
             populations.size
         }

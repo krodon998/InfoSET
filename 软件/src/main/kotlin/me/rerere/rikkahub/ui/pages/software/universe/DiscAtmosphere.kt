@@ -138,9 +138,9 @@ private const val DISC = """
             * smoothstep(.09,.21,r) * (.16 + .84 * nearSide) * lace;
         float centerLight = exp(-r * 10.0);
         float reflection = (.11 + .89 * arms) * lace * lace;
-        float3 gas = mix(tint, float3(.85,.89,1), grain * .53);
+        float3 gas = mix(tint, float3(.90,.90,.90), grain * .53);
         float3 hot = mix(gas, float3(1,.91,.77), smoothstep(.05,.72,centerLight));
-        float3 ink = mix(float3(.16,.25,.48), hot, night);
+        float3 ink = mix(tint * .48, hot, night);
         float3 shade = mix(float3(.91,.95,1), float3(.009,.016,.048), night);
         float alpha = opacity * clamp(.69 * centerLight + reflection * .68 + absorption * .88 + .132 * volume, 0.0, .84);
         float3 rgb = mix(ink, shade, smoothstep(.02,.44,absorption));

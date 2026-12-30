@@ -3,6 +3,7 @@ package me.rerere.rikkahub.ui.pages.software.universe
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.unit.dp
@@ -12,7 +13,7 @@ import kotlin.math.sin
 
 /** Cached radial falloffs in the local frame of a short piece of spiral arm.
  * No particle here is a memory or a hit target. */
-internal class SpiralClouds {
+internal class SpiralClouds(identity: Color) {
     private fun halo(center: Color, rim: Color): Brush = Brush.radialGradient(
         0f to center,
         .36f to rim.copy(alpha = .58f),
@@ -22,7 +23,7 @@ internal class SpiralClouds {
         radius = 1f,
     )
 
-    private val ionized = halo(Color(0xFFE1F4FF), Color(0xFF588DFF))
+    private val ionized = halo(lerp(identity, Color.White, .70f), identity)
     private val rose = halo(Color(0xFFFFEDDB), Color(0xFFDA648F))
     private val shadow = halo(Color(0xFF000419), Color(0xFF14142F))
 

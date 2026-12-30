@@ -265,7 +265,7 @@ private fun RecordArm(
     val motion = Infoset.env.atlasMotion
     val raised by animateFloatAsState(if (playing) 0f else 1f,
         if (motion) spring(.83f, 340f) else snap(), label = "抬针")
-    val tint = galaxyColor(galaxyColorBucket(galaxy.colorKey, galaxy.id).toInt(), p.toUniverseRenderPalette())
+    val tint = galaxyIdentityColor(galaxy.colorKey, galaxy.id)
     val miniLight = remember(galaxy.id, tint) { FocusedGalaxyLight(true, galaxy.id, tint.toArgb()) }
     val miniCamera = remember(galaxy.id) {
         UniverseCamera(initialYaw = 0f, initialPitch = 0f, initialZoom = 1.2f).also { view ->

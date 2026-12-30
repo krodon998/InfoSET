@@ -9,7 +9,7 @@ import java.time.ZonedDateTime
 import java.time.format.TextStyle
 import java.util.Locale
 
-internal fun buildTimeInfoTool(): Tool = Tool(
+internal fun buildTimeInfoTool(clock: () -> ZonedDateTime = { ZonedDateTime.now() }): Tool = Tool(
     name = "get_time_info",
     description = """
         Get the current local date and time info from the device.
@@ -21,7 +21,7 @@ internal fun buildTimeInfoTool(): Tool = Tool(
         )
     },
     execute = {
-        val now = ZonedDateTime.now()
+        val now = clock()
         val date = now.toLocalDate()
         val time = now.toLocalTime().withNano(0)
         val weekday = now.dayOfWeek

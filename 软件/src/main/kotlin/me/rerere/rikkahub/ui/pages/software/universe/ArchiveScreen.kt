@@ -974,32 +974,8 @@ private fun archiveDotColor(dot: ArchiveMembershipDot): Color =
         fallbackKey = dot.galaxyId,
     )
 
-private fun archiveGalaxyColor(
-    colorKey: String?,
-    fallbackKey: String,
-): Color {
-    val named = colorKey?.trim()?.lowercase()
-    return when (named) {
-        "gold", "amber", "金" -> Color(0xFFC8AE6A)
-        "ice", "cyan", "冰" -> Color(0xFF75B6D7)
-        "violet", "purple", "紫" -> Color(0xFFB0A7D5)
-        "silver", "银" -> Color(0xFFA5B8E8)
-        "blue", "蓝" -> Color(0xFF6F9CFF)
-        "cobalt", "钴蓝" -> Color(0xFF586DE6)
-        else -> {
-            val palette =
-                listOf(
-                    Color(0xFF6F9CFF),
-                    Color(0xFF75B6D7),
-                    Color(0xFFA5B8E8),
-                    Color(0xFFC8AE6A),
-                    Color(0xFF586DE6),
-                    Color(0xFFB0A7D5),
-                )
-            palette[(colorKey ?: fallbackKey).hashCode().ushr(1) % palette.size]
-        }
-    }
-}
+private fun archiveGalaxyColor(colorKey: String?, fallbackKey: String): Color =
+    galaxyIdentityColor(colorKey, fallbackKey)
 
 // One clock for the list. Read the filtered velocity only in the rows' draw layers.
 @Composable

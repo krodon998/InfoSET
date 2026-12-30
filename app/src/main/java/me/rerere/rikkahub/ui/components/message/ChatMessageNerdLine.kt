@@ -225,7 +225,7 @@ private fun AttemptDetails(index: Int, attempt: RuntimeModelAttemptDetail) {
     attempt.usage?.let { fact ->
         fact.prefixRelation?.let { encoded ->
             val fields = encoded.split('/')
-            val wire = fields.size == 4 && fields[0] == "WIRE"
+            val wire = fields.size in setOf(4, 7) && fields[0] == "WIRE"
             val relation = if (wire) fields[1] else encoded
             if (wire) {
                 MessageDetailRow("实际接口", when (fields[2]) {
@@ -260,6 +260,25 @@ private fun AttemptDetails(index: Int, attempt: RuntimeModelAttemptDetail) {
             fact.prefixCurrentChars?.let { MessageDetailRow("本地请求文本字符数", it.exact()) }
             fact.prefixChangeKind?.let { MessageDetailRow("首次差异", it.prefixChangeLabel()) }
             fact.prefixSameTools?.let { MessageDetailRow("工具定义比较", if (it) "相同" else "已变") }
+            if (wire && fields.size == 7 && (fields[4] != "UNOBSERVED" ||
+                    fields[5] != "UNREPORTED" || fields[6] != "UNKNOWN")) {
+                val localBoundary = when (fields[4]) {
+                    "PREVIOUS_ENDPOINT_PRESENT" -> "上次末尾候选边界仍在"
+                    "PREVIOUS_ENDPOINT_ABSENT" -> "上次末尾候选边界已变或移除"
+                    "PREVIOUS_ENDPOINT_OLDER" -> "上次末尾候选边界仍在，但超出最近查询范围"
+                    "NO_PREVIOUS_ENDPOINT" -> "上次未找到候选边界"
+                    else -> "上次候选边界未核验"
+                }
+                val reasoning = when (fields[5]) {
+                    "ALL_TURNS" -> "服务端保留跨轮推理"
+                    "CURRENT_TURN" -> "服务端仅当前轮推理"
+                    else -> null
+                }
+                val removed = fields[6].toIntOrNull()?.takeIf { it >= 0 }?.let {
+                    "服务端因前缀变化移除推理项 $it"
+                }
+                MessageDetailRow("边界与推理", listOfNotNull(localBoundary, reasoning, removed).joinToString(" · "))
+            }
             MessageDetailRow("比较边界", when {
                 wire && fact.prefixLimited == true -> "实际序列化文本，达到采样上限；非供应商缓存 token"
                 wire -> "实际序列化文本字符，工具独立核对；非供应商缓存 token"

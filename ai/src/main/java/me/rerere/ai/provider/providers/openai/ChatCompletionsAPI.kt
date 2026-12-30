@@ -153,7 +153,7 @@ class ChatCompletionsAPI(
                 id = id,
                 model = model,
                 message = parseMessage(message),
-                finishReason = finishReason,
+                finishReason = if (message["refusal"]?.jsonPrimitiveOrNull?.contentOrNull?.isNotBlank() == true) "refusal" else finishReason,
                 usage = usage,
                 modelEvidenceSource = model.takeIf(String::isNotBlank)?.let { "response.model" },
             )

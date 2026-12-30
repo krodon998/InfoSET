@@ -487,7 +487,7 @@ internal fun AtomWorkspace(header: ArchiveActions, library: String, atoms: List<
         }
 
         if (picked.isEmpty()) TextButton({ selected = rows.mapTo(hashSetOf()) { it.id } },
-            enabled = rows.isNotEmpty() && !busy) { Text("全选") }
+            enabled = rows.isNotEmpty() && !busy, modifier = Modifier.testTag("memory.atom.select-all")) { Text("全选") }
     }
     // The same selection lifecycle and floating control surface as All Windows.
     val allSelected = rows.isNotEmpty() && picked.size == rows.size
@@ -503,7 +503,7 @@ internal fun AtomWorkspace(header: ArchiveActions, library: String, atoms: List<
                     "归类" -> enabled && !running
                     "归属" -> galaxies.isNotEmpty()
                     else -> true
-                }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                }, modifier = Modifier.testTag("memory.atom.action.$op"), contentPadding = PaddingValues(horizontal = 8.dp)) {
                     Text(op, color = if (op == "删除") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                         maxLines = 1)
                 }
@@ -596,6 +596,10 @@ internal fun AtomWorkspace(header: ArchiveActions, library: String, atoms: List<
     if (drift != null || last != null) {
         val shown = requireNotNull(drift ?: last)
         MemoryWorkStatusLabel(shown.copy(stopReason = null).label(), ownerId, library, setOfNotNull(drift?.taskKey), active = drift != null)
+        if (drift == null) consolidation.lastRun?.takeIf { it.driftOnly }?.let { run ->
+            Text("已确认 ${run.reviewedDrifters} 颗 · 实际归类 ${run.placedDrifters} 颗", style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.testTag("memory.drift.confirmed-count"))
+        }
         if (drift == null) shown.stopReason?.let { reason ->
             Text(reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.testTag("memory.drift.stop-reason"))
@@ -627,7 +631,7 @@ internal fun AtomWorkspace(header: ArchiveActions, library: String, atoms: List<
     }
     SoftwareAlertDialog(
         onDismissRequest = { if (!busy) action = "" },
-        title = { Text(action + " · " + group.size + " 颗星") },
+        title = { Text(action + " · " + group.size + " 颗星", modifier = Modifier.testTag("memory.atom.action.scope")) },
         text = {
             Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -649,10 +653,11 @@ internal fun AtomWorkspace(header: ArchiveActions, library: String, atoms: List<
                     "归类" -> {
                         if (selection.size > 16) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                             listOf(16, 80, Int.MAX_VALUE).forEach { limit ->
-                                FilterChip(cap == limit, { cap = limit }, { Text(if (limit == Int.MAX_VALUE) "全部" else "$limit 颗") })
+                                FilterChip(cap == limit, { cap = limit }, { Text(if (limit == Int.MAX_VALUE) "全部" else "$limit 颗") },
+                                    modifier = Modifier.testTag("memory.drift.scope.$limit"))
                             }
                         }
-                        Text("将按所选原子的长度和模型可用额度分批。开始后可看实际批数；一批可能多次调用模型。归类不等于合并。")
+                        Text("将按所选原子的长度和模型可用额度分批，每批最多请求一次。遇到未确认结果会保留实际归类并停止；可手动选择更少的原子继续。归类不等于合并。")
                     }
                     "删除" -> Text("从记忆库删除所选原子，保留聊天原文。")
                     "重要" -> Text(if (clearImportance) "取消所选原子的重要标记？" else "标记为重要记忆？不会自动将它们设为常驻候选。")
@@ -663,7 +668,7 @@ internal fun AtomWorkspace(header: ArchiveActions, library: String, atoms: List<
             }
         },
         confirmButton = {
-            TextButton(enabled = !busy && when (action) {
+            TextButton(modifier = Modifier.testTag("memory.atom.confirm-action"), enabled = !busy && when (action) {
                 "合并" -> input.isNotBlank()
                 "标签" -> group.size == 1 || normalizedAtomTags(input).isNotEmpty()
                 "归属" -> destination != null && !removesLastHome

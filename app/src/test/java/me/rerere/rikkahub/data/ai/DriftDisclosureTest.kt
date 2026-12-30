@@ -77,4 +77,83 @@ class DriftDisclosureTest {
         assertTrue(unchangedDisclosureRows(listOf(row), listOf(row), "library", setOf("a"), RecallIntent("")).isEmpty())
         assertEquals(listOf(row), unchangedDisclosureRows(listOf(row), listOf(row), "library", emptySet(), RecallIntent("")))
     }
+
+    private fun reply(text: String = "", reason: String? = "stop", vararg calls: me.rerere.ai.ui.UIMessagePart.Tool) =
+        me.rerere.ai.provider.TextGenerationResult("fixture", "fake",
+            me.rerere.ai.ui.UIMessage(role = me.rerere.ai.core.MessageRole.ASSISTANT,
+                parts = listOf(me.rerere.ai.ui.UIMessagePart.Text(text)) + calls), finishReason = reason)
+
+    private fun call(id: String, args: String) = me.rerere.ai.ui.UIMessagePart.Tool(
+        toolCallId = id, toolName = "memory_galaxy_assign", input = args, output = emptyList())
+
+    @Test fun mixedNativeCallsKeepIndependentValidResultsWithoutInventingMissingIds() {
+        val good = call("good", """{"atom_ids":["a","unknown"],"galaxy_ids":["g"],"mode":"add"}""")
+        val bad = call("bad", """{"atom_ids":["b"],""")
+        val valid = call("valid", """{"atom_id":"c","galaxy_ids":["g"]}""")
+        val response = reply("", "tool_calls", good, bad, valid)
+        val result = inspectDriftReply(response, 4096, setOf("a","b","c"), setOf("g"))
+        assertEquals(2, result.response.message.getTools().size)
+        assertTrue(result.response.message.getTools().none { it.input.contains("unknown") })
+        result.requireDispatchable() // the valid siblings are still dispatched
+        assertTrue(result.diagnostic!!.contains("1 条格式无效"))
+        assertTrue(result.diagnostic.contains("1 条超出范围"))
+        assertTrue(result.kept.isEmpty())
+    }
+
+    @Test fun strictTextEnvelopeAndKeptDoNotRequireAnotherProviderRequest() {
+        val result = inspectDriftReply(reply("""{"assignments":[{"atom_ids":["a"],"galaxy_ids":["g"],"mode":"add"},{"atom_ids":["b"],"galaxy_ids":["private"]}],"kept":[{"id":"c","reason":"no_match"},{"id":"d","reason":"invented"}]}"""),
+            4096, setOf("a","b","c","d","e"), setOf("g"))
+        assertEquals(setOf("c"), result.kept)
+        assertEquals(1, result.response.message.getTools().size)
+        assertNotNull(result.diagnostic)
+        assertTrue(result.response.message.getTools().single().input.contains("a"))
+        assertFalse(result.response.message.getTools().single().input.contains("private"))
+    }
+
+    @Test fun explicitRefusalAndTruncationAreNeverSalvagedEvenWithValidNativeCall() {
+        val proposal = call("good", """{"atom_ids":["a"],"galaxy_ids":["g"]}""")
+        for ((reason, diagnostic) in listOf("refusal" to "明确拒绝", "incomplete:content_filter" to "明确拒绝",
+            "MAX_TOKENS" to "长度上限", "incomplete:max_output_tokens" to "长度上限", "aborted" to "未完成")) {
+            val failure = runCatching { inspectDriftReply(reply("",reason,proposal), 4096,setOf("a"),setOf("g")) }.exceptionOrNull()
+            assertTrue(reason, failure is DriftStageStopped)
+            assertTrue(reason, driftFailureMessage(IllegalStateException(failure)).contains(diagnostic))
+        }
+    }
+
+    @Test fun emptyMalformedAndOmittedResultsHaveDistinctSafeOutcomes() {
+        val empty = inspectDriftReply(reply(),4096,setOf("a"),setOf("g"))
+        assertTrue(empty.diagnostic!!.contains("空内容"))
+        val stop = runCatching { empty.requireDispatchable() }.exceptionOrNull()
+        assertTrue(stop is DriftStageStopped)
+        assertTrue(driftFailureMessage(IllegalStateException(stop)).contains("空内容"))
+        assertFalse(driftFailureMessage(java.io.IOException("synthetic transport failure")).contains("空内容"))
+        val malformed = inspectDriftReply(reply("""{"kept":[ private-sample"""),4096,setOf("a"),setOf("g"))
+        assertTrue(malformed.diagnostic!!.contains("格式无效"))
+        assertFalse(malformed.diagnostic.contains("private-sample"))
+        val omitted = inspectDriftReply(reply("""{"kept":[]}"""),4096,setOf("a"),setOf("g"))
+        assertNull(omitted.diagnostic)
+        assertTrue(omitted.kept.isEmpty())
+    }
+
+    @Test fun synthetic323PageRepliesRemainBoundedAndReportOnlyActualDispositions() {
+        val ids = (1..323).map { "atom-$it" }
+        val plans = planDriftBatches(ids, DriftBatchLimits.fromModels(listOf(32_768 to 2048), 3000)) {
+            DriftAtomDemand(220, 140, 96)
+        }
+        assertEquals(323, plans.atomCount)
+        assertEquals(0, plans.blockedPages)
+        assertTrue(plans.pages.size > 1)
+        var calls = 0
+        val received = mutableSetOf<String>()
+        for (page in plans.pages) {
+            calls++
+            val json = page.rows.joinToString(",", prefix = """{"kept":[""", postfix = "]}") { """{"id":"$it","reason":"no_match"}""" }
+            val result = inspectDriftReply(reply(json),2048,page.rows.toSet(),setOf("g"))
+            assertNull(result.diagnostic)
+            assertEquals(page.rows.toSet(), result.kept)
+            received += result.kept
+        }
+        assertEquals(ids.toSet(), received)
+        assertEquals(plans.pages.size, calls)
+    }
 }

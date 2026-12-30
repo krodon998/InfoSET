@@ -8,6 +8,14 @@ import me.rerere.ai.ui.UIMessage
  * time/query guidance travels with the live user turn. Explicitly configured
  * slots or custom slots anchored around runtime retain their original placement.
  */
+internal fun defaultRuntimeAnchor(slot: ContextSlot?, explicitlyAnchored: Boolean): Boolean =
+    slot != null && slot.managedBy == ContextSlotManager.SYSTEM && slot.version == 1 &&
+        slot.insertionPoint == ContextInsertionPoint.BEFORE_CURRENT_USER &&
+        slot.cachePolicy == ContextCachePolicy.FOLLOW_PROVIDER && !explicitlyAnchored
+
+internal const val ON_DEMAND_CLOCK_GUIDANCE =
+    "Message timestamps describe recorded local send times, not the current clock. For the current date/time, timezone, elapsed time, or after a long wait or approval, call the authorized get_time_info tool; never infer now from old timestamps. The user may revoke tool access."
+
 internal fun runtimePromptItems(
     provider: String,
     model: String,
@@ -19,9 +27,7 @@ internal fun runtimePromptItems(
     slot: ContextSlot?,
     explicitlyAnchored: Boolean,
 ): List<ContextItem> {
-    val split = slot != null && slot.managedBy == ContextSlotManager.SYSTEM && slot.version == 1 &&
-        slot.insertionPoint == ContextInsertionPoint.BEFORE_CURRENT_USER &&
-        slot.cachePolicy == ContextCachePolicy.FOLLOW_PROVIDER && !explicitlyAnchored
+    val split = defaultRuntimeAnchor(slot, explicitlyAnchored)
     fun item(id: String, body: String, point: ContextInsertionPoint?) =
         ContextComposer.item(
             id = id, layer = ContextLayerKind.RUNTIME_STATE, contentKind = ContextContentKind.RUNTIME,

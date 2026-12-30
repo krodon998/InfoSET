@@ -136,6 +136,9 @@ internal class ProjectionScratch {
     var depthScale: Float = 1f
 }
 
+// An empty event anchor set cannot be mutated; never recreate it per frame.
+internal val NO_PHENOMENON_STAR_INDICES = IntArray(0)
+
 object UniverseProjection {
     fun project(
         scene: Scene,
@@ -151,7 +154,7 @@ object UniverseProjection {
         galaxiesOnly: Boolean = false,
         shiftX: Float = 0f,
         shiftY: Float = 0f,
-        phenomenaStarIndices: IntArray = intArrayOf(),
+        phenomenaStarIndices: IntArray = NO_PHENOMENON_STAR_INDICES,
     ) {
         out.ensure(scene)
         out.projectionAperture(width, height, shiftX, shiftY)
@@ -195,9 +198,12 @@ object UniverseProjection {
         // catalogue's whole archive or add these points to its navigation index.
         if (galaxiesOnly) out.starVisible.fill(0)
         if (galaxiesOnly && phenomenaStarIndices.isEmpty()) return
-        val starIndices = if (galaxiesOnly) phenomenaStarIndices.asIterable() else scene.starWorldX.indices
-        for (index in starIndices) {
-            if (index !in scene.starWorldX.indices) continue
+        // Primitive indexing on both paths. asIterable() boxes event indices and
+        // constructs an iterator on every rendered frame, even after warm-up.
+        val starCount = if (galaxiesOnly) phenomenaStarIndices.size else scene.starWorldX.size
+        for (slot in 0 until starCount) {
+            val index = if (galaxiesOnly) phenomenaStarIndices[slot] else slot
+            if (index < 0 || index >= scene.starWorldX.size) continue
             projectPoint(
                 x = scene.starWorldX[index] - targetX,
                 y = scene.starWorldY[index] - targetY,

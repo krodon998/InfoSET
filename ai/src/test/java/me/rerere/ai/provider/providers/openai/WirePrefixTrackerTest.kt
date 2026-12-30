@@ -5,6 +5,9 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.*
 import me.rerere.ai.provider.providers.chatgpt.CODEX_CAPABILITIES
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.OpenAIReasoningMetadata
+import me.rerere.ai.ui.ReasoningType
+import me.rerere.ai.ui.toMetadata
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.PromptCacheDirective
 import me.rerere.ai.util.KeyRoulette
@@ -131,4 +134,77 @@ class WirePrefixTrackerTest {
         val after = observe(tracker, "fail", body, current)
         assertEquals("FIRST_OR_PROCESS_RESTART", after.relation)
     }
+
+    @Test fun completeEligibleEndpointsDetectTailRewriteBeyondSampleAndEncryptedToolReplay() {
+        val url = "https://api.openai.com/v1/responses"
+        val p = params.copy(model = Model(modelId = "gpt-6.3-astra",
+            abilities = listOf(ModelAbility.TOOL, ModelAbility.REASONING)))
+        val longHistory = (0 until 180).flatMap {
+            listOf(UIMessage.user("historical user $it " + "long text ".repeat(110)),
+                UIMessage.assistant("historical answer $it " + "long reply ".repeat(110)))
+        }
+        fun runtime(clock: String) = UIMessage.user("<runtime_state>$clock</runtime_state>").copy(isSynthetic = true)
+        fun assistantWithTools(secret: String) = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(
+            UIMessagePart.Reasoning(reasoning = "", metadata = OpenAIReasoningMetadata(
+                reasoningId = "fixture-reason", encryptedContent = secret).toMetadata(),
+                reasoningType = ReasoningType.REASONING_TEXT),
+            UIMessagePart.Tool("call-a", "fixture", "{}", output = listOf(UIMessagePart.Text("first result")),
+                dispatchBatchId = "parallel"),
+            UIMessagePart.Tool("call-b", "fixture", "{}", output = listOf(UIMessagePart.Text("second result")),
+                dispatchBatchId = "parallel"),
+        ))
+        fun wire(rows: List<UIMessage>) = responses.buildRequestBody(CODEX_CAPABILITIES, rows, p, true)
+        val first = listOf(identity) + longHistory + runtime("minute0") + current
+        val tool = assistantWithTools("opaque-fixture-one")
+        val a = observe(tracker, "endpoint", wire(first), current, url, signIn = true)
+        assertTrue(a.limited)
+        val b = observe(tracker, "endpoint", wire(first + tool), current, url, signIn = true)
+        assertEquals("PREVIOUS_ENDPOINT_PRESENT", b.eligibleBoundary)
+        assertEquals("LIMIT_REACHED", b.changeKind)
+        val c = observe(tracker, "endpoint", wire(first + assistantWithTools("opaque-fixture-two")), current, url, signIn = true)
+        assertEquals("PREVIOUS_ENDPOINT_ABSENT", c.eligibleBoundary)
+        assertEquals("LIMIT_REACHED", c.changeKind)
+        assertFalse(c.toString().contains("opaque-fixture"))
+        val changedRuntime = listOf(identity) + longHistory + runtime("minute1") + current + tool
+        val d = observe(tracker, "endpoint", wire(changedRuntime), current, url, signIn = true)
+        assertEquals("PREVIOUS_ENDPOINT_ABSENT", d.eligibleBoundary)
+        val next = listOf(identity) + longHistory + current + tool + reply + runtime("minute2") + later
+        val e = observe(tracker, "endpoint", wire(next), later, url, signIn = true)
+        assertEquals("PREVIOUS_ENDPOINT_ABSENT", e.eligibleBoundary)
+        val f = observe(tracker, "endpoint", wire(next + reply + UIMessage.user("appended")), later, url, signIn = true)
+        assertEquals("PREVIOUS_ENDPOINT_PRESENT", f.eligibleBoundary)
+        assertEquals(false, "prompt_cache_options" in wire(next))
+    }
+
+    @Test fun serverReasoningMetadataIsFixedCodesAndDistinguishesOmittedFromEmpty() {
+        val url = "https://api.openai.com/v1/responses"
+        val body = responses.buildRequestBody(CODEX_CAPABILITIES, listOf(identity, current), params, true)
+        val request = Request.Builder().url(url).header("Authorization", "Bearer synthetic-test")
+            .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+        fun receipt(response: JsonObject): WirePrefixEvidence {
+            val capture = tracker.begin("metadata", "provider-fixture", true, "seg", "turn")
+            capture.observe(body, request, request)
+            capture.observeResponseMetadata(response)
+            return requireNotNull(capture.complete("gpt-6.3-astra"))
+        }
+        val omitted = receipt(buildJsonObject {})
+        assertEquals("UNREPORTED", omitted.reasoningContext)
+        assertNull(omitted.prefixMismatchCount)
+        val empty = receipt(buildJsonObject {
+            put("reasoning",buildJsonObject { put("context","all_turns") })
+            put("input_transformations",buildJsonArray {})
+        })
+        assertEquals("ALL_TURNS", empty.reasoningContext)
+        assertEquals(0, empty.prefixMismatchCount)
+        val removal = receipt(buildJsonObject {
+            put("reasoning",buildJsonObject { put("context","current_turn") })
+            put("input_transformations",buildJsonArray { add(buildJsonObject {
+                put("id","PRIVATE_FIXTURE_ID"); put("reason","prefix_mismatch"); put("action","removed")
+            }) })
+        })
+        assertEquals("CURRENT_TURN", removal.reasoningContext)
+        assertEquals(1, removal.prefixMismatchCount)
+        assertFalse(removal.toString().contains("PRIVATE_FIXTURE_ID"))
+    }
+
 }

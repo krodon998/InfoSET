@@ -176,4 +176,30 @@ class TimeReminderTransformerTest {
         val result = applyTimeReminder(emptyList())
         assertEquals(0, result.size)
     }
+
+    @Test fun stableRecordedTimeNeverChangesWhenUserMessageBecomesHistory() {
+        val first = userMessage("First", LocalDateTime(2026, 12, 23, 23, 54, 0))
+        val second = userMessage("Second", LocalDateTime(2026, 12, 24, 1, 42, 0))
+        val projected = listOf(first).withStableSentTimes().single()
+        val next = listOf(first, UIMessage.assistant("reply"), second).withStableSentTimes()
+        assertEquals(projected, next.first())
+        assertEquals(first.parts, projected.parts.drop(1))
+        assertTrue(projected.toText().contains("2026-12-23T23:54"))
+        assertTrue(projected.toText().contains("original timezone not recorded"))
+        assertTrue(next.last().toText().contains("not current device time"))
+        assertEquals(listOf(first.copy(isSynthetic = true)), listOf(first.copy(isSynthetic = true)).withStableSentTimes())
+    }
+
+    @Test fun actualOnDemandClockReadsEachInvocationAcrossMidnightAndLongApproval() = kotlinx.coroutines.runBlocking {
+        var now = java.time.ZonedDateTime.parse("2026-12-23T23:54:00+08:00[Asia/Shanghai]")
+        val tool = me.rerere.rikkahub.data.ai.tools.local.buildTimeInfoTool { now }
+        suspend fun read() = tool.execute(kotlinx.serialization.json.JsonObject(emptyMap()))
+            .filterIsInstance<UIMessagePart.Text>().single().text
+        assertTrue(read().contains("2026-12-23T23:54"))
+        now = now.plusHours(2)
+        val after = read()
+        assertTrue(after.contains("2026-12-24T01:54"))
+        assertTrue(after.contains("Asia/Shanghai"))
+        assertFalse(after.contains("2026-12-23T23:54"))
+    }
 }

@@ -26,16 +26,22 @@ data class WirePrefixEvidence(
     val changeKind: String?,
     val sameTools: Boolean?,
     val limited: Boolean,
+    /** Full local input-item endpoint comparison, never a provider hit/retention claim. */
+    val eligibleBoundary: String = "UNOBSERVED",
+    val reasoningContext: String = "UNREPORTED",
+    val prefixMismatchCount: Int? = null,
 )
 
 class WirePrefixTracker {
     private val secret = ByteArray(32).also(SecureRandom()::nextBytes)
     internal data class UnitDigest(val hash: ByteArray, val length: Int, val kind: String)
+    internal data class EligibleEndpoint(val digest: ByteArray, val initialDeveloper: Boolean)
     internal data class Snapshot(
         val routeHash: ByteArray, val requestModel: ByteArray, val actualModel: String,
         val segment: String?, val turn: String?, val units: List<UnitDigest>,
         val tools: ByteArray?, val options: ByteArray, val chars: Int, val limited: Boolean,
         val route: String, val mode: String,
+        val eligibleEndpoints: List<EligibleEndpoint>?,
     )
     private val history = object : LinkedHashMap<String, Snapshot>(16, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Snapshot>?): Boolean = size > 16
@@ -60,6 +66,24 @@ class WirePrefixTracker {
         private val ordinal: Long, private var prior: Snapshot?,
     ) {
         private var pending: Snapshot? = null
+        private var reasoningContext = "UNREPORTED"
+        private var prefixMismatchCount: Int? = null
+
+        /** Safe, optional server metadata from this existing response. Never retain item IDs/content. */
+        @Synchronized
+        fun observeResponseMetadata(response: JsonObject) {
+            reasoningContext = when (((response["reasoning"] as? JsonObject)?.get("context") as? JsonPrimitive)?.contentOrNull) {
+                "all_turns" -> "ALL_TURNS"
+                "current_turn" -> "CURRENT_TURN"
+                else -> "UNREPORTED"
+            }
+            val transformations = response["input_transformations"] as? JsonArray
+            prefixMismatchCount = transformations?.takeIf { items -> items.all { it is JsonObject } }?.count {
+                val item = it as JsonObject
+                (item["reason"] as? JsonPrimitive)?.contentOrNull == "prefix_mismatch" &&
+                    (item["action"] as? JsonPrimitive)?.contentOrNull == "removed"
+            }
+        }
         @Synchronized
         fun observe(body: JsonObject, sent: Request, accepted: Request) {
             pending = null
@@ -74,7 +98,8 @@ class WirePrefixTracker {
             prior = null
             val next = pending ?: return null
             pending = null
-            return finish(conversation, ordinal, before, next, actualModel)
+            return finish(conversation, ordinal, before, next, actualModel).copy(
+                reasoningContext = reasoningContext, prefixMismatchCount = prefixMismatchCount)
         }
     }
 
@@ -119,9 +144,61 @@ class WirePrefixTracker {
             count == previous.units.size -> "APPENDED"
             else -> "REMOVED_SUFFIX"
         }
+        val eligible = compareEligibleEndpoints(previous.eligibleEndpoints, next.eligibleEndpoints,
+            previous.options.contentEquals(next.options) && sameTools == true)
         return WirePrefixEvidence(relation, next.route, next.mode,
             previous.segment?.let { old -> next.segment?.let { old == it } }, chars, previous.chars, next.chars,
-            change, sameTools, previous.limited || next.limited)
+            change, sameTools, previous.limited || next.limited, eligible)
+    }
+
+    /** All complete known implicit endpoints, independent of the legacy character sampler.
+     * Limit CPU/memory and report UNKNOWN, never a false negative, on oversized input.
+     * Digests are keyed per process; no transcript or digest leaves memory. */
+    private fun eligibleEndpoints(body: JsonObject, route: String): List<EligibleEndpoint>? {
+        if (route !in setOf("CHATGPT_RESPONSES", "OPENAI_RESPONSES")) return null
+        if ((body["prompt_cache_options"] as? JsonObject)?.get("mode")
+                ?.let { (it as? JsonPrimitive)?.contentOrNull } == "explicit") return null
+        // A custom instructions envelope or stateful conversation needs a different
+        // renderer contract. Do not label an incomplete local input as a known boundary.
+        if (body.keys.any { it in setOf("instructions", "previous_response_id", "conversation") }) return null
+        val input = body["input"] as? JsonArray ?: return null
+        if (input.size > 8192) return null
+        val mac = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(secret, "HmacSHA256")) }
+        var digest = mac.doFinal("eligible-input-v1".toByteArray(Charsets.UTF_8))
+        var bytes = 0L
+        val endpoints = mutableListOf<EligibleEndpoint>()
+        fun role(item: JsonElement?) = ((item as? JsonObject)?.get("role") as? JsonPrimitive)?.contentOrNull
+        fun type(item: JsonElement?) = ((item as? JsonObject)?.get("type") as? JsonPrimitive)?.contentOrNull
+        var initialDeveloper = true
+        input.forEachIndexed { index, item ->
+            if (item !is JsonObject) return null
+            val data = item.toString().toByteArray(Charsets.UTF_8)
+            bytes += data.size
+            if (bytes > 16L * 1024 * 1024) return null
+            // Fixed-size keyed digest defines the exact previous complete item prefix;
+            // item serialization includes encrypted reasoning and all non-text fields.
+            mac.update(digest)
+            digest = mac.doFinal(data)
+            val developer = role(item) == "developer" && initialDeveloper
+            if (!developer) initialDeveloper = false
+            val next = input.getOrNull(index + 1)
+            if (role(item) == "user" || developer && role(next) != "developer" ||
+                type(item) == "function_call_output" && type(next) != "function_call_output") {
+                endpoints += EligibleEndpoint(digest, developer)
+            }
+        }
+        return endpoints
+    }
+
+    private fun compareEligibleEndpoints(previous: List<EligibleEndpoint>?, current: List<EligibleEndpoint>?,
+        sameSettings: Boolean): String {
+        if (!sameSettings || previous == null || current == null) return "UNOBSERVED"
+        val last = previous.lastOrNull() ?: return "NO_PREVIOUS_ENDPOINT"
+        val index = current.indexOfFirst { it.digest.contentEquals(last.digest) }
+        if (index < 0) return "PREVIOUS_ENDPOINT_ABSENT"
+        if (current[index].initialDeveloper || index >= (current.size - 21).coerceAtLeast(0))
+            return "PREVIOUS_ENDPOINT_PRESENT"
+        return "PREVIOUS_ENDPOINT_OLDER"
     }
 
     private fun snapshot(body: JsonObject, request: Request, provider: String, subscription: Boolean,
@@ -252,6 +329,7 @@ class WirePrefixTracker {
         val tools = body["tools"]?.toString().orEmpty().takeIf { it.length <= 1_048_576 }?.let { hash(it) }
         val model = (body["model"] as? JsonPrimitive)?.contentOrNull ?: return null
         return Snapshot(routeHash, hash(model), "", segment, turn, units, chars = chars, tools = tools,
-            options = hash(options.toString()), limited = limited || tools == null, route = route, mode = mode)
+            options = hash(options.toString()), limited = limited || tools == null, route = route, mode = mode,
+            eligibleEndpoints = eligibleEndpoints(body, route))
     }
 }

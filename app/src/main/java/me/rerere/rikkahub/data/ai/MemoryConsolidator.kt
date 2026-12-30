@@ -80,6 +80,8 @@ private const val TAG = "MemoryConsolidator"
 internal class DriftStageStopped(message: String) : IllegalStateException(message)
 /** User-readable categories only: provider bodies and arbitrary exception messages may contain private evidence. */
 internal fun driftFailureMessage(failure: Throwable): String {
+    val nested = generateSequence(failure) { it.cause }.take(8).firstOrNull { it is DriftStageStopped }
+    if (nested != null) return nested.message.orEmpty().ifBlank { "本批已停止；进度保留。" }
     val raw = failure.message.orEmpty()
     return when (failure) {
         is DriftStageStopped -> raw.ifBlank { "本批已停止；进度保留。" }
@@ -432,6 +434,7 @@ class MemoryConsolidator(
             validateDisclosure: suspend () -> Unit = {},
             completeAfterTools: () -> Boolean = { false },
             onDriftStop: (String) -> Unit = {},
+            inspectDrift: ((TextGenerationResult, Int?) -> DriftReply)? = null,
         ): AgentEvent.Finished {
             val retry = MemoryConsolidationRetry()
             var routedStepIndex = 0
@@ -520,14 +523,10 @@ class MemoryConsolidator(
                                     throw DriftStageStopped("本轮背景或授权已变化，未发送旧材料")
                             }
                             val response = prepared.provider.generateText(providerSetting, messages, params)
-                            if (limit != null && (compressionOutputInterrupted(response.finishReason, response.usage?.completionTokens, params.maxTokens) ||
-                                compressionUnsuccessfulFinish(response.finishReason) ||
-                                response.finishReason?.lowercase() in setOf("aborted", "insufficient_system_resource") ||
-                                response.message.getTools().any { call -> call.toolName !in tools.map { it.name } ||
-                                    runCatching { Json.parseToJsonElement(call.input) is JsonObject }.getOrDefault(false).not() })) {
-                                throw DriftStageStopped("本批模型输出不完整或被拒绝，已停止本轮；已完成的归类不会撤回。")
-                            }
-                            return response
+                            // The runtime records the original cost/usage receipt before inspection.
+                            // No automatic paid continuation: one explicit response per drift page.
+                            if (inspectDrift != null) validateDisclosure()
+                            return inspectDrift?.invoke(response, params.maxTokens)?.response ?: response
                         }
                     }
                     return StepRequest(
@@ -566,7 +565,7 @@ class MemoryConsolidator(
                 }
 
                 override suspend fun onToolExecutionCommitted(message: UIMessage, toolName: String, toolKey: String) {
-                    if (driftLimits == null || operation != ModelOperation.MEMORY_ORGANIZE) return
+                    if (!driftOnly || operation != ModelOperation.MEMORY_ORGANIZE || deferDecision && driftLimits == null) return
                     val last = message.getTools().lastOrNull { it.toolName == toolName && it.isExecuted }
                     val raw = (last?.output?.singleOrNull() as? UIMessagePart.Text)?.text
                     driftToolFailure(raw)?.let(onDriftStop)
@@ -694,10 +693,11 @@ class MemoryConsolidator(
         var completedDriftAtoms = 0
         val driftOriginals = DriftOriginals()
         var unresolvedDrift = 0
+        var activePageConfirmed: Set<String> = emptySet()
         suspend fun stoppedDrift(reason: String): MemoryConsolidationRun {
             val placed = drifting.intersect(memoryGalaxyRepository.observe(memoryId).first().flatMapTo(hashSetOf()) { it.atomIds })
             return MemoryConsolidationRun(memoryId, System.currentTimeMillis(), fullReview = false,
-                changedAtomIds = (maintained + placed).toList(), reviewedDrifters = completedDriftAtoms,
+                changedAtomIds = (maintained + placed).toList(), reviewedDrifters = completedDriftAtoms + activePageConfirmed.size,
                 placedDrifters = placed.size, driftOnly = true, error = reason)
         }
         val organized = try { groups.flatMapIndexed { index, planned ->
@@ -752,7 +752,7 @@ class MemoryConsolidator(
             }
             if (planned.isNotEmpty() && group.isEmpty()) {
                 completedDriftAtoms += original.size
-                report("本批已处理", index + 1, key = null)
+                report(if (driftOnly && original.size < planned.size) "本批未获实时授权或已移出范围" else "本批已处理", index + 1, key = null)
                 return@flatMapIndexed emptyList<UIMessagePart.Tool>()
             }
             val canTidy = cleaner != null && group.isNotEmpty() && cleaner.allowed(memoryId, actor.id)
@@ -804,6 +804,9 @@ class MemoryConsolidator(
                         ?.let { quote -> " 证据 " + quote }.orEmpty())
             }
             val placedReceipts = linkedSetOf<String>()
+            val keptReceipts = linkedSetOf<String>()
+            var pageDiagnostic: String? = null
+            activePageConfirmed = emptySet()
             var pageStopReason: String? = null
             val outcome = runStage(
                 ModelOperation.MEMORY_ORGANIZE,
@@ -812,7 +815,8 @@ class MemoryConsolidator(
                     .resolve(actor, buildMemoryOrganizationPrompt(fullReview, review, processSources)),
                 if (driftOnly) buildString {
                     appendLine("以下是可参考的现有星系 ID 与名称。逐条检查本批，结合同窗前后条目和标签选择归属并调用工具。游戏、身份互换、聊天上下文和创作设定优先归同名星系或长期板块，游戏自称不能归为个人资料。共同经历与约定归我们，阶段计划归当前关注。资料不足、手动移除、锁定或存在冲突时保留漂流。")
-                    appendLine("本任务只允许按现有清单增加归属，不读取其他资料、不改写、不合并、不删除、不更新账本。对未归入任何星系的原子，最终仅列 JSON kept 数组，每项含该原子的 id 和 reason（no_match、insufficient_evidence 或 manual_choice）；笼统说已处理不算。")
+                    if (deferDecision) appendLine("本任务只允许按现有清单增加归属，不读取其他资料、不改写、不合并、不删除、不更新账本。对未归入任何星系的原子，最终仅列 JSON kept 数组，每项含该原子的 id 和 reason（no_match、insufficient_evidence 或 manual_choice）。")
+                    else appendLine("本任务只允许按现有清单增加归属，不读取其他资料、不改写、不合并、不删除、不更新账本。本批只请求一次：必须在同一次响应中给出每颗结论。相同目标合并 atom_ids，减少重复工具参数。可调用归类工具并同时用 JSON kept 数组记录不归类的原子；也可以仅返回 JSON 对象，格式为 {\"assignments\":[{\"atom_ids\":[\"原子ID\"],\"galaxy_ids\":[\"星系ID\"],\"mode\":\"add\"}],\"kept\":[{\"id\":\"原子ID\",\"reason\":\"insufficient_evidence\"}]}。kept 原因只能为 no_match、insufficient_evidence、manual_choice。不输出解释或其他文字。不得凭空猜测。")
                     if (selection != null) appendLine("本批是选定原子，包含有归属的星。核对错放并保留仍有效的归属。")
                     catalog.forEach {
                         appendLine(it.id + " " + it.name.take(64) + " " + it.description.orEmpty().take(80))
@@ -869,22 +873,37 @@ class MemoryConsolidator(
                                 database.memoryGalaxyDao().getMembershipsForGalaxy((target as kotlinx.serialization.json.JsonPrimitive).content)
                             }.mapTo(hashSetOf()) { it.atomId }
                             placedReceipts += driftAssignedIds(tool.name, output).intersect(current)
+                            activePageConfirmed = placedReceipts + keptReceipts
                         }
                     }) },
                 batchIndex = index,
                 validateDisclosure = validateDisclosure,
-                completeAfterTools = { pageStopReason != null || group.isNotEmpty() && group.all { it.id in placedReceipts } },
+                completeAfterTools = { if (!deferDecision) driftOnly else pageStopReason != null || group.isNotEmpty() && group.all { it.id in placedReceipts } },
                 onDriftStop = { if (pageStopReason == null) pageStopReason = it },
+                inspectDrift = if (!driftOnly || deferDecision) null else { response, limit ->
+                    inspectDriftReply(response, limit, group.mapTo(hashSetOf()) { it.id }, catalog.mapTo(hashSetOf()) { it.id }).also { reply ->
+                        keptReceipts += reply.kept
+                        activePageConfirmed = placedReceipts + keptReceipts
+                        pageDiagnostic = reply.diagnostic
+                        // AgentLoop rejects physically empty UIMessage parts before returning Finished.
+                        // Report the inspected terminal provider receipt here, after Runtime metering,
+                        // rather than replacing it with that generic execution exception.
+                        reply.requireDispatchable()
+                    }
+                },
             ).message
-            val confirmed = if (driftOnly) driftDispositions(group.mapTo(hashSetOf()) { it.id },
-                placedReceipts, outcome.toText()).size else original.size
+            val confirmed = if (!driftOnly) original.size else if (deferDecision)
+                driftDispositions(group.mapTo(hashSetOf()) { it.id }, placedReceipts, outcome.toText()).size
+            else (placedReceipts + keptReceipts).intersect(group.mapTo(hashSetOf()) { it.id }).size
             completedDriftAtoms += confirmed
+            activePageConfirmed = emptySet()
             if (driftOnly) {
                 unresolvedDrift += group.size - confirmed
-                if (confirmed < group.size || pageStopReason != null) {
-                    report("本批部分未获回执", index, key = null)
+                if (confirmed < group.size || pageStopReason != null || pageDiagnostic != null) {
+                    report(if (confirmed == group.size) "本批已处理，部分格式异常" else "本批部分未获回执", if (confirmed == group.size) index + 1 else index, key = null)
                     // Expected business stop, not an exceptional coroutine exit. No next paid request.
-                    return stoppedDrift(pageStopReason ?: "本批模型已响应，但只有 $confirmed/${group.size} 颗有可核验归类或保留结论。已保留实际写入，请核对模型输出与记忆用量后手动重试；未继续请求下一批。")
+                    return stoppedDrift((pageStopReason ?: pageDiagnostic ?: "模型漏报了部分原子，未收到明确归类或保留结论。") +
+                        " 本批确认 $confirmed/${group.size} 颗；已保留实际写入，未继续请求下一批。")
                 }
             }
             report("本批已处理", index + 1, key = null)
@@ -893,7 +912,7 @@ class MemoryConsolidator(
         } } catch (failure: CancellationException) {
             throw failure
         } catch (failure: Exception) {
-            if (!dynamicDrift) throw failure
+            if (!driftOnly) throw failure
             // Keep actual committed receipts and expose partial progress. Do not publish the
             // succeeding ledger or retry the failed request here. A later explicit drift run
             // can use the live unassigned set (not the previous page's write arguments).
