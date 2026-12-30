@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import me.rerere.rikkahub.ui.pages.assistant.detail.ArchiveActions
 import me.rerere.rikkahub.ui.pages.assistant.detail.AtomWorkspace
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetVisualTheme
@@ -223,15 +224,16 @@ class V1252DriftOriginalDisclosureTest {
             val fixtureAtoms = atoms.getAtoms(library)
             var tick: MemoryLaneProgress? = null
             var firstRun = true
+            val archiveHeader = ArchiveActions()
             compose.setContent {
                 InfosetVisualTheme(night = true) {
                     val toastState = rememberToasterState()
                     CompositionLocalProvider(LocalToaster provides toastState) {
                     val current by scheduler.statusOf(library).collectAsState(initial = MemoryConsolidationStatus())
                     val directory by galaxies.observe(library).collectAsState(initial = emptyList())
-                    val header = remember { ArchiveActions() }
+                    val header = archiveHeader
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                        header.selectionActions?.invoke()
+                        if (header.selectedCount > 0) header.selectionActions?.invoke()
                         AtomWorkspace(header, library, fixtureAtoms, directory, null, "drifting",
                             true, current.running, actor.id.toString(), current,
                             classify = { scheduler.organize(library, driftOnly = true, selectedAtoms = it, requestedBy = actor.id) },
@@ -245,10 +247,24 @@ class V1252DriftOriginalDisclosureTest {
                 if (firstRun) {
                     // Actual 原子档案 → 漂流星 control, select all and explicitly
                     // choose full scope instead of the dialog's bounded default.
-                    compose.onNodeWithText("全选").performClick()
-                    compose.onNodeWithText("归类").performClick()
-                    compose.onNodeWithText("全部", useUnmergedTree = true).performClick()
-                    compose.onNodeWithText("确认归类").performClick()
+                    fun click(tag: String) {
+                        compose.waitUntil(15_000) {
+                            compose.onAllNodesWithTag(tag).fetchSemanticsNodes().size == 1
+                        }
+                        // Invoke the actual accessible click action, not coordinates in
+                        // the test harness's scrollable viewport or a model callback.
+                        compose.onNodeWithTag(tag).assertIsDisplayed().assertIsEnabled()
+                            .performSemanticsAction(SemanticsActions.OnClick) { it() }
+                        compose.waitForIdle()
+                    }
+                    click("memory.atom.select-all")
+                    compose.runOnIdle {
+                        assertEquals("full selection must be visible in archive", 323, archiveHeader.selectedCount)
+                    }
+                    click("memory.atom.action.归类")
+                    click("memory.drift.scope.${Int.MAX_VALUE}")
+                    compose.onNodeWithTag("memory.atom.action.scope").assertTextEquals("归类 · 323 颗星")
+                    click("memory.atom.confirm-action")
                     firstRun = false
                 } else {
                     val remaining = ids.toSet() - db.memoryGalaxyDao().getMembershipsForGalaxy(target.get()).map { it.atomId }.toSet()
