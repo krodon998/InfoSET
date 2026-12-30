@@ -1,7 +1,7 @@
 name: InfoSET · natural conversation evidence
 on:
   push:
-    branches: [preview/v1252-natural-memory-journey, fix/tool-efficiency-reliability, fix/1256-urgent-integration, fix/1257-memory-cache-integration]
+    branches: [preview/v1252-natural-memory-journey, fix/tool-efficiency-reliability, fix/1256-urgent-integration, fix/1257-memory-cache-integration, fix/1258-viewport-integration]
     paths-ignore: ['.github/workflows/migration-recovery.yml']
 permissions:
   contents: read
