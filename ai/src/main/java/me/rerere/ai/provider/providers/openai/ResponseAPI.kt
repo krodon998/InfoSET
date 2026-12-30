@@ -359,7 +359,13 @@ class ResponseAPI(
             // system instructions
             val systemPrompt = messages.firstOrNull { it.role == MessageRole.SYSTEM }
                 ?.parts?.filterIsInstance<UIMessagePart.Text>()?.joinToString("\n") { it.text }
-            val systemRole = capabilities.systemMessageRole
+            // Only this endpoint flag denotes the exact official API-Key Responses
+            // route. Leave OAuth capability projection and compatible gateways alone.
+            // A caller overriding its transcript/model owns that wire contract.
+            val officialLeadingDeveloper = explicitPromptCacheSupported &&
+                supportsLeadingDeveloperCache(params.model.modelId) &&
+                params.customBody.none { it.key in setOf("model", "input", "instructions", "previous_response_id", "conversation") }
+            val systemRole = capabilities.systemMessageRole ?: "developer".takeIf { officialLeadingDeveloper }
             if (systemPrompt != null && systemRole == null && wireCache == null) put("instructions", systemPrompt)
 
             // messages
