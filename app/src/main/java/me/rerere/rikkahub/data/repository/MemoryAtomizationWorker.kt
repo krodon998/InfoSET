@@ -78,6 +78,7 @@ internal data class AtomCursor(
     val inputEpoch: String = "initial",
     val workHandoff: AtomWorkHandoff? = null,
     val suppressPrior: Boolean = false,
+    val rollingContext: List<AtomCandidate> = emptyList(),
     val lastExtractionTrigger: String = "",
     val atomAutoClock: AutoMemoryClock = AutoMemoryClock(),
     val galaxyAutoClock: AutoMemoryClock = AutoMemoryClock(),
@@ -97,7 +98,7 @@ internal fun AtomCursor.sameExtractionInput(other: AtomCursor): Boolean =
     inputEpoch == other.inputEpoch && position == other.position && anchor == other.anchor &&
         offset == other.offset && partialStamp == other.partialStamp && batchEnd == other.batchEnd &&
         windowLimit == other.windowLimit && digest == other.digest && workHandoff == other.workHandoff &&
-        suppressPrior == other.suppressPrior && idleBatch == other.idleBatch && deferredReplay == other.deferredReplay &&
+        suppressPrior == other.suppressPrior && rollingContext == other.rollingContext && idleBatch == other.idleBatch && deferredReplay == other.deferredReplay &&
         batchNumber == other.batchNumber && paused == other.paused
 
 private val extractionPrivacy = me.rerere.rikkahub.data.ai.RecallIntent("")
@@ -204,7 +205,7 @@ internal object AtomQueue {
                 val current = read(context, actor, window)
                 fun obsolete(row: AtomCandidate) = row.sources.any { it.substringAfter('#') in removed }
                 val interrupted = current.writing.any(::obsolete)
-                if (current.digest.isNotBlank() || current.offset > 0 || current.batchEnd > 0 ||
+                if (current.digest.isNotBlank() || current.rollingContext.any(::obsolete) || current.offset > 0 || current.batchEnd > 0 ||
                     interrupted || current.pending.any(::obsolete)) {
                     // Do not turn an interrupted automatic batch into unbounded manual review.
                     val recovered = if (interrupted) current.writing.filterNot(::obsolete) else emptyList()
@@ -222,6 +223,7 @@ internal object AtomQueue {
                         reviewCount = current.reviewCount + if (previouslyReviewed) 0 else offered.size,
                         skipped = current.skipped + recovered.size - offered.size,
                         digest = "", workHandoff = null, suppressPrior = false,
+                        rollingContext = current.rollingContext.filterNot(::obsolete),
                         offset = 0, batchEnd = 0, partialStamp = null,
                         writing = if (interrupted) emptyList() else current.writing,
                         batchKey = if (interrupted) null else current.batchKey,
@@ -764,9 +766,20 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
             }
             return@withContext Result.success()
         }
-        val prior = atomHandoffPrior(handoff, verifiedHandoff)
-        suspend fun leaseValid() = handoff == null ||
-            (checkedHandoff() == prior && oldState.sameExtractionInput(AtomQueue.read(applicationContext, owner, id)))
+        // A cumulative work summary consists of the already verified, source-bound
+        // semantic facts, never the opaque generated digest or another paid request.
+        suspend fun checkedRolling(): List<AtomCandidate> {
+            if (!continuing || oldState.suppressPrior || oldState.deferredReplay != null) return emptyList()
+            return AtomQueue.verifiedCandidateRows(store, archive, owner, id, oldState.rollingContext)
+                .filter(::rollingFactEligible)
+        }
+        val rolling = checkedRolling()
+        val manualPrior = atomHandoffPrior(handoff, verifiedHandoff)
+        val rollingPrior = renderRollingFacts(rolling)
+        val prior = listOf(rollingPrior, manualPrior).filter(String::isNotBlank).joinToString("\n")
+        suspend fun leaseValid() = (handoff == null || checkedHandoff() == manualPrior) &&
+            checkedRolling() == rolling &&
+            oldState.sameExtractionInput(AtomQueue.read(applicationContext, owner, id))
         setProgress(workDataOf("reading" to "第 " + (oldState.batchNumber + 1) + " 批 · " +
             (from + 1) + "–" + page.examined + " / " + snapshot.total +
             if (page.offset > 0) " · 长消息已读 " + page.offset + " 字" else ""))
@@ -947,9 +960,11 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                         verified(it)
                 }
                 val auto = fresh.filter {
-                    !it.needsInterpretation && !it.conflict && it.action == "create" && it.confidence >= .95 &&
-                        (it.speaker == null || it.tags.any { tag -> tag in setOf("约定", "共同经历", "助手", "聊天上下文", "创作设定") }) &&
-                        (it.reviewLane() == AtomLane.KEEP || it.speaker != null)
+                    !it.needsInterpretation && !it.conflict &&
+                        ((it.action == "create" && it.confidence >= .95 &&
+                            (it.speaker == null || it.tags.any { tag -> tag in setOf("约定", "共同经历", "助手", "聊天上下文", "创作设定") }) &&
+                            (it.reviewLane() == AtomLane.KEEP || it.speaker != null)) ||
+                         (it.action == "merge" && service.canAutoAttachStableFact(actor.memoryId, actor.id, it)))
                 }.take(200)
                 val review = candidatesForReview(fresh, auto,
                     reviewRoom(state.acceptedCount + auto.size, (state.reviewCount - state.interpretationReviewCount).coerceAtLeast(0)))
@@ -969,6 +984,8 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                         }
                     ) else state.idleBatch,
                     digest = digest.summary.takeIf { extractableMemory(it) }.orEmpty(),
+                    rollingContext = if (state.deferredReplay != null) state.rollingContext else
+                        compactRollingFacts(rolling, rows.filter(verified)),
                     anchor = anchor,
                     pending = pending,
                     status = if (pending.isEmpty()) "已处理" else if (state.semanticReceipt?.checkIncomplete == true) "待审阅 · 语义核对未完成" else "待审阅",

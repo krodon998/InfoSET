@@ -51,7 +51,7 @@ run_test disposition-reuse me.rerere.rikkahub.data.repository.ReviewDispositionR
 run_test deferred-page me.rerere.rikkahub.data.repository.DeferredExtractionReplayRoomTest 2
 run_test manual-proof me.rerere.rikkahub.data.repository.V1252ManualReviewOriginalTest 1
 run_test atom-interpretation me.rerere.rikkahub.data.repository.AtomInterpretationReviewRoomTest 1
-run_test atom-digest me.rerere.rikkahub.data.repository.AtomDigestRevocationWorkerTest 3
+run_test atom-digest me.rerere.rikkahub.data.repository.AtomDigestRevocationWorkerTest 4
 run_test dream-author me.rerere.rikkahub.data.repository.DreamAuthorRoomTest 1
 run_test compound-author me.rerere.rikkahub.data.repository.CompoundVerifiedRewriteRoomTest 1
 run_test split-source me.rerere.rikkahub.data.repository.V85VerifiedSplitRoomTest 1

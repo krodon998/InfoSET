@@ -15,7 +15,7 @@ import kotlin.uuid.Uuid
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.*
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
@@ -39,6 +39,7 @@ class AtomDigestRevocationWorkerTest {
     @Test(timeout = 90_000) fun permanentlyDeletedEarlierPageCannotLeakItsOpaqueDigest() = exercise("delete")
     @Test(timeout = 90_000) fun changedSelectedBubbleCannotLeakItsOpaqueDigest() = exercise("version")
 
+    @Test(timeout = 180_000) fun threePagesCarryVerifiedSemanticContextAndAttachRepeatedPreference() = exercise("rolling")
     private fun exercise(change: String) = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val koin = GlobalContext.get()
@@ -77,9 +78,37 @@ class AtomDigestRevocationWorkerTest {
                         .associate { it.substringBefore(':').lowercase() to it.substringAfter(':').trim() }
                     val bytes = ByteArray(headers.getValue("content-length").toInt())
                     DataInputStream(input).readFully(bytes)
-                    requests.add(bytes.decodeToString())
-                    val summary = if (requests.size == 1) "前批喜欢$stale" else "新的本批仅检查后续"
-                    val response = """{"summary":"$summary","quotes":[]}"""
+                    val incoming = bytes.decodeToString()
+                    val response = if (incoming.contains("独立原话核查员")) {
+                        val user = Json.parseToJsonElement(incoming).jsonObject.getValue("messages").jsonArray.last()
+                            .jsonObject.getValue("content").jsonPrimitive.content
+                        val checks = Json.parseToJsonElement(user).jsonObject.getValue("checks").jsonArray
+                        buildJsonObject { put("checks", buildJsonArray {
+                            checks.forEach { item -> add(buildJsonObject {
+                                put("id", item.jsonObject.getValue("id")); put("supported", true)
+                                for (k in listOf("subject", "polarity", "time", "conditions", "independent")) put(k, true)
+                            }) }
+                        }) }.toString()
+                    } else {
+                        requests.add(incoming)
+                        val summary = if (requests.size == 1) "前批喜欢$stale" else "新的本批仅检查后续"
+                        if (change != "rolling") """{"summary":"$summary","quotes":[]}""" else {
+                            val fact = when(requests.size) {
+                                1, 3 -> "我喜欢$stale" to "隐喜欢$stale"
+                                2 -> "我喜欢红枫书签" to "隐喜欢红枫书签"
+                                else -> null
+                            }
+                            buildJsonObject {
+                                put("summary", summary)
+                                put("quotes", buildJsonArray {
+                                    if (fact != null) add(buildJsonObject {
+                                        put("n", 0); put("quote", fact.first); put("interpretation", fact.second)
+                                        put("topic", "偏好"); put("confidence", .99)
+                                    })
+                                })
+                            }.toString()
+                        }
+                    }
                     val body = """{"id":"synthetic","model":${JsonPrimitive(model.modelId)},"choices":[{"message":{"role":"assistant","content":${JsonPrimitive(response)}},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":20,"total_tokens":120}}""".toByteArray()
                     socket.getOutputStream().apply {
                         write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray())
@@ -103,6 +132,46 @@ class AtomDigestRevocationWorkerTest {
             assertEquals(1, requests.size)
             assertTrue(first.digest.contains(stale))
             assertTrue(requireNotNull(requests.peek()).contains(stale))
+            if (change == "rolling") {
+                fun previous(payload: String): String {
+                    val user = Json.parseToJsonElement(payload).jsonObject.getValue("messages").jsonArray.last()
+                        .jsonObject.getValue("content").jsonPrimitive.content
+                    return Json.parseToJsonElement(user).jsonObject.getValue("previous").jsonPrimitive.content
+                }
+                suspend fun append(msg: UIMessage): AtomCursor {
+                    val live = requireNotNull(archive.getConversationById(window.id))
+                    archive.updateConversation(live.updateCurrentMessages(live.currentMessages + msg))
+                    val cursor = AtomQueue.read(context, actor, id)
+                    AtomQueue.save(context, actor, id, cursor.copy(paused = false))
+                    AtomQueue.enqueueTracked(context, window.id, true, "", follow = false).await()
+                    withTimeout(35_000) { while (!AtomQueue.read(context, actor, id).paused) delay(50) }
+                    return AtomQueue.read(context, actor, id)
+                }
+                val target = atoms.getAtoms(actor.memoryId).single { it.statement == "隐喜欢$stale" }
+                val secondSource = UIMessage.user("我喜欢红枫书签")
+                assertEquals(9, append(secondSource).position)
+                assertTrue(previous(requests.toList()[1]).contains("隐喜欢$stale"))
+                val third = UIMessage.user("我喜欢$stale")
+                assertEquals(10, append(third).position)
+                assertTrue(previous(requests.toList()[2]).contains("隐喜欢$stale"))
+                assertTrue(previous(requests.toList()[2]).contains("隐喜欢红枫书签"))
+                assertEquals(3, requests.size)
+                assertEquals(target.id, atoms.getAtoms(actor.memoryId).single { it.statement == "隐喜欢$stale" }.id)
+                assertEquals(2, atoms.revision(actor.memoryId, target.id).sources.count { it.first == AtomicMemoryRepository.CHAT_SOURCE })
+                val staleCursor = AtomQueue.read(context, actor, id)
+                val old = requireNotNull(archive.getConversationById(window.id))
+                archive.updateConversation(old.updateCurrentMessages(old.currentMessages.map {
+                    if (it.id == secondSource.id) it.copy(parts = listOf(UIMessagePart.Text("我喜欢普通纸签"))) else it
+                }))
+                // Intentionally retain the cursor even if the edit path invalidates it;
+                // the actual dispatch must re-check the selected source.
+                AtomQueue.save(context, actor, id, staleCursor)
+                assertEquals(11, append(UIMessage.user(marker)).position)
+                assertEquals(4, requests.size)
+                assertFalse(previous(requests.toList()[3]).contains("红枫书签"))
+                assertTrue(previous(requests.toList()[3]).contains("隐喜欢$stale"))
+                return@runBlocking
+            }
             val replacement = when (change) {
                 "edit" -> older.copy(parts = listOf(UIMessagePart.Text("我喜欢普通水杯")))
                 "delete" -> older.asPermanentDeleteTombstone()
