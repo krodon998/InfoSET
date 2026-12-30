@@ -2257,10 +2257,32 @@ private const val IMPORTED_HISTORY_BASE_SQL = """
                 ORDER BY v.id
             ) AS copyNumber,
             COALESCE(
+                CASE WHEN v.origin IS NULL AND json_extract(v.msg,'$.isContextCheckpoint') = 1 THEN (
+                    SELECT COALESCE(
+                        json_extract(boundary.origin,'$.sourceTimeEpochMillis'),
+                        CAST((julianday(json_extract(boundary.msg,'$.createdAt')) - 2440587.5) * 86400000 AS INTEGER)
+                    )
+                    FROM visible boundary
+                    WHERE boundary.conversation_id = v.conversation_id
+                      AND boundary.node_index < v.node_index
+                      AND COALESCE(json_extract(boundary.msg,'$.isContextCheckpoint'), 0) = 0
+                    ORDER BY boundary.node_index DESC LIMIT 1
+                ) END,
                 json_extract(v.origin,'$.sourceTimeEpochMillis'),
                 CAST((julianday(json_extract(v.msg,'$.createdAt')) - 2440587.5) * 86400000 AS INTEGER),
                 0
-            ) AS timeKey
+            ) AS timeKey,
+            COALESCE(
+                CASE WHEN v.origin IS NULL AND json_extract(v.msg,'$.isContextCheckpoint') = 1 THEN (
+                    SELECT COALESCE(json_extract(boundary.origin,'$.sourceOrder'), 0)
+                    FROM visible boundary
+                    WHERE boundary.conversation_id = v.conversation_id
+                      AND boundary.node_index < v.node_index
+                      AND COALESCE(json_extract(boundary.msg,'$.isContextCheckpoint'), 0) = 0
+                    ORDER BY boundary.node_index DESC LIMIT 1
+                ) END,
+                json_extract(v.origin,'$.sourceOrder'), 0
+            ) AS timelineOrder
         FROM visible v
     )
 """
@@ -2273,7 +2295,7 @@ internal const val IMPORTED_HISTORY_OFFSET_SQL = IMPORTED_HISTORY_BASE_SQL + """
         SELECT r.*,
             ROW_NUMBER() OVER (
                 ORDER BY r.timeKey ASC,
-                         COALESCE(json_extract(r.origin,'$.sourceOrder'), 0) ASC,
+                         r.timelineOrder ASC,
                          r.conversation_id ASC, r.node_index ASC, r.id ASC
             ) - 1 AS globalOffset
         FROM ranked r
@@ -2301,6 +2323,6 @@ internal const val IMPORTED_HISTORY_OFFSET_SQL = IMPORTED_HISTORY_BASE_SQL + """
 internal const val IMPORTED_HISTORY_SQL = IMPORTED_HISTORY_BASE_SQL + """
     SELECT n.* FROM ranked r JOIN message_node n ON n.id = r.id WHERE copyNumber = 1
     ORDER BY r.timeKey ASC,
-             COALESCE(json_extract(r.origin,'$.sourceOrder'), 0) ASC,
+             r.timelineOrder ASC,
              r.conversation_id ASC, r.node_index ASC, r.id ASC
 """

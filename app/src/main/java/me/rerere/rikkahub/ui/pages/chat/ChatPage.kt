@@ -797,6 +797,7 @@ fun ChatPage(
                 chatListState = chatListState,
                 readingPosition = readingPosition,
                 onLatest = ::returnToLatest,
+                viewportRouteActive = viewportRouteActive,
                 assistant = assistant,
                 currentChatModel = currentChatModel,
                 errors = errors,
@@ -828,6 +829,7 @@ private fun ChatPageContent(
     chatListState: LazyListState,
     readingPosition: ReadingPosition,
     onLatest: () -> Unit,
+    viewportRouteActive: Boolean,
     assistant: Assistant,
     currentChatModel: Model?,
     errors: List<ChatError>,
@@ -919,6 +921,7 @@ private fun ChatPageContent(
     var compressionOpen by remember(conversation.id, canCompress) { mutableStateOf(false) }
     val composerWidth = remember { mutableStateOf(0) }
     val compressionEvent by vm.compressionFlow.collectAsStateWithLifecycle()
+    val stagedCheckpoint by vm.stagedCheckpoint.collectAsStateWithLifecycle()
     val compressingNow = compressionEvent?.let { it.success == null } == true
     LaunchedEffect(compressingNow) {
         if (compressingNow) compressionOpen = false
@@ -1360,11 +1363,11 @@ private fun ChatPageContent(
                     visible = compressionOpen,
                     insets = innerPadding,
                     event = compressionEvent,
+                    stagedCheckpoint = stagedCheckpoint,
+                    preparedCheckpoint = { vm.preparedCheckpoint.value },
+                    routeActive = viewportRouteActive,
                     backgroundLandings = vm.backgroundCheckpointLandings,
-                    viewportSignature = {
-                        val first = chatListState.layoutInfo.visibleItemsInfo.firstOrNull()
-                        Triple(first?.key, first?.offset, chatListState.isScrollInProgress)
-                    },
+                    viewportSignature = { readingPosition.motionGeneration },
                     reduceMotion = systemReducedMotion(),
                     composerWidth = composerWidth.value,
                     usage = used,

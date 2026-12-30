@@ -45,12 +45,18 @@ internal class ReadingPosition(
     @Volatile
     var preferLatestRefresh: Boolean = true
         private set
-    fun markReading() { preferLatestRefresh = false }
+    var motionGeneration by mutableStateOf(0L)
+        private set
+    fun markReading() {
+        preferLatestRefresh = false
+        motionGeneration++
+    }
     var latestIntent by mutableStateOf(0L)
         private set
     fun requestLatest() {
         record(null, null, 0)
         latestIntent++
+        motionGeneration++
     }
 
     fun noteRepair(value: String) {

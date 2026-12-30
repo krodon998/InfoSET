@@ -6,6 +6,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalDensity
+import me.rerere.rikkahub.ui.context.LocalSettings
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import androidx.compose.ui.unit.dp
 import me.rerere.ai.ui.UIMessage
 import me.rerere.hugeicons.HugeIcons
@@ -24,11 +27,18 @@ fun ChatMessageContextCheckpoint(
     modifier: Modifier = Modifier,
     readOnly: Boolean = false,
 ) {
+    val ratio = LocalSettings.current.displaySetting.fontSizeRatio
+    val line = LocalTextStyle.current.lineHeight
+    val vertical = if (LocalSoftwareSurface.current) 12.dp else 20.dp
+    val normalRowHeight = with(LocalDensity.current) {
+        maxOf(36.dp, (line.takeIf { it.isSp }?.let { (it * ratio).toDp() } ?: 20.dp) + vertical)
+    }
     CheckpointMarker(
         id = message.id.toString(),
         label = stringResource(R.string.chat_page_compress_checkpoint_title),
         modifier = modifier,
         onMultiSelect = onMultiSelect,
+        normalRowHeight = normalRowHeight,
     ) { close ->
         Column(
             Modifier.fillMaxWidth()

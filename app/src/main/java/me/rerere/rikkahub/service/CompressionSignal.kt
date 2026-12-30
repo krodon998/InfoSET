@@ -31,6 +31,25 @@ internal class CompressionSignal {
     )
     val backgroundLandings = quietLandings.asSharedFlow()
 
+    // The row's actual generated ID becomes known inside the session's insertion
+    // transaction, before it can be published to the UI. Reserve no durable record
+    // and emit no success until flush verifies the very same row.
+    private val staged = MutableStateFlow<String?>(null)
+    val stagedCheckpoint = staged.asStateFlow()
+    private val prepared = MutableStateFlow<String?>(null)
+    val preparedCheckpoint = prepared.asStateFlow()
+
+    fun checkpointStaged(messageId: String) {
+        require(messageId.isNotBlank())
+        prepared.value = messageId
+        staged.value = messageId
+    }
+
+    fun checkpointAborted(messageId: String) {
+        staged.compareAndSet(messageId, null)
+        prepared.compareAndSet(messageId, null)
+    }
+
     /** Call only after a real summary node has been flushed and its exact message ID verified. */
     fun checkpointCommitted(messageId: String, background: Boolean, foregroundToken: Long? = null) {
         require(messageId.isNotBlank())
@@ -44,6 +63,7 @@ internal class CompressionSignal {
                 else running
             }
         }
+        staged.compareAndSet(messageId, null)
     }
 
     suspend fun track(

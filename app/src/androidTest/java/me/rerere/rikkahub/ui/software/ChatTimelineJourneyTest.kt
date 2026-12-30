@@ -604,6 +604,165 @@ class ChatTimelineJourneyTest {
     }
 
     @Test
+    fun actualManualCompressionFallsIntoTheCommittedOneLineRecord() = compressionLandingJourney(false)
+
+    @Test
+    fun actualQuietCompressionReservesEarlierRowWhileLaterChatContinues() = compressionLandingJourney(true)
+
+    private fun compressionLandingJourney(background: Boolean) {
+        val koin = GlobalContext.get()
+        val store = koin.get<SettingsStore>()
+        val prior = runBlocking { store.awaitLoaded() }
+        val repository = koin.get<ConversationRepository>()
+        val service = koin.get<ChatService>()
+        CompressionLandingFixture().use { fixture ->
+            val assistant = Assistant(name = "真实压缩验收", chatModelId = fixture.model.id,
+                streamOutput = false, localTools = emptyList(), autoConsolidateMemory = false)
+            val ref = me.rerere.rikkahub.data.datastore.ModelCandidateRef(fixture.provider.id, fixture.model.id)
+            val chat = Conversation.ofId(Uuid.random(), assistantId = assistant.id)
+                .copy(title = "本地压缩样本", config = ConversationConfig(chatModelId = fixture.model.id))
+                .updateCurrentMessages((0 until 8).map {
+                    val text = "压缩原话 $it"
+                    (if (it % 2 == 0) UIMessage.user(text) else UIMessage.assistant(text)).copy(
+                        createdAt = kotlinx.datetime.LocalDateTime(2025, 2, 1, 0, it))
+                })
+            try {
+                runBlocking {
+                    store.update {
+                        it.copy(assistants = it.assistants + assistant, assistantId = assistant.id,
+                            chatModelId = fixture.model.id, fastModelId = fixture.model.id,
+                            providers = listOf(fixture.provider), enableAutoTitle = false, enableSuggestion = false,
+                            enableAutoCompress = background, enableProactiveCompress = background,
+                            autoCompressTokenThreshold = 8_000, compressKeepRecentMessages = 0,
+                            displaySetting = it.displaySetting.copy(enableAutoScroll = true))
+                            .withOrderedPool(me.rerere.rikkahub.data.datastore.ModelOperation.CHAT, listOf(ref), listOf(ref))
+                            .withOrderedPool(me.rerere.rikkahub.data.datastore.ModelOperation.COMPRESSION, listOf(ref), listOf(ref))
+                    }
+                }
+                withPrimaryChat(chat) { scenario ->
+                    val live = service.getConversationFlow(chat.id)
+                    val timeline = compose.onNode(hasTestTag("chat.timeline"))
+                    fun currentCheckpoint() = live.value.messageNodes.firstOrNull { it.currentMessage.isContextCheckpoint }
+                    fun reply(text: String) = live.value.messageNodes.lastOrNull { it.currentMessage.toText().startsWith(text) }
+                    fun send(text: String) {
+                        compose.onNode(hasTestTag("chat_input"), useUnmergedTree = true).performTextReplacement(text)
+                        compose.onNode(hasTestTag("chat_send_button"), useUnmergedTree = true).performTouchInput { click() }
+                    }
+                    awaitNode(hasTestTag("chat.node.${chat.messageNodes.last().id}"))
+                    if (!background) {
+                        compose.onNode(hasTestTag("chat.compression.toggle")).performClick()
+                        awaitNode(hasTestTag("chat.compression.confirm"))
+                        compose.onNode(hasTestTag("chat.compression.confirm")).performClick()
+                    } else {
+                        send("开启后台压缩的原话")
+                    }
+                    compose.waitUntil(25_000) {
+                        fixture.failure?.let { throw AssertionError("本地压缩供应商", it) }
+                        fixture.summaryRequested.count == 0L
+                    }
+                    // The actual summary HTTP request is still suspended. A second live
+                    // conversation must be able to proceed in the no-sensation case.
+                    var followingKey: Uuid? = null
+                    var beforeY: Float? = null
+                    if (background) {
+                        assertEquals(1, fixture.chats.get())
+                        send("正在压缩时继续说的话")
+                        compose.waitUntil(25_000) { reply(fixture.secondReply.take(15)) != null }
+                        runBlocking {
+                            kotlinx.coroutines.withTimeout(15_000) {
+                                service.getGenerationJobStateFlow(chat.id).first { it == null || it.isCompleted }
+                            }
+                        }
+                        assertEquals(2, fixture.chats.get())
+                        val earlier = requireNotNull(reply(fixture.firstReply))
+                        val following = requireNotNull(reply("正在压缩时继续说的话"))
+                        followingKey = following.id
+                        timeline.performScrollToKey(earlier.id)
+                        awaitNode(hasTestTag("chat.node.${following.id}"))
+                        beforeY = compose.onNode(hasTestTag("chat.node.${following.id}")).assertIsDisplayed()
+                            .fetchSemanticsNode().positionInRoot.y
+                    }
+                    // Observe real intermediate Android frames, not a mock image.
+                    compose.mainClock.autoAdvance = false
+                    compose.mainClock.advanceTimeBy(32)
+                    compose.captureJourneyFrame(if (background) "v1256-quiet-before.png" else "v1256-manual-before.png")
+                    fixture.releaseSummary.countDown()
+                    val markerHeights = mutableListOf<Float>()
+                    val followingPositions = mutableListOf<Float>()
+                    var sawFlight = false
+                    var shot = false
+                    try {
+                        for (frame in 0 until 320) {
+                            compose.mainClock.advanceTimeBy(32)
+                            SystemClock.sleep(22)
+                            fixture.failure?.let { throw AssertionError("本地压缩供应商", it) }
+                            val cp = currentCheckpoint()
+                            if (cp != null) {
+                                val id = cp.currentMessage.id.toString()
+                                val marker = compose.onAllNodes(hasTestTag("chat.checkpoint.marker.$id")).fetchSemanticsNodes().singleOrNull()
+                                marker?.let { markerHeights += it.boundsInRoot.height }
+                                followingKey?.let { key ->
+                                    compose.onAllNodes(hasTestTag("chat.node.$key")).fetchSemanticsNodes().singleOrNull()
+                                        ?.let { followingPositions += it.positionInRoot.y }
+                                }
+                                val tag = if (background) "chat.checkpoint.docking.$id" else "chat.compression.flight.$id"
+                                if (compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()) {
+                                    sawFlight = true
+                                    if (!shot) {
+                                        compose.captureJourneyFrame(if (background) "v1256-quiet-flight.png" else "v1256-manual-flight.png")
+                                        shot = true
+                                    }
+                                } else if (sawFlight && marker != null) {
+                                    // Outcome observed at the actual marker; let all final
+                                    // frames settle before checking height and row positions.
+                                    compose.mainClock.advanceTimeBy(600)
+                                    break
+                                }
+                            }
+                        }
+                    } finally {
+                        compose.mainClock.autoAdvance = true
+                    }
+                    assertTrue("Durable checkpoint never reached real visible landing", sawFlight)
+                    val checkpoint = requireNotNull(currentCheckpoint())
+                    val marker = compose.onNode(hasTestTag("chat.checkpoint.marker.${checkpoint.currentMessage.id}"))
+                    val height = marker.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.height
+                    assertTrue("Actual line reservation must grow before settling: $markerHeights height=$height",
+                        markerHeights.any { it > 0f && it < height - 2f })
+                    assertEquals(1, fixture.compressions.get())
+                    val persisted = runBlocking { requireNotNull(repository.getConversationById(chat.id)) }
+                    val i = persisted.messageNodes.indexOfFirst { it.id == checkpoint.id }
+                    assertTrue(i > 0)
+                    assertEquals(fixture.summary, checkpoint.currentMessage.toText())
+                    val rows = koin.get<AppDatabase>().openHelper.readableDatabase.query(
+                        androidx.sqlite.db.SimpleSQLiteQuery(me.rerere.rikkahub.data.repository.IMPORTED_HISTORY_SQL,
+                            arrayOf(chat.id.toString(), assistant.id.toString(), chat.id.toString(), "[]"))
+                    ).use { c ->
+                        buildList { while (c.moveToNext()) add(c.getString(c.getColumnIndexOrThrow("id"))) }
+                    }
+                    assertEquals(persisted.messageNodes.map { it.id.toString() }, rows)
+                    if (background) {
+                        assertTrue("The visible later message must be pushed by the spring reservation: $followingPositions from $beforeY",
+                            followingPositions.any { it > requireNotNull(beforeY) + 5f })
+                        assertEquals("正在压缩时继续说的话", persisted.messageNodes[i + 1].currentMessage.toText())
+                        assertEquals(fixture.secondReply, persisted.messageNodes[i + 2].currentMessage.toText())
+                    }
+                    compose.captureJourneyFrame(if (background) "v1256-quiet-landed.png" else "v1256-manual-landed.png")
+                    scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+                    scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+                    compose.waitForIdle()
+                    compose.onNode(hasTestTag("chat.compression.flight.${checkpoint.currentMessage.id}")).assertDoesNotExist()
+                    compose.onNode(hasTestTag("chat.checkpoint.docking.${checkpoint.currentMessage.id}")).assertDoesNotExist()
+                    assertEquals(1, fixture.compressions.get())
+                }
+            } finally {
+                fixture.releaseSummary.countDown()
+                runBlocking { store.update { prior } }
+            }
+        }
+    }
+
+    @Test
     fun longUnifiedTimelineKeepsLatestOrExactReadingKeyAcrossStreamingAndRoomRefresh() {
         val koin = GlobalContext.get()
         val store = koin.get<SettingsStore>()
