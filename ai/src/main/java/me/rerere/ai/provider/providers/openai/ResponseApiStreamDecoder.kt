@@ -23,9 +23,13 @@ import me.rerere.ai.util.parseErrorDetail
 import me.rerere.common.http.jsonObjectOrNull
 
 internal class ResponseApiStreamDecoder(
+    private var opaqueReplayScope: String? = null,
+    private val directOfficial: Boolean = false,
     private val observeMetadata: ((JsonObject) -> Unit)? = null,
 ) : StreamChunkDecoder {
     private val state = ResponseStreamState()
+
+    internal fun bindOpaqueScope(scope: String?) { opaqueReplayScope = scope }
 
     override fun accept(event: SseEvent): DecodeResult {
         if (state.finished) return DecodeResult(completed = true)
@@ -107,11 +111,12 @@ internal class ResponseApiStreamDecoder(
                         state.reasoningMetadata[id] = OpenAIReasoningMetadata(
                             reasoningId = id,
                             encryptedContent = item["encrypted_content"]?.jsonPrimitive?.contentOrNull,
+                            responseOriginScope = opaqueReplayScope,
                         ).toMetadata()
                         emptyList()
                     }
                     else -> if (isOpenAIServerToolCall(type)) {
-                        state.startServerTool(item.toOpenAIServerTool())
+                        state.startServerTool(item.toOpenAIServerTool(opaqueReplayScope))
                     } else {
                         emptyList()
                     }
@@ -126,6 +131,7 @@ internal class ResponseApiStreamDecoder(
                         val metadata = OpenAIReasoningMetadata(
                             reasoningId = id,
                             encryptedContent = item["encrypted_content"]?.jsonPrimitive?.contentOrNull,
+                            responseOriginScope = opaqueReplayScope,
                         ).toMetadata()
                         state.reasoningMetadata[id] = metadata
                         state.endReasoningItem(id, metadata)
@@ -140,7 +146,7 @@ internal class ResponseApiStreamDecoder(
                     "function_call" -> state.endTool(state.toolCallIdsByItemId.remove(id) ?: id)
                     "function_call_output" -> functionCallOutput(item)
                     else -> if (isOpenAIServerToolCall(type)) {
-                        val tool = item.toOpenAIServerTool()
+                        val tool = item.toOpenAIServerTool(opaqueReplayScope)
                         state.endServerTool(
                             id = tool.toolCallId,
                             input = tool.input,
@@ -233,16 +239,18 @@ internal class ResponseApiStreamDecoder(
     }
 
     private fun failWithResponseError(payload: JsonObject): Nothing {
-        val response = payload["response"]?.jsonObject
+        val response = payload["response"] as? JsonObject
         return failWithError(
             response?.get("error")?.takeUnless { it is JsonNull }
                 ?: response
-                ?: payload
+                ?: payload,
+            responseFailed = true,
         )
     }
 
-    private fun failWithError(error: JsonElement): Nothing {
+    private fun failWithError(error: JsonElement, responseFailed: Boolean = false): Nothing {
         state.abort()
+        if (directOfficial) throw officialResponsesFailure(error as? JsonObject, streamError = !responseFailed)
         throw error.parseErrorDetail()
     }
 

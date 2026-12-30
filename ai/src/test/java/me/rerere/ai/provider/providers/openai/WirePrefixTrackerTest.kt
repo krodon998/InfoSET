@@ -45,6 +45,83 @@ class WirePrefixTrackerTest {
         return requireNotNull(capture.complete(model))
     }
 
+    @Test fun exactServerRemovalIdsAreMatchedAndRepeatedWithoutExportingIds() {
+        val uri = "https://api.openai.com/v1/responses"
+        val body = buildJsonObject {
+            put("model", "gpt-6.3-astra")
+            putJsonArray("input") {
+                add(buildJsonObject { put("role", "developer"); put("content", "long".repeat(50000)) })
+                repeat(70) { i -> add(buildJsonObject { put("type", "reasoning"); put("id", "private-reasoning-$i"); put("encrypted_content", "opaque-$i") }) }
+                add(buildJsonObject { put("role", "user"); put("content", "fixture question") })
+            }
+        }
+        val req = Request.Builder().url(uri).header("Authorization", "Bearer synthetic-test")
+            .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+        fun receipt(turn: String, range: IntRange): WirePrefixEvidence {
+            val capture = tracker.begin("reasoning-ids", "fixture", true, "seg", turn)
+            capture.observe(body, req, req)
+            capture.observeResponseMetadata(buildJsonObject {
+                putJsonArray("input_transformations") {
+                    range.forEach { i -> add(buildJsonObject {
+                        put("id", "private-reasoning-$i"); put("type", "reasoning"); put("action", "removed"); put("reason", "prefix_mismatch")
+                    }) }
+                    add(buildJsonObject {
+                        put("id", "not-in-request"); put("type", "reasoning"); put("action", "removed"); put("reason", "prefix_mismatch")
+                    })
+                }
+            })
+            return requireNotNull(capture.complete("gpt-6.3-astra"))
+        }
+        val first = receipt("one", 0..67)
+        val second = receipt("two", 0..67)
+        assertEquals(69, second.prefixMismatchCount)
+        assertEquals(68, second.matchedRemovedReasoning)
+        assertEquals(68, second.repeatedRemovedReasoning)
+        assertEquals(1, second.firstRemovedReasoningIndex)
+        assertEquals(72, second.commonInputItems)
+        assertNull(first.repeatedRemovedReasoning)
+        assertFalse(second.toString().contains("private-reasoning"))
+        assertFalse(second.toString().contains("not-in-request"))
+    }
+
+    @Test fun requestCaptureUsesAcceptedBytesOnlyWhenOptedInAndKeepsCorrectAttempt() {
+        val conversation = "capture-test"
+        val other = "other-conversation"
+        val uri = "https://api.openai.com/v1/responses"
+        val raw = """{"input":[{"role":"user","content":"fixture"}],"api_key":"secret-fixture","prompt_cache_key":"session-fixture"}"""
+        val body = Json.parseToJsonElement(raw).jsonObject
+        val req = Request.Builder().url(uri).header("Authorization", "Bearer synthetic-only")
+            .post(raw.toRequestBody("application/json".toMediaType())).build()
+        val capture0 = tracker.begin(conversation, "fixture", true, "seg", "turn", "old")
+        capture0.observe(body, req, req); capture0.complete("gpt-6.3-astra")
+        assertNull(WireRequestDebugBuffer.get(conversation, "old"))
+        WireRequestDebugBuffer.enable(conversation)
+        try {
+            val a = tracker.begin(conversation, "fixture", true, "seg", "turn", "one")
+            a.observe(body, req, req); a.complete("gpt-6.3-astra")
+            val one = requireNotNull(WireRequestDebugBuffer.get(conversation, "one"))
+            assertTrue(one.redacted)
+            assertTrue(one.body.contains("fixture"))
+            assertFalse(one.body.contains("secret-fixture"))
+            assertFalse(one.body.contains("session-fixture"))
+            assertFalse(one.body.contains("synthetic-only"))
+            val raw2 = """{ "input": [{"role":"user","content":"different"}] }"""
+            val req2 = req.newBuilder().post(raw2.toRequestBody("application/json".toMediaType())).build()
+            val b = tracker.begin(conversation, "fixture", true, "seg", "turn", "two")
+            b.observe(Json.parseToJsonElement(raw2).jsonObject, req2, req2); b.complete("gpt-6.3-astra")
+            assertEquals(raw2, WireRequestDebugBuffer.get(conversation, "two")?.body)
+            assertEquals(one, WireRequestDebugBuffer.get(conversation, "one"))
+            val c = tracker.begin(conversation, "fixture", true, "seg", "turn", "protected")
+            c.observe(body, req, req, protectedPayload = true); c.complete("gpt-6.3-astra")
+            assertNull(WireRequestDebugBuffer.get(conversation, "protected"))
+            val d = tracker.begin(conversation, "fixture", true, "seg", "turn", "rewritten")
+            d.observe(body, req, req2); d.complete("gpt-6.3-astra")
+            assertNull(WireRequestDebugBuffer.get(conversation, "rewritten"))
+            assertNull(WireRequestDebugBuffer.get(other, "one"))
+        } finally { WireRequestDebugBuffer.stop(conversation) }
+        assertNull(WireRequestDebugBuffer.get(conversation, "one"))
+    }
+
     @Test fun realDsSerializerShowsDynamicTailVersusAppendOnlyAcrossThreeTurns() {
         val fixed = listOf(identity) + previous
         fun runtime(clock: String) = UIMessage.user("<runtime_state>$clock</runtime_state>").copy(isSynthetic = true)
@@ -164,6 +241,9 @@ class WirePrefixTrackerTest {
         val c = observe(tracker, "endpoint", wire(first + assistantWithTools("opaque-fixture-two")), current, url, signIn = true)
         assertEquals("PREVIOUS_ENDPOINT_ABSENT", c.eligibleBoundary)
         assertEquals("LIMIT_REACHED", c.changeKind)
+        assertEquals("REASONING", c.firstChangedInputKind)
+        assertTrue(c.commonInputItems!! > 300)
+        assertTrue(c.previousInputItems!! > c.commonInputItems!!)
         assertFalse(c.toString().contains("opaque-fixture"))
         val changedRuntime = listOf(identity) + longHistory + runtime("minute1") + current + tool
         val d = observe(tracker, "endpoint", wire(changedRuntime), current, url, signIn = true)

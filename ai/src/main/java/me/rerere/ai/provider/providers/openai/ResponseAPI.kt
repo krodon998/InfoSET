@@ -117,8 +117,13 @@ class ResponseAPI(
         explicitPromptCacheSupported = baseUrl.trimEnd('/') == "https://api.openai.com/v1" && responsesPath == "/responses",
         cacheObservationProvider = this.takeIf { baseUrl.trimEnd('/') == "https://api.openai.com/v1" && responsesPath == "/responses" },
         configureRequest = {
-            headers(mergeCustomHeaders(params.customHeaders))
-            addHeader("Authorization", "Bearer ${keyRoulette.next(apiKey, id.toString())}")
+            val selectedKey = keyRoulette.next(apiKey, id.toString())
+            val effectiveHeaders = mergeCustomHeaders(params.customHeaders)
+            headers(effectiveHeaders)
+            val route = "$baseUrl$responsesPath"
+            tag(ResponsesOpaqueScope::class.java, responsesOpaqueScope(route, id.toString(), selectedKey, effectiveHeaders,
+                compatibleModel = params.model.modelId.takeUnless { route.toHttpUrl().isDirectOfficialOpenAITextEndpoint() }))
+            addHeader("Authorization", "Bearer $selectedKey")
             configureReferHeaders(baseUrl)
             configureSessionHeaders(baseUrl, params.sessionId)
         },
@@ -129,19 +134,28 @@ class ResponseAPI(
         messages: List<UIMessage>,
         params: TextGenerationParams
     ): TextGenerationResult = withContext(Dispatchers.IO) {
+        // Fail local privacy conflicts before any account credential refresh or key selection.
+        JsonObject(params.customBody.associate { it.key to it.value }).withOfficialTextPrivacy(endpoint.url.toHttpUrl())
+        val protectedPayload = carriesVaultTools(params.tools, messages)
+        val suppressLogging = protectedPayload || params.tools.hasDirectory() ||
+            endpoint.url.toHttpUrl().isDirectOfficialOpenAITextEndpoint()
+        val builder = Request.Builder()
+            .tag(VaultToolRequest::class.java, if (protectedPayload || params.tools.hasDirectory()) VaultToolRequest else null)
+            .url(endpoint.url)
+            .apply { endpoint.configureRequest(this) }
+        val preparedScope = builder.build().tag(ResponsesOpaqueScope::class.java)
+        val replayCapabilities = endpoint.capabilities.copy(
+            enforceOpaqueReplayScope = preparedScope != null,
+            opaqueReplayScope = preparedScope?.value,
+        )
         val requestBody = buildRequestBody(
-            capabilities = endpoint.capabilities,
+            capabilities = replayCapabilities,
             messages = messages,
             params = params,
             stream = false,
             explicitPromptCacheSupported = endpoint.explicitPromptCacheSupported,
-        )
-        val protectedPayload = carriesVaultTools(params.tools, messages)
-        val suppressLogging = protectedPayload || params.tools.hasDirectory()
-        val request = Request.Builder()
-            .tag(VaultToolRequest::class.java, if (suppressLogging) VaultToolRequest else null)
-            .url(endpoint.url)
-            .apply { endpoint.configureRequest(this) }
+        ).withOfficialTextPrivacy(endpoint.url.toHttpUrl())
+        val request = builder
             .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
             .addHeader("Content-Type", "application/json")
             .build()
@@ -153,15 +167,18 @@ class ResponseAPI(
         if (endpoint.cacheObservationProvider != null) params.sessionId?.let(PromptCacheReadObservations::clearWindow)
         (if (params.singleDispatch) memoryTransport else client).newCall(request).await().use { response ->
             if (!response.isSuccessful) {
+                if (request.url.isDirectOfficialOpenAITextEndpoint()) throw response.officialTextHttpFailure()
                 if (protectedPayload) throw java.io.IOException("Provider request failed (${response.code})")
                 throw Exception("Failed to get response: ${response.code} ${response.body.string()}")
             }
 
-            runCatching { params.wirePrefixCapture?.observe(requestBody, request, response.request) }
+            runCatching { params.wirePrefixCapture?.observe(requestBody, request, response.request, protectedPayload) }
             val bodyStr = response.body.string()
             if (!suppressLogging) Log.i(TAG, "generateText: $bodyStr")
             val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
-            parseResponseOutput(bodyJson).also { result ->
+            runCatching { params.wirePrefixCapture?.observeResponseMetadata(bodyJson) }
+            if (request.url.isDirectOfficialOpenAITextEndpoint()) bodyJson.checkOfficialResponseStatus()
+            parseResponseOutput(bodyJson, response.request.tag(ResponsesOpaqueScope::class.java)?.value.takeIf { response.request.url == request.url }).also { result ->
                 endpoint.cacheObservationProvider?.let { provider ->
                     runCatching { PromptCacheReadObservations.observe(provider, params, requestBody, result.model,
                         result.modelEvidenceSource, result.usage, result.finishReason, System.currentTimeMillis()) }
@@ -175,25 +192,37 @@ class ResponseAPI(
         messages: List<UIMessage>,
         params: TextGenerationParams
     ): Flow<StreamChunk> = callbackFlow {
+        // Fail local privacy conflicts before any account credential refresh or key selection.
+        JsonObject(params.customBody.associate { it.key to it.value }).withOfficialTextPrivacy(endpoint.url.toHttpUrl())
+        val protectedPayload = carriesVaultTools(params.tools, messages)
+        val suppressLogging = protectedPayload || params.tools.hasDirectory() ||
+            endpoint.url.toHttpUrl().isDirectOfficialOpenAITextEndpoint()
+        val builder = Request.Builder()
+            .tag(VaultToolRequest::class.java, if (protectedPayload || params.tools.hasDirectory()) VaultToolRequest else null)
+            .url(endpoint.url)
+            .apply { endpoint.configureRequest(this) }
+        val preparedScope = builder.build().tag(ResponsesOpaqueScope::class.java)
+        val replayCapabilities = endpoint.capabilities.copy(
+            enforceOpaqueReplayScope = preparedScope != null,
+            opaqueReplayScope = preparedScope?.value,
+        )
         val requestBody = buildRequestBody(
-            capabilities = endpoint.capabilities,
+            capabilities = replayCapabilities,
             messages = messages,
             params = params,
             stream = true,
             explicitPromptCacheSupported = endpoint.explicitPromptCacheSupported,
-        )
-        val protectedPayload = carriesVaultTools(params.tools, messages)
-        val suppressLogging = protectedPayload || params.tools.hasDirectory()
-        val request = Request.Builder()
-            .tag(VaultToolRequest::class.java, if (suppressLogging) VaultToolRequest else null)
-            .url(endpoint.url)
-            .apply { endpoint.configureRequest(this) }
+        ).withOfficialTextPrivacy(endpoint.url.toHttpUrl())
+        val request = builder
             .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
             .build()
 
         if (!suppressLogging) logRequestBody(TAG, "streamText") { json.encodeToString(requestBody) }
 
-        val decoder = ResponseApiStreamDecoder { response ->
+        val decoder = ResponseApiStreamDecoder(
+            opaqueReplayScope = preparedScope?.value,
+            directOfficial = request.url.isDirectOfficialOpenAITextEndpoint(),
+        ) { response ->
             params.wirePrefixCapture?.observeResponseMetadata(response)
         }
         var cacheUsage: TokenUsage? = null
@@ -216,7 +245,8 @@ class ResponseAPI(
 
         val listener = object : EventSourceListener() {
             override fun onOpen(eventSource: EventSource, response: Response) {
-                runCatching { params.wirePrefixCapture?.observe(requestBody, request, response.request) }
+                decoder.bindOpaqueScope(response.request.tag(ResponsesOpaqueScope::class.java)?.value.takeIf { response.request.url == request.url })
+                runCatching { params.wirePrefixCapture?.observe(requestBody, request, response.request, protectedPayload) }
             }
 
             override fun onEvent(
@@ -236,26 +266,36 @@ class ResponseAPI(
             }
 
             override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
+                if (request.url.isDirectOfficialOpenAITextEndpoint() && response != null && !response.isSuccessful) {
+                    close(response.officialTextHttpFailure())
+                    return
+                }
                 if (protectedPayload) {
                     close(java.io.IOException("Provider request failed (${response?.code ?: 0})"))
                     return
                 }
                 var exception = t
 
-                t?.printStackTrace()
-                println("[onFailure] 发生错误: ${t?.javaClass?.name} ${t?.message} / $response")
+                if (!suppressLogging) {
+                    t?.printStackTrace()
+                    println("[onFailure] 发生错误: ${t?.javaClass?.name} ${t?.message} / $response")
+                }
 
                 val bodyRaw = response?.body?.stringSafe()
                 try {
                     if (!bodyRaw.isNullOrBlank()) {
                         val bodyElement = Json.parseToJsonElement(bodyRaw)
-                        println(bodyElement)
                         exception = bodyElement.parseErrorDetail()
-                        Log.i(TAG, "onFailure: $exception")
+                        if (!suppressLogging) {
+                            println(bodyElement)
+                            Log.i(TAG, "onFailure: $exception")
+                        }
                     }
                 } catch (e: Throwable) {
-                    Log.w(TAG, "onFailure: failed to parse from $bodyRaw")
-                    e.printStackTrace()
+                    if (!suppressLogging) {
+                        Log.w(TAG, "onFailure: failed to parse from $bodyRaw")
+                        e.printStackTrace()
+                    }
                 } finally {
                     close(exception)
                 }
@@ -359,7 +399,13 @@ class ResponseAPI(
             // system instructions
             val systemPrompt = messages.firstOrNull { it.role == MessageRole.SYSTEM }
                 ?.parts?.filterIsInstance<UIMessagePart.Text>()?.joinToString("\n") { it.text }
-            val systemRole = capabilities.systemMessageRole
+            // Only this endpoint flag denotes the exact official API-Key Responses
+            // route. Leave OAuth capability projection and compatible gateways alone.
+            // A caller overriding its transcript/model owns that wire contract.
+            val officialLeadingDeveloper = explicitPromptCacheSupported &&
+                supportsLeadingDeveloperCache(params.model.modelId) &&
+                params.customBody.none { it.key in setOf("model", "input", "instructions", "previous_response_id", "conversation") }
+            val systemRole = capabilities.systemMessageRole ?: "developer".takeIf { officialLeadingDeveloper }
             if (systemPrompt != null && systemRole == null && wireCache == null) put("instructions", systemPrompt)
 
             // messages
@@ -451,7 +497,9 @@ class ResponseAPI(
             it.key == "prompt_cache_breakpoint" ||
                 (it.key == "prompt_cache_options" && (cache != null || !explicitSupported))
         })
-            .normalizeEffort(params.model.modelId).let { request ->
+            .normalizeEffort(params.model.modelId)
+            .let { if (explicitPromptCacheSupported) it.forOfficialSolSampling(params) else it }
+            .let { request ->
                 if (cache == null) request else JsonObject(request + ("prompt_cache_options" to cache.options))
             }
     }
@@ -506,13 +554,20 @@ class ResponseAPI(
                                     return@forEach
                                 }
                                 // Resolve the completed metadata across all parts of this reasoning item.
-                                val reasoningParts = if (reasoningId == null) {
+                                val candidateParts = if (reasoningId == null) {
                                     listOf(part)
                                 } else {
                                     group.parts.filterIsInstance<UIMessagePart.Reasoning>().filter {
                                         it.metadataAs<OpenAIReasoningMetadata>()?.reasoningId == reasoningId
                                     }
                                 }
+                                val reasoningParts = if (capabilities.enforceOpaqueReplayScope && candidateParts.any {
+                                    it.metadataAs<OpenAIReasoningMetadata>()?.encryptedContent != null
+                                }) candidateParts.filter {
+                                    val scope = it.metadataAs<OpenAIReasoningMetadata>()?.responseOriginScope
+                                    scope != null && scope == capabilities.opaqueReplayScope
+                                } else candidateParts
+                                if (reasoningParts.isEmpty()) return@forEach
                                 val encryptedContent = reasoningParts.firstNotNullOfOrNull {
                                     it.metadataAs<OpenAIReasoningMetadata>()?.encryptedContent
                                         ?.takeIf(String::isNotBlank)
@@ -578,7 +633,7 @@ class ResponseAPI(
                                     addContentItem(MessageRole.ASSISTANT, contentBuffer)
                                     contentBuffer.clear()
                                 }
-                                addServerToolItem(part)
+                                addServerToolItem(part, capabilities)
                             }
 
                             else -> {}
@@ -649,10 +704,12 @@ class ResponseAPI(
         }
     }
 
-    private fun JsonArrayBuilder.addServerToolItem(tool: UIMessagePart.ServerTool) {
+    private fun JsonArrayBuilder.addServerToolItem(tool: UIMessagePart.ServerTool, capabilities: ResponseProviderCapabilities) {
         val metadata = tool.metadataAs<ServerToolMetadata>()
         val protocol = metadata?.protocol
         if (protocol != null && protocol != ServerToolProtocol.OPENAI_RESPONSES) return
+        if (capabilities.enforceOpaqueReplayScope && (metadata?.responseOriginScope == null ||
+                metadata.responseOriginScope != capabilities.opaqueReplayScope)) return
 
         val rawCall = metadata?.call.takeIf { protocol == ServerToolProtocol.OPENAI_RESPONSES }
         if (rawCall != null) {
@@ -725,7 +782,7 @@ class ResponseAPI(
         })
     }
 
-    internal fun parseResponseOutput(jsonObject: JsonObject): TextGenerationResult {
+    internal fun parseResponseOutput(jsonObject: JsonObject, opaqueReplayScope: String? = null): TextGenerationResult {
         val outputs = jsonObject["output"]?.jsonArray ?: error("output not found")
         val parts = arrayListOf<UIMessagePart>()
         var refused = false
@@ -738,6 +795,7 @@ class ResponseAPI(
                     val reasoningMetadata = OpenAIReasoningMetadata(
                         reasoningId = output["id"]?.jsonPrimitive?.contentOrNull,
                         encryptedContent = output["encrypted_content"]?.jsonPrimitive?.contentOrNull,
+                        responseOriginScope = opaqueReplayScope,
                     ).toMetadata()
                     val reasoningPartStart = parts.size
                     output["summary"]?.jsonArray.orEmpty().map { it.jsonObject }.forEach { part ->
@@ -833,7 +891,7 @@ class ResponseAPI(
                 }
 
                 else -> if (isOpenAIServerToolCall(type)) {
-                    parts.add(output.toOpenAIServerTool())
+                    parts.add(output.toOpenAIServerTool(opaqueReplayScope))
                 }
             }
         }
@@ -901,7 +959,7 @@ internal fun isOpenAIServerToolCall(type: String): Boolean =
         "image_generation_call",
     )
 
-internal fun JsonObject.toOpenAIServerTool(): UIMessagePart.ServerTool {
+internal fun JsonObject.toOpenAIServerTool(opaqueReplayScope: String? = null): UIMessagePart.ServerTool {
     val type = get("type")?.jsonPrimitive?.contentOrNull ?: "server_tool_call"
     val protocolFields = setOf("type", "id", "status", "result", "output")
     val input = get("action") ?: JsonObject(filterKeys { it !in protocolFields })
@@ -915,6 +973,7 @@ internal fun JsonObject.toOpenAIServerTool(): UIMessagePart.ServerTool {
         metadata = ServerToolMetadata(
             protocol = ServerToolProtocol.OPENAI_RESPONSES,
             call = this,
+            responseOriginScope = opaqueReplayScope,
         ).toMetadata(),
     )
 }
@@ -957,6 +1016,8 @@ internal data class ResponseProviderCapabilities(
     ) -> String? = { level, _ -> level.effort.takeIf { level != ReasoningLevel.AUTO } },
     // OpenAI stateless reasoning uses encrypted_content; plaintext replay is endpoint-specific.
     val supportsPlaintextReasoningReplay: Boolean = false,
+    val enforceOpaqueReplayScope: Boolean = false,
+    val opaqueReplayScope: String? = null,
 )
 
 internal fun resolveResponseProviderCapabilities(host: String): ResponseProviderCapabilities {
@@ -987,4 +1048,16 @@ internal fun JsonObject.normalizeEffort(model: String): JsonObject {
         fields["reasoning"] = JsonObject(reasoning + ("effort" to low))
     }
     return JsonObject(fields)
+}
+
+// The general GPT_5 selector excludes dotted versions. Sol defaults to medium when
+// effort is omitted. Narrow only the inherited assistant sampling controls, using
+// the final model/effort after merging. Preserve explicit custom wire overrides.
+private fun JsonObject.forOfficialSolSampling(params: TextGenerationParams): JsonObject {
+    if (params.temperature == null && params.topP == null) return this
+    val model = (get("model") as? JsonPrimitive)?.contentOrNull
+    if (model != "gpt-5.6-sol" && model != "gpt-5.6") return this
+    if ((get("reasoning") as? JsonObject)?.get("effort") == JsonPrimitive("none")) return this
+    val inherited = setOf("temperature", "top_p") - params.customBody.map { it.key }.toSet()
+    return JsonObject(this - inherited)
 }

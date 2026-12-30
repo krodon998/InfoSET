@@ -657,7 +657,7 @@ internal fun AtomWorkspace(header: ArchiveActions, library: String, atoms: List<
                                     modifier = Modifier.testTag("memory.drift.scope.$limit"))
                             }
                         }
-                        Text("将按所选原子的长度和模型可用额度分批，每批最多请求一次。遇到未确认结果会保留实际归类并停止；可手动选择更少的原子继续。归类不等于合并。")
+                        Text("将按所选原子的长度和模型额度分批。确认输出用满时仅自动缩小剩余批次一次；再次中断或其他异常会保留已完成归类并停止。可手动继续，归类不等于合并。")
                     }
                     "删除" -> Text("从记忆库删除所选原子，保留聊天原文。")
                     "重要" -> Text(if (clearImportance) "取消所选原子的重要标记？" else "标记为重要记忆？不会自动将它们设为常驻候选。")

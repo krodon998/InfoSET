@@ -11,12 +11,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
 import me.rerere.ai.agent.*
+import me.rerere.ai.provider.WireRequestDebugBuffer
 import me.rerere.ai.provider.*
 import me.rerere.ai.provider.providers.chatgpt.ChatGPTProvider
 import me.rerere.ai.provider.providers.openai.OpenAIProvider
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.ChatRequestFactory
+import me.rerere.rikkahub.data.ai.account.ProviderCredentialVault
+import me.rerere.rikkahub.data.runtime.ProviderAvailabilityRepository
 import me.rerere.rikkahub.data.ai.ContextComposer
 import me.rerere.rikkahub.data.ai.ContextInsertionPoint
 import me.rerere.rikkahub.data.datastore.contextFor
@@ -53,6 +56,8 @@ class V1253ChatWireJourneyTest {
         val archive = k.get<ConversationRepository>()
         val files = k.get<MemoryRepository>()
         val factory = k.get<ChatRequestFactory>()
+        val credentialVault = k.get<ProviderCredentialVault>()
+        val availability = k.get<ProviderAvailabilityRepository>()
         val prior = store.awaitLoaded()
         val originalApi = manager.getProvider("openai")
         val originalAccount = manager.getProvider("chatgpt")
@@ -102,18 +107,21 @@ class V1253ChatWireJourneyTest {
                 var chat = Conversation.ofId(Uuid.random(), assistantId = actor.id)
                     .updateCurrentMessages(priorHistory)
                 suspend fun request(cue: String, tools: Boolean = false, revokeBeforeDispatch: Boolean = false,
-                                    revokeDuringTools: Boolean = false, clock: Boolean = false): IntRange {
+                                    revokeDuringTools: Boolean = false, clock: Boolean = false,
+                                    runtime: Boolean = false): IntRange {
                     val first = wire.bodies.size
                     chat = chat.updateCurrentMessages(chat.currentMessages + UIMessage.user(cue))
                     if (first == 0) archive.insertConversation(chat) else archive.updateConversation(chat)
-                    val turn = factory.createContext(store.awaitLoaded(), chat)
+                    val taskId = if (runtime) Uuid.random().toString() else null
+                    val turn = factory.createContext(store.awaitLoaded(), chat, taskId)
                     if (revokeBeforeDispatch) {
                         actor = actor.copy(recallPolicy = actor.recallPolicy.change(actor.recallPolicy.revision, disabled))
                         saveActor()
                     }
                     wire.toolBatches = if (tools) 2 else 0
                     wire.clockNext = clock
-                    val (request, hooks) = factory.createAgent(turn, chat.currentMessages, MutableStateFlow<String?>(null))
+                    val (request, hooks) = factory.createAgent(turn, chat.currentMessages, MutableStateFlow<String?>(null),
+                        runtimeTaskId = taskId, runtimeCheckpointRef = taskId?.let { "fixture:$it" })
                     var didRevoke = false
                     val guarded = if (!revokeDuringTools) hooks else object : AgentHooks by hooks {
                         override suspend fun onStepRequestSucceeded() {
@@ -142,6 +150,20 @@ class V1253ChatWireJourneyTest {
                     }
                     chat = chat.updateCurrentMessages(chat.currentMessages + result.message)
                     archive.updateConversation(chat)
+                    if (taskId != null) {
+                        val runtimeExecutor = k.get<me.rerere.rikkahub.data.runtime.RuntimeModelExecutor>()
+                        val attemptIds = requireNotNull(runtimeExecutor.taskDetail(taskId)).attempts.map { it.id }
+                        assertEquals(wire.bodies.size - first, attemptIds.size)
+                        for ((offset, attemptId) in attemptIds.withIndex()) {
+                            val captured = requireNotNull(WireRequestDebugBuffer.get(chat.id.toString(), attemptId))
+                            val copied = Json.parseToJsonElement(captured.body).jsonObject
+                            val field = if (route == "deepseek") "messages" else "input"
+                            assertEquals(wire.bodies[first + offset].getValue(field).jsonArray.size, copied.getValue(field).jsonArray.size)
+                            assertTrue(copied.getValue(field).toString().contains(cue.take(30)))
+                            assertFalse(captured.body.contains("synthetic-only"))
+                        }
+                        runtimeExecutor.completeTask(taskId)
+                    }
                     return first until wire.bodies.size
                 }
                 try {
@@ -298,11 +320,28 @@ class V1253ChatWireJourneyTest {
                         assertTrue(rows[1].toString().contains("encrypted-fixture-1"))
                     } else assertTrue(observed.all { it.getValue("readReported").jsonPrimitive.boolean &&
                         it.getValue("fixtureReadTokens").jsonPrimitive.int == 0 })
+                    // The existing 46-call journey intentionally covers the legacy agent
+                    // overload (no runtime attempt IDs). Separately exercise the routed
+                    // production path used by chat details, not fabricated DB rows.
+                    // Real runtime availability checks the Keystore-backed OAuth vault, not
+                    // the fixture's direct credential callback or the display-only Settings entry.
+                    // A fresh synthetic provider ID owns this disposable local credential only.
+                    if (provider is ProviderSetting.ChatGPT) {
+                        credentialVault.write(provider.id, requireNotNull(provider.credential))
+                    }
+                    val readiness = availability.status(provider)
+                    assertTrue("$route runtime fixture must be locally ready: ${readiness.reason}", readiness.ready)
+                    WireRequestDebugBuffer.enable(chat.id.toString())
+                    val runtimeFirst = request("Runtime request copy first fixture.", tools = true, runtime = true)
+                    val runtimeSecond = request("Runtime request copy second fixture.", runtime = true)
+                    assertEquals(3, runtimeFirst.count())
+                    assertEquals(1, runtimeSecond.count())
                     evidence[route] = buildJsonObject {
                         put("priorHistoryChars", historyChars)
                         put("noTimeAppendOnlyReceipt", noTimeReceipt)
                         put("actualProductionWireReceipts", JsonArray(observed))
-                        put("requests", wire.bodies.size)
+                        put("requests", observed.size)
+                        put("runtimeCaptureRequests", runtimeFirst.count() + runtimeSecond.count())
                         put("legacyTokensBefore", ContextComposer.estimateTextTokens(legacy))
                         put("sharedPrefixItems", JsonArray(rows.zipWithNext().map { (a,b) ->
                             JsonPrimitive(a.zip(b).takeWhile { (x,y) -> x == y }.count())
@@ -320,6 +359,8 @@ class V1253ChatWireJourneyTest {
                         put("cacheMeaning", "Local serialized prefix and synthetic usage receipts only; no paid provider cache observation.")
                     }
                 } finally {
+                    WireRequestDebugBuffer.stop(chat.id.toString())
+                    if (provider is ProviderSetting.ChatGPT) credentialVault.remove(provider.id)
                     archive.deleteConversation(chat)
                     files.deleteFilesOfAssistant(actor.memoryId)
                     wire.client.dispatcher.executorService.shutdown()

@@ -1,0 +1,64 @@
+name: InfoSET · official text privacy wire
+on:
+  push:
+    branches: [fix/1256-provider-privacy, fix/1256-opaque-origin, fix/tool-efficiency-reliability, fix/1256-privacy-cache-verified-combined, fix/1256-urgent-integration]
+    paths-ignore: ['.github/workflows/migration-recovery.yml']
+permissions:
+  contents: read
+concurrency:
+  group: infoset-provider-privacy-${{ github.ref }}-${{ github.sha }}
+  cancel-in-progress: true
+env:
+  INFOSET_CENTRAL_MIRROR: google
+jobs:
+  privacy-wire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+      - working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run official endpoint and privacy body regressions
+        run: bash scripts/verify-tool-recovery.sh :ai:testDebugUnitTest --tests '*OfficialTextPrivacyTest' --tests '*OfficialResponsesReceiptTest' --tests '*SolResponsesWireTest' --tests '*OfficialOpenAIProcessingTest' --tests '*ChatGPTProviderTest' --tests '*ResponseApiRequestMessageTest' --tests '*ResponseApiStreamDecoderTest' --tests '*MessageMetadataTest' --tests '*ChatCompletionsRequestMessageTest'
+      - name: Verify background and dedicated completion window regressions
+        run: bash scripts/verify-tool-recovery.sh :app:testGithubDebugUnitTest --tests '*BackgroundTextGenerationParamsTest' --tests '*DiscountWindowReviewTest' --tests '*UsageRecorderTest' --tests '*MemorySpendingTest' --tests '*DiagnosticExportTest'
+      - run: bash scripts/verify-tool-recovery.sh :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          cores: 2
+          ram-size: 4096
+          profile: pixel_6
+          script: bash scripts/test-v1256-provider-privacy.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: provider-privacy-device-evidence
+          path: |
+            ai/build/test-results/testDebugUnitTest/TEST-*.xml
+            app/build/test-results/testGithubDebugUnitTest/TEST-*.xml
+            build/provider-privacy
+          if-no-files-found: error
+          retention-days: 7

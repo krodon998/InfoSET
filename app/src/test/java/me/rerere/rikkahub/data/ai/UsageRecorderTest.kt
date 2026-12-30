@@ -158,6 +158,24 @@ class UsageRecorderTest {
     }
 
     @Test
+    fun `official Luna receipt estimates actual tier cache lifetime and missing receipt`() {
+        val direct = setting.copy(baseUrl="https://api.openai.com/v1",useResponseApi=true)
+        val luna = params.copy(model=model.copy(modelId="gpt-5.6-luna",pricing=ModelPricing()))
+        val receipt=TokenUsage(promptTokens=12000,completionTokens=1000,cachedTokens=4000,
+            cacheWriteTokens=7000,serviceTier="flex",cacheReadReported=true,cacheWriteReported=true,
+            cacheWriteTtlUsage=CacheWriteTtlUsage(3000,4000))
+        assertEquals(2115L,usageReceiptEstimateMicros(direct,luna,receipt,actualModel="gpt-5.6-luna"))
+        assertEquals(4230L,usageReceiptEstimateMicros(direct,luna,receipt.copy(serviceTier="default")))
+        assertNull(usageReceiptEstimateMicros(direct,luna,receipt.copy(serviceTier=null)))
+        assertNull(usageReceiptEstimateMicros(direct,luna,receipt.copy(cacheWriteReported=false)))
+        assertNull(usageReceiptEstimateMicros(direct,luna,receipt.copy(cacheReadReported=false)))
+        assertEquals(700L,usageReceiptEstimateMicros(direct,luna,receipt.copy(promptTokens=1000,
+            cachedTokens=0,cacheWriteTokens=0,cacheWriteTtlUsage=null)))
+        assertNull(usageReceiptEstimateMicros(direct.copy(baseUrl="https://relay.invalid/v1"),luna,receipt))
+        assertNull(usageReceiptEstimateMicros(direct,luna,receipt,actualModel="gpt-6.3-astra"))
+    }
+
+    @Test
     fun `reported different model preserves configured group and prevents mispricing`() = runTest {
         val priced = params.copy(model = model.copy(pricing = ModelPricing(inputPerMillion = 2.0, outputPerMillion = 4.0)))
         val usage = TokenUsage(promptTokens = 100, completionTokens = 10, serviceTier = "default",

@@ -18,6 +18,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalContext
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.os.PersistableBundle
+import me.rerere.ai.provider.WireRequestDebugBuffer
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -144,6 +151,21 @@ private fun UsageMetric(icon: ImageVector, value: String, spoken: String) {
 internal fun MessageUsageAttempts(attempts: List<RuntimeModelAttemptDetail>) {
     if (attempts.isEmpty()) return
     Text("逐次调用 · ${attempts.size}", style = MaterialTheme.typography.titleMedium)
+    val conversation = attempts.firstOrNull()?.conversationId
+    var captureRevision by remember { mutableStateOf(0) }
+    if (conversation != null) {
+        val active = remember(conversation, captureRevision) { WireRequestDebugBuffer.enabled(conversation) }
+        var confirmEnable by remember { mutableStateOf(false) }
+        TextButton(onClick = { if (active) { WireRequestDebugBuffer.stop(conversation); captureRevision++ } else confirmEnable = true },
+            modifier = Modifier.testTag("chat.usage.capture.toggle")) {
+            Text(if (active) "停止请求采集（清空）" else "临时采集本会话请求")
+        }
+        if (confirmEnable) AlertDialog(onDismissRequest = { confirmEnable = false },
+            title = { Text("临时采集请求") },
+            text = { Text("仅对本会话之后实际成功发送的请求，最多6次、30分钟内存保存；关闭或重启清空。不记录请求头，私密库工具调用不采集；内容可能含私人聊天。不会自动上传或增加请求。") },
+            confirmButton = { TextButton(onClick = { WireRequestDebugBuffer.enable(conversation); captureRevision++; confirmEnable = false }) { Text("开启") } },
+            dismissButton = { TextButton(onClick = { confirmEnable = false }) { Text("取消") } })
+    }
     attempts.forEachIndexed { index, attempt ->
         var open by rememberSaveable(attempt.id) { mutableStateOf(false) }
         val receipt = attempt.usage?.usage?.cacheUsage()
@@ -179,10 +201,64 @@ internal fun MessageUsageAttempts(attempts: List<RuntimeModelAttemptDetail>) {
         if (open) {
             Column(Modifier.fillMaxWidth().padding(start = 8.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 AttemptDetails(index + 1, attempt)
+                RequestCopyActions(attempt, captureRevision)
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
     }
+}
+
+internal fun requestDiagnosticText(attempt: RuntimeModelAttemptDetail): String = buildString {
+    appendLine("InfoSET 请求诊断（不含正文、账户、请求头和响应 ID）")
+    appendLine("请求模型: " + attempt.modelName)
+    appendLine("实际模型: " + (attempt.actualModel ?: "未回传"))
+    appendLine("状态: " + attempt.status)
+    appendLine("推理程度: " + (attempt.reasoningLevel ?: "未知"))
+    attempt.usage?.let { fact ->
+        val u = fact.usage
+        appendLine("输入/输出: ${u.promptTokens}/${u.completionTokens}")
+        appendLine("Cache read: " + if (u.cacheReadReported == true) u.cachedTokens.toString() else if (u.cachedTokens > 0) "至少 ${u.cachedTokens}（完整性未知）" else "未回传")
+        appendLine("Cache write: " + if (u.cacheWriteReported == true) u.cacheWriteTokens.toString() else if (u.cacheWriteTokens > 0) "至少 ${u.cacheWriteTokens}（完整性未知）" else "未回传")
+        appendLine("实际服务层级: " + (u.serviceTier ?: "未回传"))
+        appendLine("实际接口、前缀状态、边界与服务端推理移除: " + (fact.prefixRelation ?: "未观察"))
+        appendLine("相同字符/前次/本次: ${fact.prefixCommonChars}/${fact.prefixPreviousChars}/${fact.prefixCurrentChars}")
+        appendLine("首次差异: ${fact.prefixChangeKind}; 工具相同: ${fact.prefixSameTools}; 字符采样上限: ${fact.prefixLimited}")
+    } ?: appendLine("用量回执未回传")
+}
+
+@Composable
+private fun RequestCopyActions(attempt: RuntimeModelAttemptDetail, revision: Int) {
+    val context = LocalContext.current
+    val conversation = attempt.conversationId
+    val available = remember(attempt.id, revision) { conversation?.let { WireRequestDebugBuffer.get(it, attempt.id) } != null }
+    var confirm by remember(attempt.id) { mutableStateOf(false) }
+    var unavailable by remember(attempt.id) { mutableStateOf(false) }
+    var copyFailed by remember(attempt.id) { mutableStateOf(false) }
+    fun copy(label: String, value: String) {
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        val clip = ClipData.newPlainText(label, value)
+        clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+        copyFailed = runCatching { clipboard.setPrimaryClip(clip) }.isFailure
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(onClick = { copy("请求诊断", requestDiagnosticText(attempt)) },
+            modifier = Modifier.testTag("chat.usage.copy.diagnostic/${attempt.id}")) { Text("复制诊断") }
+        TextButton(onClick = { confirm = true }, enabled = available,
+            modifier = Modifier.testTag("chat.usage.copy.request/${attempt.id}")) { Text("复制实际请求") }
+    }
+    if (!available || unavailable) Text("实际请求未采集、受保护或已失效。不会从旧记录重建。",
+        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (copyFailed) Text("系统剪贴板未接受此内容，复制未完成。", style = MaterialTheme.typography.labelSmall)
+    if (confirm) AlertDialog(onDismissRequest = { confirm = false },
+        title = { Text("复制实际请求") },
+        text = { Text("含发送时的私密对话和上下文。仅复制请求正文，已识别的密钥、会话标识和加密推理内容会以脱敏标记替换；无法保证所有私人内容均已脱敏。请先检查再分享。") },
+        confirmButton = { TextButton(onClick = {
+            val captured = conversation?.let { WireRequestDebugBuffer.get(it, attempt.id) }
+            if (captured == null) unavailable = true
+            else copy(if (captured.redacted) "实际请求（已脱敏）" else "实际请求（原始正文）", captured.body)
+            confirm = false
+        }, modifier = Modifier.testTag("chat.usage.copy.request.confirm")) { Text("确认复制") } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("取消") } })
 }
 
 @Composable
@@ -225,7 +301,7 @@ private fun AttemptDetails(index: Int, attempt: RuntimeModelAttemptDetail) {
     attempt.usage?.let { fact ->
         fact.prefixRelation?.let { encoded ->
             val fields = encoded.split('/')
-            val wire = fields.size in setOf(4, 7) && fields[0] == "WIRE"
+            val wire = fields.size in setOf(4, 7, 11, 14) && fields[0] == "WIRE"
             val relation = if (wire) fields[1] else encoded
             if (wire) {
                 MessageDetailRow("实际接口", when (fields[2]) {
@@ -260,7 +336,7 @@ private fun AttemptDetails(index: Int, attempt: RuntimeModelAttemptDetail) {
             fact.prefixCurrentChars?.let { MessageDetailRow("本地请求文本字符数", it.exact()) }
             fact.prefixChangeKind?.let { MessageDetailRow("首次差异", it.prefixChangeLabel()) }
             fact.prefixSameTools?.let { MessageDetailRow("工具定义比较", if (it) "相同" else "已变") }
-            if (wire && fields.size == 7 && (fields[4] != "UNOBSERVED" ||
+            if (wire && fields.size >= 7 && (fields[4] != "UNOBSERVED" ||
                     fields[5] != "UNREPORTED" || fields[6] != "UNKNOWN")) {
                 val localBoundary = when (fields[4]) {
                     "PREVIOUS_ENDPOINT_PRESENT" -> "上次末尾候选边界仍在"
@@ -278,6 +354,16 @@ private fun AttemptDetails(index: Int, attempt: RuntimeModelAttemptDetail) {
                     "服务端因前缀变化移除推理项 $it"
                 }
                 MessageDetailRow("边界与推理", listOfNotNull(localBoundary, reasoning, removed).joinToString(" · "))
+            }
+            if (wire && fields.size >= 11 && (fields[7].toIntOrNull() ?: -1) >= 0) {
+                MessageDetailRow("完整请求项比较", "相同 ${fields[7]} / 前次 ${fields[8]} / 本次 ${fields[9]}，${fields[10].prefixChangeLabel()}")
+            }
+            if (wire && fields.size == 14 && (fields[11].toIntOrNull() ?: -1) >= 0) {
+                val first = fields[13].toIntOrNull()?.takeIf { it >= 0 }?.plus(1)
+                val repeated = fields[12].toIntOrNull()?.takeIf { it >= 0 }
+                MessageDetailRow("服务端移除推理定位", "匹配 ${fields[11]} 项" +
+                    (first?.let { "，最早在第 $it 项" } ?: "") +
+                    (repeated?.let { "；与前次重复 $it 项" } ?: "；前次未核验"))
             }
             MessageDetailRow("比较边界", when {
                 wire && fact.prefixLimited == true -> "实际序列化文本，达到采样上限；非供应商缓存 token"

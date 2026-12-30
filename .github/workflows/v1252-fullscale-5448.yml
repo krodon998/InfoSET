@@ -1,7 +1,7 @@
 name: InfoSET · 5448 Android journey (isolated, no release)
 on:
   push:
-    branches: [test/v1252-fullscale-5448-journey, fix/tool-efficiency-reliability]
+    branches: [test/v1252-fullscale-5448-journey, fix/tool-efficiency-reliability, fix/1256-urgent-integration]
     paths-ignore: ['.github/workflows/migration-recovery.yml']
 permissions:
   contents: read

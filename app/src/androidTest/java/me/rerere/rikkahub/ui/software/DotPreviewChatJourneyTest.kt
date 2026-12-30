@@ -610,8 +610,13 @@ class DotPreviewChatJourneyTest {
                 }
                 model(flex.displayName)
                 val tier = hasText("Flex · 省费")
+                // Old APKs in before/after captures still call the null tier "不指定".
+                // On current official Sol the null tier deliberately defaults to Flex.
+                val legacyTierLabels = atlasBefore || baseline1246 || atlas1249 && !after1249
+                val defaultTier = hasText(if (legacyTierLabels) "不指定" else "默认 · Flex")
                 compose.onNode(tier).performScrollTo()
                 awaitNode(tier)
+                if (!legacyTierLabels) compose.onNode(defaultTier).assertIsSelected()
                 screenshot("20-flex-default")
                 if (!atlasBefore) {
                     compose.onNode(hasContentDescription("处理档位说明")).performScrollTo().performClick()
@@ -621,8 +626,10 @@ class DotPreviewChatJourneyTest {
                     compose.onNode(tier).performScrollTo()
                 }
                 open(tier)
+                if (!legacyTierLabels) compose.onNode(tier).assertIsSelected()
                 screenshot("21-flex-selected")
-                open(hasText("不指定"))
+                open(defaultTier)
+                if (!legacyTierLabels) compose.onNode(defaultTier).assertIsSelected()
                 if (!atlasBefore) {
                     fun price(label: String, value: String) {
                         val field = hasContentDescription(label) and hasSetTextAction()

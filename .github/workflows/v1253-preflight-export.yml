@@ -1,7 +1,7 @@
 name: InfoSET · 1253 migration preparation evidence (no release)
 on:
   push:
-    branches: [fix/v1253-preflight-export, fix/v1253-preflight-export-integration, fix/v1253-phase0-integration, fix/tool-efficiency-reliability]
+    branches: [fix/v1253-preflight-export, fix/v1253-preflight-export-integration, fix/v1253-phase0-integration, fix/tool-efficiency-reliability, fix/1256-urgent-integration]
     paths-ignore: ['.github/workflows/migration-recovery.yml']
   workflow_dispatch:
 permissions:

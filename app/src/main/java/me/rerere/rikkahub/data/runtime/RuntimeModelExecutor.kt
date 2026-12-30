@@ -544,7 +544,14 @@ class RuntimeModelExecutor(
     }.take(1200)
 
     private fun classifyFailure(error: Throwable): ModelFailureKind {
-        val message = error.message.orEmpty().lowercase()
+        // A protocol path such as input[401] is not a transport status.
+        val message = when (error) {
+            is me.rerere.ai.provider.providers.openai.OfficialResponsesFailure,
+            is me.rerere.ai.provider.providers.openai.OfficialTextHttpFailure,
+            is me.rerere.ai.provider.providers.openai.DiscountedProcessingException ->
+                error.message.orEmpty().substringBefore(" param=")
+            else -> error.message.orEmpty()
+        }.lowercase()
         val type = error::class.simpleName.orEmpty().lowercase()
         return when {
             "401" in message || "403" in message || "auth" in type || "unauthorized" in message ->

@@ -65,10 +65,32 @@ class ExplicitResponseCacheTest {
         assertFalse(body.toString().contains("prompt_cache_breakpoint"))
     }
 
-    @Test fun ordinaryRequestWithNoOptInIsExactLegacyShape() {
-        val messages = listOf(UIMessage.system("identity"), UIMessage.user("hello"))
-        assertEquals(api.buildRequestBody(ResponseProviderCapabilities(), messages, params, false),
-            api.buildRequestBody(ResponseProviderCapabilities(), messages, params, false, true))
+    @Test fun ordinaryOfficial62AndLaterUseLeadingDeveloperWithoutOptingIntoExplicitCache() {
+        val identity = "identity ".repeat(900)
+        val messages = listOf(UIMessage.system(identity),
+            UIMessage.user("ordinary user evidence").copy(isSynthetic = true),
+            UIMessage.assistant("answer"), UIMessage.user("second question"))
+        val direct = api.buildRequestBody(ResponseProviderCapabilities(), messages, params, false, true)
+        assertFalse("instructions" in direct)
+        assertFalse("prompt_cache_options" in direct)
+        val input = direct.getValue("input").jsonArray
+        assertEquals(listOf("developer", "user", "assistant", "user"),
+            input.map { it.jsonObject.getValue("role").jsonPrimitive.content })
+        assertEquals(identity, input.first().jsonObject.getValue("content").jsonPrimitive.content)
+        val followup = api.buildRequestBody(ResponseProviderCapabilities(),
+            messages + UIMessage.assistant("second answer") + UIMessage.user("third question"), params, true, true)
+        assertEquals(input, followup.getValue("input").jsonArray.take(input.size).let(::JsonArray))
+        for (model in listOf("gpt-6.1-sol", "gpt-5.6-luna", "custom-model")) {
+            val earlier = params.copy(model = params.model.copy(modelId = model))
+            assertEquals(api.buildRequestBody(ResponseProviderCapabilities(), messages, earlier, false),
+                api.buildRequestBody(ResponseProviderCapabilities(), messages, earlier, false, true))
+        }
+        val compatible = api.buildRequestBody(ResponseProviderCapabilities(), messages, params, false, false)
+        assertEquals(identity, compatible.getValue("instructions").jsonPrimitive.content)
+        val custom = params.copy(customBody = listOf(CustomBody("instructions", JsonPrimitive("custom override"))))
+        val customWire = api.buildRequestBody(ResponseProviderCapabilities(), messages, custom, false, true)
+        assertEquals("custom override", customWire.getValue("instructions").jsonPrimitive.content)
+        assertEquals("user", customWire.getValue("input").jsonArray.first().jsonObject.getValue("role").jsonPrimitive.content)
         val modelConfigured = params.copy(customBody = listOf(CustomBody("prompt_cache_options",
             buildJsonObject { put("ttl", "12h") })))
         val unsupported = api.buildRequestBody(ResponseProviderCapabilities(), messages, modelConfigured, false, false)
