@@ -564,48 +564,47 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
         messages: List<UIMessage>,
         promptCaching: Boolean,
         promptCacheTtl: ClaudePromptCacheTtl
-    ) = buildJsonArray {
-        messages
-            .filter { it.isValidToUpload() && it.role != MessageRole.SYSTEM }
-            .forEach { message ->
+    ): JsonArray {
+        val uploadable = messages.filter { it.isValidToUpload() && it.role != MessageRole.SYSTEM }
+        val messagesArray = buildJsonArray {
+            uploadable.forEach { message ->
                 if (message.role == MessageRole.ASSISTANT) {
                     addAssistantMessage(message)
                 } else {
                     addUserMessage(message)
                 }
             }
-    }.let { messagesArray ->
-        if (!promptCaching) return@let messagesArray
-        insertMessagesCacheControl(messagesArray, promptCacheTtl)
+        }
+        if (!promptCaching) return messagesArray
+        return insertMessagesCacheControl(messagesArray, uploadable, promptCacheTtl)
     }
 
     /**
-     * 在倒数第二条非 tool_result 的 user message 的最后一个 content block 上插入 cache_control
+     * 在稳定的真实历史前缀末尾插入 cache_control：
+     * 取倒数第二条「真实」user 消息（role==USER、!isSynthetic、非纯 tool_result）。
+     * !isSynthetic 排除 retrieved-evidence / runtime-live 等动态合成块，它们连同当前轮
+     * user 消息一起落在断点之后；断点 C 因此稳定覆盖 system + 全部历史前缀。
      */
     private fun insertMessagesCacheControl(
         messages: JsonArray,
+        source: List<UIMessage>,
         promptCacheTtl: ClaudePromptCacheTtl
     ): JsonArray {
-        // 找出所有非 tool_result 的 user message 的索引
-        val realUserIndices = messages.mapIndexedNotNull { index, msg ->
-            val obj = msg.jsonObject
-            if (obj["role"]?.jsonPrimitive?.contentOrNull == "user") {
-                val content = obj["content"]?.jsonArray
-                val isToolResult = content?.any {
-                    it.jsonObject["type"]?.jsonPrimitive?.contentOrNull == "tool_result"
-                } == true
-                if (!isToolResult) index else null
-            } else {
-                null
-            }
+        // source 与 messages 共索引（buildMessages 按 uploadable 顺序逐条转换）。
+        // 从后往前收集符合条件的真实 user 消息索引，取倒数第二条。
+        val realUserIndices = source.indices.filter { idx ->
+            val msg = source[idx]
+            if (msg.role != MessageRole.USER || msg.isSynthetic) return@filter false
+            val content = messages.getOrNull(idx)?.jsonObject?.get("content")?.jsonArray
+            val isToolResult = content?.any {
+                it.jsonObject["type"]?.jsonPrimitive?.contentOrNull == "tool_result"
+            } == true
+            !isToolResult
         }
 
-        // 取倒数第二条
-        val targetIndex = if (realUserIndices.size >= 2) {
-            realUserIndices[realUserIndices.size - 2]
-        } else {
-            return messages
-        }
+        // 回退：真实历史 user 消息不足两条（首轮对话、纯工具唤醒等边缘场景）时不插断点。
+        if (realUserIndices.size < 2) return messages
+        val targetIndex = realUserIndices[realUserIndices.size - 2]
 
         // 在目标 message 的最后一个 content block 上添加 cache_control
         return JsonArray(messages.mapIndexed { index, msg ->
