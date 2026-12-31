@@ -545,6 +545,7 @@ private fun ProviderConfigureClaude(
                         text = when (ttl) {
                             ClaudePromptCacheTtl.FIVE_MINUTES -> stringResource(R.string.setting_provider_page_claude_prompt_cache_ttl_5m)
                             ClaudePromptCacheTtl.ONE_HOUR -> stringResource(R.string.setting_provider_page_claude_prompt_cache_ttl_1h)
+                            ClaudePromptCacheTtl.TWELVE_HOURS -> "12h"
                         },
                         selected = selected,
                     )

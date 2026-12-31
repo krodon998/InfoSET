@@ -32,7 +32,10 @@ enum class ClaudePromptCacheTtl(val apiValue: String?) {
     FIVE_MINUTES(null),
 
     @SerialName("1h")
-    ONE_HOUR("1h")
+    ONE_HOUR("1h"),
+
+    @SerialName("12h")
+    TWELVE_HOURS("12h")
 }
 
 /**
@@ -191,8 +194,8 @@ sealed class ProviderSetting {
         @Transient override val shortDescription: @Composable (() -> Unit) = {},
         override var apiKey: String = "",
         override var baseUrl: String = "https://api.anthropic.com/v1",
-        var promptCaching: Boolean = false,
-        var promptCacheTtl: ClaudePromptCacheTtl = ClaudePromptCacheTtl.FIVE_MINUTES,
+        var promptCaching: Boolean = true,
+        var promptCacheTtl: ClaudePromptCacheTtl = ClaudePromptCacheTtl.ONE_HOUR,
     ) : ApiKey() {
         override fun withQuotaQuery(query: QuotaQuery): ApiKey = copy(quotaQuery = query)
 
