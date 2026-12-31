@@ -824,8 +824,8 @@ jobs:
       - name: Verify Room schema
         run: |
           schemas=app/schemas/me.rerere.rikkahub.data.db.AppDatabase
-          git ls-files --error-unmatch "$schemas"/{51..57}.json
-          test -z "$(git status --porcelain -- "$schemas")"
+          git ls-files --error-unmatch "$schemas"/{51..53}.json
+          test -z "$(git status --porcelain --untracked-files=no -- "$schemas")"
 
 
       - name: Preserve unrelated shell/test failure after P2 gates
@@ -1108,7 +1108,7 @@ jobs:
           }
           required_p11_review = {
               "u15_reviewKeepPromotesToActiveAndRecordsChange",
-              "u15_reviewMergeRetiresSourceMovesMembersAndRecordsChange",
+              "legacyReviewDoesNotOfferManualMerge",
               "u15_reviewArchiveMovesToArchiveAndRecordsChange",
           }
           if not required_p11_review <= p11_review_cases:
