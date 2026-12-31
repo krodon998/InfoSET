@@ -271,19 +271,17 @@ internal data class ReviewProgress(
             else -> "✓ 核对账本"
         }
         val third = when {
-            done && (globalDecisionDeferred || reviewUnresolved || decisionSteps == 0) -> "另行更新决策"
-            done -> "✓ 更新决策"
-            fullReview && readyForDecision -> "汇总星系账本"
-            fullReview -> "另行更新决策"
-            else -> "3  更新决策"
+            done -> "✓ 整理结束"
+            readyForDecision -> "汇总星系账本"
+            else -> "3  汇总星系账本"
         }
         return listOf(first, second, third)
     }
     val label: String get() = when {
         historyInvalidatedIds.isNotEmpty() -> "旧记录已撤回 · ${historyInvalidatedIds.size} 项原子及结论待重新核对"
         noModelResult -> "没有可核对的授权原子 · 未发送模型、未改动任何记忆"
-        done && outputDeferredIds.isNotEmpty() -> "部分复核完成 · ${outputDeferredIds.size} 项待复核 · 账本/总决策保留"
-        done -> if (globalDecisionDeferred) (if (fullReview) "复核已完成 · 部分账本或总决策留待完整授权" else "星系账本已更新 · 总决策待其他星系整理") else "复核完成 · $total 批"
+        done && outputDeferredIds.isNotEmpty() -> "部分复核完成 · ${outputDeferredIds.size} 项待复核 · 账本保留"
+        done -> "复核完成 · $total 批"
         readyForDecision -> (if (paused) "已暂停 · " else "") + "汇总星系账本 · 已处理 $decisionSteps 批"
         bindingLedger -> (if (paused) "已暂停 · " else "") + "核对原子 $ledgerCursor / ${ledgerIds.size} 颗"
         pauseRequested -> "本批完成后暂停 · $completed / $total 批"
