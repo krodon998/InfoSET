@@ -34,18 +34,20 @@ class MemoryPromptCacheTest {
         }
     }
 
-    @Test fun ledgerRulesStayInSharedPrefixAcrossChangingBackground() {
+    @Test fun ledgerRulesStayInStableSystemPrefixWhileBackgroundMovesToUser() {
         val first = MemoryStagePromptParts("identity\nmode", "background guard\nprior A")
         val next = MemoryStagePromptParts("identity\nmode", "background guard\nprior B")
         val rules = "ledger rules\noutput schema"
-        val expectedPrefix = "identity\nmode\nledger rules\noutput schema\nbackground guard\nprior "
-        val a = first.withTask(rules)
-        val b = next.withTask(rules)
-        assertEquals(expectedPrefix, a.commonPrefixWith(b))
-        assertEquals(expectedPrefix + "A", a)
+        // The system prefix holds only the stable identity + task rules; the changing
+        // background (prior decision) is sent on the user side, so two rounds share the
+        // exact same system prompt and can hit the prefix cache.
+        val a = first.systemTask(rules)
+        val b = next.systemTask(rules)
+        assertEquals("identity\nmode\nledger rules\noutput schema", a)
+        assertEquals(a, b)
+        assertEquals("background guard\nprior A", first.background)
         assertEquals("identity\nmode\nbackground guard\nprior A", first.legacy())
-        assertNotEquals(a, b)
-        assertNotEquals(a, first.withTask("other task"))
+        assertNotEquals(a, first.systemTask("other task"))
     }
 
     @Test fun longLedgerTotalsKeepTheirPrecisionAndValidateAllParts() {

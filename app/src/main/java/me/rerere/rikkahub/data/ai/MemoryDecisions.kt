@@ -158,11 +158,14 @@ internal suspend fun memoryStageContext(
     return stagePrompt(records, actor, stage, project, settings, guard, prior)
 }
 
-/** Keep task rules before mutable evidence while retaining the original structure for
- * legacy checkpoint hashes and other memory stages. All sections remain in the system role. */
+/** Keeps task rules before mutable evidence. [legacy] preserves the original combined
+ * structure for checkpoint hashes and other memory stages; [systemTask] is the stable
+ * system prefix for prompt caching. The variable [background] (prior decision, shared
+ * state, profile, preferences) is sent on the user side so a changing ledger round
+ * cannot invalidate the shared prefix. */
 internal data class MemoryStagePromptParts(val identity: String, val background: String) {
     fun legacy(): String = "$identity\n$background".trim()
-    fun withTask(task: String): String = "$identity\n${task.trim()}\n$background".trim()
+    fun systemTask(task: String): String = "$identity\n${task.trim()}".trim()
 }
 
 private suspend fun stagePrompt(
@@ -701,7 +704,7 @@ internal class MemoryDecisions(
     ): List<Int> {
         val settings = store.awaitLoaded()
         val target = (if (final) TaskPrompt.DECISION else TaskPrompt.LEDGER).text(actor, settings)
-        val prompt = prefix.withTask("""
+        val systemPrompt = prefix.systemTask("""
             $target。把本批和前批保留项一起重审，按重要性降序排列。优先仍有效的约定、偏好、改变及重要进展。
             阶段：${if (path == MEMORY_TOTAL_PATH) "长期总账本，保留跨端长期理解所需的连续事实" else if (final) "当前常驻记忆注入，只选总账本中的核心小集" else "单星系账本"}。
             辨别时间和主体，淘汰错误、临时碎片和已被取代的结论。排除口令、私密资料及脱离语境会误解的内容。
@@ -709,6 +712,9 @@ internal class MemoryDecisions(
         """.trimIndent())
         val input = buildJsonObject {
             put("name", title.take(96))
+            // 可变背景（上轮决策、共享状态、档案）放进 user 侧的 JSON 字段；ORGANIZATION 任务只允许
+            // [system, user, assistant…]，不能再插第二条 user 消息。system 只留稳定前缀以便前缀缓存命中。
+            if (prefix.background.isNotBlank()) put("background", prefix.background)
             put("entries", buildJsonArray {
                 facts.forEachIndexed { index, fact -> add(buildJsonObject {
                     put("n", index)
@@ -717,7 +723,7 @@ internal class MemoryDecisions(
                 }) }
             })
         }
-        val requestStamp = memoryStamp(prompt + "\u0000" + input.toString())
+        val requestStamp = memoryStamp(systemPrompt + "\u0000" + input.toString())
         // Saved before provider invocation. A process death or transport failure
         // remains uncertain and must never silently start a new billed request.
         resume?.loadDispatch(dispatchKey)?.let { saved ->
@@ -753,7 +759,7 @@ internal class MemoryDecisions(
                     resume?.saveDispatch(dispatchKey, LedgerDispatchReceipt(requestStamp, attemptId = task, configuration = configuration))
                     marked = true
                     val raw = prepared.provider.generateText(prepared.providerSetting,
-                        listOf(UIMessage.system(prompt), UIMessage.user(input.toString())), params).message.toText()
+                        listOf(UIMessage.system(systemPrompt), UIMessage.user(input.toString())), params).message.toText()
                     currentCoroutineContext()[MemoryStepObservation]?.providerReturned()
                     val result = selectedOrdinals(raw, facts.size)
                     // Record the verified selection before the independent routing
