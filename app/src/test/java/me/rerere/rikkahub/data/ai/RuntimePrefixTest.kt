@@ -2,6 +2,8 @@ package me.rerere.rikkahub.data.ai
 
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.PromptCacheDirective
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -49,4 +51,36 @@ class RuntimePrefixTest {
         assertEquals(1,anchored.count { it.contains("<runtime_state>") })
         assertEquals("prior text",anchored.first())
     }
+    @Test fun explicitCachingMarksOnlyUntouchedStableRouteAndNeverLiveRuntime() {
+        val rows = listOf(old, oldReply, UIMessage.user("current"))
+        fun hints(configured: ContextSlot, anchors: Boolean = false): List<Pair<String, PromptCacheDirective?>> {
+            val h = ContextComposer.historyLayers(rows, 6)
+            val identity = ContextLayer(ContextLayerKind.CORE_IDENTITY, "fixture", selectionReason = "fixture",
+                items = listOf(ContextComposer.item(id = "identity", layer = ContextLayerKind.CORE_IDENTITY,
+                    contentKind = ContextContentKind.RULE, source = "fixture", selectionReason = "fixture",
+                    provenance = ContextProvenance("fixture","identity"),
+                    messages = listOf(UIMessage.system("fixed identity")), cachePolicy = ContextCachePolicy.CACHEABLE)))
+            val runtime = ContextLayer(ContextLayerKind.RUNTIME_STATE, "fixture", selectionReason = "fixture",
+                items = runtimePromptItems("provider","model","segment","id","generic","special","fresh-time",
+                    configured, anchors)).withSlot(configured)
+            return ContextProviderAdapter.project(ContextComposer.compile(listOf(identity, h.checkpoint, h.recentRaw,
+                h.currentUserMessage, runtime), 4000), ProviderSetting.OpenAI(useResponseApi = true)).messages
+                .flatMap { it.parts.filterIsInstance<UIMessagePart.Text>() }.map { it.text to it.promptCacheDirective }
+        }
+        val defaults = hints(slot)
+        assertEquals(PromptCacheDirective.INHERIT_REQUEST_TTL,
+            defaults.single { "context_segment=segment" in it.first }.second)
+        assertEquals(PromptCacheDirective.NO_BREAKPOINT, defaults.single { "fresh-time" in it.first }.second)
+        assertEquals(PromptCacheDirective.INHERIT_REQUEST_TTL, defaults.single { it.first == "current" }.second)
+// Its directive does not permit crossing the preceding live NO_BREAKPOINT boundary.
+        for (configured in listOf(slot.copy(version=2), slot.copy(cachePolicy=ContextCachePolicy.NO_CACHE),
+            slot.copy(version=2,insertionPoint=ContextInsertionPoint.BEFORE_RECENT))) {
+            val unsplit = hints(configured).single { "context_segment=segment" in it.first }
+            assertTrue("fresh-time" in unsplit.first)
+            assertEquals(PromptCacheDirective.NO_BREAKPOINT, unsplit.second)
+        }
+        assertEquals(PromptCacheDirective.NO_BREAKPOINT, hints(slot, anchors=true)
+            .single { "context_segment=segment" in it.first }.second)
+    }
+
 }

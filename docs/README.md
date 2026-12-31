@@ -1,6 +1,6 @@
 # InfoSET 文档入口
 
-**公开基线（2026-12-31）：** 默认 main 的运行源码同步已发行 [1259 精确源码](https://github.com/krodon998/InfoSET/tree/f1d6b761cd94821971d4c3844b5062d8e510da5e)；[发行说明](maintenance/software-1259.md)。[发行工作线](https://github.com/krodon998/InfoSET/tree/fix/tool-efficiency-reliability) 与 [1260 验收候选](https://github.com/krodon998/InfoSET/tree/fix/1260-memory-delete-integration) 分开，后者尚未发布。旧主线独有[工程索引原件](https://github.com/krodon998/InfoSET/blob/9f72583c97bad3ae4dcde216f59dc597b6696a0d/docs/README.md)保留在 Git 历史，[工程资料目录](目录.md)和[历史维护索引](maintenance/README.md)合入，索引中旧版本为历史证据；本次公开同步不改运行代码、签名或发行。
+**公开基线（2026-12-31）：** 默认 main 的运行源码同步已发行 [1260 精确源码](https://github.com/krodon998/InfoSET/tree/9faee71f8f2c18419f47268148130e2b8fa65aa1)；[发行说明](maintenance/software-1260.md)。[发行工作线](https://github.com/krodon998/InfoSET/tree/fix/tool-efficiency-reliability) 与 [1260 精确验收源码](https://github.com/krodon998/InfoSET/tree/be84e74419bf22acbc2183aa7e284fc01492bca1) 分开，后者26项全绿，正式发行成功。旧主线独有[工程索引原件](https://github.com/krodon998/InfoSET/blob/9f72583c97bad3ae4dcde216f59dc597b6696a0d/docs/README.md)保留在 Git 历史，[工程资料目录](目录.md)和[历史维护索引](maintenance/README.md)合入，索引中旧版本为历史证据；本次公开同步不改运行代码、签名或发行。
 
 **这是一张工作地图，不是待办总册。** 工程规则、现行产品裁决、实际实现与历史证据
 各有权威；根据本次任务找材料，不要求每轮重读全部文档。任何当前状态都应刷新真实分支、

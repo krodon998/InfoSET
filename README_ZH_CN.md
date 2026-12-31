@@ -2,7 +2,7 @@
 
 ## 当前公开源码（2026-12-31）
 
-仓库首页已同步最新已发行 **0.1.0-preview.1259-rc.1** 的运行源码：[精确签名源码](https://github.com/krodon998/InfoSET/tree/f1d6b761cd94821971d4c3844b5062d8e510da5e) · [已发行 APK](https://github.com/krodon998/InfoSET/releases/tag/v0.1.0-preview.1259-rc.1)。实际发行工作线为 [fix/tool-efficiency-reliability](https://github.com/krodon998/InfoSET/tree/fix/tool-efficiency-reliability)。[1260 正在修复和验收](https://github.com/krodon998/InfoSET/tree/fix/1260-memory-delete-integration)，尚未发行。审查记忆系统、缓存和长消息流时，请以对应实际版本源码与[发行说明](docs/maintenance/software-1259.md)为准；下文 11 月 30 日基线仅为历史。本次公开主线同步没有重新构建或签发 APK。
+仓库首页已同步最新已发行 **0.1.0-preview.1260-rc.1** 的运行源码：[精确签名源码](https://github.com/krodon998/InfoSET/tree/9faee71f8f2c18419f47268148130e2b8fa65aa1) · [已发行 APK](https://github.com/krodon998/InfoSET/releases/tag/v0.1.0-preview.1260-rc.1)。实际发行工作线为 [fix/tool-efficiency-reliability](https://github.com/krodon998/InfoSET/tree/fix/tool-efficiency-reliability)。[1260 精确验收源码](https://github.com/krodon998/InfoSET/tree/be84e74419bf22acbc2183aa7e284fc01492bca1) 26项同源码检查全绿，正式发行四分片及原签名通过。审查记忆系统、缓存和长消息流时，请以对应实际版本源码与[发行说明](docs/maintenance/software-1260.md)为准；下文 11 月 30 日基线仅为历史。本次公开主线同步没有重新构建或签发 APK。
 
 现行施工先读 [AGENTS](AGENTS.md) 与[文档入口](docs/README.md)。2026-11-30 核验代码基线为 Room v47；原生 OS／软件共用 app，游戏预留。PR #50 冻结、Claude 视觉分支尚未合入，详情见入口。以下“首个里程碑”按早期历史理解。
 

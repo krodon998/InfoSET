@@ -2,9 +2,9 @@
 
 ## Current public source · 2026-12-31
 
-- This default branch includes the runtime code of the latest published ARM64 preview, **0.1.0-preview.1259-rc.1** ([exact signed source](https://github.com/krodon998/InfoSET/tree/f1d6b761cd94821971d4c3844b5062d8e510da5e), [release](https://github.com/krodon998/InfoSET/releases/tag/v0.1.0-preview.1259-rc.1)).
-- [Active release-line branch](https://github.com/krodon998/InfoSET/tree/fix/tool-efficiency-reliability) is the source used for delivery. [1260 work in progress](https://github.com/krodon998/InfoSET/tree/fix/1260-memory-delete-integration) is under validation, not a published APK.
-- For an independent code review of memory, prompt caching, or long chat history, use the signed source above to reproduce the installed version and the live candidate for proposed changes. The [corresponding release notes](docs/maintenance/software-1259.md) document tested behavior and limitations; do not rely on the historical 2026-11-30 snapshots.
+- This default branch includes the runtime code of the latest published ARM64 preview, **0.1.0-preview.1260-rc.1** ([exact signed source](https://github.com/krodon998/InfoSET/tree/9faee71f8f2c18419f47268148130e2b8fa65aa1), [release](https://github.com/krodon998/InfoSET/releases/tag/v0.1.0-preview.1260-rc.1)).
+- [Active release-line branch](https://github.com/krodon998/InfoSET/tree/fix/tool-efficiency-reliability) is the source used for delivery. [1260 exact independently accepted source](https://github.com/krodon998/InfoSET/tree/be84e74419bf22acbc2183aa7e284fc01492bca1) passed all 26 source workflows; the signed release passed all four release check shards.
+- For an independent code review of memory, prompt caching, or long chat history, use the signed source above to reproduce the installed version and the active release-line branch for subsequent work. The [corresponding release notes](docs/maintenance/software-1260.md) document tested behavior and limitations; do not rely on the historical 2026-11-30 snapshots.
 - This public sync preserves the old main documentation history and does not rebuild or re-sign the APK.
 
 InfoSET is an independently maintained Android AI client built from the mature RikkaHub codebase.

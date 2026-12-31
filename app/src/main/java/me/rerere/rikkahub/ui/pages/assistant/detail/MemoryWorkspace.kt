@@ -16,6 +16,11 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.graphics.vector.ImageVector
 import me.rerere.hugeicons.stroke.Tick01
+import me.rerere.hugeicons.stroke.FolderLinks
+import me.rerere.hugeicons.stroke.Folder01
+import me.rerere.hugeicons.stroke.Connect
+import me.rerere.hugeicons.stroke.Favourite
+import me.rerere.rikkahub.ui.pages.chat.WindowAction
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -155,6 +160,7 @@ internal data class ReviewReport(
     val tag: String, val label: String, val summary: String, val pending: Int,
     val done: Boolean, val paused: Boolean, val failed: Boolean,
     val incomplete: Boolean = false,
+    val stale: Int = 0, val waiting: Int = 0,
 )
 
 private fun GalaxyReviews.report(p: ReviewProgress) = ReviewReport(
@@ -206,13 +212,35 @@ private fun reviewSignal(session: GalaxyReviews, report: ReviewReport): ReviewSi
 }
 
 @Composable
-private fun reviewReport(session: GalaxyReviews, recover: Boolean = true): ReviewReport? {
-    val report by produceState<ReviewReport?>(null, session) {
+private fun reviewReport(session: GalaxyReviews, recover: Boolean = true, resolveCandidates: Boolean = false): ReviewReport? {
+    val db = koinInject<AppDatabase>()
+    val atoms = koinInject<AtomicMemoryRepository>()
+    val store = koinInject<SettingsStore>()
+    val archive = koinInject<me.rerere.rikkahub.data.repository.ConversationRepository>()
+    val galaxies = koinInject<MemoryGalaxyRepository>()
+    val report by produceState<ReviewReport?>(null, session, resolveCandidates) {
         var opening = true
-        session.updates.collect {
+        val updates = if (!resolveCandidates) session.updates else session.updates.combine(
+            db.invalidationTracker.createFlow("memory_atom", "object_reference_edge", "memory_galaxy", "memory_galaxy_membership",
+                "message_node", "ConversationEntity", "actor_capability_grant").combine(store.settingsFlow) { _, _ -> Unit }
+        ) { version, _ -> version }
+        updates.collect {
             try {
                 val snapshot = withContext(Dispatchers.IO) { session.read() }
-                value = snapshot?.let { session.report(it) }
+                value = snapshot?.let { p ->
+                    if (!resolveCandidates || p.notes.isEmpty()) session.report(p)
+                    else withContext(Dispatchers.IO) {
+                        val catalog = galaxies.observeAll(session.library).first().associateBy { it.id }
+                        val authorized = if (p.fullReview) authorizedFullReviewCandidates(
+                            session, p, session.library, session.actor, store, db, atoms, archive) else null
+                        val ids = p.notes.flatMapTo(hashSetOf()) { it.allIds }
+                        val byId = (authorized?.rows ?: atoms.visibleAtomsById(session.library, ids)).associateBy { it.id }
+                        val valid = p.notes.filter { !p.fullReview || it.id in requireNotNull(authorized).noteIds }
+                            .filter { it.restore(byId, catalog) != null }
+                        val pending = valid.count { p.allowsLocalPendingAction(it.allIds.toSet()) }
+                        session.report(p).copy(pending = pending, stale = p.notes.size - valid.size, waiting = valid.size - pending)
+                    }
+                }
                 if (recover && opening && snapshot != null && !snapshot.done && !snapshot.paused) {
                     withContext(Dispatchers.IO) { session.recoverIfIdle(snapshot) }
                 }
@@ -349,6 +377,34 @@ internal fun GalaxyWorkspaceRow(
     }
 }
 
+/** The same Room/authorized candidate projection drives real galaxy list rows and details. */
+@Composable
+internal fun ObservedGalaxyWorkspaceRow(assistant: Assistant, library: String, galaxy: MemoryGalaxy,
+    visibleCount: Int?, open: (String, String) -> Unit) {
+    val app = LocalContext.current.applicationContext
+    key(assistant.id, library, galaxy.id) {
+        val session = remember { GalaxyReviews(app, assistant.id, library, galaxy.id) }
+        val report = reviewReport(session, resolveCandidates = true)
+        val signal = report?.let { reviewSignal(session, it) }
+        val detail = when {
+            report == null -> "未整理"
+            !report.done && !report.paused -> signal?.title ?: report.label
+            report.pending > 0 -> "待审 ${report.pending}"
+            report.stale > 0 -> "待复核 ${report.stale}"
+            report.waiting > 0 -> "等待核对 ${report.waiting}"
+            report.done && report.incomplete -> report.label
+            report.failed -> "可重试"
+            report.done -> "上轮完成"
+            report.paused -> "已暂停"
+            else -> report.label
+        }
+        GalaxyWorkspaceRow(name = galaxy.name,
+            countLabel = visibleCount?.let { "当前 $it 颗星" } ?: "读取星数",
+            detail = detail, tag = "memory.galaxy.workspace.row/${galaxy.id}",
+            onOpen = { open(galaxy.id, "review") })
+    }
+}
+
 @Composable
 internal fun GalaxyWorkspace(header: ArchiveActions, library: String, rows: List<MemoryGalaxy>, assistant: Assistant,
     running: Boolean = false, open: (String, String) -> Unit) {
@@ -365,30 +421,8 @@ internal fun GalaxyWorkspace(header: ArchiveActions, library: String, rows: List
     MemoryNotice(note) { note = "" }
     val db = koinInject<AppDatabase>()
     val visibleCounts = currentGalaxySizes(db, library)
-    val app = LocalContext.current.applicationContext
     active.forEach { galaxy ->
-        key(assistant.id, library, galaxy.id) {
-            val session = remember { GalaxyReviews(app, assistant.id, library, galaxy.id) }
-            val report = reviewReport(session)
-            val signal = report?.let { reviewSignal(session, it) }
-            val detail = when {
-                report == null -> "未整理"
-                !report.done && !report.paused -> signal?.title ?: report.label
-                report.done && report.incomplete -> report.label
-                report.pending > 0 -> "待审 ${report.pending}"
-                report.failed -> "可重试"
-                report.done -> "上轮完成"
-                report.paused -> "已暂停"
-                else -> report.label
-            }
-            GalaxyWorkspaceRow(
-                name = galaxy.name,
-                countLabel = visibleCounts?.let { "当前 ${it[galaxy.id] ?: 0} 颗星" } ?: "读取星数",
-                detail = detail,
-                tag = "memory.galaxy.workspace.row/${galaxy.id}",
-                onOpen = { open(galaxy.id, "review") },
-            )
-        }
+        ObservedGalaxyWorkspaceRow(assistant, library, galaxy, visibleCounts?.let { it[galaxy.id] ?: 0 }, open)
     }
     if (active.isEmpty()) Text("暂无星系")
     if (create) SoftwareAlertDialog(
@@ -532,7 +566,8 @@ internal fun AtomWorkspace(header: ArchiveActions, library: String, atoms: List<
             TextButton({ open = true }) { Text((choices.find { it.first == filter }?.second ?: "选择星系") + " ▾",
                 maxLines = 1, overflow = TextOverflow.Ellipsis) }
             DropdownMenu(open, { open = false }) {
-                choices.forEach { (id, name) -> DropdownMenuItem(text = { Text(name) }, onClick = { filter = id; open = false }) }
+                choices.forEach { (id, name) -> DropdownMenuItem(text = { Text(name) },
+                    onClick = { filter = id; open = false }, modifier = Modifier.testTag("memory.atom.filter.$id")) }
             }
         }
 
@@ -544,19 +579,23 @@ internal fun AtomWorkspace(header: ArchiveActions, library: String, atoms: List<
     val toggleAll by rememberUpdatedState<() -> Unit>({ selected = if (allSelected) emptySet() else rows.mapTo(hashSetOf()) { it.id } })
     val clearSelection by rememberUpdatedState<() -> Unit>({ selected = emptySet() })
     val selectionControls by rememberUpdatedState<@Composable () -> Unit>({
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically) {
-            listOf("归属", "归类", "合并", "重要", "删除").forEach { op ->
-                TextButton({ start(op) }, enabled = !busy && when (op) {
-                    "合并" -> picked.size > 1 && !ledgerPicked
-                    "删除" -> !ledgerPicked
-                    "归类" -> enabled && !running
-                    "归属" -> galaxies.isNotEmpty()
-                    else -> true
-                }, modifier = Modifier.testTag("memory.atom.action.$op"), contentPadding = PaddingValues(horizontal = 8.dp)) {
-                    Text(op, color = if (op == "删除") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                        maxLines = 1)
-                }
+        // The existing shared glass capsule wraps its own children if the
+        // pane is too narrow: no hidden horizontally scrolling actions.
+        listOf(
+            "归属" to HugeIcons.FolderLinks,
+            "归类" to HugeIcons.Folder01,
+            "合并" to HugeIcons.Connect,
+            "重要" to HugeIcons.Favourite,
+            "删除" to HugeIcons.Delete01,
+        ).forEach { (op, icon) ->
+            WindowAction(op, icon, enabled = !busy && when (op) {
+                "合并" -> picked.size > 1 && !ledgerPicked
+                "删除" -> !ledgerPicked
+                "归类" -> enabled && !running
+                "归属" -> galaxies.isNotEmpty()
+                else -> true
+            }, destructive = op == "删除", modifier = Modifier.testTag("memory.atom.action.$op")) {
+                start(op)
             }
         }
     })
@@ -1524,8 +1563,13 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
             dismissButton = { TextButton({ pendingDelete = null; deleteTarget = null },
                 modifier = Modifier.testTag("memory.review.deleteCancel")) { Text("取消") } })
     }
-    fun startReview() = launchChange {
-        val mode = reviewMode
+    fun startReview(retryIds: Set<String>? = null) = launchChange {
+        val old = p
+        val mode = if (retryIds == null) reviewMode else when {
+            old?.wholeLibrary == true -> GalaxyReviewMode.FULL_LIBRARY
+            old?.fullReview == true -> GalaxyReviewMode.FULL_GALAXY
+            else -> GalaxyReviewMode.INCREMENTAL
+        }
         withContext(Dispatchers.IO) {
             val current = requireNotNull(store.awaitLoaded().getAssistantById(assistant.id))
             check(current.enableMemory && current.atomizationModelEnabled && current.memoryId == library)
@@ -1551,21 +1595,31 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                     (!mode.full || !guard.personal(it) && !it.pinned && it.state == MemoryAtomState.ACTIVE &&
                         it.negativeFeedbackCount <= it.positiveFeedbackCount &&
                         it.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE)
-            }).sortedWith(compareBy({ it.reviewText().lowercase() }, { it.occurredAt }, { it.id }))
+            }).filter { retryIds == null || it.id in retryIds }
+                .sortedWith(compareBy({ it.reviewText().lowercase() }, { it.occurredAt }, { it.id }))
+            if (retryIds != null && available.isEmpty()) throw ReviewHistoryUndoUnavailable("这些旧建议的原子已不存在或不再可整理；原记录保留。")
             val chosenPage = if (mode.full || p?.done == true) available
                 else available.drop(offset).take(portion)
             check(chosenPage.isNotEmpty())
             if (p != null) check(p.done && changes.isEmpty())
             val first = if (mode.full || p?.done == true) 0 else offset
-            val size = if (mode.full || p?.done == true) Int.MAX_VALUE else portion
+            val size = if (retryIds != null && !mode.whole) chosenPage.size else if (mode.full || p?.done == true) Int.MAX_VALUE else portion
             session.start(coordinator, chosenPage, first, size,
-                available.drop(first + chosenPage.size).map { it.id }, scopes, home, allowDelete,
+                available.drop(first + chosenPage.size).map { it.id }, scopes, home, if (retryIds != null) old?.allowDelete == true else allowDelete,
                 full = mode.full, catalog = catalog,
                 promptVersion = current.promptBook.values["AUDIT"]?.let { me.rerere.rikkahub.data.ai.memoryStamp(it) }.orEmpty(),
                 evidence = repository.ledgerSourceEdges(library), wholeLibrary = mode.whole,
                 replaceCompleted = p, priorLiveMembers = if (p?.wholeLibrary == true) p.frozenMembers.keys else coordinator.atomIds)
         }
     }
+    var confirmStale by remember(session) { mutableStateOf(false) }
+    val staleIds = if (result != null && p?.done == true) p.notes.filter { note -> changes.none { it.atom.id == note.id } }
+        .flatMapTo(hashSetOf()) { it.allIds } else emptySet()
+    if (confirmStale) SoftwareAlertDialog(onDismissRequest = { confirmStale = false },
+        title = { Text("复核失效建议？") },
+        text = { Text("只重新核对这些旧建议关联的原子；已完成且无关的批次不会重跑。需要新的模型请求。") },
+        confirmButton = { TextButton({ confirmStale = false; startReview(staleIds) }, enabled = staleIds.isNotEmpty()) { Text("继续复核") } },
+        dismissButton = { TextButton({ confirmStale = false }) { Text("取消") } })
     if (confirmWhole) {
         val meter = koinInject<me.rerere.rikkahub.data.runtime.MemoryMeter>()
         val spending by meter.state.collectAsStateWithLifecycle()
@@ -1781,7 +1835,6 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
             if (incomplete > 0) add("$incomplete 项未完成")
             if (p.uncertainRoomIds.isNotEmpty()) add("${p.uncertainRoomIds.size} 项写入待核")
             if (p.historyInvalidatedIds.isNotEmpty()) add("${p.historyInvalidatedIds.size} 项旧记录待核")
-            if (p.globalDecisionDeferred) add("总决策待更新")
             if (p.uncertainWork != null || p.scopedLedgerHold != null) add("上一批待处理")
         }
         if (staleNotes > 0) add("$staleNotes 条建议已失效")
@@ -1789,7 +1842,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
     }
     val compactStage = when (p?.stageIndex) {
         1 -> "核对账本"
-        2 -> "更新决策"
+        2 -> "汇总星系账本"
         3 -> "整理结束"
         else -> "整理原子"
     }
@@ -1801,7 +1854,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
         p.pauseRequested -> "本批结束后暂停"
         p.paused -> "已暂停，进度已保存"
         p.failure.isNotBlank() -> "等待继续"
-        p.done && (p.outputDeferredIds.isNotEmpty() || p.globalDecisionDeferred) -> "部分完成"
+        p.done && (p.outputDeferredIds.isNotEmpty() || p.historyInvalidatedIds.isNotEmpty() || p.uncertainRoomIds.isNotEmpty()) -> "部分完成"
         p.done -> "已完成"
         signal?.checking == true -> "核对进度"
         signal?.active == true -> "运行中"
@@ -1815,7 +1868,9 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(fullStatus, Modifier.testTag("memory.review.status.full"))
                 if (p != null) {
-                    Text(p.stageLabels.joinToString(" · "), style = MaterialTheme.typography.labelMedium)
+                    val stages = p.stageLabels.toMutableList()
+                    if (staleNotes > 0 && changes.isEmpty()) stages[0] = "原子待复核"
+                    Text(stages.joinToString(" · "), style = MaterialTheme.typography.labelMedium)
                     Text(p.workCountLabel,
                         Modifier.testTag("memory.review.fullWorkCount"), style = MaterialTheme.typography.bodySmall)
                     p.batchTiming.observedLabel()?.let {
@@ -1839,7 +1894,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                         modifier = Modifier.testTag("memory.review.outputDeferred"))
                     if (p.failure.isNotBlank()) Text(p.failure, color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.testTag("memory.review.failure"))
-                    if (staleNotes > 0) Text("有 $staleNotes 条建议已失效，不能提交；更新时将重新核对",
+                    if (staleNotes > 0) Text("有 $staleNotes 条建议已失效，不能提交；可单独重新核对",
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     // These retain their original independently authorized actions.
                     ReviewRetentionAuditCard(p, onOpenAtomArchive = { detailsOpen = false; openAtoms() })
@@ -1911,8 +1966,10 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                             FlowRow(Modifier.fillMaxWidth().testTag("memory.review.pendingHeading"),
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text("待审 ${changes.size}", Modifier.padding(vertical = 12.dp),
+                                Text("待审 ${actionable.size}", Modifier.padding(vertical = 12.dp),
                                     style = MaterialTheme.typography.titleSmall)
+                                if (changes.size > actionable.size) Text("待核 ${changes.size - actionable.size}", Modifier.padding(vertical = 12.dp),
+                                    style = MaterialTheme.typography.labelMedium)
                                 ReviewIconAction(HugeIcons.Refresh01,
                                     if (chosen.isNotEmpty()) "所选保留原状" else if (actionable.size < changes.size) "保留可处理项" else "全部保留原状",
                                     modifier = Modifier.testTag("memory.review.retainSelected"),
@@ -2046,6 +2103,9 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                 signal?.checking == true -> "请稍候"
                 else -> "继续"
             }) }
+            if (p?.done == true && staleIds.isNotEmpty()) FilledTonalButton(
+                modifier = Modifier.testTag("memory.review.retryStale"), enabled = loaded && result != null && !busy && enabled && !running && changes.isEmpty(),
+                onClick = { confirmStale = true }) { Text("复核失效建议") }
             if (changes.isNotEmpty()) FilledTonalButton(
                 modifier = Modifier.testTag("memory.review.submit"),
                 enabled = p != null && loaded && result != null && enabled && !busy && picked.isNotEmpty() && submissionReady &&

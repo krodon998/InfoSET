@@ -7,6 +7,14 @@ import me.rerere.rikkahub.data.ai.ledgerFact
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
@@ -196,6 +204,154 @@ class DotPreviewMemoryJourneyTest {
             frame("04-atom")
         } finally {
             compose.mainClock.autoAdvance = true
+        }
+    }
+
+    /** Actual user path: memory sky -> settings -> processing -> atom archive.
+     * The floating capsule overlays a scrollable viewport; the last item can
+     * still be brought above it, and none of its five actions can be lost.
+     * All bodies are synthetic; every costly/destructive dialog is cancelled. */
+    @Test fun v1260ArchiveFloatingSelection() = withMemory(isolate = true) { scenario, _ ->
+        val koin = GlobalContext.get()
+        val repository = koin.get<AtomicMemoryRepository>()
+        val store = koin.get<SettingsStore>()
+        val owner = runBlocking { store.awaitLoaded().assistantId.toString() }
+        val suffix = InstrumentationRegistry.getArguments().getString("archiveDockVariant") ?: "normal"
+        val config = InstrumentationRegistry.getInstrumentation().targetContext.resources.configuration
+        check((config.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES)
+        if (suffix == "compact") check(config.screenWidthDp <= 310 && config.fontScale >= 1.5f)
+        else check(config.screenWidthDp >= 340)
+        val fixtureRows = runBlocking {
+            repeat(123) { i ->
+                repository.create(memoryId = owner, statement = "合成多选记忆 ${i + 1}：午后的书页与观察记录，完整保留来源；这条不会发给模型。",
+                    occurredAt = 1_800_000_000_000L + i * 1000L)
+            }
+            val directory = koin.get<MemoryGalaxyRepository>().observe(owner).first()
+            me.rerere.rikkahub.ui.pages.assistant.detail.filterWorkspaceAtoms(
+                repository.observeVisibleAtoms(owner).first(), directory, "drifting", false)
+        }
+        check(fixtureRows.size == 124)
+        fun folder(id: String) = hasTestTag("memory.settings." + id)
+        open(hasTestTag("memory.galaxy.settings"))
+        open(folder("process"))
+        open(folder("atom-hub"))
+        open(folder("organize"))
+        open(hasText("全部 ▾"))
+        open(hasTestTag("memory.atom.filter.drifting"))
+        val firstTag = "memory.atom." + fixtureRows.first().id
+        await(hasTestTag(firstTag))
+        val viewport = compose.onNodeWithTag("memory.atom.viewport", useUnmergedTree = true)
+        val baseline = viewport.assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+        val capsuleTag = "window.actionCapsule.surface"
+        val capsule = compose.onNodeWithTag(capsuleTag, useUnmergedTree = true)
+        val row = compose.onNodeWithTag(firstTag)
+        row.assertIsDisplayed().performTouchInput { longClick() }
+        await(hasText("已选 1"))
+        row.assertIsSelected()
+        compose.onNodeWithTag("memory.atom.action.合并").assertIsNotEnabled()
+        open(hasText("全选") and hasClickAction())
+        await(hasText("已选 124"))
+        await(hasText("取消全选"))
+        compose.onNode(hasTestTag("memory.atom.glassSource"), useUnmergedTree = true).assertExists()
+        frame("archive-dock-" + suffix)
+        val selectedBounds = viewport.fetchSemanticsNode().boundsInWindow
+        val dock = capsule.assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+        check(selectedBounds.height >= baseline.height - 2f && selectedBounds.bottom > dock.bottom) {
+            "Selection shrank the actual viewport instead of overlaying it: ${baseline} -> ${selectedBounds} / ${dock}"
+        }
+        var screenBottom = 0
+        var systemBottom = 0
+        scenario.onActivity { host ->
+            val decor = host.window.decorView
+            screenBottom = decor.height
+            systemBottom = requireNotNull(ViewCompat.getRootWindowInsets(decor))
+                .getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+        }
+        check(systemBottom > 0 && dock.bottom <= screenBottom - systemBottom + 1f) {
+            "Floating dock covers system navigation: ${dock} / ${screenBottom} / ${systemBottom}"
+        }
+        fun contentBehindDock(): Boolean = fixtureRows.take(12).any { atom ->
+            compose.onAllNodes(hasTestTag("memory.atom." + atom.id), useUnmergedTree = true).fetchSemanticsNodes().any { node ->
+                val bounds = node.boundsInWindow
+                bounds.bottom > dock.top + 2f && bounds.top < dock.bottom - 2f &&
+                    bounds.left < dock.right && bounds.right > dock.left
+            }
+        }
+        check(contentBehindDock()) { "No real list row extends behind the glass capsule" }
+        val actionNames = listOf("归属", "归类", "合并", "重要", "删除")
+        actionNames.forEach { name ->
+            compose.onNodeWithTag("memory.atom.action." + name).assertIsEnabled().assertIsDisplayed()
+                .assertContentDescriptionEquals(name)
+        }
+        fun axis() = requireNotNull(viewport.fetchSemanticsNode().config.getOrNull(
+            SemanticsProperties.VerticalScrollAxisRange))
+        val beforeScroll = axis().value()
+        viewport.performTouchInput { swipeUp(startY = height * .63f, endY = height * .27f) }
+        compose.waitForIdle()
+        check(axis().value() > beforeScroll) { "Actual swipe did not scroll the selected list" }
+        val afterSwipe = capsule.fetchSemanticsNode().boundsInWindow
+        check(kotlin.math.abs(dock.top - afterSwipe.top) <= 2f &&
+            kotlin.math.abs(dock.bottom - afterSwipe.bottom) <= 2f) { "Floating dock moved with the list" }
+        compose.onNodeWithText("已选 124").assertExists()
+        frame("archive-dock-scroll-" + suffix)
+        // All actions open their real dialog from the dock. Keep the exact
+        // 124 selected scope; classification has its existing 80/whole option.
+        actionNames.forEach { name ->
+            compose.onNodeWithTag("memory.atom.action." + name).performTouchInput { click() }
+            val scope = compose.onNodeWithTag("memory.atom.action.scope")
+            val expected = if (name == "归类") 80 else 124
+            scope.assertTextEquals(name + " · " + expected + " 颗星")
+            if (name == "归类") {
+                compose.onNodeWithTag("memory.drift.scope." + Int.MAX_VALUE).performClick()
+                scope.assertTextEquals("归类 · 124 颗星")
+                frame("archive-dock-classify-" + suffix)
+            }
+            compose.onNodeWithText("取消").performClick()
+            await(hasText("已选 124"))
+        }
+        // The padding is part of scroll content: each pagination control and
+        // the last of 124 selected rows must clear the floating capsule.
+        fun scrollToEnd() {
+            viewport.performSemanticsAction(SemanticsActions.ScrollBy) { scroll -> scroll(0f, 100_000f) }
+            compose.waitForIdle()
+        }
+        repeat(5) {
+            val more = compose.onNodeWithText("显示更多")
+            if (compose.onAllNodes(hasText("显示更多")).fetchSemanticsNodes().isNotEmpty()) {
+                scrollToEnd()
+                val bounds = more.assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+                check(bounds.bottom <= dock.top + 2f) { "Pagination is trapped under the floating capsule: " + bounds }
+                more.performTouchInput { click() }
+                compose.waitForIdle()
+            }
+        }
+        scrollToEnd()
+        val last = compose.onNodeWithTag("memory.atom." + fixtureRows.last().id)
+        val lastBounds = last.assertIsDisplayed().assertIsSelected().fetchSemanticsNode().boundsInWindow
+        check(lastBounds.bottom <= dock.top + 2f) { "Last actual selected row is trapped below the capsule: " + lastBounds }
+        frame("archive-dock-last-" + suffix)
+
+        // A synthetic ledger-source star is surfaced by the real archive.
+        // Its original permission gate must still disable merge and delete.
+        val ledger = runBlocking {
+            repository.create(memoryId = owner, statement = "合成账本星：有独立来源，不可在档案合并或删除。",
+                sourceKind = AtomicMemoryRepository.MARKDOWN_SOURCE, sourceRef = "synthetic/selection-fixture.md")
+        }
+        await(hasText("全选") and hasClickAction())
+        open(hasText("全选") and hasClickAction())
+        await(hasText("已选 125"))
+        compose.onNodeWithTag("memory.atom.action.合并").assertIsNotEnabled()
+        compose.onNodeWithTag("memory.atom.action.删除").assertIsNotEnabled()
+        compose.onNodeWithTag("memory.atom.action.归类").assertIsEnabled()
+        compose.onNodeWithTag("memory.atom.action.重要").assertIsEnabled()
+        frame("archive-dock-ledger-" + suffix)
+        open(hasContentDescription("取消多选"))
+        await(hasTestTag("memory.atom.select-all"))
+        absent(hasTestTag(capsuleTag))
+        check(runBlocking { repository.getAtom(owner, ledger.id) != null })
+        check(runBlocking { repository.observeVisibleAtoms(owner).first().size } == 126) {
+            "Cancelling action dialogs must not modify any fixture memory"
         }
     }
 

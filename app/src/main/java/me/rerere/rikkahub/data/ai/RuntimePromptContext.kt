@@ -36,7 +36,7 @@ internal fun runtimePromptItems(
             provenance = ContextProvenance("runtime", segment),
             insertionPoint = point,
             messages = listOf(UIMessage.system("<runtime_state>\n$body\n</runtime_state>").copy(isSynthetic = true)),
-        )
+        ).copy(stableRuntimeRoute = split && point == ContextInsertionPoint.BEFORE_RECENT)
     val routeFacts = "provider=$provider\nmodel=$model\ncontext_segment=$segment"
     val id = "runtime:$segment:$modelId"
     if (!split) {

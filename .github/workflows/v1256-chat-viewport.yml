@@ -1,7 +1,7 @@
 name: InfoSET · V1256 actual unified chat viewport (no release)
 on:
   push:
-    branches: [fix/v1256-chat-viewport, fix/tool-efficiency-reliability, fix/1258-viewport-integration, fix/1259-memory-product-integration]
+    branches: [fix/v1256-chat-viewport, fix/tool-efficiency-reliability, fix/1258-viewport-integration, fix/1259-memory-product-integration, fix/1260-memory-delete-integration, fix/1260-chat-tail-recovery]
     paths-ignore: ['.github/workflows/migration-recovery.yml']
 permissions:
   contents: read

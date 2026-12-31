@@ -980,35 +980,23 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
 
     private suspend fun finishLedger(p: ReviewProgress) {
         activity(p, "等待同库任务")
-        if (p.affectedGalaxyIds != null) {
-            val verified = dreams.verifyReviewLedgerSelection(library) {
-                val live = requireNotNull(current())
-                checkAccess()
-                activity(p, "核验原子来源")
-                ledgerSelection(live)
-            }
-            GalaxyReviews.lock.withLock {
-                val live = current() ?: return@withLock
-                checkAccess()
-                checkpoint(live.advanceLedger(p.ledgerCursor, writes = 0, verified = verified))
-            }
-            return
-        }
-        // A legacy in-flight run can finish its already-declared generic batches.
-        var before = emptyMap<String, List<String>>()
-        val result = dreams.afterGalaxyReviewRun(library, owner) {
+        // A legacy snapshot may have a null affected-galaxy catalogue, but
+        // its atom audit pages and ledger IDs are already durable. Reverify
+        // that exact selection, never reinterpret it through the generic
+        // Markdown write tools: those create independent projected atoms
+        // without membership or verified provenance from the audited atom.
+        // The ordinary readyForDecision path still publishes the scoped
+        // canonical ledger (and legacy null scope still means legacy scope).
+        val verified = dreams.verifyReviewLedgerSelection(library) {
             val live = requireNotNull(current())
             checkAccess()
-            activity(p, "正在处理本批")
-            before = membershipIds(galaxies.observeAll(library).first())
+            activity(p, "核验原子来源")
             ledgerSelection(live)
         }
-        val after = membershipIds(galaxies.observeAll(library).first())
-        val affected = result?.changedAtomIds.orEmpty().flatMap { before[it].orEmpty() + after[it].orEmpty() }.toSet()
         GalaxyReviews.lock.withLock {
             val live = current() ?: return@withLock
             checkAccess()
-            checkpoint(live.affectedBy(affected).advanceLedger(p.ledgerCursor, result?.changedPaths?.size ?: 0))
+            checkpoint(live.advanceLedger(p.ledgerCursor, writes = 0, verified = verified))
         }
     }
 
@@ -1292,7 +1280,25 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                     }
                 }
                 for ((id, from, to) in increments) revisions.afterCommit(id, from, to)
-                after
+                // Already queued proposals also refer to this run's own galaxy
+                // revisions. Rebase only the exact committed chain and notes
+                // whose own atoms remain unchanged, never an external CAS gap.
+                // Changed donor/anchor or relation versions remain stale.
+                if (increments.isEmpty()) after else after.copy(notes = after.notes.map { pending ->
+                    if (pending.allIds.any { it in note.allIds }) pending
+                    else {
+                        val exact = pending.allIds.all { id ->
+                            val version = when (id) {
+                                pending.id -> pending.version
+                                pending.merge -> pending.mergeVersion
+                                else -> pending.extraDonors[id]
+                            }
+                            val current = atoms.getAtom(library, id)
+                            current != null && current.updatedAt == version && current.state != MemoryAtomState.TOMBSTONED
+                        }
+                        if (exact) revisions.rebase(pending) else pending
+                    }
+                })
             } catch (e: CancellationException) { throw e }
             catch (_: IllegalStateException) { result.copy(notes = result.notes + note) }
             catch (_: IllegalArgumentException) { result.copy(notes = result.notes + note) }

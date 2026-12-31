@@ -65,7 +65,15 @@ class V85ReviewWorkerLoopbackTest {
     fun interruptedScopedLedgerCanResumeFromItsOwnGalaxyWithoutRepeatingReview() =
         exercise(false, ledgerOnly = true)
 
-    private fun exercise(moveOnly: Boolean, budgetOnly: Boolean = false, bridgeOnly: Boolean = false, ledgerOnly: Boolean = false) = runBlocking {
+    @Test(timeout = 120_000)
+    fun legacyLedgerFinishReusesCanonicalAtomRatherThanReprojectingAReviewedFact() =
+        exercise(false, legacyLedgerOnly = true)
+
+    @Test(timeout = 120_000)
+    fun ownCommittedMoveKeepsUnchangedEarlierPendingNoteButNotExternalRevisionGap() = exercise(false, ownRebaseOnly = true)
+
+    private fun exercise(moveOnly: Boolean, budgetOnly: Boolean = false, bridgeOnly: Boolean = false, ledgerOnly: Boolean = false,
+        legacyLedgerOnly: Boolean = false, ownRebaseOnly: Boolean = false) = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val koin = GlobalContext.get()
         val settings = koin.get<SettingsStore>()
@@ -75,7 +83,7 @@ class V85ReviewWorkerLoopbackTest {
         val db = koin.get<AppDatabase>()
         val merge = koin.get<AtomMergeService>()
         val meter = koin.get<MemoryMeter>()
-        val previousLimits = if (budgetOnly || ledgerOnly) meter.load().limits else null
+        val previousLimits = if (budgetOnly || ledgerOnly || legacyLedgerOnly) meter.load().limits else null
         val conversations = koin.get<ConversationRepository>()
         val previous = settings.awaitLoaded()
         val actor = Assistant(name = "V85 synthetic reviewer", enableMemory = true,
@@ -164,9 +172,63 @@ class V85ReviewWorkerLoopbackTest {
                 waitFor { reopened.read()?.done == true }
                 assertNull(reopened.read()?.scopedLedgerHold)
                 assertEquals(2, server.ledgerCalls.get())
+                assertEquals(0, server.globalLedgerCalls.get())
                 assertEquals("already committed atom review must not be billed twice", 1, server.requests.size)
             }
             if (ledgerOnly) { ledgerOnlyScenario(); return@runBlocking }
+            if (legacyLedgerOnly) {
+                meter.configure { it.copy(enabled = false, paused = false, prices = emptyMap()) }
+                val atom = fixture("阅读时喜欢清楚的章节目录")
+                assertTrue(assignReviewFixture(koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>(),
+                    galaxies, library, actor.id.toString(), atom.id, firstGalaxy.id, "v85-fixture"))
+                val source = galaxies.observeAll(library).first().single { it.id == firstGalaxy.id }
+                val reviews = GalaxyReviews(context, actor.id, library, source.id)
+                session = reviews
+                val files = koin.get<MemoryRepository>()
+                val path = "/topics/legacy-review-synthetic.md"
+                // This is the very native memory_write tool used by the old
+                // legacy model stage, with its old finish_batch flag. No HTTP.
+                val write = me.rerere.rikkahub.data.ai.tools.buildMemoryTools(files, library)
+                    .single { it.name == me.rerere.rikkahub.data.ai.tools.MemoryToolNames.WRITE }
+                write.execute(buildJsonObject {
+                    put("path", path); put("if_version", "new")
+                    put("content", "# 阅读\n- " + atom.statement)
+                    put("finish_batch", true)
+                })
+                val duplicated = atoms.getAtoms(library).filter { it.state != MemoryAtomState.TOMBSTONED && it.id != atom.id }
+                assertEquals(1, duplicated.size)
+                assertEquals(atom.statement, duplicated.single().statement)
+                assertEquals(AtomicMemoryRepository.MARKDOWN_SOURCE, duplicated.single().sourceKind)
+                assertTrue(db.memoryGalaxyDao().getMembershipsForAtom(duplicated.single().id).isEmpty())
+                assertEquals(setOf(firstGalaxy.id), db.memoryGalaxyDao().getMembershipsForAtom(atom.id).map { it.galaxyId }.toSet())
+                // Remove only our synthetic reproduction file before the upgraded path.
+                assertTrue(files.deleteFile(library, path, requireNotNull(files.getFile(library, path)).version) is MemoryWriteResult.Success)
+                val run = UUID.randomUUID().toString()
+                val initial = ReviewProgress(run, source.id, source.revision, listOf(atom.id), 0, 1,
+                    completed = 1, processedCursor = 1, versions = mapOf(atom.id to atom.updatedAt),
+                    ledgerIds = listOf(atom.id), pendingDecision = true, affectedGalaxyIds = null)
+                home.grant(DaddyCapability.MEMORY_WRITE, "GALAXY_REVIEW", run,
+                    expiresAt = System.currentTimeMillis() + 60_000L * 60)
+                reviews.save(initial)
+                reviews.enqueue(initial)
+                waitFor { reviews.read()?.let { it.readyForDecision || it.done } == true }
+                val checked = requireNotNull(reviews.read())
+                assertEquals(1, checked.completed)
+                assertEquals(1, checked.processedStart)
+                assertEquals(1, checked.ledgerCursor)
+                assertEquals(1, checked.ledgerVerifiedCount)
+                assertEquals(0, checked.ledgerWrites)
+                assertTrue(server.requests.isEmpty())
+                // The final canonical publication remains on the normal worker path.
+                waitFor { reviews.read()?.done == true }
+                assertTrue(server.requests.isEmpty())
+                assertEquals(0, server.globalLedgerCalls.get())
+                assertTrue(server.ledgerCalls.get() > 0)
+                val live = atoms.getAtoms(library).filter { it.state != MemoryAtomState.TOMBSTONED }
+                assertEquals(listOf(atom.id), live.map { it.id })
+                assertEquals(setOf(firstGalaxy.id), db.memoryGalaxyDao().getMembershipsForAtom(atom.id).map { it.galaxyId }.toSet())
+                return@runBlocking
+            }
             suspend fun bridgeOnlyScenario() {
                 val a = fixture("使用星图记录月相日期")
                 val b = fixture("查阅星图比较月相变化")
@@ -259,6 +321,56 @@ class V85ReviewWorkerLoopbackTest {
                 assertTrue(meter.load().charges.none { it.task == reviewChargeKey(run) })
             }
             if (budgetOnly) { budgetOnlyScenario(); return@runBlocking }
+            suspend fun ownRebaseScenario() {
+                val waiting = fixture("待核的旧阅读偏好")
+                val external = fixture("外部版本变化的旧阅读偏好")
+                val moving = fixture("移动书架条目这一册")
+                val rows = listOf(waiting, external, moving)
+                for (atom in rows) assertTrue(assignReviewFixture(
+                    koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>(), galaxies, library,
+                    actor.id.toString(), atom.id, firstGalaxy.id, "v85-fixture"))
+                val catalog = galaxies.observeAll(library).first()
+                val source = catalog.single { it.id == firstGalaxy.id }
+                val target = catalog.single { it.id == secondGalaxy.id }
+                val reviews = GalaxyReviews(context, actor.id, library, source.id)
+                session = reviews
+                val edges = atoms.ledgerSourceEdges(library)
+                val membership = membershipIds(catalog)
+                val proofs = reviews.liveSources(rows, edges)
+                val oldNote = ReviewNote(waiting.id, waiting.updatedAt, destination = target.id,
+                    destinationVersion = target.revision, moveFromId = source.id, moveFromRevision = source.revision)
+                val stale = ReviewNote(external.id, external.updatedAt, destination = target.id,
+                    destinationVersion = target.revision - 1, moveFromId = source.id, moveFromRevision = source.revision)
+                val move = ReviewNote(moving.id, moving.updatedAt, destination = target.id,
+                    destinationVersion = target.revision, moveFromId = source.id, moveFromRevision = source.revision)
+                val run = UUID.randomUUID().toString()
+                val initial = ReviewProgress(run, source.id, source.revision, rows.map { it.id }, 0, 3,
+                    completed = 1, processedCursor = 2, notes = listOf(oldNote, stale), prepared = listOf(move),
+                    pendingDecision = true, pauseRequested = true, fullReview = true, wholeLibrary = true,
+                    bridgePlanned = true, pageEnds = listOf(2, 3), versions = rows.associate { it.id to it.updatedAt },
+                    frozenMembers = rows.associate { it.id to membership[it.id].orEmpty().toSet() },
+                    originalStamps = proofs, stamps = rows.associate { it.id to reviewIdentity(it, source.id,
+                        membership[it.id].orEmpty(), edges[it.id].orEmpty()).stamp },
+                    transferCatalog = catalog.associate { it.id to it.name }, affectedGalaxyIds = setOf(source.id, target.id))
+                home.grant(DaddyCapability.MEMORY_WRITE, "GALAXY_REVIEW", run,
+                    expiresAt = System.currentTimeMillis() + 60_000L * 60)
+                reviews.save(initial); reviews.enqueue(initial)
+                waitFor { reviews.read()?.let { it.paused && it.completed == 2 } == true }
+                val after = requireNotNull(reviews.read())
+                assertEquals(1, after.placed)
+                assertEquals(setOf(target.id), db.memoryGalaxyDao().getMembershipsForAtom(moving.id).map { it.galaxyId }.toSet())
+                val liveRows = galaxies.observeAll(library).first().associateBy { it.id }
+                val liveAtoms = atoms.getAtoms(library).associateBy { it.id }
+                val current = after.notes.single { it.id == waiting.id }
+                assertEquals(liveRows.getValue(target.id).revision, current.destinationVersion)
+                assertEquals(liveRows.getValue(source.id).revision, current.moveFromRevision)
+                assertTrue(current.restore(liveAtoms, liveRows) != null)
+                val noRebase = after.notes.single { it.id == external.id }
+                assertEquals(stale.destinationVersion, noRebase.destinationVersion)
+                assertNull(noRebase.restore(liveAtoms, liveRows))
+                assertTrue(server.requests.isEmpty())
+            }
+            if (ownRebaseOnly) { ownRebaseScenario(); return@runBlocking }
             suspend fun moveOnlyScenario() {
                 val emptyDestination = galaxies.create(library, "空目的地丙", "v85-fixture")
                 val untouched = galaxies.create(library, "仍保留丁", "v85-fixture")
@@ -530,6 +642,7 @@ class V85ReviewWorkerLoopbackTest {
         val waiting = ConcurrentLinkedQueue<CountDownLatch>()
         val requests = ConcurrentLinkedQueue<List<String>>()
         val ledgerCalls = java.util.concurrent.atomic.AtomicInteger()
+        val globalLedgerCalls = java.util.concurrent.atomic.AtomicInteger()
         val failFirstLedger = AtomicBoolean(false)
         val gateNext = AtomicBoolean(true)
         @Volatile var failure: Throwable? = null
@@ -572,6 +685,7 @@ class V85ReviewWorkerLoopbackTest {
             val prompt = Json.parseToJsonElement(text).jsonObject
             if ("entries" in prompt) {
                 ledgerCalls.incrementAndGet()
+                if (body.toString().contains("阶段：长期总账本") || body.toString().contains("阶段：当前常驻记忆注入")) globalLedgerCalls.incrementAndGet()
                 if (failFirstLedger.compareAndSet(true, false)) return null // body read; reply lost
                 return completion("""{"keep":[0]}""")
             }

@@ -76,6 +76,36 @@ class WirePrefixTrackerTest {
         assertEquals("NO_PREVIOUS_ENDPOINT", compare(wire(emptySet()), wire(setOf(1))).eligibleBoundary)
     }
 
+    @Test fun explicitToolOutputEndpointsAreComparedWithoutLoggingContents() {
+        val uri="https://api.openai.com/v1/responses"
+        fun wire(extra:Boolean, change:Boolean=false)=buildJsonObject {
+            put("model","gpt-5.6-sol")
+            putJsonObject("prompt_cache_options") { put("mode","explicit"); put("ttl","12h") }
+            putJsonArray("input") {
+                add(buildJsonObject { put("role","user"); put("content","fixture user") })
+                fun pair(id:String, output:String) {
+                    add(buildJsonObject { put("type","function_call"); put("call_id",id); put("name","fixture"); put("arguments","{}") })
+                    add(buildJsonObject { put("type","function_call_output"); put("call_id",id); putJsonArray("output") {
+                        add(buildJsonObject { put("type","input_text"); put("text",output)
+                            putJsonObject("prompt_cache_breakpoint") { put("mode","explicit"); put("ttl","12h") }
+                        })
+                    } })
+                }
+                pair("first",if(change) "changed" else "fixture output")
+                if(extra) pair("second","new output")
+            }
+        }
+        fun comparison(change:Boolean):WirePrefixEvidence {
+            val t=WirePrefixTracker()
+            observe(t,"tool-cache",wire(false),current,uri)
+            return observe(t,"tool-cache",wire(true,change),later,uri)
+        }
+        assertEquals("PREVIOUS_ENDPOINT_PRESENT",comparison(false).eligibleBoundary)
+        assertEquals("EXPLICIT_12H_SENT",comparison(false).cacheMode)
+        assertEquals(3,comparison(false).commonInputItems)
+        assertEquals("PREVIOUS_ENDPOINT_ABSENT",comparison(true).eligibleBoundary)
+    }
+
     @Test fun exactServerRemovalIdsAreMatchedAndRepeatedWithoutExportingIds() {
         val uri = "https://api.openai.com/v1/responses"
         val body = buildJsonObject {

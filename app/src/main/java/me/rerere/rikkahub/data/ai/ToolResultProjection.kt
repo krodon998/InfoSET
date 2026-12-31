@@ -12,6 +12,7 @@ import me.rerere.ai.core.isProtectedVaultInvocation
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.PromptCacheDirective
 
 private const val DIRECTORY = "infoset_tool_directory"
 private const val MAX_ANCHORS = 256
@@ -260,9 +261,13 @@ internal fun UIMessage.projectPartnerReads(current: String = "[]"): UIMessage {
                 input["tool_name"] != JsonPrimitive("infoset_shared_state")) return@map part
             input["arguments"] as? JsonObject ?: return@map part
         } else input
-        if (args["action"] != JsonPrimitive("read_partner") || value.text == current) return@map part
+        if (args["action"] != JsonPrimitive("read_partner")) return@map part
+        // The active result is refreshed from current state, not immutable execution
+        // history. Never let a cache marker cross that live reading (even if equal).
+        val directive = if (current != "[]") PromptCacheDirective.NO_BREAKPOINT else value.promptCacheDirective
+        if (value.text == current && value.promptCacheDirective == directive) return@map part
         changed = true
-        part.copy(output = listOf(value.copy(text = current)))
+        part.copy(output = listOf(value.copy(text = current, promptCacheDirective = directive)))
     }
     return if (changed) copy(parts = safe) else this
 }

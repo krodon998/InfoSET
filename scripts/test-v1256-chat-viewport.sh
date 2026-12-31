@@ -20,6 +20,11 @@ collect_diagnostics() {
       timeout 25s adb pull "/sdcard/Download/InfoSET-native-preview/v1256-$shot.png" "$dir/$shot.png" || true
     fi
   done
+  for shot in cold-local-tail reading-before-deliberate-send outgoing-visible-before-first-delta stream-visible-before-terminal terminal-tail-after-return; do
+    if [[ ! -s "$dir/$shot.png" ]] && timeout 25s adb shell test -s "/sdcard/Download/InfoSET-native-preview/v1260-$shot.png"; then
+      timeout 25s adb pull "/sdcard/Download/InfoSET-native-preview/v1260-$shot.png" "$dir/$shot.png" || true
+    fi
+  done
 }
 trap collect_diagnostics EXIT
 printf '%s\n' "${GITHUB_SHA:?}" > "$dir/source-head.txt"
@@ -84,10 +89,15 @@ run_test() {
 suite=me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest
 run_test settings-recreate "$suite#returningFromMemorySettingsAndRecreatingKeepsNarrationViewport" 1
 run_test long-unified-stream "$suite#longUnifiedTimelineKeepsLatestOrExactReadingKeyAcrossStreamingAndRoomRefresh" 1
+run_test deliberate-send-visible "$suite#coldLongHistoryAndDeliberateSendExposeUserAndLiveDeltaBeforeTerminal" 1
 run_test resume "$suite#resumeKeepsTheTailOrTheMessageBeingRead,$suite#switchingBetweenNarrationAndMemoryKeepsTheTailAndReadingAnchor" 2
 run_test pages-search "$suite#readTwoOlderPagesAndOpenAnArchivedQuote,$suite#archiveSearchOpensOlderUnselectedMessage" 2
 for shot in latest-after-stream reading-before-refresh reading-after-refresh return-to-real-latest settings-visit-1-before-back settings-visit-2-before-back settings-visit-3-before-back settings-visit-1-returned-map settings-visit-2-returned-map settings-visit-3-returned-map settings-reading-before-158 settings-reading-after-158 settings-reading-before-94 settings-reading-after-94 settings-recreated-94 history-retry quote-before-jump quote-after-jump archive-initial-tail; do
   adb pull "/sdcard/Download/InfoSET-native-preview/v1256-$shot.png" "$dir/$shot.png"
+  python3 -c 'import struct,sys; p=open(sys.argv[1],"rb").read(); assert p[:8]==bytes.fromhex("89504e470d0a1a0a") and min(struct.unpack(">II",p[16:24]))>=32 and len(p)>500' "$dir/$shot.png"
+done
+for shot in cold-local-tail reading-before-deliberate-send outgoing-visible-before-first-delta stream-visible-before-terminal terminal-tail-after-return; do
+  adb pull "/sdcard/Download/InfoSET-native-preview/v1260-$shot.png" "$dir/$shot.png"
   python3 -c 'import struct,sys; p=open(sys.argv[1],"rb").read(); assert p[:8]==bytes.fromhex("89504e470d0a1a0a") and min(struct.unpack(">II",p[16:24]))>=32 and len(p)>500' "$dir/$shot.png"
 done
 printf '%s\n' "${GITHUB_SHA:?}" > "$dir/source-head.txt"

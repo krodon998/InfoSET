@@ -19,6 +19,10 @@ import me.rerere.rikkahub.data.model.MemoryAtom
 
 internal data class PendingMemoryDeletion(val receipt: String, val historySaved: Boolean)
 
+private inline fun pendingDeleteCheck(value: Boolean, reason: () -> String) {
+    if (!value) throw ReviewHistoryUndoUnavailable(reason())
+}
+
 /** A direct user edit, not acceptance of the model's proposal. No worker or grant is created. */
 internal suspend fun GalaxyReviews.deletePendingMemory(
     context: Context, displayed: ReviewProgress, note: ReviewNote, selected: MemoryAtom, expectedHomes: Set<String>,
@@ -29,34 +33,36 @@ internal suspend fun GalaxyReviews.deletePendingMemory(
     withContext(NonCancellable) {
         val receipt = db.withTransaction {
             val live = requireNotNull(read())
-            check(live == displayed && note in live.notes &&
-                allowsLocalPendingAction(live, note.allIds.toSet()))
+            pendingDeleteCheck(live.run == displayed.run && note in displayed.notes && note in live.notes) { "这条建议已变化，请重新选择。" }
+            pendingDeleteCheck(allowsLocalPendingAction(live, note.allIds.toSet())) { "这条记忆与尚未核对的批次有关，请先核对该批。" }
             check(selected.id in note.allIds)
             val version = when (selected.id) {
                 note.id -> note.version
                 note.merge -> note.mergeVersion
                 else -> note.extraDonors[selected.id]
             }
-            check(version == selected.updatedAt)
+            pendingDeleteCheck(version == selected.updatedAt) { "记忆版本已变化，请重新选择。" }
             val current = settings.awaitLoaded()
             val owner = requireNotNull(current.getAssistantById(actor))
             check(owner.enableMemory && !owner.isSecretary && owner.memoryId == library)
             val fresh = requireNotNull(atoms.getAtom(library, selected.id))
-            check(fresh.updatedAt == selected.updatedAt && fresh.reviewable() && !fresh.pinned &&
-                fresh.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE)
+            pendingDeleteCheck(fresh.updatedAt == selected.updatedAt && fresh.reviewable() && !fresh.pinned &&
+                fresh.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE) { "这条记忆已变化或受保护，未删除。" }
             val excluded = current.assistants.filter { it.memoryId == library }.flatMap {
                 archive.observeBranchMetadata(it.id).first().mapNotNull { row -> row.join?.archiveId?.toString() }
             }.toSet()
             val guard = RecallIntent("", excluded)
-            check(fresh.id !in atoms.recallScopes(library) && fresh.id !in atoms.excludedSources(library, guard) &&
-                !guard.maintenanceRestricted(fresh) && !guard.personal(fresh))
+            pendingDeleteCheck(fresh.id !in atoms.recallScopes(library) && fresh.id !in atoms.excludedSources(library, guard) &&
+                !guard.maintenanceRestricted(fresh) && !guard.personal(fresh)) { "这条记忆或原话的授权范围不允许在此删除。" }
             val galaxies = db.memoryGalaxyDao().getGalaxies(library).associateBy { it.id }
             val homes = service.memberships(library, fresh.id).map { it.galaxyId }
-            check(homes.toSet() == expectedHomes && live.ownsReviewMember(fresh.id, homes) && galaxies[source]?.let {
+            pendingDeleteCheck(homes.toSet() == expectedHomes && live.ownsReviewMember(fresh.id, homes) && galaxies[source]?.let {
                 it.status == "ACTIVE" && it.lockLevel != "FIXED"
-            } == true && homes.all { id -> galaxies[id]?.let { it.status == "ACTIVE" && it.lockLevel != "FIXED" } == true })
-            if (live.fullReview) check(note.id in authorizedFullReviewCandidates(
-                this@deletePendingMemory, live, library, actor, settings, db, atoms, archive, setOf(note.id)).noteIds)
+            } == true && homes.all { id -> galaxies[id]?.let { it.status == "ACTIVE" && it.lockLevel != "FIXED" } == true }) { "星系归属已变化或受保护，请重新核对。" }
+            // A native user delete does not execute the model's rewrite/move/merge.
+            // Only the confirmed atom and its currently authorized originals are relevant;
+            // stale destination revisions and other donor proposals cannot authorize or block it.
+            // The native recycle transaction below verifies every selected source and owner.
             val affected = setOf(fresh.id)
             // Every current review sharing the physical library must release this exact stale atom.
             // Never touch a running overlapping report or mark its rejected proposal as retained.
@@ -70,10 +76,11 @@ internal suspend fun GalaxyReviews.deletePendingMemory(
                 val report = session.read() ?: return@mapNotNull null
                 if (report.historyOverlap(affected).isEmpty()) null else session to report
             }
-            check(touched.any { it.first.name == name } && touched.all { (session, report) -> session.allowsLocalPendingAction(report, affected, completedOnly = false) })
-            val result = editor.delete(library, fresh.id, fresh.updatedAt, owner = actor.toString())
-            check(result is MemoryAtomEditResult.Success)
-            val receipt = result.operationId
+            pendingDeleteCheck(touched.any { it.first.name == name } && touched.all { (session, report) -> session.allowsLocalPendingAction(report, affected, completedOnly = false) }) { "另一轮整理仍在处理这条记忆，请先暂停并核对关联批次。" }
+            val result = try { editor.delete(library, fresh.id, fresh.updatedAt, owner = actor.toString()) }
+            catch (e: IllegalArgumentException) { throw ReviewHistoryUndoUnavailable("原话或拥有者无法核对，未删除记忆；已完成的批次保留。") }
+            pendingDeleteCheck(result is MemoryAtomEditResult.Success) { "原子版本已变化，未删除。" }
+            val receipt = (result as MemoryAtomEditResult.Success).operationId
             // The native recycle receipt is the sole undo path; do not manufacture a second
             // batch receipt. Persist a conservative invalidation before the outer Room commit.
             for ((session, report) in touched) {

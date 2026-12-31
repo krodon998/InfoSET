@@ -54,6 +54,10 @@ internal class ReadingPosition(
     var latestIntent by mutableStateOf(0L)
         private set
     fun requestLatest() {
+        // An explicit new send / latest command supersedes any older
+        // accessibility or gesture intent still awaiting a measured frame.
+        pendingReaderScrolls = 0
+        recordedIntentVersion = scrollIntentVersion
         record(null, null, 0)
         latestIntent++
         motionGeneration++
@@ -201,10 +205,12 @@ internal fun ReadingPosition.evidence(state: LazyListState): String {
 /** A loaded page's footer is not the latest message unless Paging has reached
  * the chronological end of the archive. Empty/refreshing/failed pages never prove it. */
 internal fun LazyPagingItems<MessageNode>?.hasNewestPage(): Boolean =
-    this == null || (loadState.append as? LoadState.NotLoading)?.endOfPaginationReached == true
+    this == null || (loadState.refresh is LoadState.NotLoading &&
+        (loadState.append as? LoadState.NotLoading)?.endOfPaginationReached == true)
 
 internal const val TimelineBottomKey = "ScrollBottomKey"
 internal const val TimelinePageBoundaryKey = "TimelinePageBoundaryKey"
+internal const val TimelineProvisionalTailKey = "TimelineProvisionalTailKey"
 
 internal fun timelinePosition(historySize: Int, historyIndex: Int, tailIndex: Int, itemCount: Int): Int = when {
     historyIndex >= 0 -> historyIndex
@@ -296,13 +302,17 @@ internal fun RestoreChatViewport(
         }
         // Start during the incoming route transition, before RESUMED reveals a stale first page.
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            var intentionalDrag by mutableStateOf(state.isScrollInProgress || memory.hasReaderIntent())
-            var readerMotionSinceRecord = state.isScrollInProgress || memory.hasReaderIntent()
-            fun readerMoved() = intentionalDrag || memory.hasReaderIntent() || state.isScrollInProgress
+            // Compose reports programmatic follow, IME and repair scrolls as
+            // isScrollInProgress too. Only a real reader interaction may turn a
+            // default latest opening into a remembered older-page anchor.
+            var intentionalDrag by mutableStateOf(memory.hasReaderIntent())
+            var readerMotionSinceRecord = memory.hasReaderIntent()
+            fun readerMoved() = intentionalDrag || memory.hasReaderIntent()
             // A complete swipe can start and end between Room's refresh and its first layout.
             val watchDrag = launch(start = CoroutineStart.UNDISPATCHED) {
                 state.interactionSource.interactions.collect {
-                    if (it is DragInteraction.Start) {
+                    if (it is DragInteraction.Start &&
+                        (archive == null || archive.hasNewestPage() || !memory.preferLatestRefresh)) {
                         memory.markReading()
                         intentionalDrag = true
                         readerMotionSinceRecord = true
@@ -316,7 +326,14 @@ internal fun RestoreChatViewport(
             snapshotFlow {
                 val rows = archive?.itemCount ?: nodes.size
                 val ready = archive == null || archive.loadState.refresh is LoadState.NotLoading
-                ready && (rows > 0 || nodes.isNotEmpty()) &&
+                val newest = archive.hasNewestPage()
+                memory.motionGeneration
+                if (ready && archive != null && memory.preferLatestRefresh && !newest) {
+                    // The provisional current window may be much smaller than
+                    // the old Paging snapshot. Don't wait for those hidden old
+                    // rows to measure before requesting the actual newest page.
+                    rows > 0 && initialKey != Int.MAX_VALUE
+                } else ready && (rows > 0 || nodes.isNotEmpty() || newest) &&
                     state.layoutInfo.totalItemsCount > rows && state.layoutInfo.visibleItemsInfo.isNotEmpty()
             }.first { it }
             val skipRestore = followJump || readerMoved()
@@ -417,11 +434,21 @@ internal fun RestoreChatViewport(
                 if (!active || !activityState.isAtLeast(Lifecycle.State.RESUMED) ||
                     !entryState.isAtLeast(Lifecycle.State.RESUMED) || waitingForReaderPage
                 ) return@snapshotFlow null
+                memory.motionGeneration
                 if (readerMoved()) intentional = true
-                if (state.isScrollInProgress || memory.hasReaderIntent()) readerMotionSinceRecord = true
+                if (memory.hasReaderIntent()) readerMotionSinceRecord = true
                 if (readerMotionSinceRecord) verifyRestoredAnchor = false
                 if (state.isScrollInProgress || memory.pendingReaderScrolls > 0) return@snapshotFlow null
                 if (archive?.loadState?.refresh is LoadState.Loading) return@snapshotFlow null
+                // The provisional tail is readable, but it is not global paging
+                // evidence. Never replace the user's persisted anchor with the
+                // old numeric index or the temporary footer during that handoff.
+                if (archive != null && memory.preferLatestRefresh && !archive.hasNewestPage()) {
+                    if (!readerMoved() && !readerMotionSinceRecord && initialKey != Int.MAX_VALUE &&
+                        archive.itemCount > 0 && archive.loadState.refresh is LoadState.NotLoading)
+                        return@snapshotFlow ViewportUpdate(null, null, -2)
+                    return@snapshotFlow null
+                }
                 // requestScrollToItem publishes its new anchor before the next layout.
                 // Never overwrite a bottom anchor with that request and the old footer.
                 val view = state.layoutInfo

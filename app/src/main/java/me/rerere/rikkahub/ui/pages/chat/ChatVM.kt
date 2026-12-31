@@ -198,12 +198,16 @@ class ChatVM(
                     )
                 } == true
             } == true
-            if (first == null || sessionReady.value || needsRecovery) {
+            if (first == null || sessionReady.value) {
                 fullConversation()
             } else {
                 val display = first.display.bindConfig(settingsStore.awaitLoaded())
                 settingsStore.selectAssistant(display.assistantId)
+                // The bounded, persisted display is available even when an
+                // interrupted request still needs full-conversation recovery.
+                // Recovery never blocks reading these committed recent rows.
                 window.value = first.copy(display = display)
+                if (needsRecovery) fullConversation()
                 sessionReady.first { it }
                 failedHistoryPage = null
                 window.value = null

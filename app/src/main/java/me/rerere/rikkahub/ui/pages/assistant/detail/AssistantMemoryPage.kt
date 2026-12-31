@@ -2,6 +2,11 @@ package me.rerere.rikkahub.ui.pages.assistant.detail
 
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.rikkahub.ui.pages.chat.WindowFloatingActions
+import android.os.Build
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
+import me.rerere.rikkahub.ui.pages.software.dockPowerLimited
+import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
 import me.rerere.hugeicons.stroke.Delete02
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.rikkahub.ui.components.ui.IntegerValue
@@ -27,6 +32,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
@@ -60,11 +67,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.util.fastForEach
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
@@ -364,6 +373,10 @@ fun AssistantMemoryPage(
     }
 
     val header = remember(vm.memoryId, selectedSection) { ArchiveActions() }
+    val archiveSelection = management && selectedSection == "organize" && header.selectedCount > 0
+    // The same live backdrop and reduced-motion/power fallback used by All Windows.
+    val archiveGlass = if (archiveSelection && Build.VERSION.SDK_INT >= 33 &&
+        !systemReducedMotion() && !dockPowerLimited()) rememberHazeState() else null
     val atomSearch = management && selectedSection == "organize" && header.searchOpen && header.selectedCount == 0
     androidx.activity.compose.BackHandler(enabled = atomSearch) { header.closeSearch() }
     Scaffold(
@@ -417,9 +430,9 @@ fun AssistantMemoryPage(
             }
         },
         bottomBar = {
-            if (management && selectedSection == "organize" && header.selectedCount > 0) {
+            if (archiveSelection) {
                 val controls = header.selectionActions
-                if (controls != null) WindowFloatingActions(backdrop = null, actions = controls)
+                if (controls != null) WindowFloatingActions(backdrop = archiveGlass, actions = controls)
             }
         },
         // The V2 surface paints the current sky / paper all the way through the system bars.
@@ -432,10 +445,20 @@ fun AssistantMemoryPage(
         },
         containerColor = if (management) CustomColors.topBarColors.containerColor else NightPalette.base,
     ) { innerPadding ->
+        val direction = LocalLayoutDirection.current
+        // A floating capsule is an overlay, not a reserved opaque footer.
+        // Like WindowBrowser, consume bottom space at the end of the scrolling
+        // content so even its last row is reachable above the capsule.
+        val bodyPadding = if (archiveSelection) PaddingValues(
+            top = innerPadding.calculateTopPadding(),
+            start = innerPadding.calculateStartPadding(direction),
+            end = innerPadding.calculateEndPadding(direction),
+        ) else innerPadding
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .padding(bodyPadding)
+                .then(if (archiveGlass != null) Modifier.hazeSource(archiveGlass).testTag("memory.atom.glassSource") else Modifier)
         ) {
             if (!management) {
                 Box(Modifier.fillMaxSize().testTag("memory.galaxy.overview")) {
@@ -493,6 +516,7 @@ fun AssistantMemoryPage(
                     onUpdateAssistant = { vm.update(it) },
                     onUpdateSettings = { vm.updateSettings { _ -> it } },
                     focus = initialSection?.substringAfter('/', ""),
+                    scrollBottom = if (archiveSelection) innerPadding.calculateBottomPadding() else 0.dp,
                     group = selectedSection, select = { next ->
                         if (next == null) returnToMap()
                         else navController.navigate(Screen.AssistantMemory(id, true, next)) { launchSingleTop = true }
@@ -723,6 +747,7 @@ private fun MemorySettingsTab(
     onUpdateAssistant: (Assistant) -> Unit,
     onUpdateSettings: (Settings) -> Unit,
     focus: String?, group: String?, select: (String?) -> Unit,
+    scrollBottom: Dp = 0.dp,
     management: @Composable (String) -> Unit,
 ) {
     var showTimeReminderIntervalDialog by remember(assistant.id) { mutableStateOf(false) }
@@ -791,8 +816,10 @@ private fun MemorySettingsTab(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .then(if (group == "organize") Modifier.testTag("memory.atom.viewport") else Modifier)
             .verticalScroll(if (group == null) indexScroll else sectionScroll)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(bottom = scrollBottom),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         val folders = when (group) {
