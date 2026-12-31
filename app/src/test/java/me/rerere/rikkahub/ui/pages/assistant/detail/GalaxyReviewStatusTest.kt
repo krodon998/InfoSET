@@ -138,6 +138,19 @@ class GalaxyReviewStatusTest {
         assertEquals(null, revised.move)
     }
 
+    @Test fun attentionRowsIncludeHiddenSuggestionsAndUnfinishedAtomsOnce() {
+        val p = ReviewProgress("run", "g", 1, listOf("a", "b", "c", "d"), 0, 4,
+            notes = listOf(ReviewNote("a", 1), ReviewNote("b", 1, merge = "c")),
+            outputDeferredIds = setOf("c", "d"), historyInvalidatedIds = setOf("d"),
+            uncertainRoomIds = setOf("c"))
+        assertEquals(mapOf(
+            "b" to "建议已失效",
+            "c" to "建议已失效 · 本轮未完成 · 写入待核",
+            "d" to "本轮未完成 · 旧记录待核",
+        ), reviewAttentionAtoms(p, setOf("a")))
+        assertTrue(reviewAttentionAtoms(null, emptySet()).isEmpty())
+    }
+
     @Test fun progressReadsOnlyPendingBodiesEvenForLargeRunningLedgers() {
         val ids = List(10_000) { "member-$it" }
         val members = ids.toSet()
