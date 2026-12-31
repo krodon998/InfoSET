@@ -1,7 +1,7 @@
 name: InfoSET · V1258 actual pending review layout (no release)
 on:
   push:
-    branches: [fix/1258-review-pending-before, fix/1258-review-pending-layout, fix/1259-review-primary-layout, fix/1259-memory-product-integration, fix/1260-memory-delete-integration]
+    branches: [fix/1258-review-pending-before, fix/1258-review-pending-layout, fix/1259-review-primary-layout, fix/1259-memory-product-integration, fix/1260-memory-delete-integration, fix/review-ui-selection-and-attention]
     paths-ignore: ['.github/workflows/migration-recovery.yml']
 permissions:
   contents: read

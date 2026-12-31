@@ -217,6 +217,37 @@ class GalaxyPendingPrimaryLayoutTest {
             compose.onNodeWithText("取消").performClick()
             assertEquals(progression, shown.read()) // never committed the proposal
 
+            // In-flight work must not disable the human's local selection. The
+            // existing commit gate remains closed until the checkpoint is ready.
+            val active = progression.copy(paused = false, failure = "")
+            shown.save(active)
+            compose.waitUntil(15_000) {
+                compose.onAllNodes(hasTestTag("memory.review.select." + ids[0]) and isEnabled()).fetchSemanticsNodes().isNotEmpty() &&
+                    compose.onAllNodes(hasTestTag("memory.review.submit") and isNotEnabled()).fetchSemanticsNodes().isNotEmpty()
+            }
+            first.performTouchInput { click() }
+            first.assertIsOff()
+            first.performTouchInput { click() }
+            first.assertIsOn()
+            compose.onNodeWithTag("memory.review.submit").assertIsNotEnabled().assertTextContains("1")
+            listNode.performScrollToNode(hasTestTag("memory.review.attention." + ids[3]))
+            compose.waitUntil(15_000) {
+                compose.onAllNodesWithText(messages[3].toText()).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithTag("memory.review.attention." + ids[3]).assertIsDisplayed()
+            listNode.performScrollToNode(hasTestTag("memory.review.attention." + ids[2]))
+            compose.waitUntil(15_000) {
+                compose.onAllNodes(hasText("当前原话不可核验") and hasAnyAncestor(hasTestTag("memory.review.attention." + ids[2]))).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText(messages[2].toText()).assertDoesNotExist()
+            assertEquals(active, shown.read())
+            shown.save(progression)
+            listNode.performScrollToNode(hasTestTag("memory.review.select." + ids[0]))
+            compose.waitUntil(15_000) {
+                compose.onAllNodes(hasTestTag("memory.review.submit") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithTag("memory.review.submit").assertTextContains("1").assertIsEnabled()
+
             // When the original continuation state requires confirmation, the
             // same bottom action must open it. Cancel before a provider call.
             val uncertain = progression.copy(uncertainWork = ReviewUncertainWork.MODEL_DISPATCH)
