@@ -846,6 +846,7 @@ internal fun WindowAction(
     icon: ImageVector,
     enabled: Boolean = true,
     destructive: Boolean = false,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Tooltip(tooltip = { Text(label) }) {
