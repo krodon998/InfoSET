@@ -350,24 +350,6 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
         enqueue(initial)
     }
 
-    /** Explicitly continue only the completed run's deferred decision. No
-     * candidate selection, paid audit page, or historical receipt is recreated. */
-    suspend fun resumeDeferredDecision(shown: ReviewProgress, home: DaddyHomeRepository) = lock.withLock {
-        val old = requireNotNull(read())
-        check(old == shown && old.done && old.globalDecisionDeferred && !old.noModelResult &&
-            old.outputDeferredIds.isEmpty() && old.uncertainRoomIds.isEmpty() &&
-            old.historyInvalidatedIds.isEmpty() && old.nextPassAnchors.isEmpty() &&
-            old.uncertainWork == null && old.scopedLedgerHold == null)
-        val owner = requireNotNull(settingsStore.awaitLoaded().getAssistantById(actor))
-        check(owner.enableMemory && owner.atomizationModelEnabled && !owner.isSecretary && owner.memoryId == library)
-        val next = old.copy(pendingDecision = true, paused = false, pauseRequested = false,
-            failure = "", globalDecisionDeferred = false, bridgePlanned = true, generation = old.generation + 1)
-        home.grant(DaddyCapability.MEMORY_WRITE, "GALAXY_REVIEW", old.run,
-            expiresAt = System.currentTimeMillis() + 86_400_000L)
-        save(next)
-        enqueue(next, replace = true)
-    }
-
     suspend fun pause(run: String, pause: Boolean, home: DaddyHomeRepository) = lock.withLock {
         val old = requireNotNull(read())
         check(old.run == run && !old.done)
