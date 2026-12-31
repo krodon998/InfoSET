@@ -580,8 +580,10 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
     }
 
     /**
-     * 在最后一条真实历史 user 消息（!isSynthetic 且非 tool_result）的最后一个 content block 上插入
-     * cache_control，使断点 C 恰好落在稳定历史前缀末尾，而非动态的 retrieved-evidence / runtime-live 合成块。
+     * 在稳定的真实历史前缀末尾插入 cache_control：
+     * 取倒数第二条「真实」user 消息（role==USER、!isSynthetic、非纯 tool_result）。
+     * !isSynthetic 排除 retrieved-evidence / runtime-live 等动态合成块，它们连同当前轮
+     * user 消息一起落在断点之后；断点 C 因此稳定覆盖 system + 全部历史前缀。
      */
     private fun insertMessagesCacheControl(
         messages: JsonArray,
@@ -589,20 +591,20 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
         promptCacheTtl: ClaudePromptCacheTtl
     ): JsonArray {
         // source 与 messages 共索引（buildMessages 按 uploadable 顺序逐条转换）。
-        // 从后往前找最后一条真实 user 消息：role==USER、!isSynthetic（排除
-        // retrieved-evidence / runtime-live 合成块）、且非纯 tool_result。
-        val targetIndex = source.indices.reversed().firstOrNull { idx ->
+        // 从后往前收集符合条件的真实 user 消息索引，取倒数第二条。
+        val realUserIndices = source.indices.filter { idx ->
             val msg = source[idx]
-            if (msg.role != MessageRole.USER || msg.isSynthetic) return@firstOrNull false
+            if (msg.role != MessageRole.USER || msg.isSynthetic) return@filter false
             val content = messages.getOrNull(idx)?.jsonObject?.get("content")?.jsonArray
             val isToolResult = content?.any {
                 it.jsonObject["type"]?.jsonPrimitive?.contentOrNull == "tool_result"
             } == true
             !isToolResult
-        } ?: -1
+        }
 
-        // 回退：若无真实历史 user 消息（极少边缘场景），不插入断点。
-        if (targetIndex < 0) return messages
+        // 回退：真实历史 user 消息不足两条（首轮对话、纯工具唤醒等边缘场景）时不插断点。
+        if (realUserIndices.size < 2) return messages
+        val targetIndex = realUserIndices[realUserIndices.size - 2]
 
         // 在目标 message 的最后一个 content block 上添加 cache_control
         return JsonArray(messages.mapIndexed { index, msg ->

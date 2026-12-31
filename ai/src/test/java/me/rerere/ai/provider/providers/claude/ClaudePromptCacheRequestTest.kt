@@ -192,17 +192,23 @@ class ClaudePromptCacheRequestTest {
         assertEquals("ephemeral", toolCacheControl["type"]!!.jsonPrimitive.content)
         assertEquals("1h", toolCacheControl["ttl"]!!.jsonPrimitive.content)
 
+        // With two real user messages, breakpoint C on second-to-last real user = "first question"
         val messagesJson = request["messages"]!!.jsonArray
-        val firstUserMessage = messagesJson.first { msg ->
+        val userMessages = messagesJson.filter { msg ->
             msg.jsonObject["role"]?.jsonPrimitive?.content == "user"
-        }.jsonObject
-        val messageCacheControl = firstUserMessage["content"]!!
+        }
+        assertEquals(2, userMessages.size)
+        val firstUserCacheControl = userMessages[0].jsonObject["content"]!!
             .jsonArray
             .last()
             .jsonObject["cache_control"]!!
             .jsonObject
-        assertEquals("ephemeral", messageCacheControl["type"]!!.jsonPrimitive.content)
-        assertEquals("1h", messageCacheControl["ttl"]!!.jsonPrimitive.content)
+        assertEquals("ephemeral", firstUserCacheControl["type"]!!.jsonPrimitive.content)
+        assertEquals("1h", firstUserCacheControl["ttl"]!!.jsonPrimitive.content)
+
+        // Last user message ("second question") should NOT have cache_control
+        val lastContent = userMessages[1].jsonObject["content"]!!.jsonArray
+        assertNull(lastContent.last().jsonObject["cache_control"])
     }
 
     @Test
@@ -271,12 +277,63 @@ class ClaudePromptCacheRequestTest {
         val request = buildRequest(providerSetting, messages, params)
         val msgs = request["messages"]!!.jsonArray
 
-        // Only one user message, so no cache_control on messages
+        // Only one real user message → fewer than two real users → no breakpoint C
         msgs.forEach { msg ->
             val content = msg.jsonObject["content"]?.jsonArray
             content?.forEach { block ->
                 assertNull(block.jsonObject["cache_control"])
             }
         }
+    }
+
+    @Test
+    fun `synthetic evidence and runtime-live blocks must not receive breakpoint C`() {
+        // Simulates the real wire layout: history → evidence (synthetic) → runtime-live (synthetic) → current user.
+        // Breakpoint C must land on the second-to-last real (!isSynthetic) user message, not on any synthetic block.
+        val providerSetting = ProviderSetting.Claude(promptCaching = true)
+        val syntheticEvidence = UIMessage(
+            role = me.rerere.ai.core.MessageRole.USER,
+            parts = listOf(me.rerere.ai.ui.UIMessagePart.Text("evidence block")),
+            isSynthetic = true,
+        )
+        val syntheticRuntime = UIMessage(
+            role = me.rerere.ai.core.MessageRole.USER,
+            parts = listOf(me.rerere.ai.ui.UIMessagePart.Text("runtime hint")),
+            isSynthetic = true,
+        )
+        val messages = listOf(
+            UIMessage.system("system prompt"),
+            UIMessage.user("first real turn"),      // wire idx 0, real
+            UIMessage.assistant("answer"),           // wire idx 1
+            UIMessage.user("second real turn"),      // wire idx 2, real — second-to-last real user
+            UIMessage.assistant("answer 2"),         // wire idx 3
+            syntheticEvidence,                       // wire idx 4, synthetic
+            syntheticRuntime,                        // wire idx 5, synthetic
+            UIMessage.user("current user turn"),     // wire idx 6, real — last real, NOT target
+        )
+        val params = TextGenerationParams(
+            model = Model(modelId = "claude-test", abilities = emptyList()),
+            tools = emptyList()
+        )
+
+        val request = buildRequest(providerSetting, messages, params)
+        val msgs = request["messages"]!!.jsonArray
+        // wire: system stripped → 7 messages, indices 0-6 as above
+
+        // "second real turn" at wire idx 2 must have cache_control
+        val secondRealContent = msgs[2].jsonObject["content"]!!.jsonArray
+        assertNotNull("breakpoint C must be on second-to-last real user", secondRealContent.last().jsonObject["cache_control"])
+
+        // synthetic evidence at wire idx 4 must NOT have cache_control
+        val evidenceContent = msgs[4].jsonObject["content"]!!.jsonArray
+        assertNull("synthetic evidence must not have breakpoint", evidenceContent.last().jsonObject["cache_control"])
+
+        // synthetic runtime-live at wire idx 5 must NOT have cache_control
+        val runtimeContent = msgs[5].jsonObject["content"]!!.jsonArray
+        assertNull("synthetic runtime-live must not have breakpoint", runtimeContent.last().jsonObject["cache_control"])
+
+        // current user at wire idx 6 must NOT have cache_control
+        val currentContent = msgs[6].jsonObject["content"]!!.jsonArray
+        assertNull("current user must not have breakpoint", currentContent.last().jsonObject["cache_control"])
     }
 }
