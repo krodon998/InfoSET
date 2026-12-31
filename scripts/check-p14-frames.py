@@ -19,13 +19,15 @@ TRANSITIONS = [
     names(f"P14-{object_name}-{direction}-", "start mid end")
     for object_name in ("atlas", "specimen") for direction in ("forward", "return")
 ]
-FILTERS = names("P14-filter-", "by-galaxy drifting dormant recent has-proposal history review-galaxies archived-galaxies")
+# The current archive journey deliberately excludes the retired recent/proposal/history
+# controls and captures the important filter. Keep the contract exact for the current UI.
+FILTERS = names("P14-filter-", "by-galaxy drifting dormant review-galaxies archived-galaxies important")
 ARCHIVE = names("P14-archive-", "day night 200 160 hits miss selection")
 DETAIL = names("P14-detail-", "day night markdown long end")
 CONTRACT = {
     "Sky": SKY + STAR + SEARCH + DOSSIER,
     "Continuity": [name for phases in TRANSITIONS for name in phases],
-    "Archive": FILTERS + ARCHIVE + DETAIL + names("P14-", "review review-confirm why why-folded"),
+    "Archive": FILTERS + ARCHIVE + DETAIL + names("P14-", "review why why-folded"),
     "Governance": names("P14-", "ledger change change-facts undo-direct undo-cascade undo-manual "
                         "proposal proposal-error conflict conflict-large conflict-facts"),
     "Phenomena": names("P14-", "nebula-one nebula-info nebula-four nebula-fallback nebula-low "
@@ -35,13 +37,15 @@ CONTRACT = {
 DEVICE = {
     "Sky": names("P9-", "focused-host markdown-atom long-detail edit-screen optimistic-conflict galaxy-card-read-only"),
     "Continuity": names("P8-", "overview current-focus focused atom-detail returned-overview"),
-    "Governance": names("P11-manage-", "open edit lock archived merge split"),
+    # The management journey verifies the former manual lock/merge/split controls are
+    # absent and captures the three remaining open/edit/archive surfaces.
+    "Governance": names("P11-manage-", "open edit archived"),
     "Archive": names("P10-", "archive-multi-membership review-read-only search detail locate"),
 }
 DISTINCT = {
     "Sky": [STAR + DEVICE["Sky"], SKY, SEARCH, DOSSIER],
     "Continuity": TRANSITIONS + [DEVICE["Continuity"][:-1]],
-    "Archive": [FILTERS, ARCHIVE, DETAIL, DEVICE["Archive"], ["P14-review", "P14-review-confirm"], ["P14-why", "P14-why-folded"]],
+    "Archive": [FILTERS, ARCHIVE, DETAIL, DEVICE["Archive"], ["P14-review", "P14-archive-day"], ["P14-why", "P14-why-folded"]],
     "Governance": [CONTRACT["Governance"], DEVICE["Governance"]],
     # A device without working AGSL may draw the same fallback as the explicit no-shader case.
     "Phenomena": [[name for name in CONTRACT["Phenomena"] if name != "P14-nebula-four"]],

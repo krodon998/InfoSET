@@ -2594,7 +2594,7 @@ class ChatTimelineJourneyTest {
             withPrimaryChat(chat) {
                 val bubble = hasText(original.toText())
                 val context = InstrumentationRegistry.getInstrumentation().targetContext
-                val edit = hasText(context.getString(me.rerere.rikkahub.R.string.edit))
+                val edit = hasTestTag("chat.orbit.Edit") and hasClickAction()
                 fun back() = InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(
                     android.view.KeyEvent.KEYCODE_BACK
                 )
@@ -2615,12 +2615,12 @@ class ChatTimelineJourneyTest {
                 back()
                 openMenu()
                 captureJourneyWindow("chat-menu.png")
-                compose.onNode(hasText("回应")).performClick()
+                compose.onNode(hasTestTag("chat.orbit.React") and hasClickAction()).performClick()
                 awaitNode(hasText("💙"))
                 captureJourneyWindow("chat-reactions.png")
                 back()
                 openMenu()
-                compose.onNode(hasText("隐藏 / 删除")).performClick()
+                compose.onNode(hasTestTag("chat.orbit.Remove") and hasClickAction()).performClick()
                 awaitNode(hasText("永久删除"))
                 val hideBounds = compose.onNode(hasText("隐藏")).fetchSemanticsNode().boundsInRoot
                 val deleteBounds = compose.onNode(hasText("永久删除")).fetchSemanticsNode().boundsInRoot

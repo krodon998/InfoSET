@@ -272,7 +272,7 @@ class SoftwareVisualSettingsTest {
                 }
                 openSoftwareSetting(context.getString(R.string.setting_model_routing_title), "models.routing")
                 open(hasText("叙说") and hasClickAction())
-                val save = hasText(context.getString(R.string.setting_model_routing_save))
+                val save = hasContentDescription(context.getString(R.string.setting_model_routing_save)) and hasClickAction()
                 waitFor(save)
                 compose.onNode(save).assertIsDisplayed()
                 val list = hasScrollToIndexAction() and hasAnyAncestor(hasTestTag("routing.candidates"))
