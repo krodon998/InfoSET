@@ -63,6 +63,7 @@ class UniverseAnalysisWorker(
 ) : CoroutineWorker(context, params), KoinComponent {
     private val runner: UniverseAnalysisRunner by inject()
     private val settingsStore: SettingsStore by inject()
+    private val atoms: me.rerere.rikkahub.data.repository.AtomicMemoryRepository by inject()
 
     override suspend fun doWork(): Result = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity { doGuardedWork() }
 
@@ -71,6 +72,17 @@ class UniverseAnalysisWorker(
             val policies = settingsStore.awaitLoaded().memoryUniversePolicies
             var failed = false
             for ((memoryId, policy) in policies.toSortedMap()) {
+                // Tombstone hygiene is independent of autoMode: a tombstone whose every
+                // reference is gone is pure scan cost. Delete it before analysis so the
+                // analyzer never reads rows nothing points at anymore.
+                try {
+                    atoms.purgeUnreferencedTombstones(memoryId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (failure: Throwable) {
+                    Log.w("UniverseAnalysisWorker", "tombstone purge failed for $memoryId", failure)
+                    failed = true
+                }
                 if (policy.autoMode != UniverseAutoMode.SUGGEST) continue
                 try {
                     runner.run(memoryId)
