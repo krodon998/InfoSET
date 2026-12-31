@@ -52,6 +52,31 @@ class TimelineCompassTest {
     }
 
     @Test
+    fun provisionalCurrentWindowIsBoundedAndNeverStitchedAcrossOlderGap() {
+        val older = List(64) { MessageNode.of(UIMessage.user("old $it")) }
+        val current = List(151) { MessageNode.of(UIMessage.user("live $it")) }
+        assertTrue(unifiedTail(older, current, hasNewestPage = false).isEmpty())
+        val interim = provisionalTimelineTail(current)
+        assertEquals(64, interim.size)
+        assertEquals(current.takeLast(64).map { it.id }, interim.map { it.id })
+        assertTrue(interim.none { row -> older.any { it.id == row.id } })
+        assertNotEquals(TimelineBottomKey, TimelineProvisionalTailKey)
+    }
+
+    @Test
+    fun deliberateLatestSupersedesUnacknowledgedEarlierReaderScroll() {
+        val p = ReadingPosition()
+        p.beginReaderScroll()
+        assertTrue(p.hasReaderIntent())
+        p.requestLatest()
+        assertTrue(p.preferLatestRefresh)
+        assertFalse(p.hasReaderIntent())
+        p.endReaderScroll()
+        assertFalse(p.hasReaderIntent())
+        assertNull(p.message)
+    }
+
+    @Test
     fun recreatedHostRetainsTheReadingIdSourceAndOffsetButNotTheIntent() {
         val handle = androidx.lifecycle.SavedStateHandle()
         val chat = Uuid.random()

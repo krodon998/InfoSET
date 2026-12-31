@@ -340,8 +340,16 @@ private fun ChatListNormal(
     val selectedItems = selectionState.selectedItems
     var showExportSheet by remember { mutableStateOf(false) }
 
-    // 自动跟随键盘滚动
-    ImeLazyListAutoScroller(lazyListState = state, canFollowTail = { readingPosition.preferLatestRefresh && archive.hasNewestPage() })
+    // This state can change independently of Paging's current generation.
+    readingPosition.motionGeneration
+    val hasNewestPage = archive.hasNewestPage()
+    val provisionalLatest = archive != null && !hasNewestPage && readingPosition.preferLatestRefresh
+    val canFollowLiveEnd = hasNewestPage || provisionalLatest
+    // The local verified window is usable while the global tail is being
+    // fetched; it does not certify the end of the complete archive.
+    ImeLazyListAutoScroller(lazyListState = state, canFollowTail = {
+        readingPosition.preferLatestRefresh && (archive.hasNewestPage() || provisionalLatest)
+    })
 
     val modelById = remember(settings.providers) {
         settings.providers
@@ -370,9 +378,15 @@ private fun ChatListNormal(
         if (activeCalls.isEmpty() || node !== conversation.messageNodes.lastOrNull()) return null
         return { call, payload -> answer(call, payload, node.currentMessage.id) }
     }
-    val loadedArchiveNodes = archive?.itemSnapshotList?.items.orEmpty()
-    val hasNewestPage = archive.hasNewestPage()
-    val liveUnifiedTail = if (archive == null) emptyList() else unifiedTail(loadedArchiveNodes, conversation.messageNodes, hasNewestPage)
+    // Never stitch a temporary live tail across a nonterminal history gap.
+    // During the newest-page request the bounded current-window projection is
+    // the entire visible list, not an append to a stale older page.
+    val loadedArchiveNodes = if (provisionalLatest) emptyList() else archive?.itemSnapshotList?.items.orEmpty()
+    val liveUnifiedTail = when {
+        archive == null -> emptyList()
+        provisionalLatest -> provisionalTimelineTail(conversation.messageNodes)
+        else -> unifiedTail(loadedArchiveNodes, conversation.messageNodes, hasNewestPage)
+    }
     val branchUi = LocalChatBranchUi.current
     val branchStart = branchUi.slidingFrom
     val split = remember(branchStart, loadedArchiveNodes, liveUnifiedTail, conversation.messageNodes) {
@@ -412,6 +426,15 @@ private fun ChatListNormal(
         // return to the tail. A long reply can fill the viewport within a single list item.
         val dragging by state.interactionSource.collectIsDraggedAsState()
         var readingHistory by remember(conversation.id) { mutableStateOf(restoreHistory) }
+        // The initial list may have measured only its empty provisional footer.
+        // A real local window arriving (or a deliberate latest request) must
+        // immediately expose its own tail without waiting for global SQL paging.
+        LaunchedEffect(state, provisionalLatest, liveUnifiedTail.lastOrNull()?.id, readingPosition.latestIntent) {
+            if (provisionalLatest && readingPosition.preferLatestRefresh &&
+                !dragging && !state.isScrollInProgress && liveUnifiedTail.isNotEmpty()) {
+                state.requestScrollToItem(Int.MAX_VALUE / 2)
+            }
+        }
         // A short new branch lacks the trailing content needed to hold the fork in place.
         // Reserve one viewport during the switch, then retain only the visible gap until
         // the reader takes over or the conversation grows.
@@ -428,26 +451,27 @@ private fun ChatListNormal(
                 forkGap = 0.dp
             }
         }
-        LaunchedEffect(state, dragging, focusMessageId, archive, branchUi.aligning, forkGap, readingPosition.latestIntent) {
+        LaunchedEffect(state, dragging, focusMessageId, archive, branchUi.aligning, forkGap, readingPosition.latestIntent, provisionalLatest) {
             if (dragging || (focusMessageId != null && !readingPosition.preferLatestRefresh) || branchUi.aligning || forkGap > 5.dp) {
                 readingHistory = true
                 return@LaunchedEffect
             }
-            if (readingPosition.preferLatestRefresh && readingPosition.latestIntent > 0) readingHistory = false
+            if (readingPosition.preferLatestRefresh && (readingPosition.latestIntent > 0 || provisionalLatest))
+                readingHistory = false
             snapshotFlow {
                 val layout = state.layoutInfo
-                archive.hasNewestPage() && !state.isScrollInProgress && !state.canScrollForward &&
+                (archive.hasNewestPage() || provisionalLatest) && !state.isScrollInProgress && !state.canScrollForward &&
                     layout.totalItemsCount > 1 &&
-                    layout.visibleItemsInfo.lastOrNull()?.key == ScrollBottomKey &&
-                    (archive == null || archive.loadState.refresh is androidx.paging.LoadState.NotLoading)
+                    layout.visibleItemsInfo.lastOrNull()?.key == (if (provisionalLatest) TimelineProvisionalTailKey else ScrollBottomKey) &&
+                    (provisionalLatest || archive == null || archive.loadState.refresh is androidx.paging.LoadState.NotLoading)
             }.collect { atTail ->
                 if (atTail) readingHistory = false
             }
         }
         val motion = LocalBubbleMotion.current
         val opening = motion != null && motion.opening > 0
-        LaunchedEffect(state, opening, readingHistory, dragging, settings.displaySetting.enableAutoScroll, hasNewestPage) {
-            if (!opening || readingHistory || dragging || !settings.displaySetting.enableAutoScroll || !hasNewestPage) return@LaunchedEffect
+        LaunchedEffect(state, opening, readingHistory, dragging, settings.displaySetting.enableAutoScroll, canFollowLiveEnd) {
+            if (!opening || readingHistory || dragging || !settings.displaySetting.enableAutoScroll || !canFollowLiveEnd) return@LaunchedEffect
             snapshotFlow {
                 val layout = state.layoutInfo
                 val end = layout.visibleItemsInfo.lastOrNull()
@@ -461,7 +485,7 @@ private fun ChatListNormal(
             }
         }
         // 自动滚动到底部
-        if (settings.displaySetting.enableAutoScroll && !readingHistory && !dragging && !opening && hasNewestPage) {
+        if (settings.displaySetting.enableAutoScroll && !readingHistory && !dragging && !opening && canFollowLiveEnd) {
             LaunchedEffect(state) {
                 snapshotFlow { state.layoutInfo.visibleItemsInfo }.collect { visibleItemsInfo ->
                     // println("is bottom = ${visibleItemsInfo.isAtBottom()}, scroll = ${state.isScrollInProgress}, can_scroll = ${state.canScrollForward}, loading = $loading")
@@ -489,9 +513,9 @@ private fun ChatListNormal(
             readingHistory,
             opening,
             dragging,
-            hasNewestPage,
+            canFollowLiveEnd,
         ) {
-            if (!hasNewestPage || !readingPosition.preferLatestRefresh || branchUi.aligning || !settings.displaySetting.enableAutoScroll || !loadingState || readingHistory || opening || dragging ||
+            if (!canFollowLiveEnd || !readingPosition.preferLatestRefresh || branchUi.aligning || !settings.displaySetting.enableAutoScroll || !loadingState || readingHistory || opening || dragging ||
                 state.isScrollInProgress) {
                 return@LaunchedEffect
             }
@@ -576,6 +600,10 @@ private fun ChatListNormal(
                                 if (index == state.layoutInfo.totalItemsCount - 1) {
                                     readingHistory = false
                                     onLatest()
+                                } else if (provisionalLatest) {
+                                    // Local fallback can be read, but numeric positions
+                                    // are not yet the global archive's history anchor.
+                                    scope.launch { state.scrollToItem(index) }
                                 } else {
                                     readingPosition.beginReaderScroll()
                                     readingHistory = true
@@ -589,7 +617,14 @@ private fun ChatListNormal(
                     .topFadingEdge(innerPadding.calculateTopPadding() + 24.dp)
                     .hazeSource(state = hazeState),
             ) {
-                if (archive != null) {
+                if (provisionalLatest && liveUnifiedTail.isEmpty()) {
+                    item(key = "TimelineAwaitingLocalTail") {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+                            me.rerere.rikkahub.ui.floating.HistoryLoader()
+                        }
+                    }
+                }
+                if (archive != null && !provisionalLatest) {
                     val count = minOf(visibleCount, archive.itemCount)
                     items(
                         count = count,
@@ -982,7 +1017,7 @@ private fun ChatListNormal(
                     }
                 }
 
-                if (showLoadingRow && hasNewestPage) {
+                if (showLoadingRow && canFollowLiveEnd) {
                     item(LoadingIndicatorKey) {
                         Row(
                             modifier = if (waitingForText) Modifier.fillMaxWidth().padding(start = 16.dp, top = 6.dp)
@@ -1012,10 +1047,15 @@ private fun ChatListNormal(
                 }
 
                 // 为了能正确滚动到这
-                item(if (hasNewestPage) ScrollBottomKey else TimelinePageBoundaryKey) {
+                item(when {
+                    hasNewestPage -> ScrollBottomKey
+                    provisionalLatest -> TimelineProvisionalTailKey
+                    else -> TimelinePageBoundaryKey
+                }) {
                     Spacer(
                         Modifier
                             .fillMaxWidth()
+                            .then(if (provisionalLatest) Modifier.testTag("chat.timeline.provisional-tail") else Modifier)
                             .then(
                                 if (branchUi.aligning) Modifier.fillParentMaxHeight()
                                 else Modifier.height(maxOf(5.dp, forkGap))
@@ -1093,6 +1133,11 @@ private fun ChatListNormal(
         }
     }
 }
+
+/** Bounded local data while the newest chronological archive page is pending.
+ * It is a replacement projection, never stitched onto an unproven old page. */
+internal fun provisionalTimelineTail(live: List<MessageNode>): List<MessageNode> =
+    live.takeLast(64).filter { !it.currentMessage.isHiddenFromTimeline && !it.currentMessage.isPermanentlyDeleted }
 
 internal fun unifiedTail(history: List<MessageNode>, live: List<MessageNode>, hasNewestPage: Boolean = true): List<MessageNode> {
     // Do not stitch a current window across an unloaded chronological gap.
