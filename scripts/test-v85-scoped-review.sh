@@ -41,7 +41,7 @@ run_test dream-undo-source me.rerere.rikkahub.data.repository.V1252DreamUndoSour
 run_test history-receipts me.rerere.rikkahub.data.repository.V85ReviewHistoryReceiptTest 2
 run_test own-mutation me.rerere.rikkahub.data.repository.V85OwnMutationLedgerTest 1
 run_test disjoint me.rerere.rikkahub.data.repository.V85DisjointGalaxyLoopbackTest 4
-run_test worker me.rerere.rikkahub.data.repository.V85ReviewWorkerLoopbackTest 6
+run_test worker me.rerere.rikkahub.data.repository.V85ReviewWorkerLoopbackTest 7
 run_test cross-plan me.rerere.rikkahub.data.repository.CrossGalaxyDecisionPlannerRoomTest 1
 run_test cross-apply me.rerere.rikkahub.data.repository.V85CrossGalaxyApplyRoomTest 4
 run_test observed-date me.rerere.rikkahub.data.repository.V1252ObservedDateWorkerTest 1
@@ -63,7 +63,7 @@ run_test atom-no-implicit-join me.rerere.rikkahub.data.db.fts.MessageFtsManagerT
 run_test atom-batch-undo me.rerere.rikkahub.data.db.fts.MessageFtsManagerTest#atomizationIsOneAtomicReplayableAndReversibleBatch 1
 run_test atom-dispatch me.rerere.rikkahub.data.repository.AtomDispatchFenceWorkerTest 2
 run_test atom-hidden me.rerere.rikkahub.data.repository.AtomHiddenSegmentWorkerTest 2
-run_test ui me.rerere.rikkahub.ui.software.MemoryUniverseV85ReviewScopeComposeTest 6
+run_test ui me.rerere.rikkahub.ui.software.MemoryUniverseV85ReviewScopeComposeTest 7
 run_test dispositions me.rerere.rikkahub.ui.software.ReviewRetentionAuditComposeTest 1
 run_test drift-originals me.rerere.rikkahub.data.repository.V1252DriftOriginalDisclosureTest 4
 run_test drift me.rerere.rikkahub.data.memory.MemoryUniverseP6Test#p6_backgroundConsolidationCreateAndUpdateWriteMinimalAssistantAudit 1
