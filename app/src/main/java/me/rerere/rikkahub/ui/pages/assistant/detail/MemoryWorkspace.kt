@@ -537,7 +537,8 @@ internal fun AtomWorkspace(header: ArchiveActions, library: String, atoms: List<
             TextButton({ open = true }) { Text((choices.find { it.first == filter }?.second ?: "选择星系") + " ▾",
                 maxLines = 1, overflow = TextOverflow.Ellipsis) }
             DropdownMenu(open, { open = false }) {
-                choices.forEach { (id, name) -> DropdownMenuItem(text = { Text(name) }, onClick = { filter = id; open = false }) }
+                choices.forEach { (id, name) -> DropdownMenuItem(text = { Text(name) },
+                    onClick = { filter = id; open = false }, modifier = Modifier.testTag("memory.atom.filter.$id")) }
             }
         }
 

@@ -238,7 +238,7 @@ class DotPreviewMemoryJourneyTest {
         open(folder("atom-hub"))
         open(folder("organize"))
         open(hasText("全部 ▾"))
-        open(hasText("漂流星") and hasClickAction())
+        open(hasTestTag("memory.atom.filter.drifting"))
         val firstTag = "memory.atom." + fixtureRows.first().id
         await(hasTestTag(firstTag))
         val viewport = compose.onNodeWithTag("memory.atom.viewport", useUnmergedTree = true)
