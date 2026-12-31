@@ -1,0 +1,4 @@
+<resources>
+    <string name="infoset_daybook">日记</string>
+    <string name="infoset_agenda">日历</string>
+</resources>

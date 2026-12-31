@@ -11,8 +11,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -21,23 +21,36 @@ import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowLeft01
 import me.rerere.hugeicons.stroke.ArrowRight01
@@ -46,28 +59,48 @@ import me.rerere.hugeicons.stroke.Database02
 import me.rerere.hugeicons.stroke.Github
 import me.rerere.hugeicons.stroke.Link01
 import me.rerere.rikkahub.Screen
-import me.rerere.rikkahub.data.ai.account.GitHubAccountStatus
 import me.rerere.rikkahub.data.ai.account.AccountLoginStatus
+import me.rerere.rikkahub.data.ai.account.GitHubAccountStatus
+import me.rerere.rikkahub.data.datastore.activityPolicyFor
 import me.rerere.rikkahub.data.db.entity.ActivityJournalEntity
 import me.rerere.rikkahub.data.db.entity.ActorCapabilityGrantEntity
 import me.rerere.rikkahub.data.db.entity.GitHubRepositoryBindingEntity
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.repository.ActivityCategory
 import me.rerere.rikkahub.data.repository.ActivityPeriod
+import me.rerere.rikkahub.data.repository.ActivityRange
+import me.rerere.rikkahub.data.repository.CrossAppOperationRepository
 import me.rerere.rikkahub.data.repository.DaddyCapability
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
+import me.rerere.rikkahub.data.repository.activityRange
+import me.rerere.rikkahub.data.runtime.RuntimeFactStore
+import me.rerere.rikkahub.data.runtime.RuntimeTaskCostSummary
 import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.components.nav.SingleTitleBar
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.pages.software.visual.CapabilityAtlas
+import me.rerere.rikkahub.ui.pages.software.visual.CapabilitySector
+import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
+import me.rerere.rikkahub.ui.pages.software.visual.glassSelection
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.koinInject
 import org.koin.core.parameter.parametersOf
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
+
+private enum class DaddyHomeTab(val label: String) {
+    OVERVIEW("概览"),
+    ACTIVITY("运行"),
+    CONNECTIONS("连接"),
+    PERMISSIONS("权限")
+}
 
 @Composable
 fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
@@ -80,9 +113,54 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
     val workspaces by vm.workspaces.collectAsStateWithLifecycle()
     val previewTitle by vm.previewTitle.collectAsStateWithLifecycle()
     val previewText by vm.previewText.collectAsStateWithLifecycle()
+    val crossAppOperations = koinInject<CrossAppOperationRepository>()
+    val pendingOperations by remember(crossAppOperations) {
+        crossAppOperations.observeWaitingForHumanCount()
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val home = koinInject<DaddyHomeRepository>()
+    val runtimeNow = remember { System.currentTimeMillis() }
+    val runtimeActivities by remember(home, runtimeNow) {
+        home.observeActivities(ActivityRange(runtimeNow - 86_400_000L * 2, runtimeNow + 86_400_000L))
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val runningActivities = runtimeActivities.filter { it.result == "RUNNING" }.sortedByDescending { it.startedAt }
+    val latestFailure = runtimeActivities.filter { it.result == "FAILED" }.maxByOrNull { it.endedAt ?: it.startedAt }
     val githubMcpEnabled by vm.githubMcpEnabled.collectAsStateWithLifecycle()
     val chatGPTProvider by vm.chatGPTProvider.collectAsStateWithLifecycle()
     val providerLoginStatus by vm.providerLoginStatus.collectAsStateWithLifecycle()
+    val appSettings = me.rerere.rikkahub.ui.context.LocalSettings.current
+    val runtimeStore = koinInject<me.rerere.rikkahub.data.runtime.RuntimeExecutionStore>()
+    val runtimeState by runtimeStore.state.collectAsStateWithLifecycle()
+    val activeRuntimeTasks = runtimeState.tasks.filterNot {
+        it.status in setOf(
+            me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.COMPLETED,
+            me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.FAILED,
+            me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.CANCELLED,
+        )
+    }.sortedByDescending { it.updatedAt }
+    val currentRuntimeTask = activeRuntimeTasks.firstOrNull()
+    val currentRuntimeAttempt = currentRuntimeTask?.let { task ->
+        runtimeState.attempts.filter { it.taskId == task.taskId }.maxByOrNull { it.startedAt }
+    }
+    val currentRuntimeProvider = currentRuntimeAttempt?.providerId?.let { providerId ->
+        appSettings.providers.firstOrNull { it.id.toString() == providerId }?.name ?: providerId
+    }
+    val memoryRepository = koinInject<me.rerere.rikkahub.data.repository.AtomicMemoryRepository>()
+    val habitatRoom = koinInject<me.rerere.rikkahub.data.repository.HabitatRoomRepository>()
+    val vaultTargetBound by produceState(initialValue = false, key1 = habitatRoom) {
+        value = runCatching { habitatRoom.vaultSourceRef() != null }.getOrDefault(false)
+    }
+    val memoryId = appSettings.assistantId.toString()
+    val memoryAtoms by remember(memoryRepository, memoryId) {
+        memoryRepository.observeAtoms(memoryId)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val recallTraces by remember(memoryRepository, memoryId) {
+        memoryRepository.observeRecentTraces(memoryId)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val currentAssistant = appSettings.assistants.firstOrNull { it.id == appSettings.assistantId }
+    val autonomousPolicy = appSettings.activityPolicyFor()
+    val latestAutonomousActivity = runtimeActivities.firstOrNull {
+        it.executionSource.contains("AUTONOMOUS", ignoreCase = true)
+    }
     var owner by remember { mutableStateOf("") }
     var repository by remember { mutableStateOf("") }
     var pathPrefix by remember { mutableStateOf("") }
@@ -92,11 +170,38 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
         vm.messages.collect { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
     }
 
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    var selectedTab by rememberSaveable { mutableStateOf(DaddyHomeTab.OVERVIEW) }
+    val listStates = DaddyHomeTab.entries.map { rememberLazyListState() }
+    val scrollBehaviors = DaddyHomeTab.entries.map { TopAppBarDefaults.exitUntilCollapsedScrollBehavior() }
+    val scrollBehavior = scrollBehaviors[selectedTab.ordinal]
+    // One instant and one scope for the chart, identity and the permission switches.
+    val observedAt by produceState(System.currentTimeMillis(), grants) {
+        while (true) {
+            value = System.currentTimeMillis()
+            val expiry = grants.asSequence().filter { it.revokedAt == null }
+                .mapNotNull { it.expiresAt }.filter { it > value }.minOrNull() ?: break
+            delay((expiry - value).coerceAtLeast(1L))
+        }
+    }
+    val sectors = remember(grants, observedAt) { capabilitySnapshot(grants, observedAt) }
+    val globalCount = sectors.count { it.active }
+    val titleAccent = MaterialTheme.colorScheme.primary
+    val heading = buildAnnotatedString {
+        append("星核")
+        withStyle(
+            SpanStyle(
+                color = titleAccent,
+                fontSize = .76.em,
+                fontWeight = FontWeight.Normal,
+                fontFamily = FontFamily.Cursive,
+            ),
+        ) { append(" · Daddy Home") }
+    }
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text("Daddy 回家") },
+            SingleTitleBar(
+                title = { Text(heading, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { BackButton() },
                 scrollBehavior = scrollBehavior,
                 colors = CustomColors.topBarColors,
@@ -104,237 +209,554 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
         },
         containerColor = CustomColors.topBarColors.containerColor,
     ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = innerPadding + PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            item("github-account") {
-                SectionTitle("GitHub 账号")
-                GitHubAccountCard(
-                    status = status,
-                    onLogin = { vm.startLogin(context) },
-                    onCancel = vm::cancelLogin,
-                    onLogout = vm::logout,
-                    onReconnect = { vm.reconnect(context) },
-                )
-                CardGroup(modifier = Modifier.padding(top = 8.dp)) {
-                    switchItem(
-                        checked = githubMcpEnabled,
-                        onCheckedChange = vm::setGitHubMcpEnabled,
-                        headlineContent = { Text("官方 GitHub MCP") },
-                        supportingContent = {
-                            Text("复用上方账号，密钥只在连接时从 Keystore 凭证仓注入")
-                        },
-                    )
+        Column(Modifier.fillMaxSize().padding(innerPadding)) {
+            val preview = remember(selectedTab) { mutableFloatStateOf(Float.NaN) }
+            val lit = preview.floatValue.takeIf { it.isFinite() }?.roundToInt() ?: selectedTab.ordinal
+            PrimaryTabRow(
+                selectedTabIndex = lit,
+                modifier = Modifier.glassSelection(preview, DaddyHomeTab.entries.size) { index ->
+                    selectedTab = DaddyHomeTab.entries[index]
+                }
+            ) {
+                DaddyHomeTab.entries.forEach { tab ->
+                    Tab(selected = selectedTab == tab, onClick = { selectedTab = tab }, text = { Text(tab.label) })
                 }
             }
-
-            item("capabilities") {
-                SectionTitle("Daddy 能力授权")
-                Text(
-                    "每项授权都能单独撤回；授权与撤回会写入审计轨迹。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 8.dp),
-                )
-                CardGroup {
-                    GENERAL_CAPABILITIES.forEach { capability ->
-                        switchItem(
-                            checked = grants.isActive(capability),
-                            onCheckedChange = { vm.setCapability(capability, it) },
-                            headlineContent = { Text(capability.label) },
-                            supportingContent = { Text(capability.description) },
-                        )
-                    }
-                }
-            }
-
-            item("chatgpt-account") {
-                val provider = chatGPTProvider
-                val loginStatus = provider?.let { providerLoginStatus[it.id] }
-                val signedIn = provider?.credential != null
-                SectionTitle("ChatGPT / Codex")
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.extraLarge,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            if (signedIn) provider?.credential?.email ?: "ChatGPT 已连接" else "用 ChatGPT 账号登录",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        Text(
-                            "官方 Responses API · Codex 模型 · 凭证仅存 Keystore no-backup 区",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        when {
-                            signedIn -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = {
-                                    navController.navigate(Screen.SettingProviderDetail(provider!!.id.toString()))
-                                }) { Text("模型与设置") }
-                                TextButton(onClick = vm::logoutChatGPT) { Text("退出") }
+            FadingColumn(
+                modifier = Modifier.fillMaxSize(),
+                state = listStates[selectedTab.ordinal],
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                when (selectedTab) {
+                    DaddyHomeTab.OVERVIEW -> {
+                        item("capability-atlas") {
+                            me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost {
+                                CapabilityAtlas(
+                                    sectors = sectors,
+                                    identity = if (status ==
+                                        GitHubAccountStatus.Disconnected) {
+                                        "未连接"
+                                    } else {
+                                        accountTitle(status)
+                                    },
+                                    auditCount = audit.size,
+                                    codexConnected = chatGPTProvider?.credential != null,
+                                    running = runningActivities.isNotEmpty(),
+                                    onOpenPermissions = { selectedTab = DaddyHomeTab.PERMISSIONS },
+                                    onOpenConnections = { selectedTab = DaddyHomeTab.CONNECTIONS },
+                                )
                             }
+                        }
 
-                            loginStatus == AccountLoginStatus.Authorizing -> OutlinedButton(
-                                onClick = { provider?.let { vm.cancelProviderLogin(it.id) } },
-                            ) { Text("取消登录") }
+                        item("memory-status") {
+                            SectionTitle("记忆")
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.extraLarge,
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                            ) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        (currentAssistant?.name?.ifBlank { "Aire" } ?: "Aire") +
+                                            " · 记忆" + if (currentAssistant?.enableMemory == true) "已开启" else "已关闭",
+                                        style = MaterialTheme.typography.titleMedium,
+                                    )
+                                    Text(
+                                        "记忆 ${memoryAtoms.size} 条 · 近期召回 ${recallTraces.size} 次",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                    OutlinedButton(
+                                        onClick = {
+                                            navController.navigate(
+                                                Screen.AssistantMemory(appSettings.assistantId.toString())
+                                            )
+                                        }
+                                    ) { Text("进入记忆之宇") }
+                                }
+                            }
+                        }
 
-                            else -> Button(onClick = { vm.startChatGPTLogin(context) }) {
-                                Text("登录 ChatGPT")
+                        item("journal-link") {
+                            CardGroup {
+                                item(
+                                    onClick = { navController.switchHabitatRoom(Screen.Habitat) },
+                                    leadingContent = { CardGroupIcon(HugeIcons.Clock01) },
+                                    headlineContent = { Text("去栖所看活动记录") },
+
+                                    trailingContent = { Icon(HugeIcons.ArrowRight01, contentDescription = null) },
+                                )
                             }
                         }
                     }
-                }
-            }
-
-            item("execution-organization") {
-                SectionTitle("执行组织")
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.extraLarge,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("OpenAI Personal API Org", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "组织、Project 与 Pro 赠金计费来源会在这里绑定。当前只保留空字段，尚未读取或保存 API key。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-
-            item("repository-form") {
-                SectionTitle("受控 GitHub 工作区")
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.extraLarge,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        OutlinedTextField(
-                            value = owner,
-                            onValueChange = { owner = it },
-                            label = { Text("Owner") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        OutlinedTextField(
-                            value = repository,
-                            onValueChange = { repository = it },
-                            label = { Text("仓库") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        OutlinedTextField(
-                            value = pathPrefix,
-                            onValueChange = { pathPrefix = it },
-                            label = { Text("限定目录（可空）") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        if (workspaces.isNotEmpty()) {
-                            Text("关联工作区", style = MaterialTheme.typography.labelLarge)
-                            androidx.compose.foundation.layout.FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    DaddyHomeTab.ACTIVITY -> {
+                        item("pending-operations") {
+                            SectionTitle("待处理")
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.extraLarge,
+                                color = MaterialTheme.colorScheme.surfaceContainer,
                             ) {
-                                workspaces.forEach { workspace ->
-                                    FilterChip(
-                                        selected = workspaceId == workspace.id,
-                                        onClick = {
-                                            workspaceId = if (workspaceId == workspace.id) null else workspace.id
+                                Row(
+                                    Modifier.padding(16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            pendingOperations?.let { if (it == 0) "暂无待确认操作" else "待本人确认 · $it" }
+                                                ?: "正在读取…",
+                                            style = MaterialTheme.typography.titleMedium,
+                                        )
+                                        Text(
+                                            "跨应用写入、移动等需要本人决定的操作都在这里审阅。",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Button(onClick = { navController.navigate(Screen.CrossAppOperations) }) {
+                                        Text("审阅")
+                                    }
+                                }
+                            }
+                        }
+
+                        item("runtime-status") {
+                            SectionTitle("Runtime")
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.extraLarge,
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                            ) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    val task = currentRuntimeTask
+                                    if (task == null) {
+                                        Text("当前没有运行或等待恢复的 Runtime task", style = MaterialTheme.typography.titleMedium)
+                                    } else {
+                                        Text(
+                                            task.operation.name + " · " + task.status.name,
+                                            style = MaterialTheme.typography.titleMedium,
+                                        )
+                                        Text("task · " + task.taskId, style = MaterialTheme.typography.labelSmall)
+                                        Text(
+                                            "step · " + task.currentStepKey,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                        currentRuntimeAttempt?.let { attempt ->
+                                            Text(
+                                                "model · " + attempt.modelName +
+                                                    " · provider · " + (currentRuntimeProvider ?: attempt.providerId),
+                                                style = MaterialTheme.typography.bodySmall,
+                                            )
+                                        }
+                                        task.waitingToolName?.let {
+                                            Text("waitingTool · " + it, style = MaterialTheme.typography.bodySmall)
+                                        }
+                                        task.waitingReason?.takeIf { it.isNotBlank() }?.let {
+                                            Text(
+                                                "waiting · " + it.take(220),
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        "running " +
+                                            activeRuntimeTasks.count {
+                                                it.status ==
+                                                    me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.RUNNING
+                                            } +
+                                            " · waitingModel " +
+                                            activeRuntimeTasks.count {
+                                                it.status ==
+                                                    me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.WAITING_MODEL
+                                            } +
+                                            " · waitingTool " +
+                                            activeRuntimeTasks.count {
+                                                it.status ==
+                                                    me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.WAITING_TOOL
+                                            } +
+                                            " · waitingPermission " +
+                                            activeRuntimeTasks.count {
+                                                it.status ==
+                                                    me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.WAITING_PERMISSION
+                                            } +
+                                            " · readyToResume " +
+                                            activeRuntimeTasks.count {
+                                                it.status ==
+                                                    me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.READY_TO_RESUME
+                                            },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(onClick = { navController.navigate(Screen.RecoveryScheduler) }) {
+                                            Text("恢复")
+                                        }
+                                        OutlinedButton(onClick = { navController.navigate(Screen.Stats) }) {
+                                            Text("Usage")
+                                        }
+                                        OutlinedButton(
+                                            onClick = { navController.navigate(Screen.SettingModelRouting) }
+                                        ) {
+                                            Text("模型调度")
+                                        }
+                                        OutlinedButton(onClick = { navController.navigate(Screen.ContextWorkbench) }) {
+                                            Text("上下文工作台")
+                                        }
+                                    }
+                                    TextButton(onClick = { navController.switchHabitatRoom(Screen.Habitat) }) {
+                                        Text("Activity / 栖所")
+                                    }
+                                    currentRuntimeTask?.let { task ->
+                                        TextButton(
+                                            onClick = { navController.navigate(Screen.RuntimeTaskCost(task.taskId)) }
+                                        ) {
+                                            Text("Task Cost Detail")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        item("autonomous") {
+                            SectionTitle("自主活动")
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.extraLarge,
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                            ) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        when {
+                                            !autonomousPolicy.enabled -> "关闭"
+                                            autonomousPolicy.paused -> "已暂停"
+                                            else -> "运行中"
                                         },
-                                        label = { Text(workspace.name) },
+                                        style = MaterialTheme.typography.titleMedium,
+                                    )
+                                    Text(
+                                        "heartbeat · " + autonomousPolicy.heartbeatIntervalMinutes + " 分钟 · 每日上限 " +
+                                            autonomousPolicy.maxActivitiesPerDay,
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                    latestAutonomousActivity?.let {
+                                        Text(
+                                            "最近 · " + it.title + " · " + formatTime(it.startedAt),
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                    }
+                                    OutlinedButton(onClick = { navController.navigate(Screen.AutonomousActivity) }) {
+                                        Text("同一自主活动设置")
+                                    }
+                                    OutlinedButton(onClick = { navController.switchHabitatRoom(Screen.Habitat) }) {
+                                        Text("去栖所看 Activity")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    DaddyHomeTab.CONNECTIONS -> {
+                        item("execution-organization") {
+                            SectionTitle("执行组织")
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.extraLarge,
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                            ) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("已配置的模型提供商", style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        "这里沿用提供商里的 API Key 和模型。点名称可查看或刷新模型，模型调度可选择任务的候选模型。组织和 Project 绑定尚未开放。",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    appSettings.providers.filter {
+                                        it.enabled && it.models.isNotEmpty()
+                                    }.forEach { provider ->
+                                        TextButton(
+                                            onClick = {
+                                                navController.navigate(
+                                                    Screen.SettingProviderDetail(provider.id.toString())
+                                                )
+                                            }
+                                        ) {
+                                            Text(provider.name + " · " + provider.models.size + " 个模型")
+                                        }
+                                    }
+                                    TextButton(
+                                        onClick = { navController.navigate(Screen.SettingProvider) }
+                                    ) { Text("管理提供商") }
+                                    TextButton(
+                                        onClick = { navController.navigate(Screen.SettingModelRouting) }
+                                    ) { Text("模型调度") }
+                                }
+                            }
+                        }
+
+                        item("chatgpt-account") {
+                            val provider = chatGPTProvider
+                            val loginStatus = provider?.let { providerLoginStatus[it.id] }
+                            val signedIn = provider?.credential != null
+                            SectionTitle("ChatGPT / Codex")
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.extraLarge,
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                            ) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(
+                                        if (signedIn) provider?.credential?.email ?: "ChatGPT 已连接" else "用 ChatGPT 账号登录",
+                                        style = MaterialTheme.typography.titleMedium,
+                                    )
+                                    Text(
+                                        "官方 Responses API · Codex 模型 · 凭证仅存 Keystore no-backup 区",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    when {
+                                        signedIn -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Button(onClick = {
+                                                navController.navigate(
+                                                    Screen.SettingProviderDetail(provider!!.id.toString())
+                                                )
+                                            }) { Text("模型与设置") }
+                                            TextButton(onClick = vm::logoutChatGPT) { Text("退出") }
+                                        }
+
+                                        loginStatus == AccountLoginStatus.Authorizing -> OutlinedButton(
+                                            onClick = { provider?.let { vm.cancelProviderLogin(it.id) } },
+                                        ) { Text("取消登录") }
+
+                                        else -> Button(onClick = { vm.startChatGPTLogin(context) }) {
+                                            Text("登录 ChatGPT")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        item("github-account") {
+                            SectionTitle("GitHub 账号")
+                            GitHubAccountCard(
+                                status = status,
+                                onLogin = { vm.startLogin(context) },
+                                onCancel = vm::cancelLogin,
+                                onLogout = vm::logout,
+                                onReconnect = { vm.reconnect(context) },
+                            )
+                            CardGroup(modifier = Modifier.padding(top = 8.dp)) {
+                                switchItem(
+                                    checked = githubMcpEnabled,
+                                    onCheckedChange = vm::setGitHubMcpEnabled,
+                                    headlineContent = { Text("官方 GitHub MCP") },
+                                    supportingContent = {
+                                        Text("复用上方账号，密钥只在连接时从 Keystore 凭证仓注入")
+                                    },
+                                )
+                            }
+                        }
+
+                        item("repository-form") {
+                            SectionTitle("受控 GitHub 工作区")
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.extraLarge,
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    OutlinedTextField(
+                                        value = owner,
+                                        onValueChange = { owner = it },
+                                        label = { Text("Owner") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    OutlinedTextField(
+                                        value = repository,
+                                        onValueChange = { repository = it },
+                                        label = { Text("仓库") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    OutlinedTextField(
+                                        value = pathPrefix,
+                                        onValueChange = { pathPrefix = it },
+                                        label = { Text("限定目录（可空）") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    if (workspaces.isNotEmpty()) {
+                                        Text("关联工作区", style = MaterialTheme.typography.labelLarge)
+                                        androidx.compose.foundation.layout.FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            workspaces.forEach { workspace ->
+                                                FilterChip(
+                                                    selected = workspaceId == workspace.id,
+                                                    onClick = {
+                                                        workspaceId =
+                                                            if (workspaceId == workspace.id) null else workspace.id
+                                                    },
+                                                    label = { Text(workspace.name) },
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Button(
+                                        onClick = {
+                                            vm.addRepository(
+                                                owner,
+                                                repository,
+                                                pathPrefix.takeIf(String::isNotBlank),
+                                                workspaceId,
+                                            )
+                                            repository = ""
+                                            pathPrefix = ""
+                                            workspaceId = null
+                                        },
+                                        enabled = status is GitHubAccountStatus.Connected,
+                                    ) {
+                                        Icon(
+                                            HugeIcons.Link01,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text("加入受控仓库", modifier = Modifier.padding(start = 8.dp))
+                                    }
+                                }
+                            }
+                        }
+
+                        items(bindings, key = { "binding:${it.id}" }) { binding ->
+                            RepositoryBindingCard(binding, grants, workspaces, vm)
+                        }
+
+                        if (previewText != null) {
+                            item("workspace-preview") {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = MaterialTheme.shapes.extraLarge,
+                                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                ) {
+                                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(previewTitle.orEmpty(), style = MaterialTheme.typography.titleSmall)
+                                        Text(
+                                            previewText.orEmpty().take(12_000),
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    DaddyHomeTab.PERMISSIONS -> {
+                        item("capabilities") {
+                            SectionTitle("Daddy 能力授权")
+                            Text(
+                                "全局 $globalCount / ${sectors.size} 项已授权。仓库单独授权在连接中管理。",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 8.dp),
+                            )
+                            CardGroup {
+                                GENERAL_CAPABILITIES.forEach { capability ->
+                                    switchItem(
+                                        checked = sectors[capability.ordinal].active,
+                                        onCheckedChange = { vm.setCapability(capability, it) },
+                                        headlineContent = { Text(capability.label) },
+                                        supportingContent = { Text(capability.description) },
                                     )
                                 }
                             }
                         }
-                        Button(
-                            onClick = {
-                                vm.addRepository(
-                                    owner,
-                                    repository,
-                                    pathPrefix.takeIf(String::isNotBlank),
-                                    workspaceId,
-                                )
-                                repository = ""
-                                pathPrefix = ""
-                                workspaceId = null
-                            },
-                            enabled = status is GitHubAccountStatus.Connected,
-                        ) {
-                            Icon(HugeIcons.Link01, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Text("加入受控仓库", modifier = Modifier.padding(start = 8.dp))
+
+                        item("vault-status") {
+                            SectionTitle("本地私密库")
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.extraLarge,
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                            ) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    TextButton(onClick = { navController.navigate(Screen.SettingModelRouting) }) {
+                                        Text("私库专用模型与连接测试")
+                                    }
+                                    val read = sectors[DaddyCapability.PRIVATE_VAULT_READ.ordinal].active
+                                    val organize = sectors[DaddyCapability.PRIVATE_VAULT_ORGANIZE.ordinal].active
+                                    val append = sectors[DaddyCapability.PRIVATE_VAULT_APPEND.ordinal].active
+                                    Text(
+                                        if (read || organize || append) "受保护能力已授权" else "受保护能力未授权",
+                                        style = MaterialTheme.typography.titleMedium,
+                                    )
+                                    Text(
+                                        "阅读 ${if (read) "开" else "关"} · 整理 ${if (organize) "开" else "关"}" +
+                                            " · 追加 ${if (append) "开" else "关"}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                    Text(
+                                        "本机加密 · 旧库仅供迁入",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                    Text(
+                                        "仅显示存储与授权状态。迁入和加密导出在搬家中心。",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    currentAssistant?.let { actor ->
+                                        CardGroup {
+                                            switchItem(
+                                                checked = grants.isActive(
+                                                    DaddyCapability.PRIVATE_VAULT_APPEND,
+                                                    me.rerere.rikkahub.data.vault.JOURNAL_SCOPE,
+                                                    actor.id.toString(),
+                                                ),
+                                                onCheckedChange = { vm.setJournalConsent(actor.id, it) },
+                                                headlineContent = { Text("始终允许此助手写自己的私密日记") },
+                                                supportingContent = {
+                                                    Text("${actor.name.ifBlank { "Aire" }} · 只允许新增日记，可随时关闭。保存到本机加密私库。")
+                                                },
+                                            )
+                                        }
+                                    }
+                                    OutlinedButton(onClick = { navController.switchHabitatRoom(Screen.Habitat) }) {
+                                        Text("去栖所保险箱")
+                                    }
+                                }
+                            }
                         }
-                    }
-                }
-            }
 
-            items(bindings, key = { "binding:${it.id}" }) { binding ->
-                RepositoryBindingCard(binding, grants, workspaces, vm)
-            }
-
-            if (previewText != null) {
-                item("workspace-preview") {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.extraLarge,
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    ) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(previewTitle.orEmpty(), style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                previewText.orEmpty().take(12_000),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    }
-                }
-            }
-
-            item("journal-link") {
-                CardGroup {
-                    item(
-                        onClick = { navController.navigate(Screen.ActivityJournal) },
-                        leadingContent = { CardGroupIcon(HugeIcons.Clock01) },
-                        headlineContent = { Text("看看 Daddy 做了什么") },
-                        supportingContent = { Text("日／周／月活动、工具、结果与产出") },
-                        trailingContent = { Icon(HugeIcons.ArrowRight01, contentDescription = null) },
-                    )
-                }
-            }
-
-            if (audit.isNotEmpty()) {
-                item("audit-title") { SectionTitle("最近审计") }
-                items(audit.take(20), key = { "audit:${it.id}" }) { event ->
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                    ) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                "${auditActionLabel(event.action)} · ${auditResultLabel(event.result)}",
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                listOfNotNull(
-                                    event.capability?.let(::auditCapabilityLabel),
-                                    event.targetRef,
-                                    event.detail,
-                                ).joinToString(" · "),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(formatTime(event.occurredAt), style = MaterialTheme.typography.labelSmall)
+                        if (audit.isNotEmpty()) {
+                            item("audit-title") { SectionTitle("最近审计") }
+                            items(audit.take(20), key = { "audit:${it.id}" }) { event ->
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = MaterialTheme.shapes.large,
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                ) {
+                                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            "${auditActionLabel(event.action)} · ${auditResultLabel(event.result)}",
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            listOfNotNull(
+                                                "actor=" + event.actorId,
+                                                event.capability?.let(::auditCapabilityLabel),
+                                                "source=" + event.executionSource,
+                                                event.targetRef?.let { "target=" + it },
+                                                event.sourceRef?.let { "ref=" + it },
+                                            ).joinToString(" · "),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Text(formatTime(event.occurredAt), style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -494,6 +916,16 @@ fun ActivityJournalPage(vm: ActivityJournalVM = koinViewModel()) {
     val anchor by vm.anchor.collectAsStateWithLifecycle()
     val activities by vm.activities.collectAsStateWithLifecycle()
     val summary by vm.summary.collectAsStateWithLifecycle()
+    val runtimeFacts = koinInject<RuntimeFactStore>()
+    val runtimeTasks by produceState(
+        initialValue = emptyList<RuntimeTaskCostSummary>(),
+        key1 = period,
+        key2 = anchor,
+    ) {
+        val range = activityRange(period, anchor)
+        value = runtimeFacts.recentTaskCostSummaries(range.fromInclusive, limit = 50)
+            .filter { it.startedAt < range.toExclusive }
+    }
     Scaffold(
         topBar = {
             LargeFlexibleTopAppBar(
@@ -504,7 +936,7 @@ fun ActivityJournalPage(vm: ActivityJournalVM = koinViewModel()) {
         },
         containerColor = CustomColors.topBarColors.containerColor,
     ) { innerPadding ->
-        LazyColumn(
+        FadingColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = innerPadding + PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -542,7 +974,10 @@ fun ActivityJournalPage(vm: ActivityJournalVM = koinViewModel()) {
                     color = MaterialTheme.colorScheme.primaryContainer,
                 ) {
                     Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(formatDuration(summary?.activeDurationMs ?: 0), style = MaterialTheme.typography.headlineMedium)
+                        Text(
+                            formatDuration(summary?.activeDurationMs ?: 0),
+                            style = MaterialTheme.typography.headlineMedium
+                        )
                         Text("有效活动 · ${summary?.activityCount ?: 0} 项")
                         Text(
                             "上一期 ${formatDuration(summary?.previousActiveDurationMs ?: 0)}",
@@ -575,6 +1010,40 @@ fun ActivityJournalPage(vm: ActivityJournalVM = koinViewModel()) {
                     ActivityRow(activity) { navController.navigate(Screen.ActivityDetail(activity.id)) }
                 }
             }
+            if (runtimeTasks.isNotEmpty()) {
+                item("runtimeTaskHeader") {
+                    Text("模型调用任务", style = MaterialTheme.typography.titleMedium)
+                }
+                items(runtimeTasks, key = { "runtime:${it.taskId}" }) { task ->
+                    Surface(
+                        onClick = { navController.navigate(Screen.RuntimeTaskCost(task.taskId)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.large,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                    ) {
+                        Row(
+                            Modifier.padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(task.operation, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "${task.attemptCount} 次模型调用 · " +
+                                        (task.totalUsage?.let { "${it.promptTokens + it.completionTokens} tok" }
+                                            ?: "无 Token 记录"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(HugeIcons.ArrowRight01, contentDescription = null)
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -591,7 +1060,9 @@ private fun ActivityRow(activity: ActivityJournalEntity, onClick: () -> Unit) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(activity.title, fontWeight = FontWeight.SemiBold)
                 Text(
-                    "${activity.categoryLabel} · ${activity.result} · ${formatDuration(activity.activeDurationMs ?: 0)}",
+                    "${activity.categoryLabel} · ${activity.result} · ${formatDuration(
+                        activity.activeDurationMs ?: 0
+                    )}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -606,6 +1077,7 @@ private fun ActivityRow(activity: ActivityJournalEntity, onClick: () -> Unit) {
 fun ActivityDetailPage(activityId: String) {
     val vm: ActivityDetailVM = koinViewModel { parametersOf(activityId) }
     val activity by vm.activity.collectAsStateWithLifecycle()
+    val navController = LocalNavController.current
     Scaffold(
         topBar = {
             LargeFlexibleTopAppBar(
@@ -620,14 +1092,19 @@ fun ActivityDetailPage(activityId: String) {
         if (value == null) {
             Column(Modifier.padding(innerPadding).padding(24.dp)) { Text("活动记录不存在") }
         } else {
-            LazyColumn(
+            FadingColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = innerPadding + PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 item { DetailCard("活动", value.title) }
                 item { DetailCard("类别", value.categoryLabel) }
-                item { DetailCard("时间", "${formatTime(value.startedAt)} — ${value.endedAt?.let(::formatTime) ?: "进行中"}") }
+                item {
+                    DetailCard(
+                        "时间",
+                        "${formatTime(value.startedAt)} — ${value.endedAt?.let(::formatTime) ?: "进行中"}"
+                    )
+                }
                 item { DetailCard("有效时长", formatDuration(value.activeDurationMs ?: 0)) }
                 item { DetailCard("后台等待", formatDuration(value.waitingDurationMs)) }
                 item { DetailCard("执行来源", value.executionSource) }
@@ -639,7 +1116,21 @@ fun ActivityDetailPage(activityId: String) {
                 value.summary?.let { item { DetailCard("摘要", it) } }
                 value.failureReason?.let { item { DetailCard("失败原因", it) } }
                 value.outputRefsJson?.let { item { DetailCard("产出", it) } }
-                value.relatedRef?.let { item { DetailCard("关联", "${value.relatedKind.orEmpty()} · $it") } }
+                value.relatedRef?.let { related ->
+                    item { DetailCard("关联", "${value.relatedKind.orEmpty()} · $related") }
+                    val runtimeTaskId = when {
+                        value.relatedKind.equals("RUNTIME_TASK", ignoreCase = true) -> related.removePrefix("task:")
+                        related.startsWith("task:") -> related.removePrefix("task:")
+                        else -> null
+                    }
+                    runtimeTaskId?.takeIf(String::isNotBlank)?.let { taskId ->
+                        item {
+                            Button(onClick = { navController.navigate(Screen.RuntimeTaskCost(taskId)) }) {
+                                Text("查看任务费用详情")
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -664,12 +1155,21 @@ private fun SectionTitle(text: String) {
     Text(text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 8.dp))
 }
 
+internal fun capabilitySnapshot(grants: List<ActorCapabilityGrantEntity>, now: Long): List<CapabilitySector> =
+    DaddyCapability.entries.map { capability ->
+        CapabilitySector(
+            label = capability.label,
+            active = grants.isActive(capability, now = now),
+            risky = capability == DaddyCapability.GITHUB_DIRECT_MAIN || capability == DaddyCapability.ARCHIVE_PURGE,
+        )
+    }
+
 private fun List<ActorCapabilityGrantEntity>.isActive(
     capability: DaddyCapability,
     scopeType: String = "GLOBAL",
     scopeValue: String = "*",
+    now: Long = System.currentTimeMillis(),
 ): Boolean {
-    val now = System.currentTimeMillis()
     return any {
         it.capability == capability.name && it.scopeType == scopeType && it.scopeValue == scopeValue &&
             it.revokedAt == null && (it.expiresAt == null || it.expiresAt > now)

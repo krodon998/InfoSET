@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.repository
 
+import androidx.room.withTransaction
+import me.rerere.rikkahub.data.db.AppDatabase
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
@@ -40,8 +42,26 @@ class MemoryRepository(
     fun getFilesFlow(assistantId: String): Flow<List<MemoryFile>> =
         memoryDAO.getFilesOfAssistantFlow(assistantId).map { entities -> entities.map { it.toMemoryFile() } }
 
+    internal fun observeLedger(library: String): Flow<MemoryFile?> =
+        memoryDAO.observeFile(library, AIRE_LEDGER_LOCAL).map { it?.toMemoryFile() }
+
     suspend fun getFiles(assistantId: String): List<MemoryFile> =
         memoryDAO.getFilesOfAssistant(assistantId).map { it.toMemoryFile() }
+
+    /** Automatic context excludes segments whose source or recorded version is stale. Preserve valid legacy links. */
+    internal suspend fun getContextFiles(assistantId: String): List<MemoryFile> {
+        val cache = mutableMapOf<String, SegmentSourceVersion?>()
+        return getFiles(assistantId).filter { file ->
+            if (!file.isMemorySegment) return@filter true
+            val atoms = atomicMemoryRepository ?: return@filter false
+            segmentVersionsMatch(me.rerere.rikkahub.data.skills.SkillFrontmatterParser.parse(file.content), allowLegacy = true) { id ->
+                if (id in cache) cache[id] else atoms.segmentSourceVersion(assistantId, id).also { cache[id] = it }
+            }
+        }
+    }
+
+    internal suspend fun segmentPage(library: String, after: String, limit: Int) =
+        memoryDAO.segmentPage(library, after, limit).map { it.toMemoryFile() }
 
     suspend fun getFile(assistantId: String, path: String): MemoryFile? {
         val normalized = MemoryFile.normalizePath(path) ?: return null
@@ -92,7 +112,9 @@ class MemoryRepository(
         assistantId: String,
         path: String,
         ifVersion: String? = null,
-    ): MemoryWriteResult = writeLock.withLock {
+    ): MemoryWriteResult = writeLock.withLock { deleteLocked(assistantId, path, ifVersion) }
+
+    private suspend fun deleteLocked(assistantId: String, path: String, ifVersion: String?): MemoryWriteResult {
         val normalized = MemoryFile.normalizePath(path) ?: return invalidPath(path)
         val current = memoryDAO.getFile(assistantId, normalized)?.toMemoryFile()
         if (current == null || (ifVersion != null && ifVersion != current.version)) {
@@ -100,7 +122,7 @@ class MemoryRepository(
         }
         memoryDAO.deleteFile(assistantId, normalized)
         atomicMemoryRepository?.deleteMarkdownSource(assistantId, normalized)
-        MemoryWriteResult.Success(null)
+        return MemoryWriteResult.Success(null)
     }
 
     suspend fun deleteFilesOfAssistant(assistantId: String) {
@@ -130,6 +152,54 @@ class MemoryRepository(
         allowCreate: Boolean = false,
         edit: (current: String) -> Edit,
     ): MemoryWriteResult = writeLock.withLock {
+        if (MemoryFile.normalizePath(path) == AIRE_LEDGER_LOCAL) {
+            return@withLock MemoryWriteResult.Rejected("长期记忆账本仅从已绑定的 GitHub 原件刷新")
+        }
+        updateLocked(assistantId, path, ifVersion, allowCreate, edit = edit)
+    }
+
+    /** Keep the file mutation, Markdown projection and maintenance receipt in the same transaction.
+     * Acquire the repository writer lock before Room so a competing UI edit cannot invert the lock order. */
+    internal suspend fun <T> editSegmentFile(
+        database: AppDatabase, memoryId: String, path: String, ifVersion: String,
+        content: suspend (MemoryFile?) -> String?,
+        restoredTime: Long? = null,
+        record: suspend (MemoryFile?, MemoryFile?) -> T,
+    ): T = editSegmentFiles(database, memoryId, mapOf(path to ifVersion),
+        restoredTimes = mapOf(path to restoredTime),
+        content = { old -> mapOf(path to content(old[path])) },
+        record = { old, next -> record(old[path], next[path]) },
+    )
+
+    internal suspend fun <T> editSegmentFiles(
+        database: AppDatabase, memoryId: String, versions: Map<String, String>,
+        restoredTimes: Map<String, Long?> = emptyMap(),
+        content: suspend (Map<String, MemoryFile?>) -> Map<String, String?>,
+        record: suspend (Map<String, MemoryFile?>, Map<String, MemoryFile?>) -> T,
+    ): T = writeLock.withLock {
+        database.withTransaction {
+            val old = versions.keys.associateWith { getFile(memoryId, it) }
+            for ((path, expected) in versions) {
+                check((old[path]?.version ?: NEW_FILE_VERSION) == expected) { "Segment version conflict: $path" }
+            }
+            val changes = content(old)
+            check(changes.keys == versions.keys)
+            val next = changes.mapValues { (path, body) ->
+                val version = versions.getValue(path)
+                val result = if (body == null) deleteLocked(memoryId, path, version)
+                    else updateLocked(memoryId, path, version, true, restoredTimes[path]) { Edit.Content(body) }
+                check(result is MemoryWriteResult.Success) { (result as? MemoryWriteResult.Rejected)?.reason ?: "Segment version conflict" }
+                result.file
+            }
+            record(old, next)
+        }
+    }
+
+    private suspend fun updateLocked(
+        assistantId: String, path: String, ifVersion: String?, allowCreate: Boolean,
+        restoredTime: Long? = null,
+        edit: (current: String) -> Edit,
+    ): MemoryWriteResult {
         val normalized = MemoryFile.normalizePath(path) ?: return invalidPath(path)
         val current = memoryDAO.getFile(assistantId, normalized)?.toMemoryFile()
         val versionMatches = when (ifVersion) {
@@ -155,11 +225,11 @@ class MemoryRepository(
             assistantId = assistantId,
             path = normalized,
             content = content,
-            updatedAt = System.currentTimeMillis(),
+            updatedAt = restoredTime ?: System.currentTimeMillis(),
         )
         memoryDAO.upsertFile(entity)
         atomicMemoryRepository?.syncMarkdownFile(assistantId, entity.toMemoryFile())
-        MemoryWriteResult.Success(entity.toMemoryFile())
+        return MemoryWriteResult.Success(entity.toMemoryFile())
     }
 
     private fun invalidPath(path: String) = MemoryWriteResult.Rejected(

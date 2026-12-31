@@ -17,6 +17,41 @@ class SkillsToolsTest {
     val tempFolder = TemporaryFolder()
 
     @Test
+    fun enabledCatalogIsLazyAndRevocationTakesEffectOnAnExistingTool() = runBlocking {
+        val dir = tempFolder.newFolder("sample")
+        val description = "Use for YAML: # on & off"
+        val content = me.rerere.rikkahub.data.skills.SkillValidator.composeDraft(
+            "sample", description, "private body\n[Guide](references/a.md)\n[Outside](../other/note)",
+        )
+        val md = dir.resolve("SKILL.md").apply { writeText(content) }
+        val ref = dir.resolve("references/a.md").apply { parentFile!!.mkdirs(); writeText("private note") }
+        dir.resolve("hidden.md").writeText("undisclosed")
+        tempFolder.newFolder("other").resolve("note").writeText("unrelated")
+        val catalog = listOf(SkillMetadata("sample", description, skillDir = dir))
+        assertTrue(createSkillTools(emptySet(), catalog).isEmpty())
+        assertTrue(createSkillTools(setOf("other"), catalog).isEmpty())
+        var enabled = true
+        val tool = createSkillTools(setOf("sample"), catalog) { enabled }.single()
+        assertEquals("use_skill", tool.name)
+        val prompt = tool.systemPrompt(Model(), emptyList())
+        assertTrue("sample" in prompt && "Use for YAML: # on &amp; off" in prompt && "private" !in prompt)
+        suspend fun read(path: String? = null) = (tool.execute(buildJsonObject {
+            put("name", "sample")
+            if (path != null) put("path", path)
+        }).single() as UIMessagePart.Text).text
+        assertTrue("private body" in read())
+        assertEquals("private note", read("references/a.md"))
+        for (bad in listOf("hidden.md", "../other/note", "references/../hidden.md", ref.absolutePath)) {
+            assertTrue(bad, runCatching { read(bad) }.isFailure)
+        }
+        enabled = false
+        assertTrue(runCatching { read() }.isFailure)
+        enabled = true
+        assertTrue(md.delete())
+        assertTrue(runCatching { read("references/a.md") }.isFailure)
+    }
+
+    @Test
     fun `use_skill reads metadata directory when display name differs`() = runBlocking {
         val skillDir = tempFolder.newFolder("directory-name")
         skillDir.resolve("SKILL.md").writeText(

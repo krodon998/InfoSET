@@ -112,8 +112,11 @@ class WebDavSync(
         includeFiles = WebDavConfig.BackupItem.FILES in config.items,
     )
 
-    suspend fun prepareBackupFile(selection: BackupSelection): File =
-        backupManager.createBackup(selection)
+    suspend fun prepareBackupFile(selection: BackupSelection, progress: (String) -> Unit = {}): File =
+        backupManager.createBackup(selection, progress)
+
+    internal suspend fun prepareMigration(progress: (String) -> Unit) =
+        backupManager.createMigrationPreparation(progress)
 
     private suspend fun restoreFromBackupFile(backupFile: File, config: WebDavConfig) = backupManager.stageRestore(
         archive = backupFile,

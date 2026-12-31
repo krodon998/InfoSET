@@ -27,16 +27,19 @@ import kotlinx.coroutines.runBlocking
 import me.rerere.common.android.appTempFolder
 import me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler
 import me.rerere.rikkahub.data.datastore.SettingsStore
-import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.remote.ModelsDevUpdater
-import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.repository.CrossAppOperationRepository
 import me.rerere.rikkahub.data.repository.RecoveryReconcileReason
 import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
+import me.rerere.rikkahub.data.repository.WorkspaceRepository
+import me.rerere.rikkahub.data.runtime.ModelRoutingEngine
+import me.rerere.rikkahub.data.runtime.RuntimeReconcileCoordinator
+import me.rerere.rikkahub.data.runtime.RuntimeReconcileTrigger
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.sync.BackupManager
 import me.rerere.rikkahub.data.sync.RestoreFailedException
+import me.rerere.rikkahub.data.sync.ToolOutputStartupRetention
 import me.rerere.rikkahub.di.appModule
 import me.rerere.rikkahub.di.dataSourceModule
 import me.rerere.rikkahub.di.repositoryModule
@@ -62,6 +65,10 @@ const val WEB_SERVER_NOTIFICATION_CHANNEL_ID = "web_server"
 const val MEDIA_CREATION_NOTIFICATION_CHANNEL_ID = "media_creation"
 const val MEMORY_DREAM_NOTIFICATION_CHANNEL_ID = "memory_dream"
 const val REMINDER_NOTIFICATION_CHANNEL_ID = "infoset_reminders"
+const val MAILBOX_NOTIFICATION_CHANNEL_ID = "infoset_mailbox"
+const val MOMENT_POST_NOTIFICATION_CHANNEL_ID = "infoset_now_posts"
+const val MOMENT_COMMENT_NOTIFICATION_CHANNEL_ID = "infoset_now_comments"
+const val MOMENT_REACTION_NOTIFICATION_CHANNEL_ID = "infoset_now_reactions"
 
 class RikkaHubApp : Application() {
     override fun onCreate() {
@@ -79,6 +86,13 @@ class RikkaHubApp : Application() {
             Log.e(TAG, "Backup restore rolled back", e)
             Toast.makeText(this, "备份恢复失败，已保留原数据。请重新导入备份。", Toast.LENGTH_LONG).show()
         }
+        // Withdraw stale globally mounted output access before any tools/workers
+        // can read it. Retain only in private, unmounted migration quarantine.
+        val toolOutputStartup = ToolOutputStartupRetention.initialize(filesDir, noBackupFilesDir)
+        if (toolOutputStartup.withdrawalFailed) {
+            Log.w(TAG, "TOOL_OUTPUT_RETENTION_FAILED: isolated new tool output mount selected")
+            Toast.makeText(this, "旧工具结果未能归档，原件已保留。本次使用独立工具目录，请检查存储。", Toast.LENGTH_LONG).show()
+        }
         startKoin {
             androidLogger()
             androidContext(this@RikkaHubApp)
@@ -95,9 +109,6 @@ class RikkaHubApp : Application() {
 
         // delete temp files
         deleteTempFiles()
-
-        // cleanup stale tool output files
-        cleanupToolOutputs()
 
         // cleanup workspace temp dirs (proot + rootfs /tmp)
         cleanupWorkspaceTempDirs()
@@ -120,7 +131,18 @@ class RikkaHubApp : Application() {
         // Resume media generations interrupted by the last process death
         resumeMediaCreations()
         resumeMemoryConsolidation()
+        get<AppScope>().launch(Dispatchers.IO) {
+            me.rerere.rikkahub.service.observeMemorySyncSchedule(this@RikkaHubApp, get())
+        }
+        get<AppScope>().launch(Dispatchers.IO) {
+            me.rerere.rikkahub.data.memory.universe.analyzer.observeUniverseAnalysisSchedule(
+                this@RikkaHubApp,
+                get(),
+            )
+        }
         resumeRecoveryScheduler(restored)
+        resumeRuntime(restored)
+        resumeAireNudgeScheduler()
         resumeCrossAppIncidentRecovery(restored)
 
         // Increment launch count
@@ -156,6 +178,17 @@ class RikkaHubApp : Application() {
     }
 
     private fun resumeRecoveryScheduler(restored: Boolean) {
+        get<AppScope>().launch(Dispatchers.IO) {
+            try { me.rerere.rikkahub.data.repository.DiscountReviewQueue.recover(applicationContext, restored) }
+            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { Log.w(TAG, "Official review recovery unavailable; not resubmitting") }
+        }
+        get<AppScope>().launch(Dispatchers.IO) {
+            try {
+                me.rerere.rikkahub.data.repository.ScheduledLocalActions.loadAndRecover(applicationContext, restored)
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { Log.w(TAG, "Fixed local actions recovery unavailable; no action dispatched") }
+        }
         ProcessLifecycleOwner.get().lifecycle.addObserver(
             LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_START) {
@@ -180,6 +213,46 @@ class RikkaHubApp : Application() {
                 )
             }.onFailure {
                 Log.e(TAG, "resumeRecoveryScheduler failed", it)
+            }
+        }
+    }
+
+    private fun resumeRuntime(restored: Boolean) {
+        get<RuntimeReconcileCoordinator>().start()
+        ProcessLifecycleOwner.get().lifecycle.addObserver(
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_START) {
+                    get<AppScope>().launch(Dispatchers.IO) {
+                        runCatching {
+                            get<ModelRoutingEngine>().reconcile(RuntimeReconcileTrigger.APP_START)
+                        }.onFailure {
+                            Log.e(TAG, "reconcileRuntimeOnForeground failed", it)
+                        }
+                    }
+                }
+            }
+        )
+        get<AppScope>().launch(Dispatchers.IO) {
+            runCatching {
+                val engine = get<ModelRoutingEngine>()
+                engine.reconcile(RuntimeReconcileTrigger.PROCESS_START)
+                if (restored) engine.reconcile(RuntimeReconcileTrigger.RESTORE)
+            }.onFailure {
+                Log.e(TAG, "resumeRuntime failed", it)
+            }
+        }
+    }
+
+    private fun resumeAireNudgeScheduler() {
+        get<AppScope>().launch(Dispatchers.IO) {
+            runCatching {
+                me.rerere.rikkahub.service.observeAireNudgeSchedule(
+                    context = this@RikkaHubApp,
+                    store = get(),
+                    runtime = get(),
+                )
+            }.onFailure {
+                Log.e(TAG, "observeAireNudgeSchedule failed", it)
             }
         }
     }
@@ -235,20 +308,10 @@ class RikkaHubApp : Application() {
         }
     }
 
-    private fun cleanupToolOutputs() {
-        get<AppScope>().launch(Dispatchers.IO) {
-            runCatching {
-                val dir = File(filesDir, FileFolders.TOOL_OUTPUTS)
-                if (dir.exists()) {
-                    dir.deleteRecursively()
-                }
-            }
-        }
-    }
-
     private fun extractBuiltinSkills() {
         get<AppScope>().launch(Dispatchers.IO) {
-            get<SkillManager>().ensureBuiltinSkillsExtracted()
+            get<SettingsStore>().awaitLoaded()
+            get<SkillManager>().pruneOrphanedEnabledSkills()
         }
     }
 
@@ -356,6 +419,35 @@ class RikkaHubApp : Application() {
             .setVibrationEnabled(true)
             .build()
         notificationManager.createNotificationChannel(reminderChannel)
+
+        val mailboxChannel = NotificationChannelCompat
+            .Builder(MAILBOX_NOTIFICATION_CHANNEL_ID, NotificationManagerCompat.IMPORTANCE_HIGH)
+            .setName("InfoSET 信箱")
+            .setVibrationEnabled(true)
+            .build()
+        notificationManager.createNotificationChannel(mailboxChannel)
+
+        notificationManager.createNotificationChannel(
+            NotificationChannelCompat
+                .Builder(MOMENT_POST_NOTIFICATION_CHANNEL_ID, NotificationManagerCompat.IMPORTANCE_DEFAULT)
+                .setName("此刻 · 新动态")
+                .setVibrationEnabled(true)
+                .build()
+        )
+        notificationManager.createNotificationChannel(
+            NotificationChannelCompat
+                .Builder(MOMENT_COMMENT_NOTIFICATION_CHANNEL_ID, NotificationManagerCompat.IMPORTANCE_DEFAULT)
+                .setName("此刻 · 评论与回复")
+                .setVibrationEnabled(true)
+                .build()
+        )
+        notificationManager.createNotificationChannel(
+            NotificationChannelCompat
+                .Builder(MOMENT_REACTION_NOTIFICATION_CHANNEL_ID, NotificationManagerCompat.IMPORTANCE_DEFAULT)
+                .setName("此刻 · Reaction")
+                .setVibrationEnabled(false)
+                .build()
+        )
     }
 
     override fun onTerminate() {

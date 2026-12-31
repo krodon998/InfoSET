@@ -42,6 +42,8 @@ data class OpenAIReasoningMetadata(
     val reasoningId: String? = null,
     @SerialName("encrypted_content")
     val encryptedContent: String? = null,
+    @SerialName("response_origin_scope")
+    val responseOriginScope: String? = null,
 ) : PartMetadata
 
 /**
@@ -80,6 +82,8 @@ data class ServerToolMetadata(
     val result: JsonObject? = null,
     @SerialName("server_tool_result_index")
     val resultIndex: Int? = null,
+    @SerialName("response_origin_scope")
+    val responseOriginScope: String? = null,
 ) : PartMetadata
 
 /**

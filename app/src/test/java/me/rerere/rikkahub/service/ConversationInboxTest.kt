@@ -2,9 +2,9 @@ package me.rerere.rikkahub.service
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
-import me.rerere.ai.ui.UIMessagePart
-import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.ui.UIMessageAnnotation
+import me.rerere.ai.ui.UIMessagePart
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -18,9 +18,172 @@ internal fun ConversationInbox.nextMessage(): QueuedMessage? = (takeNext() as? I
 internal fun ConversationInbox.removeMessage(id: Uuid): QueuedMessage? = remove(id) as QueuedMessage?
 
 class ConversationInboxTest {
+    @Test
+    fun interruptTakesPriorityWithoutDroppingOrReorderingQueuedMessages() {
+        val inbox = ConversationInbox()
+        inbox.enqueue(text("a"))
+        inbox.enqueue(text("b"))
+        inbox.enqueue(text("interrupt"), first = true)
+        assertEquals(listOf("interrupt", "a", "b").map(::text), List(3) { inbox.nextMessage()?.parts })
+        assertNull(inbox.nextMessage())
+    }
+
+    @Test fun consecutiveInterruptsStayFifoBeforeQueuedMessages() {
+        val inbox = ConversationInbox()
+        inbox.enqueue(text("later"))
+        inbox.enqueue(text("one"), first = true)
+        inbox.enqueue(text("two"), first = true)
+        assertEquals(listOf("one", "two", "later").map(::text), List(3) { inbox.nextMessage()?.parts })
+    }
+
+    @Test
+    fun interruptedSubmissionReturnsAsDraftBehindConfirmedInterruptsOnly() {
+        val inbox = ConversationInbox()
+        val image = UIMessagePart.Image("file:///unsent.png")
+        val prior = QueuedMessage(parts = listOf(image), reply = CompletableDeferred())
+        inbox.submit(prior)
+        val sending = requireNotNull(inbox.nextMessage())
+        inbox.enqueue(text("later"))
+        val one = QueuedMessage(parts = text("one"), immediate = true)
+        val two = QueuedMessage(parts = text("two"), immediate = true)
+        inbox.submit(one)
+        inbox.submit(two)
+        inbox.restore(listOf(sending), afterInterrupt = true)
+        inbox.restore(listOf(sending), afterInterrupt = true)
+        assertFalse(inbox.state.value.paused)
+        assertEquals(one, inbox.nextMessage())
+        assertEquals(two, inbox.nextMessage())
+        assertTrue(inbox.state.value.paused)
+        assertNull(inbox.takeNext())
+        inbox.resume()
+        assertNull(inbox.takeNext())
+        inbox.resume(confirmed = true)
+        assertEquals(prior.copy(reply = null), inbox.nextMessage())
+        assertEquals(text("later"), inbox.nextMessage()?.parts)
+        assertNull(inbox.takeNext())
+    }
+
+    @Test
+    fun promotedRowStillLeadsWhenAnInterruptedSubmissionIsRestored() {
+        val inbox = ConversationInbox()
+        val other = QueuedMessage(parts = text("other"))
+        val chosen = QueuedMessage(parts = text("chosen"))
+        inbox.restore(listOf(other, chosen))
+        assertTrue(inbox.promote(chosen.id))
+        inbox.resume()
+        val prior = QueuedMessage(parts = text("previous"), immediate = true)
+        inbox.restore(listOf(prior), afterInterrupt = true)
+        assertEquals(chosen.id, inbox.nextMessage()?.id)
+        assertNull(inbox.takeNext())
+        assertTrue(inbox.state.value.paused)
+        assertEquals(listOf(prior.copy(immediate = false), other), inbox.state.value.messages)
+    }
+
+    @Test
+    fun manualStopOrProcessRecoveryCannotReleaseAnImmediateRow() {
+        for (manualStop in listOf(true, false)) {
+            val inbox = ConversationInbox()
+            inbox.enqueue(text("immediate"), first = true)
+            if (manualStop) inbox.pause()
+            val prior = QueuedMessage(parts = text("prior"))
+            inbox.restore(listOf(prior), afterInterrupt = manualStop)
+            assertEquals(prior, inbox.state.value.messages.first())
+            assertTrue(inbox.state.value.paused)
+            assertNull(inbox.takeNext())
+            inbox.resume()
+            assertNull(inbox.takeNext())
+        }
+    }
+
+    @Test
+    fun cancellationWithoutAnInterruptCannotReleaseQueuedDraftsOrNotices() {
+        val inbox = ConversationInbox()
+        inbox.enqueue(text("later"))
+        inbox.post("event", notice("test"))
+        inbox.restore(listOf(QueuedMessage(parts = text("prior"))), afterInterrupt = true)
+        assertTrue(inbox.state.value.paused)
+        assertNull(inbox.takeNext())
+        assertEquals(listOf("prior", "later").map(::text), inbox.state.value.messages.map { it.parts })
+        assertEquals(1, inbox.state.value.notices.size)
+    }
+
+    @Test fun promotePreservesReplyAndOnlySendsOnce() {
+        val inbox = ConversationInbox()
+        inbox.enqueue(text("first"))
+        inbox.enqueue(text("next"))
+        val target = inbox.state.value.messages.last()
+        assertTrue(inbox.promote(target.id))
+        assertEquals(target.id, inbox.nextMessage()?.id)
+        assertFalse(inbox.promote(target.id))
+        assertEquals(text("first"), inbox.nextMessage()?.parts)
+    }
+
+    @Test
+    fun pausedArrowSendsExactlyTheSelectedRow() {
+        val inbox = ConversationInbox()
+        inbox.enqueue(text("earlier"), first = true)
+        inbox.enqueue(text("selected"))
+        inbox.enqueue(text("later"))
+        inbox.pause()
+        val items = inbox.state.value.messages
+        assertTrue(inbox.promote(items[1].id))
+        inbox.resume()
+        assertFalse(inbox.promote(items[1].id))
+        assertEquals(items[1].id, inbox.nextMessage()?.id)
+        assertTrue(inbox.state.value.paused)
+        inbox.resume()
+        assertNull(inbox.takeNext())
+        assertEquals(listOf("earlier", "later").map(::text), inbox.state.value.messages.map { it.parts })
+        assertTrue(inbox.state.value.messages.none { it.immediate })
+        assertTrue(inbox.promote(items[2].id))
+        inbox.resume()
+        assertEquals(items[2].id, inbox.nextMessage()?.id)
+        assertNull(inbox.takeNext())
+    }
+
+    @Test
+    fun withdrawingAnEditedRecoveredMessageKeepsOtherRowsPaused() {
+        val inbox = ConversationInbox()
+        val first = QueuedMessage(parts = text("one"))
+        val second = QueuedMessage(parts = text("two"))
+        inbox.restore(listOf(first, second))
+        inbox.beginEdit(first.id)
+        assertFalse(inbox.promote(first.id))
+        inbox.finishEdit(first.id, text("changed"))
+        assertEquals(text("changed"), inbox.removeMessage(first.id)?.parts)
+        assertFalse(inbox.promote(first.id))
+        inbox.resume()
+        assertNull(inbox.takeNext())
+        assertEquals(listOf(second), inbox.state.value.messages)
+    }
+
     private fun text(value: String) = listOf(UIMessagePart.Text(value))
 
     private fun notice(name: String) = UIMessagePart.Notice(title = name, text = "<notice>$name</notice>")
+
+    @Test
+    fun `structured questionnaire events survive the input queue with their response policy`() {
+        val inbox = ConversationInbox()
+        val form = me.rerere.ai.ui.createInfoSetQuestionnaire(
+            "Aire",
+            "隐",
+            me.rerere.ai.ui.InfoSetQuestionnaireType.FREE_TEXT,
+            "你想做什么？"
+        )
+        val prompt = me.rerere.ai.ui.infoSetQuestionnaireNotice(form)
+        val answer = me.rerere.ai.ui.infoSetQuestionnaireAnswerNotice(
+            form,
+            me.rerere.ai.ui.createInfoSetQuestionnaireAnswer(form, "隐", freeText = "画画")
+        )
+        inbox.enqueue(listOf(prompt), answer = false)
+        inbox.enqueue(listOf(answer), answer = true)
+        val posted = requireNotNull(inbox.nextMessage())
+        assertEquals(listOf(prompt), posted.parts)
+        assertFalse(posted.answer)
+        val submitted = requireNotNull(inbox.nextMessage())
+        assertEquals(listOf(answer), submitted.parts)
+        assertTrue(submitted.answer)
+    }
 
     @Test
     fun `editing a voice message preserves its reply observer and queue position`() {

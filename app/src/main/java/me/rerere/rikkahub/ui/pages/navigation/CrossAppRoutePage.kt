@@ -33,7 +33,9 @@ import me.rerere.rikkahub.data.repository.NavigationSourceState
 import me.rerere.rikkahub.data.repository.NavigationTarget
 import me.rerere.rikkahub.data.repository.ObjectAvailability
 import me.rerere.rikkahub.data.repository.ObjectRef
+import me.rerere.rikkahub.data.repository.InfoSetObjectTypes
 import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
+import me.rerere.rikkahub.ui.context.isSourceOf
 import me.rerere.rikkahub.data.repository.sourceRef
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.context.LocalNavController
@@ -48,32 +50,40 @@ fun CrossAppRoutePage(
     restoreFromChildOriginId: String?,
     repository: NavigationOriginRepository = koinInject(),
 ) {
-    var record by remember(originId) { mutableStateOf<NavigationOriginRecord?>(null) }
-    var restoredSourceState by remember(restoreFromChildOriginId) {
+    var record by remember(originId, restoreFromChildOriginId) { mutableStateOf<NavigationOriginRecord?>(null) }
+    var restoredSourceState by remember(originId, restoreFromChildOriginId) {
         mutableStateOf<NavigationSourceState?>(null)
     }
-    var error by remember(originId) { mutableStateOf<String?>(null) }
+    var unavailable by remember(originId, restoreFromChildOriginId) { mutableStateOf(false) }
     LaunchedEffect(originId, restoreFromChildOriginId) {
-        runCatching { repository.get(originId, INFOSET_USER_ACTOR_ID) }
-            .onSuccess { record = it }
-            .onFailure { error = it.message ?: "路径无法恢复" }
-        restoredSourceState = runCatching {
-            restoreFromChildOriginId?.let {
-                repository.get(it, INFOSET_USER_ACTOR_ID)?.sourceState
+        try {
+            val current = repository.get(originId, INFOSET_USER_ACTOR_ID)
+            val child = restoreFromChildOriginId?.let { repository.get(it, INFOSET_USER_ACTOR_ID) }
+            if (current == null || (restoreFromChildOriginId != null && (child == null || !current.isSourceOf(child)))) {
+                unavailable = true
+            } else {
+                restoredSourceState = child?.sourceState
+                record = current
             }
-        }.onFailure { error = it.message ?: "来源状态无法恢复" }.getOrNull()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            unavailable = true
+        }
     }
 
     val current = record
     when {
-        error != null -> CrossAppUnavailablePage(error.orEmpty())
+        unavailable -> CrossAppUnavailablePage("来源路径无法恢复")
         current == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator()
         }
         current.destination.route == NavigationRoutes.MAILBOX_LETTER -> {
             val id = current.destination.objectId
-            if (id == null) CrossAppUnavailablePage("目标缺少稳定对象 ID")
-            else MailboxLetterPage(id = id, restoredNavigationState = restoredSourceState)
+            if (id.isNullOrBlank() || current.destination.appId != InfoSetObjectTypes.MAILBOX_APP ||
+                current.destination.objectType != InfoSetObjectTypes.MAILBOX_LETTER) {
+                CrossAppUnavailablePage("目标缺少有效信件引用")
+            } else MailboxLetterPage(id = id, restoredNavigationState = restoredSourceState, referenceOnly = true)
         }
         current.destination.route == NavigationRoutes.OBJECT_DETAIL -> {
             val type = current.destination.objectType

@@ -7,12 +7,15 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.NavigationOriginRepository
+import me.rerere.rikkahub.data.repository.DaddyCapability
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 
 object NavigationOriginToolNames {
     const val INSPECT = "infoset_navigation_path"
@@ -22,6 +25,7 @@ object NavigationOriginToolNames {
 fun buildNavigationOriginTools(
     assistant: Assistant,
     repository: NavigationOriginRepository,
+    home: DaddyHomeRepository? = null,
 ): List<Tool> = listOf(
     Tool(
         name = NavigationOriginToolNames.INSPECT,
@@ -40,9 +44,11 @@ fun buildNavigationOriginTools(
             )
         },
         execute = { args ->
+            home?.requireCapability(DaddyCapability.TOOL_EXECUTE)
             val obj = args.jsonObject
+            val action = obj.navigationString("action")
             val actorId = assistant.id.toString()
-            val result = when (obj.navigationString("action")) {
+            val result = when (action) {
                 "list" -> buildJsonObject {
                     put("status", "listed")
                     put("paths", buildJsonArray {
@@ -86,6 +92,16 @@ fun buildNavigationOriginTools(
                     }
                 }
                 else -> error("Unsupported navigation path action")
+            }
+            if (action == "complete") {
+                home?.recordAudit(
+                    action = "NAVIGATION_PATH_COMPLETE",
+                    capability = DaddyCapability.TOOL_EXECUTE,
+                    sourceRef = actorId,
+                    targetRef = result["origin_id"]?.jsonPrimitive?.contentOrNull,
+                    result = "SUCCEEDED",
+                    executionSource = "CHAT_TOOL",
+                )
             }
             listOf(UIMessagePart.Text(result.toString()))
         },

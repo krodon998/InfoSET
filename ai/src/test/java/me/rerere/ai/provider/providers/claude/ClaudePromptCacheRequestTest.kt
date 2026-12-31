@@ -55,6 +55,35 @@ class ClaudePromptCacheRequestTest {
     }
 
     @Test
+    fun `tool without parameters should send empty object input schema`() {
+        val providerSetting = ProviderSetting.Claude(promptCaching = false)
+        val parameterlessTool = Tool(
+            name = "parameterless_tool",
+            description = "no args",
+            execute = { emptyList() }
+        )
+        val params = TextGenerationParams(
+            model = Model(modelId = "claude-test", abilities = listOf(ModelAbility.TOOL)),
+            tools = listOf(parameterlessTool)
+        )
+
+        val request = buildRequest(
+            providerSetting = providerSetting,
+            messages = listOf(UIMessage.user("hello")),
+            params = params,
+        )
+
+        val inputSchema = request["tools"]!!
+            .jsonArray
+            .single()
+            .jsonObject["input_schema"]!!
+            .jsonObject
+
+        assertEquals("object", inputSchema["type"]!!.jsonPrimitive.content)
+        assertTrue(inputSchema["properties"]!!.jsonObject.isEmpty())
+    }
+
+    @Test
     fun `promptCaching=false should not add cache_control anywhere`() {
         val providerSetting = ProviderSetting.Claude(promptCaching = false)
         val messages = listOf(

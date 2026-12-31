@@ -102,3 +102,11 @@ private fun Model.findModelProviderFromList(providers: List<ProviderSetting>): P
     }
     return null
 }
+
+fun Settings.activityPolicyFor(id: Uuid = assistantId): AutonomousActivityPolicy =
+    getAssistantById(id)?.autonomousActivityOverride ?: autonomousActivityPolicy
+
+fun Settings.updateActivityPolicy(id: Uuid, change: (AutonomousActivityPolicy) -> AutonomousActivityPolicy): Settings =
+    copy(assistants = assistants.map { assistant ->
+        if (assistant.id == id) assistant.copy(autonomousActivityOverride = change(activityPolicyFor(id))) else assistant
+    })

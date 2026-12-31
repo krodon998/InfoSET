@@ -10,11 +10,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
@@ -23,9 +29,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.SUPPORTED_CONTEXT_TOKEN_BUDGET_OVERRIDES
+import me.rerere.rikkahub.data.model.budgetText
 import me.rerere.rikkahub.data.model.withContextTokenBudgetOverride
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
+import me.rerere.rikkahub.ui.pages.chat.TokenBudgetDialog
 import me.rerere.rikkahub.ui.theme.CustomColors
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
@@ -96,6 +104,21 @@ internal fun AssistantRequestContent(
                     )
                 },
             )
+            item(
+                headlineContent = { Text("自定义长度") },
+                trailingContent = {
+                    val open = remember { mutableStateOf(false) }
+                    androidx.compose.material3.TextButton(onClick = { open.value = true }) {
+                        Text(assistant.contextTokenBudgetOverride?.budgetText() ?: "设置")
+                    }
+                    if (open.value) {
+                        TokenBudgetDialog(assistant.contextTokenBudgetOverride, { open.value = false }) { tokens, _ ->
+                            onUpdate(assistant.withContextTokenBudgetOverride(tokens))
+                            open.value = false
+                        }
+                    }
+                },
+            )
             SUPPORTED_CONTEXT_TOKEN_BUDGET_OVERRIDES.forEach { budget ->
                 item(
                     onClick = { onUpdate(assistant.withContextTokenBudgetOverride(budget)) },
@@ -107,6 +130,19 @@ internal fun AssistantRequestContent(
                         )
                     },
                 )
+            }
+        }
+
+        CardGroup(title = { Text("最大输出额度") }) {
+            formItem {
+                var amount by remember(assistant.maxTokens) { mutableStateOf(assistant.maxTokens?.toString().orEmpty()) }
+                val parsed = amount.toIntOrNull()
+                OutlinedTextField(value = amount, onValueChange = { amount = it.filter(Char::isDigit).take(9) },
+                    label = { Text("Tokens（空白为自动）") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    isError = amount.isNotEmpty() && (parsed == null || parsed !in 1..16_000_000))
+                TextButton(onClick = { onUpdate(assistant.copy(maxTokens = parsed)) },
+                    enabled = amount.isEmpty() || parsed != null && parsed in 1..16_000_000) { Text("保存") }
             }
         }
 

@@ -49,6 +49,7 @@ import java.io.File
 fun VideoPlayerDialog(
     file: File,
     onDismissRequest: () -> Unit,
+    allowExternalPlayback: Boolean = true,
 ) {
     val context = LocalContext.current
     var error by remember(file) { mutableStateOf<PlaybackException?>(null) }
@@ -104,7 +105,7 @@ fun VideoPlayerDialog(
                         style = MaterialTheme.typography.bodyMedium,
                         textAlign = TextAlign.Center,
                     )
-                    OutlinedButton(
+                    if (allowExternalPlayback) OutlinedButton(
                         onClick = {
                             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
                             val intent = Intent(Intent.ACTION_VIEW).apply {

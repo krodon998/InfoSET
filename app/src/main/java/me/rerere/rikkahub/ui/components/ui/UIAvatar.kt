@@ -5,8 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -17,17 +16,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -41,8 +41,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import java.security.MessageDigest
-import kotlin.math.abs
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -59,7 +57,11 @@ import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.ui.components.ai.useCropLauncher
 import me.rerere.rikkahub.ui.hooks.rememberAvatarShape
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import org.koin.compose.koinInject
+import java.security.MessageDigest
+import kotlin.math.abs
 
 @Composable
 fun TextAvatar(
@@ -102,6 +104,7 @@ fun UIAvatar(
     additionalActionLabel: String? = null,
     onAdditionalAction: (() -> Unit)? = null,
     showEditBadge: Boolean = onUpdate != null,
+    onForget: (() -> Unit)? = null,
 ) {
     val filesManager: FilesManager = koinInject()
     var showPickOption by remember { mutableStateOf(false) }
@@ -200,8 +203,16 @@ fun UIAvatar(
         }
     }
 
+    var confirmForget by remember(value) { mutableStateOf(false) }
+    if (confirmForget && onForget != null) SoftwareAlertDialog(
+        onDismissRequest={confirmForget=false},
+        title={Text("删除这张头像？")},
+        text={Text("移除本机头像副本，保留相册原图。")},
+        confirmButton={TextButton(onClick={confirmForget=false;onForget()}) {Text("删除")}},
+        dismissButton={TextButton(onClick={confirmForget=false}) {Text("取消")}}
+    )
     if (showPickOption) {
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = {
                 showPickOption = false
             },
@@ -240,7 +251,9 @@ fun UIAvatar(
                     ) {
                         Text(text = stringResource(id = R.string.avatar_input_url))
                     }
-                    Button(
+                    if (onForget!=null) TextButton(onClick={showPickOption=false;confirmForget=true},
+                        modifier=Modifier.fillMaxWidth()) { Text("删除头像") }
+                    if (additionalActionLabel==null) Button(
                         onClick = {
                             showPickOption = false
                             onUpdate?.invoke(Avatar.Dummy)
@@ -279,7 +292,10 @@ fun UIAvatar(
             onDismissRequest = {
                 showEmojiPicker = false
             },
-            sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
+            sheetState = rememberBottomSheetState(
+                initialValue = SheetValue.Hidden,
+                enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+            )
         ) {
             EmojiPicker(
                 onEmojiSelected = { emoji ->
@@ -295,7 +311,7 @@ fun UIAvatar(
     }
 
     if (showUrlInput) {
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = {
                 showUrlInput = false
             },
@@ -338,6 +354,24 @@ fun UIAvatar(
 
 @Composable
 private fun ProceduralAvatar(name: String, modifier: Modifier = Modifier) {
+    if (LocalSoftwareSurface.current) {
+        val colors = MaterialTheme.colorScheme
+        BoxWithConstraints(
+            modifier.background(colors.surfaceContainer).border(1.dp, colors.outlineVariant, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            val initial = name.trim().let { if (it.isEmpty()) "·" else it.substring(0, it.offsetByCodePoints(0, 1)) }
+            Text(
+                initial,
+                color = colors.primary,
+                style = MaterialTheme.typography.titleLarge,
+                fontSize = (maxWidth.value * .42f).sp,
+                lineHeight = (maxWidth.value * .5f).sp,
+                maxLines = 1
+            )
+        }
+        return
+    }
     val (fromColor, toColor) = remember(name) {
         vercelAvatarColors(name.ifBlank { "?" })
     }
@@ -372,7 +406,7 @@ private fun hslToColor(h: Float, s: Float, l: Float): Color {
         hPrime < 3f -> Triple(0f, c, x)
         hPrime < 4f -> Triple(0f, x, c)
         hPrime < 5f -> Triple(x, 0f, c)
-        else        -> Triple(c, 0f, x)
+        else -> Triple(c, 0f, x)
     }
     val m = l - c / 2f
     return Color(r1 + m, g1 + m, b1 + m)

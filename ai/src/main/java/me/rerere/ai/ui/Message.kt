@@ -46,6 +46,10 @@ data class UIMessage(
     val reasoningLevel: ReasoningLevel? = null,
     val contextSegmentId: String? = null,
     val contextBlocks: List<ContextBlockSnapshot> = emptyList(),
+    /** Stable task identity; detailed call facts are projected from RuntimeFactStore. */
+    val runtimeTaskId: String? = null,
+    /** Immutable Provider-call evidence captured when this assistant message was generated. */
+    val modelCalls: List<ModelCallEvidence> = emptyList(),
     // 以生成当时的模型价格计算，单位为百万分之一美元（micro USD）
     val estimatedCostMicros: Long? = null,
     val translation: String? = null,
@@ -54,6 +58,16 @@ data class UIMessage(
     // 请求期间生成的内部消息；该标记仅在内存中使用
     @Transient
     val isSynthetic: Boolean = false,
+    // Request-only authority. Archive/imported messages can never set this bit.
+    @Transient val developerInstruction: Boolean = false,
+    val interruption: String? = null,
+    val hiddenSegments: Set<String> = emptySet(),
+    val toolLifecycle: ToolTurnSnapshot? = null,
+    val turnTiming: TurnTiming? = null,
+    // Local form values belong to this message version, never to a provider request.
+    val inlineUiState: Map<String, String> = emptyMap(),
+    /** Exact successful request boundary; references only, never memory text. */
+    val passiveRecallUses: List<PassiveRecallUse> = emptyList(),
 ) {
     fun summaryAsText(maxLength: Int = Int.MAX_VALUE): String {
         val text = "[${role.name}]: " + parts.joinToString(separator = "\n") { part ->
@@ -82,10 +96,17 @@ data class UIMessage(
     fun getTools() = parts.filterIsInstance<UIMessagePart.Tool>()
 
     /** A compact, grapheme-safe excerpt suitable for a persisted reply-reference snapshot. */
-    fun replyPreview(partIndex: Int? = null, segmentIndex: Int? = null): String {
+    fun replyPreview(
+        partIndex: Int? = null,
+        segmentIndex: Int? = null,
+        mode: AssistantMessageBreakMode = AssistantMessageBreakMode.MODEL_AUTHORED,
+        maxSegments: Int = MessageBreakConfig.DEFAULT_MAX_SEGMENTS,
+        streaming: Boolean = false,
+    ): String {
         if (segmentIndex != null) {
-            return derivedMessageSegments(enabled = true)
+            return derivedMessageSegments(mode, streaming, maxSegments)
                 .getOrNull(segmentIndex)
+                ?.takeIf { partIndex == null || it.sourcePartIndex == partIndex }
                 ?.text
                 .orEmpty()
                 .asReplyReferenceExcerpt()
@@ -163,6 +184,77 @@ data class UIMessage(
         )
     }
 }
+
+val UIMessage.messageRevision: UIMessageAnnotation.MessageRevision?
+    get() = annotations.filterIsInstance<UIMessageAnnotation.MessageRevision>().lastOrNull()
+
+/** Apply a visible correction without changing message identity or pretending the historical model saw the corrected text. */
+fun UIMessage.withDirectCorrection(
+    correctedParts: List<UIMessagePart>,
+    revisedAtEpochMillis: Long = System.currentTimeMillis(),
+): UIMessage {
+    val existing = messageRevision
+    val revision = if (existing == null) {
+        UIMessageAnnotation.MessageRevision(
+            originalParts = parts,
+            revisedAtEpochMillis = revisedAtEpochMillis,
+        )
+    } else {
+        existing.copy(
+            previousDisplayParts = existing.previousDisplayParts + listOf(parts),
+            revisedAtEpochMillis = revisedAtEpochMillis,
+        )
+    }
+    val keptAnnotations = annotations.filterNot { it is UIMessageAnnotation.MessageRevision }
+    return copy(
+        parts = correctedParts,
+        annotations = keptAnnotations + revision,
+    ).withStablePartIds()
+}
+
+/** Provider/context replay uses the pre-correction parts; the correction remains a UI/archive projection only. */
+fun UIMessage.asModelHistoryVersion(): UIMessage {
+    if (inlineUiState.isNotEmpty()) return copy(inlineUiState = emptyMap()).asModelHistoryVersion()
+    val revision = messageRevision ?: return this
+    return copy(
+        parts = revision.originalParts,
+        annotations = annotations.filterNot { it is UIMessageAnnotation.MessageRevision },
+    )
+}
+
+val UIMessage.lifecycleState: MessageLifecycleState?
+    get() = annotations.filterIsInstance<UIMessageAnnotation.MessageLifecycle>().lastOrNull()?.state
+
+val UIMessage.isHiddenFromTimeline: Boolean
+    get() = lifecycleState == MessageLifecycleState.HIDDEN
+
+val UIMessage.isPermanentlyDeleted: Boolean
+    get() = lifecycleState == MessageLifecycleState.DELETED
+
+fun UIMessage.withLifecycleState(state: MessageLifecycleState?, hiddenByArchiveBatch: String? = null): UIMessage {
+    val kept = annotations.filterNot { it is UIMessageAnnotation.MessageLifecycle }
+    return copy(
+        annotations = if (state ==
+            null) {
+            kept
+        } else {
+            kept + UIMessageAnnotation.MessageLifecycle(state, hiddenByArchiveBatch)
+        },
+    )
+}
+
+/**
+ * Content-free permanent-delete tombstone. Stable message identity, role and timing remain so branches/references
+ * keep their structure; user content, attachments, translation and embedded reference snapshots are removed.
+ */
+fun UIMessage.asPermanentDeleteTombstone(): UIMessage = copy(
+    inlineUiState = emptyMap(),
+    parts = emptyList(),
+    annotations = listOf(UIMessageAnnotation.MessageLifecycle(MessageLifecycleState.DELETED)),
+    translation = null,
+)
+
+fun List<UIMessage>.withoutPermanentlyDeleted(): List<UIMessage> = filterNot(UIMessage::isPermanentlyDeleted)
 
 fun String.asReplyReferenceExcerpt(): String =
     replace(Regex("\\s+"), " ").trim().truncateGraphemes(
@@ -245,10 +337,93 @@ data class ContextBlockSnapshot(
     val kind: String,
     val estimatedTokens: Int,
     val messageCount: Int,
+    val source: String = "",
+    val priority: Int = 0,
+    val insertionOrder: Int = 0,
+    val enabled: Boolean = true,
+    val selectionReason: String = "",
+    val tokenBudget: Int? = null,
+    val items: List<ContextItemSnapshot> = emptyList(),
+    val droppedCandidates: List<ContextDroppedItemSnapshot> = emptyList(),
+    val resolutions: List<ContextResolutionSnapshot> = emptyList(),
 )
 
+@Serializable
+data class ContextResolutionSnapshot(
+    val status: String,
+    val semanticKey: String,
+    val source: ContextProvenanceSnapshot,
+    val retainedSource: ContextProvenanceSnapshot,
+    val reason: String,
+    val savedTokens: Int,
+    val retainedInRequest: Boolean,
+)
+
+@Serializable
+data class ContextItemSnapshot(
+    val id: String,
+    val contentKind: String,
+    val source: String,
+    val estimatedTokens: Int,
+    val priority: Int,
+    val insertionOrder: Int,
+    val enabled: Boolean,
+    val selectionReason: String,
+    val relevance: Float? = null,
+    val providerTarget: String? = null,
+    val provenance: ContextProvenanceSnapshot,
+    val content: String = "",
+    val slotId: String? = null,
+    val insertionPoint: String? = null,
+    val mappedRole: String? = null,
+    val scope: String? = null,
+    val depth: Int = 0,
+    val cachePolicy: String = "FOLLOW_PROVIDER",
+    val trimmedFromTokens: Int? = null,
+)
+
+@Serializable
+data class ContextDroppedItemSnapshot(
+    val id: String,
+    val layer: String,
+    val source: String,
+    val estimatedTokens: Int,
+    val relevance: Float? = null,
+    val reason: String,
+    val provenance: ContextProvenanceSnapshot,
+)
+
+@Serializable
+data class ContextProvenanceSnapshot(
+    val sourceType: String,
+    val sourceId: String,
+    val conversationId: String? = null,
+    val nodeId: String? = null,
+    val messageId: String? = null,
+    val partId: String? = null,
+    val fileRef: String? = null,
+    val branchIndex: Int? = null,
+    val selectedBranch: Boolean? = null,
+)
+
+@Serializable
+data class PassiveRecallUse(val traceId: String, val atomIds: List<String>, val partStart: Int)
+
+/** Select only explicitly mapped atom items from an actual successful request. */
+fun passiveRecallUses(blocks: List<ContextBlockSnapshot>, partStart: Int): List<PassiveRecallUse> =
+    blocks.filter { it.enabled }.flatMap { it.items }.mapNotNull { item ->
+        if (!item.enabled || item.providerTarget.isNullOrBlank() || item.provenance.sourceType != "memory_atom" ||
+            item.source !in setOf("memory_atom_recall", "galaxy_ledger_recall")) return@mapNotNull null
+        val atom = item.provenance.sourceId
+        val trace = item.id.removePrefix("atomic:").removeSuffix(":$atom")
+        if (item.id != "atomic:$trace:$atom" || trace.isBlank() || ':' in trace) return@mapNotNull null
+        trace to atom
+    }.groupBy({ it.first }, { it.second }).map { (trace, atoms) ->
+        PassiveRecallUse(trace, atoms.distinct(), partStart)
+    }
+
 /** 按模型价格估算一次或多步请求的费用，单位为 micro USD。 */
-fun TokenUsage.estimatedCostMicros(pricing: ModelPricing): Long? {
+fun TokenUsage.estimatedCostMicros(pricing: ModelPricing, officialExplicitCache: Boolean = false): Long? {
     val inputPrice = pricing.inputPerMillion ?: return null
     val cachedPrice = pricing.cachedInputPerMillion ?: inputPrice
     val cacheWritePrice = pricing.cacheWritePerMillion ?: inputPrice
@@ -259,7 +434,14 @@ fun TokenUsage.estimatedCostMicros(pricing: ModelPricing): Long? {
     val longContext = pricing.longContextThreshold?.let { promptTokens > it } == true
     val inputMultiplier = if (longContext) pricing.longContextInputMultiplier else 1.0
     val outputMultiplier = if (longContext) pricing.longContextOutputMultiplier else 1.0
-    val usd = (uncachedInput * inputPrice + cachedTokens * cachedPrice + cacheWriteTokens * cacheWritePrice) *
+    val cacheWriteCost = if (officialExplicitCache) {
+        val breakdown = cacheWriteTtlUsage?.takeIf { it.total == cacheWriteTokens }
+        if (breakdown != null) breakdown.ttl30mTokens * inputPrice * 1.25 + breakdown.ttl12hTokens * inputPrice * 2.5
+        // An aggregate-only receipt cannot establish the lifetime mix. Upper-bound estimate
+        // protects the user's budget and deliberately does not claim invoice precision.
+        else cacheWriteTokens * maxOf(cacheWritePrice, inputPrice * 2.5)
+    } else cacheWriteTokens * cacheWritePrice
+    val usd = (uncachedInput * inputPrice + cachedTokens * cachedPrice + cacheWriteCost) *
         inputMultiplier / 1_000_000.0 +
         (visibleOutput * outputPrice + reasoningTokens * reasoningPrice) * outputMultiplier / 1_000_000.0
     return (usd * 1_000_000.0).roundToLong()
@@ -272,6 +454,32 @@ fun TokenUsage.estimatedCostMicros(pricing: ModelPricing): Long? {
 data class ModelSnapshot(
     val modelId: String,
     val displayName: String,
+)
+
+/**
+ * Durable identity evidence for one Provider request.
+ *
+ * [actualModel] is populated only when [actualModelEvidenceSource] names a Provider response field
+ * (for example `response.model`). Request configuration, prompt text and assistant self-description
+ * are deliberately absent from that evidence path.
+ */
+@Serializable
+data class ModelCallEvidence(
+    val providerId: String? = null,
+    val providerName: String? = null,
+    val configuredModel: String,
+    val requestedModel: String,
+    val actualModel: String? = null,
+    val actualModelEvidenceSource: String? = null,
+    val fallbackFrom: String? = null,
+    val fallbackTo: String? = null,
+    val fallbackReason: String? = null,
+    val attemptId: String,
+    val responseId: String? = null,
+    val usage: TokenUsage? = null,
+    val timestampEpochMillis: Long,
+    /** Small allow-listed Provider evidence only; never stores the full response or prompt. */
+    val providerEvidence: Map<String, String> = emptyMap(),
 )
 
 /**
@@ -708,3 +916,22 @@ fun <T> List<T>.migrateToolNodes(
 
     return result
 }
+
+/** Local call-detail counters. No prompt text, tool payloads or approval events. */
+@Serializable
+data class TurnTiming(
+    val modelWaitUs: Long = 0,
+    val modelAttempts: Int = 0,
+    val discoveryUs: Long = 0,
+    val discoveries: Int = 0,
+    val approvalMs: Long = 0,
+    val approvalBatches: Int = 0,
+    val awaitingSinceMs: Long? = null,
+    val networkUs: Long = 0,
+    val networkRequests: Int = 0,
+    val compileUs: Long = 0,
+    val compilations: Int = 0,
+    val projectionReuses: Int = 0,
+    val executeUs: Long = 0,
+    val executions: Int = 0,
+)

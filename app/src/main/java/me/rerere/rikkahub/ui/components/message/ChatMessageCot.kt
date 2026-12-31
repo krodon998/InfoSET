@@ -47,13 +47,27 @@ sealed interface MessagePartBlock {
  * 成功执行的 chart_display 原地替换为 ChartBlock (会切断所在的 ThinkingBlock);
  * 生成中或失败的调用仍作为普通 ToolStep 展示
  */
-fun List<UIMessagePart>.groupMessageParts(): List<MessagePartBlock> {
+fun List<UIMessagePart>.groupMessageParts(hideThinkingProcess: Boolean = false): List<MessagePartBlock> {
     val result = mutableListOf<MessagePartBlock>()
     var currentThinkingSteps = mutableListOf<ThinkingStep>()
 
     fun flushThinkingSteps() {
         if (currentThinkingSteps.isNotEmpty()) {
-            result.add(MessagePartBlock.ThinkingBlock(currentThinkingSteps.toList()))
+            // Only a pending/interactive step must stay open. Preserve order while
+            // allowing completed runs on either side of it to collapse independently.
+            val run = mutableListOf<ThinkingStep>()
+            fun flushRun() {
+                if (run.isNotEmpty()) result.add(MessagePartBlock.ThinkingBlock(run.toList()))
+                run.clear()
+            }
+            currentThinkingSteps.forEach { step ->
+                if (step.canFoldTool()) run += step
+                else {
+                    flushRun()
+                    result.add(MessagePartBlock.ThinkingBlock(listOf(step)))
+                }
+            }
+            flushRun()
             currentThinkingSteps = mutableListOf()
         }
     }
@@ -61,7 +75,7 @@ fun List<UIMessagePart>.groupMessageParts(): List<MessagePartBlock> {
     this.fastForEachIndexed { index, part ->
         when (part) {
             is UIMessagePart.Reasoning -> {
-                currentThinkingSteps.add(ThinkingStep.ReasoningStep(part))
+                if (!hideThinkingProcess) currentThinkingSteps.add(ThinkingStep.ReasoningStep(part))
             }
 
             is UIMessagePart.Tool -> {
@@ -82,7 +96,7 @@ fun List<UIMessagePart>.groupMessageParts(): List<MessagePartBlock> {
             }
 
             // 只承载 thoughtSignature 等元数据的空文本不显示，也不打断思考块
-            is UIMessagePart.Text if part.text.isEmpty() -> Unit
+            is UIMessagePart.Text if part.text.isBlank() -> Unit
 
             else -> {
                 flushThinkingSteps()

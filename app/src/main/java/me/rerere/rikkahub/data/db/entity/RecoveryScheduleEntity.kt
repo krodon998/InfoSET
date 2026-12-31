@@ -14,6 +14,7 @@ object ReminderScheduleStatuses {
 object SchedulerSourceKinds {
     const val REMINDER = "REMINDER"
     const val DYNAMIC_POST = "DYNAMIC_POST"
+    const val MAILBOX_LETTER = "MAILBOX_LETTER"
 }
 
 object SchedulerCheckpointStatuses {

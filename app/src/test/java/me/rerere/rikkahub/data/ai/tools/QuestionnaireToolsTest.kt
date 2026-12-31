@@ -16,7 +16,7 @@ import kotlin.uuid.Uuid
 
 class QuestionnaireToolsTest {
     @Test
-    fun `questionnaire emitted by a tool remains discoverable on an inactive branch`() {
+    fun `presented tool questionnaire is immediately discoverable and answerable`() {
         val questionnaire = createInfoSetQuestionnaire(
             issuerLabel = "Aire",
             recipientLabel = "隐",

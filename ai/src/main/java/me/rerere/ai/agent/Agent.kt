@@ -24,6 +24,10 @@ data class AgentRequest(
     /** 最多请求模型的次数 */
     val maxSteps: Int = 256,
     val retry: RetryPolicy = RetryPolicy.NONE,
+    val runtimeTaskId: String? = null,
+    /** Parser telemetry is only relevant for a turn that requested authored markers. */
+    val authoredMessageBreakLimit: Int? = null,
+    val control: TurnControl? = null,
 )
 
 /** 调用方在循环各个节点上的介入点 */
@@ -32,7 +36,8 @@ interface AgentHooks {
      * 每次请求模型之前调用，返回这一步实际发出的消息和参数，系统提示词、上下文裁剪、输入转换都在这里做。
      *
      * [messages] 是历史加上本轮的助手消息；第一步还没有内容时不包含它。
-     * 返回的 [StepRequest.params] 里的 tools 会被换成 [AgentRequest.tools]，声明给模型的工具和能执行的工具始终是同一份。
+     * 默认把 [AgentRequest.tools] 声明给模型；统一上下文编排器可用 [StepRequest.toolSelectionApplied]
+     * 声明本步相关子集，执行器仍从 [AgentRequest.tools] 的完整授权集合中解析调用。
      */
     suspend fun prepareStep(messages: List<UIMessage>): StepRequest
 
@@ -63,11 +68,52 @@ interface AgentHooks {
      * 这时 [message] 上的工具调用都已经有结果，调用方可以在这里改写历史（比如压缩上下文）再开始下一次运行。
      */
     suspend fun shouldPause(message: UIMessage): Boolean = false
+
+    /**
+     * Called only when the Provider request for the current model step has succeeded.
+     * Input/output transforms run after this point and are not model-retry boundaries.
+     */
+    suspend fun onStepRequestSucceeded() = Unit
+
+    /**
+     * Called when the Provider request for the current model step fails after its local retry policy.
+     * Return true to re-enter [prepareStep] at the same step boundary, allowing the caller to select
+     * another Provider/Model without creating a second assistant turn.
+     */
+    suspend fun onStepRequestFailed(error: Throwable): Boolean = false
+
+    suspend fun onStepCommitted(message: UIMessage) = Unit
+
+    suspend fun onToolExecutionStarted(
+        toolName: String,
+        toolKey: String,
+        autoRetryAllowed: Boolean,
+    ) = Unit
+
+    suspend fun onToolExecutionCommitted(
+        message: UIMessage,
+        toolName: String,
+        toolKey: String,
+    ) = Unit
 }
 
 data class StepRequest(
     val messages: List<UIMessage>,
     val params: TextGenerationParams,
+    /** Optional per-step override. The AgentRequest defaults remain unchanged for legacy callers. */
+    val provider: Provider<ProviderSetting>? = null,
+    val providerSetting: ProviderSetting? = null,
+    /** True when Context Composer already selected the Provider-visible tool subset for this step. */
+    val toolSelectionApplied: Boolean = false,
+    /** Request identity supplied by Runtime; Provider response evidence is added only after success. */
+    val modelCallContext: ModelCallContext? = null,
+)
+
+data class ModelCallContext(
+    val configuredModel: String,
+    val attemptId: String,
+    val fallbackFrom: String? = null,
+    val fallbackReason: String? = null,
 )
 
 sealed interface AgentEvent {

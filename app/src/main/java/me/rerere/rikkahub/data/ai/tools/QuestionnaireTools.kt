@@ -45,9 +45,10 @@ fun buildQuestionnaireTools(
     Tool(
         name = QuestionnaireToolNames.PRESENT,
         description = """
-            Present an InfoSET questionnaire to the user as a structured timeline event.
+            Present an InfoSET questionnaire directly in the conversation so the user can answer it.
             Use this when you want the user to choose, rank, slide, or freely answer something.
             For single/multi/ranking, pass option labels in display order; stable option ids are generated automatically.
+            For single/multi, allow_own_answer controls whether a custom written answer appears after the choices.
         """.trimIndent(),
         parameters = {
             InputSchema.Obj(

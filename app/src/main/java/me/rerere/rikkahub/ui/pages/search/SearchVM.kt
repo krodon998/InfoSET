@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -58,17 +59,22 @@ private data class SearchRequest(
     val debounce: Boolean,
 )
 
+data class MessageSearchSeed(val query: String?)
+
 class SearchVM(
     private val context: Application,
     private val conversationRepo: ConversationRepository,
     private val settingsStore: SettingsStore,
     private val appLocalSearchRuntime: AppLocalSearchRuntime,
+    seed: MessageSearchSeed,
 ) : ViewModel() {
     private val searchRequests = Channel<SearchRequest>(Channel.CONFLATED)
     private var currentAssistantId: Uuid? = null
     private var browseJob: Job? = null
 
-    var searchQuery by mutableStateOf("")
+    private var queryEdited = seed.query != null
+
+    var searchQuery by mutableStateOf(seed.query.orEmpty())
         private set
     var searchMode by mutableStateOf(ArchiveSearchMode.TEXT)
         private set
@@ -81,9 +87,9 @@ class SearchVM(
     var sortOrder by mutableStateOf(
         runCatching {
             MessageSearchSort.valueOf(
-                context.readStringPreference(SORT_ORDER_PREF_KEY, MessageSearchSort.RELEVANCE.name)!!
+                context.readStringPreference(SORT_ORDER_PREF_KEY, MessageSearchSort.NEWEST_FIRST.name)!!
             )
-        }.getOrDefault(MessageSearchSort.RELEVANCE)
+        }.getOrDefault(MessageSearchSort.NEWEST_FIRST)
     )
         private set
     var results by mutableStateOf<List<MessageSearchResult>>(emptyList())
@@ -92,17 +98,13 @@ class SearchVM(
         private set
     var isLoading by mutableStateOf(false)
         private set
-    var isRebuilding by mutableStateOf(false)
-        private set
-    var rebuildProgress by mutableStateOf(0 to 0)
-        private set
 
     init {
         viewModelScope.launch {
             runCatching {
                 appLocalSearchRuntime.state(AppLocalSearchActors.HUMAN, AppLocalSearchApps.CHAT)
             }.onSuccess { state ->
-                if (searchQuery.isBlank() && state?.query?.isNotBlank() == true) {
+                if (!queryEdited && searchQuery.isBlank() && state?.query?.isNotBlank() == true) {
                     searchQuery = state.query
                     requestSearch()
                 }
@@ -125,6 +127,7 @@ class SearchVM(
     }
 
     fun onQueryChange(query: String) {
+        queryEdited = true
         searchQuery = query
         if (searchMode == ArchiveSearchMode.TEXT) requestSearch(debounce = true)
     }
@@ -211,20 +214,6 @@ class SearchVM(
         }
     }
 
-    fun rebuildIndex() {
-        viewModelScope.launch {
-            isRebuilding = true
-            rebuildProgress = 0 to 0
-            try {
-                conversationRepo.rebuildAllIndexes { current, total ->
-                    rebuildProgress = current to total
-                }
-            } finally {
-                isRebuilding = false
-            }
-        }
-    }
-
     private suspend fun performSearch(request: SearchRequest) {
         results = emptyList()
         if (request.query.isBlank()) {
@@ -255,5 +244,38 @@ class SearchVM(
                 anchorKey = anchorKey,
             )
         }.onFailure { Log.w(TAG, "Unable to persist App-local search state", it) }
+    }
+}
+
+
+/** Search indexes are derived from retained messages; rebuilding is maintenance, not a search filter. */
+class SearchIndexMaintenanceVM(
+    private val conversationRepo: ConversationRepository,
+) : ViewModel() {
+    var running by mutableStateOf(false)
+        private set
+    var progress by mutableStateOf(0 to 0)
+        private set
+    var result by mutableStateOf<Boolean?>(null)
+        private set
+
+    fun rebuild() {
+        if (running) return
+        running = true
+        progress = 0 to 0
+        result = null
+        viewModelScope.launch {
+            try {
+                conversationRepo.rebuildAllIndexes { current, total -> progress = current to total }
+                result = true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Log.w(TAG, "Unable to rebuild derived message search index", failure)
+                result = false
+            } finally {
+                running = false
+            }
+        }
     }
 }

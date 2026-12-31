@@ -160,5 +160,7 @@ sealed class StreamChunk {
         val finishReason: String? = null,
         val responseId: String? = null,
         val model: String? = null,
+        /** Exact Provider response field that supplied [model]; null means request-only/unconfirmed. */
+        val modelEvidenceSource: String? = null,
     ) : StreamChunk()
 }

@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.ai
 
 import me.rerere.ai.core.VaultToolRequest
+import me.rerere.ai.provider.providers.openai.isDirectOfficialOpenAITextEndpoint
 import me.rerere.common.android.LogEntry
 import me.rerere.common.android.Logging
 import okhttp3.Interceptor
@@ -11,7 +12,8 @@ internal val credentialHeaders = setOf("Authorization", "Proxy-Authorization", "
 
 class RequestLoggingInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
-        if (chain.request().tag(VaultToolRequest::class.java) != null || !Logging.isRequestLoggingEnabled()) {
+        if (chain.request().tag(VaultToolRequest::class.java) != null ||
+            chain.request().url.isDirectOfficialOpenAITextEndpoint() || !Logging.isRequestLoggingEnabled()) {
             return chain.proceed(chain.request())
         }
 
@@ -23,6 +25,11 @@ class RequestLoggingInterceptor : Interceptor {
             val buffer = Buffer()
             body.writeTo(buffer)
             buffer.readUtf8()
+        }
+
+        // Tool results can contain the complete user-authored skill or its private references.
+        if (requestBody != null && ("use_skill" in requestBody || "infoset_create_skill" in requestBody)) {
+            return chain.proceed(request)
         }
 
         val response: Response

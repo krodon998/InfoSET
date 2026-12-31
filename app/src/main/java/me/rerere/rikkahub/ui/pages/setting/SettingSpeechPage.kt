@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import androidx.annotation.StringRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -474,7 +475,7 @@ private fun SpeechProviderItem(
     Card(
         onClick = onEdit,
         modifier = modifier,
-        shape = RoundedCornerShape(20.dp),
+        shape = if (LocalSoftwareSurface.current) MaterialTheme.shapes.small else RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(
             containerColor = containerColor,
             contentColor = if (isSelected) {

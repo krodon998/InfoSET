@@ -18,7 +18,7 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearWavyProgressIndicator
+import me.rerere.rikkahub.ui.components.ui.RouteProgressLine
 import androidx.compose.material3.ListItemColors
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ListItemShapes
@@ -139,7 +139,7 @@ fun McpPickerButton(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier.padding(vertical = 4.dp)
                     ) {
-                        LinearWavyProgressIndicator()
+                        RouteProgressLine()
                         Text(
                             text = stringResource(id = R.string.mcp_picker_syncing),
                             style = MaterialTheme.typography.bodyLarge
@@ -176,7 +176,7 @@ fun McpPickerListItem(
         it.commonOptions.enable && assistant.mcpServers.contains(it.id)
     }
 
-    SegmentedListItem(
+    ChatPickerSettingRow(
         onClick = onClick,
         shapes = shapes,
         modifier = modifier,
@@ -235,7 +235,7 @@ internal fun McpPickerPage(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.padding(bottom = 16.dp)
             ) {
-                LinearWavyProgressIndicator()
+                RouteProgressLine()
                 Text(
                     text = stringResource(id = R.string.mcp_picker_syncing),
                     style = MaterialTheme.typography.bodyLarge

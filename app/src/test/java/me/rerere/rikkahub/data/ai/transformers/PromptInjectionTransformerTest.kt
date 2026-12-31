@@ -944,6 +944,18 @@ class PromptInjectionTransformerTest {
 
     // region collectInjections tests
     @Test
+    fun longModeInjectionRetainsItsLastParagraphAfterSavingAndCollection() {
+        val text = "项目长期规则，保留每一段。\n".repeat(2048) + "唯一尾标：廊灯"
+        val entry = createModeInjection(content = text)
+        val json = kotlinx.serialization.json.Json
+        val serializer = PromptInjection.ModeInjection.serializer()
+        val saved = json.decodeFromString(serializer, json.encodeToString(serializer, entry))
+        val active = collectInjections(listOf(UIMessage.user("继续")), createAssistant(setOf(saved.id)),
+            listOf(saved), emptyList())
+        assertEquals(text, active.single().content)
+    }
+
+    @Test
     fun `collectInjections should return empty for no matching conditions`() {
         val result = collectInjections(
             messages = listOf(UIMessage.user("Hello")),

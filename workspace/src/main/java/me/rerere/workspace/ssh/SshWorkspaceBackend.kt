@@ -125,6 +125,39 @@ class SshWorkspaceBackend(
         }
     }
 
+    override fun moveFile(
+        area: WorkspaceStorageArea,
+        source: String,
+        target: String,
+        overwrite: Boolean,
+    ): WorkspaceFileEntry {
+        require(source.isNotBlank() && source != ".") { "Refusing to move workspace root" }
+        val from = resolve(area, source)
+        val to = resolve(area, target)
+        require(from != areaRoot(area)) { "Refusing to move workspace root" }
+        require(from != to) { "Source and target are the same" }
+        return withSftp(area, retry = false) { sftp ->
+            val sourceAttrs = sftp.requireStat(from, source)
+            val existing = sftp.statOrNull(to)
+            if (existing != null) {
+                require(overwrite) { "Target already exists: $target" }
+                if (existing.isDir && !existing.isLink) sftp.deleteRecursively(to)
+                else sftp.rm(to.sftpQuote())
+            }
+            sftp.mkdirs(to.parentPath())
+            try {
+                sftp.rename(from.sftpQuote(), to.sftpQuote())
+            } catch (e: SftpException) {
+                throw e.wrap("$source -> $target")
+            }
+            sftp.requireStat(to, target).toEntry(
+                relativePath(area, to),
+                to.fileName(),
+                isDirectory = sourceAttrs.isDir,
+            )
+        }
+    }
+
     override fun absoluteFileSize(path: String): Long {
         val file = normalizeAbsolute(path)
         return pool.use(id, config, retry = true) { connection ->

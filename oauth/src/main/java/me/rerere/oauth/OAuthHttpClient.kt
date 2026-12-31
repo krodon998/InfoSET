@@ -99,6 +99,8 @@ class OAuthHttpClient(
     )
 
     /** 设备授权没有完成：用户拒绝、设备码过期或令牌端点返回了其他错误。 */
+    class HttpStatusException(val status: Int) : IOException("OAuth request failed (HTTP $status)")
+
     class DeviceAuthorizationException(val error: String, message: String) : IOException(message)
 
     data class AuthorizationRequest(
@@ -163,7 +165,7 @@ class OAuthHttpClient(
 
     fun buildAuthorizationUrl(request: AuthorizationRequest): String {
         val base = request.authorizationEndpoint.toHttpUrlOrNull()
-            ?: error("非法的授权端点: ${request.authorizationEndpoint}")
+            ?: error("非法的授权端点")
         return base.newBuilder()
             .addQueryParameter("response_type", "code")
             .addQueryParameter("client_id", request.clientId)
@@ -271,10 +273,6 @@ class OAuthHttpClient(
             // before treating every 2xx body as a token.
             val errorObject = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
             val error = errorObject?.get("error")?.jsonPrimitive?.contentOrNull
-            val errorDescription = errorObject
-                ?.get("error_description")
-                ?.jsonPrimitive
-                ?.contentOrNull
             if (error == null && code in 200..299) {
                 return json.decodeFromString(TokenResponse.serializer(), body)
             }
@@ -283,15 +281,15 @@ class OAuthHttpClient(
                 "slow_down" -> interval += 5
                 "access_denied" -> throw DeviceAuthorizationException(
                     error,
-                    errorDescription ?: "Authorization was denied",
+                    "Authorization was denied",
                 )
                 "expired_token" -> throw DeviceAuthorizationException(
                     error,
-                    errorDescription ?: "Device code expired",
+                    "Device code expired",
                 )
                 else -> throw DeviceAuthorizationException(
-                    error ?: "http_$code",
-                    errorDescription ?: "HTTP $code for ${request.tokenEndpoint}: ${body.take(300)}",
+                    "http_$code",
+                    "Device authorization failed (HTTP $code)",
                 )
             }
         }
@@ -310,11 +308,8 @@ class OAuthHttpClient(
 
     private suspend fun execute(request: Request): String {
         executeRaw(request).use { response ->
-            val body = response.body.string()
-            if (!response.isSuccessful) {
-                throw IOException("HTTP ${response.code} for ${request.url}: ${body.take(300)}")
-            }
-            return body
+            if (!response.isSuccessful) throw HttpStatusException(response.code)
+            return response.body.string()
         }
     }
 

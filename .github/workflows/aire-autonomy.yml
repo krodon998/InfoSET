@@ -1,0 +1,47 @@
+name: Aire autonomy targeted tests
+on:
+  push:
+    branches: [feature/aire-autonomy-v2]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  autonomy-jvm:
+    if: github.ref == 'refs/heads/feature/aire-autonomy-v2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+      - working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Targeted JVM tests (no release)
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testGithubDebugUnitTest \
+            --tests '*GitHubSnapshotDiscoveryTest' \
+            --tests '*MailboxSourceIdentityTest' \
+            --tests '*MailboxDraftSourceParserTest' \
+            --tests '*MailboxDraftSourceDiscoveryTest' \
+            --tests '*MailboxToolTest' \
+            --tests '*ToolDirectoryToolTest' \
+            --tests '*TaskLifecycleTest' \
+            --tests '*TaskListsTest' \
+            --tests '*SetMemoryLibraryTest'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aire-autonomy-jvm-results
+          path: app/build/test-results/testGithubDebugUnitTest/

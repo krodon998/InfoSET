@@ -2,6 +2,7 @@ package me.rerere.ai.ui
 
 import kotlinx.serialization.json.Json
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.core.TokenUsage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -12,6 +13,50 @@ import org.junit.Test
 import kotlin.uuid.Uuid
 
 class UIMessageSerializationTest {
+    @Test
+    fun inlineValuesSurviveMigrationButStayOutOfModelHistoryAndTombstones() {
+        val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(UIMessagePart.Text("old answer")))
+        val old = Json.encodeToString(message)
+        assertFalse("inlineUiState" in old)
+        val migrated = Json.decodeFromString<UIMessage>(old).withStablePartIds()
+        assertTrue(migrated.inlineUiState.isEmpty())
+        assertEquals(message.partIdAt(0), migrated.partIdAt(0))
+        val edited = migrated.copy(inlineUiState = mapOf("part:surface" to """{"note":"unsent-entry"}"""))
+        val reopened = Json.decodeFromString<UIMessage>(Json.encodeToString(edited))
+        assertEquals(edited.inlineUiState, reopened.inlineUiState)
+        val corrected = reopened.withDirectCorrection(listOf(UIMessagePart.Text("revised answer")))
+        assertEquals(migrated.parts, corrected.asModelHistoryVersion().parts)
+        assertFalse("unsent-entry" in Json.encodeToString(corrected.asModelHistoryVersion()))
+        assertFalse("unsent-entry" in Json.encodeToString(corrected.asPermanentDeleteTombstone()))
+    }
+
+    @Test
+    fun timingIsOptionalAndResumesWithoutAddingAnApprovalMessage() {
+        val sample = UIMessage.assistant("text")
+        val legacy = Json.encodeToString(sample)
+        assertFalse("turnTiming" in legacy)
+        assertNull(Json.decodeFromString<UIMessage>(legacy).turnTiming)
+        val measured = sample.copy(turnTiming = TurnTiming(compileUs = 250, awaitingSinceMs = 6000))
+        assertEquals(measured, Json.decodeFromString<UIMessage>(Json.encodeToString(measured)))
+        assertEquals(sample.parts, measured.parts)
+    }
+
+
+    @Test
+    fun `derived views never change stored assistant text part identities or message count`() {
+        val raw = "甲\r\n\r\n乙\r\n<message_break/>\r\n丙"
+        val message = UIMessage.assistant(raw).withStablePartIds()
+        val original = Json.encodeToString(listOf(message))
+        for (mode in AssistantMessageBreakMode.entries) {
+            message.derivedMessageSegments(mode)
+            message.derivedMessageSegments(mode, streaming = true)
+            assertEquals(original, Json.encodeToString(listOf(message)))
+            val saved = Json.decodeFromString<List<UIMessage>>(original).single()
+            assertEquals(message.id, saved.id)
+            assertEquals(message.partIdAt(0), saved.partIdAt(0))
+            assertEquals(raw, saved.toText())
+        }
+    }
 
     @Test
     fun `synthetic marker is not serialized`() {
@@ -64,6 +109,49 @@ class UIMessageSerializationTest {
     }
 
     @Test
+    fun `provider model call evidence survives serialization and legacy messages default empty`() {
+        val evidence = ModelCallEvidence(
+            providerId = "provider-1",
+            providerName = "ChatGPT OAuth",
+            configuredModel = "gpt-5.6-sol",
+            requestedModel = "gpt-5.6-sol",
+            actualModel = "gpt-5.6-sol",
+            actualModelEvidenceSource = "response.model",
+            attemptId = "attempt-1",
+            responseId = "resp-1",
+            usage = TokenUsage(promptTokens = 3, completionTokens = 2),
+            timestampEpochMillis = 1_796_300_000_000,
+            providerEvidence = mapOf("response.model" to "gpt-5.6-sol"),
+        )
+        val restored = Json.decodeFromString<UIMessage>(
+            Json.encodeToString(UIMessage.assistant("done").copy(modelCalls = listOf(evidence)))
+        )
+        val legacy = Json.decodeFromString<UIMessage>("""{"role":"assistant","parts":[]}""")
+
+        assertEquals(evidence, restored.modelCalls.single())
+        assertTrue(legacy.modelCalls.isEmpty())
+    }
+
+    @Test
+    fun `shared moment persists only its reference`() {
+        val ref: UIMessageAnnotation = UIMessageAnnotation.MomentReference("p1")
+        val encoded = Json.encodeToString(ref)
+        assertEquals("""{"type":"moment_reference","postId":"p1"}""", encoded)
+        assertEquals(ref, Json.decodeFromString<UIMessageAnnotation>(encoded))
+    }
+
+    @Test
+    fun `shared book and diary persist coordinates only`() {
+        val refs: List<UIMessageAnnotation> = listOf(
+            UIMessageAnnotation.ChatObjectReference("reading_item", "reading:fixture", 3),
+            UIMessageAnnotation.ChatObjectReference("shared_diary", "11111111-1111-1111-1111-111111111111"),
+        )
+        val encoded = Json.encodeToString(refs)
+        assertEquals("""[{"type":"chat_object_reference","kind":"reading_item","objectId":"reading:fixture","documentVersion":3},{"type":"chat_object_reference","kind":"shared_diary","objectId":"11111111-1111-1111-1111-111111111111"}]""", encoded)
+        assertEquals(refs, Json.decodeFromString<List<UIMessageAnnotation>>(encoded))
+    }
+
+    @Test
     fun `reply reference and split parts survive serialization`() {
         val targetPartId = Uuid.random()
         val reference = UIMessageAnnotation.ReplyReference(
@@ -88,7 +176,10 @@ class UIMessageSerializationTest {
 
         assertEquals(message.parts, restored.parts)
         assertEquals(listOf(reference), restored.annotations)
-        assertEquals(targetPartId, restored.annotations.filterIsInstance<UIMessageAnnotation.ReplyReference>().single().targetPartId)
+        assertEquals(
+            targetPartId,
+            restored.annotations.filterIsInstance<UIMessageAnnotation.ReplyReference>().single().targetPartId
+        )
     }
 
     @Test
@@ -138,6 +229,19 @@ class UIMessageSerializationTest {
             (message.parts[1] as UIMessagePart.Tool).output.single().partId,
             (restored.parts[1] as UIMessagePart.Tool).output.single().partId,
         )
+    }
+
+    @Test
+    fun `direct correction history survives serialization`() {
+        val original = UIMessage.user("before").withStablePartIds()
+        val corrected = original.withDirectCorrection(listOf(UIMessagePart.Text("after")), revisedAtEpochMillis = 123L)
+
+        val restored = Json.decodeFromString<UIMessage>(Json.encodeToString(corrected))
+
+        assertEquals("after", restored.toText())
+        assertEquals("before", restored.asModelHistoryVersion().toText())
+        assertEquals(original.id, restored.id)
+        assertEquals(123L, restored.messageRevision?.revisedAtEpochMillis)
     }
 
     @Test

@@ -48,11 +48,14 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.AppScope
-import me.rerere.rikkahub.conversationIntent
+import me.rerere.rikkahub.floatingConversationIntent
+import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.conversationDisplayTitle
 import me.rerere.rikkahub.data.model.GenerationPhase
 import me.rerere.rikkahub.data.model.generationPhase
-import me.rerere.rikkahub.data.model.pendingToolCalls
+import me.rerere.rikkahub.ui.pages.chat.pendingReplies
+import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
 import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.service.ChatFloatingTracker
@@ -75,6 +78,7 @@ class ChatFloatingWindows(
     private val appScope: AppScope,
     private val tracker: ChatFloatingTracker,
     private val phoneUseManager: PhoneUseManager,
+    private val settingsStore: me.rerere.rikkahub.data.datastore.SettingsStore,
     lazyChatService: Lazy<ChatService>,
 ) {
     private val chatService by lazyChatService
@@ -135,15 +139,27 @@ class ChatFloatingWindows(
         val error = combine(chatService.errors, chatService.getGenerationStartedAtFlow(id)) { errors, since ->
             since?.let { errors.lastOrNull { it.conversationId == id && it.timestamp >= since } }
         }
-        val conversation = combine(chatService.getConversationFlow(id), chatService.getReplyMessageIdFlow(id), ::Pair)
+        val conversation = combine(
+            chatService.getConversationFlow(id),
+            chatService.getReplyMessageIdFlow(id),
+            settingsStore.settingsFlow,
+        ) { chat, replyId, settings ->
+            val titled = chat.copy(
+                title = conversationDisplayTitle(
+                    title = chat.title,
+                    assistantName = settings.getAssistantById(chat.assistantId)?.name,
+                )
+            )
+            Triple(titled, replyId, settings.displaySetting.hideThinkingProcess)
+        }
         return combine(
             conversation,
             chatService.getGenerationJobStateFlow(id).map { it != null },
             chatService.getProcessingStatusFlow(id),
             chatService.getInboxFlow(id),
             error,
-        ) { (conversation, replyMessageId), generating, processingStatus, queue, error ->
-            buildFloatingChatUiState(conversation, replyMessageId, generating, processingStatus, queue, error)
+        ) { (conversation, replyMessageId, hideThinking), generating, processingStatus, queue, error ->
+            buildFloatingChatUiState(conversation, replyMessageId, generating, processingStatus, queue, error, hideThinking)
         }.flowOn(Dispatchers.Default)
     }
 
@@ -188,8 +204,11 @@ class ChatFloatingWindows(
                     onCollapse = tracker::collapse,
                     onDismiss = tracker::dismiss,
                     onOpenConversation = { openConversation(conversationId) },
-                    onToolApproval = { toolCallId, approved ->
-                        chatService.handleToolApproval(conversationId, toolCallId, approved)
+                    onOpenRequest = { request -> openConversation(conversationId, request) },
+                    onToolApproval = { request, approved ->
+                        chatService.handleToolApproval(
+                            conversationId, request.toolCallId, approved, expectedMessage = request.messageId,
+                        )
                     },
                     onStop = { appScope.launch { chatService.stopGeneration(conversationId) } },
                     onSend = { text -> chatService.sendMessage(conversationId, listOf(UIMessagePart.Text(text))) },
@@ -253,10 +272,10 @@ class ChatFloatingWindows(
         return metrics.bounds.height() - insets.top - insets.bottom
     }
 
-    private fun openConversation(conversationId: Uuid) {
+    private fun openConversation(conversationId: Uuid, request: FloatingApproval? = null) {
         // 有悬浮窗权限的应用允许从后台启动 Activity
         context.startActivity(
-            conversationIntent(context, conversationId.toString()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            floatingConversationIntent(context, conversationId.toString(), request).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
     }
 
@@ -271,25 +290,45 @@ internal fun buildFloatingChatUiState(
     processingStatus: String?,
     queue: InboxState,
     error: ChatError?,
+    hideThinking: Boolean = false,
 ): FloatingChatUiState {
     // 不看末尾也不看节点选中的分支：重新生成较早的消息时，后面的节点还在，用户也可能切回了旧回复
     val reply = replyMessageId?.let { id ->
         conversation.messageNodes.firstNotNullOfOrNull { node -> node.messages.firstOrNull { it.id == id } }
     }
-    val text = reply?.parts?.filterIsInstance<UIMessagePart.Text>()?.lastOrNull()?.text?.trim().orEmpty()
-    val reasoning = reply?.parts?.filterIsInstance<UIMessagePart.Reasoning>()?.lastOrNull()?.reasoning?.trim().orEmpty()
+    val safe = reply?.let { runCatching { it.forOrdinaryChat(keepPendingApproval = true) }.getOrNull() }
+    val visible = if (safe != null && hideThinking) {
+        safe.copy(parts = safe.parts.filterNot { it is UIMessagePart.Reasoning })
+    } else safe
+    val text = visible?.parts?.filterIsInstance<UIMessagePart.Text>()?.lastOrNull()?.text?.trim().orEmpty()
+    val reasoning = visible?.parts?.filterIsInstance<UIMessagePart.Reasoning>()?.lastOrNull()?.reasoning?.trim().orEmpty()
     return FloatingChatUiState(
         conversationId = conversation.id,
         title = conversation.title,
         generating = generating,
         processingStatus = processingStatus,
-        phase = reply?.generationPhase() ?: GenerationPhase.Waiting,
+        phase = when (val phase = visible?.generationPhase()) {
+            is GenerationPhase.RunningTool -> phase.copy(input = "")
+            null -> GenerationPhase.Waiting
+            else -> phase
+        },
         hasReply = reply != null,
         // 还没写正文时显示思考内容。按 Markdown 渲染，不能截断，切在代码块中间后面会整段错乱
         preview = text.ifEmpty { reasoning },
-        previewIsReasoning = text.isEmpty(),
+        previewIsReasoning = text.isEmpty() && reasoning.isNotEmpty(),
         // 和 ChatService 判断是否在等审批用同一个条件，否则快速回复会被审批挡住却看不到原因
-        pendingTools = conversation.pendingToolCalls,
+        pendingTools = pendingReplies(conversation, activeOnly = true).flatMap { reply ->
+            reply.calls.map { call ->
+                FloatingApproval(
+                    toolCallId = call.id,
+                    name = call.name,
+                    question = call.question != null,
+                    nodeId = call.target.node,
+                    messageId = call.target.message,
+                    partId = call.target.part,
+                )
+            }
+        },
         queuedCount = queue.items.size,
         queuePaused = queue.paused,
         error = error,

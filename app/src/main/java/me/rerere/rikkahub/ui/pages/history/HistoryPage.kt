@@ -12,10 +12,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -55,6 +53,12 @@ import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
+import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.NightPalette
+import me.rerere.rikkahub.ui.theme.LocalDarkMode
 import me.rerere.rikkahub.utils.navigateToChatPage
 import me.rerere.rikkahub.utils.plus
 import me.rerere.rikkahub.utils.toLocalDateTime
@@ -66,6 +70,8 @@ import kotlin.uuid.Uuid
 @Composable
 fun HistoryPage(vm: HistoryVM = koinViewModel()) {
     val navController = LocalNavController.current
+    val software = LocalSoftwareSurface.current
+    val palette = if (software && LocalDarkMode.current) NightPalette else Infoset.palette
     var showDeleteAllDialog by remember { mutableStateOf(false) }
     var showDeleteSelectedDialog by remember { mutableStateOf(false) }
     // null 表示不在多选状态
@@ -105,7 +111,7 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
                     if (selectedIds == null) {
                         IconButton(
                             onClick = {
-                                navController.navigate(Screen.MessageSearch)
+                                navController.navigate(Screen.MessageSearch())
                             }
                         ) {
                             Icon(
@@ -132,7 +138,17 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
                             )
                         }
                     }
-                }
+                },
+                colors = if (software) {
+                    androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
+                        containerColor = palette.base,
+                        titleContentColor = palette.ink,
+                        navigationIconContentColor = palette.ink,
+                        actionIconContentColor = palette.ink,
+                    )
+                } else {
+                    androidx.compose.material3.TopAppBarDefaults.topAppBarColors()
+                },
             )
         },
         bottomBar = {
@@ -144,9 +160,10 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
                     onDelete = { showDeleteSelectedDialog = true },
                 )
             }
-        }
+        },
+        containerColor = if (software) palette.base else MaterialTheme.colorScheme.background,
     ) { contentPadding ->
-        LazyColumn(
+        FadingColumn(
             contentPadding = contentPadding + PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -159,7 +176,13 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
                         if (selected != null) {
                             toggleSelection(conversation.id)
                         } else {
-                            navigateToChatPage(navController, conversation.id)
+                            val origin = conversation.config?.forkOrigin
+                            navigateToChatPage(
+                                navigator = navController,
+                                chatId = conversation.id,
+                                nodeId = origin?.childNode,
+                                partId = origin?.partId,
+                            )
                         }
                     },
                     onLongClick = {
@@ -180,7 +203,7 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
 
     RikkaConfirmDialog(
         show = showDeleteSelectedDialog,
-        title = stringResource(R.string.confirm_delete),
+        title = stringResource(R.string.history_page_delete_window_title),
         confirmText = stringResource(R.string.delete),
         dismissText = stringResource(R.string.cancel),
         onConfirm = {
@@ -194,7 +217,7 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
     }
 
     if (showDeleteAllDialog) {
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = { showDeleteAllDialog = false },
             title = { Text(stringResource(R.string.history_page_delete_all_conversations)) },
             text = { Text(stringResource(R.string.history_page_delete_all_confirmation)) },
@@ -221,20 +244,28 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
 
 /** 多选时的底部操作栏：退出多选，删除选中的对话。 */
 @Composable
-private fun HistorySelectionBar(
+internal fun HistorySelectionBar(
     selectedCount: Int,
     onExit: () -> Unit,
     onDelete: () -> Unit,
+    deleteLabel: String? = null,
+    windowActions: @Composable () -> Unit = {},
+    timelineActions: @Composable () -> Unit = {},
 ) {
+    val software = LocalSoftwareSurface.current
+    val palette = if (software && LocalDarkMode.current) NightPalette else Infoset.palette
     Surface(
         modifier = Modifier
             .navigationBarsPadding()
             .padding(horizontal = 8.dp)
             .padding(bottom = 8.dp)
             .fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = MaterialTheme.shapes.largeIncreased,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        color = if (software) palette.paper else MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = if (software) MaterialTheme.shapes.small else MaterialTheme.shapes.largeIncreased,
+        border = BorderStroke(
+            1.dp,
+            if (software) palette.line2 else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+        ),
     ) {
         Row(
             modifier = Modifier.padding(8.dp),
@@ -248,6 +279,8 @@ private fun HistorySelectionBar(
                 }
             }
             Spacer(Modifier.weight(1f))
+            windowActions()
+            timelineActions()
             Button(
                 onClick = onDelete,
                 enabled = selectedCount > 0,
@@ -260,7 +293,7 @@ private fun HistorySelectionBar(
             ) {
                 Icon(HugeIcons.Delete01, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
                 Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                Text(stringResource(R.string.delete))
+                Text(deleteLabel ?: stringResource(R.string.history_page_delete_window))
             }
         }
     }
@@ -270,19 +303,37 @@ private fun HistorySelectionBar(
  * [selected] 为 null 表示不在多选状态，此时右侧是置顶按钮；多选时换成勾选框，点整行切换选中。
  */
 @Composable
-private fun ConversationItem(
+internal fun ConversationItem(
     conversation: Conversation,
     selected: Boolean?,
     modifier: Modifier = Modifier,
+    timelineHidden: Boolean = false,
     onTogglePin: () -> Unit = {},
     onClick: () -> Unit = {},
     onLongClick: () -> Unit = {},
 ) {
-    val shape = RoundedCornerShape(25)
+    val software = LocalSoftwareSurface.current
+    val palette = if (software && LocalDarkMode.current) NightPalette else Infoset.palette
+    val shape = if (software) RoundedCornerShape(16.dp) else RoundedCornerShape(25)
+    val branch = conversation.config?.forkOrigin != null
+    val displayTitle = if (branch && (
+            conversation.title.isBlank() || conversation.title.matches(Regex("""^\(\d+\)$"""))
+            )
+    ) {
+        stringResource(R.string.history_page_untitled_branch)
+    } else {
+        conversation.title
+    }
     Surface(
-        tonalElevation = 2.dp,
-        color = if (selected == true) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+        tonalElevation = if (software) 0.dp else 2.dp,
+        color = when {
+            software && selected == true -> palette.lineFaint
+            software -> palette.paper
+            selected == true -> MaterialTheme.colorScheme.secondaryContainer
+            else -> MaterialTheme.colorScheme.surface
+        },
         shape = shape,
+        border = if (software) BorderStroke(1.dp, if (selected == true) palette.accent else palette.line2) else null,
         modifier = modifier
             .clip(shape)
             .combinedClickable(
@@ -307,16 +358,33 @@ private fun ConversationItem(
                         )
                     }
                     Text(
-                        text = conversation.title.ifBlank { stringResource(R.string.history_page_new_conversation) }
+                        text = displayTitle.ifBlank { stringResource(R.string.history_page_new_conversation) }
                             .trim(),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = if (software) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
                     )
                 }
             },
             supportingContent = {
-                Text(conversation.createAt.toLocalDateTime())
+                if (timelineHidden) {
+                    Text("已从时间线隐藏", style = MaterialTheme.typography.bodySmall)
+                } else if (conversation.createAt != java.time.Instant.EPOCH) {
+                    Text(
+                        stringResource(
+                            if (branch) {
+                                R.string.history_page_branch_window
+                            } else {
+                                R.string.history_page_independent_window
+                            },
+                            conversation.createAt.toLocalDateTime(),
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             },
             trailingContent = {
                 if (selected != null) {

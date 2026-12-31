@@ -1,6 +1,11 @@
 package me.rerere.rikkahub.web.dto
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import me.rerere.rikkahub.data.model.pendingToolCalls
+import java.security.MessageDigest
+import kotlin.uuid.Uuid
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.ui.ModelSnapshot
@@ -32,6 +37,9 @@ data class ToolApprovalRequest(
     val approved: Boolean,
     val reason: String = "",
     val answer: String? = null,
+    val messageId: String? = null,
+    val turnId: String? = null,
+    val requestKey: String? = null,
 )
 
 @Serializable
@@ -237,6 +245,8 @@ data class MessageDto(
     val stepCount: Int? = null,
     val translation: String? = null,
     val isContextCheckpoint: Boolean = false,
+    val approvalTurnId: String? = null,
+    val approvalKeys: Map<String, String> = emptyMap(),
 )
 
 @Serializable
@@ -347,7 +357,9 @@ fun Conversation.toDto(isGenerating: Boolean = false) = ConversationDto(
     id = id.toString(),
     assistantId = assistantId.toString(),
     title = title,
-    messages = messageNodes.map { it.toDto() },
+    messages = messageNodes.mapIndexed { index, node ->
+        if (index == messageNodes.lastIndex) node.toDto(webApprovals()) else node.toDto()
+    },
     chatSuggestions = chatSuggestions,
     isPinned = isPinned,
     customSystemPrompt = customSystemPrompt,
@@ -361,18 +373,67 @@ fun Conversation.toDto(isGenerating: Boolean = false) = ConversationDto(
     isGenerating = isGenerating
 )
 
-fun MessageNode.toDto() = MessageNodeDto(
+private data class WebApprovals(val messageId: Uuid, val turnId: String, val keys: Map<String, String>)
+
+// Web must see only ordinary, visible pending controls. Do not let a hidden vault or mailbox call
+// through on a forged POST. Bind the view to the exact tool input without echoing it in the request.
+private fun Conversation.webApprovals(): WebApprovals? {
+    val node = messageNodes.lastOrNull() ?: return null
+    val message = node.messages.getOrNull(node.selectIndex) ?: return null
+    val pending = pendingToolCalls
+    if (pending.isEmpty()) return null
+    val visible = message.forOrdinaryExport().getTools().filter { it in pending }
+    if (visible.isEmpty()) return null
+    val turnId = message.runtimeTaskId ?: message.id.toString()
+    val keys = visible.associate { tool ->
+        val scope = listOf(
+            id.toString(), assistantId.toString(), config?.projectContext?.projectId, node.id.toString(),
+            message.id.toString(), turnId, tool.toolCallId, tool.toolName, tool.input,
+        )
+        val bytes = JsonArray(scope.map { JsonPrimitive(it) }).toString().toByteArray()
+        tool.toolCallId to MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
+    }
+    return WebApprovals(message.id, turnId, keys)
+}
+
+internal fun Conversation.webApprovalMessage(request: ToolApprovalRequest): Uuid? {
+    val active = webApprovals() ?: return null
+    val key = active.keys[request.toolCallId] ?: return null
+    if (request.messageId == null && request.turnId == null && request.requestKey == null) {
+        // Legacy envelopes are usable only for an unversioned, unique legacy request.
+        val last = messageNodes.last().currentMessage
+        if (last.toolLifecycle != null || last.runtimeTaskId != null) return null
+        val matches = messageNodes.asSequence().flatMap { it.messages }.flatMap { it.getTools() }
+            .filter { it.toolCallId == request.toolCallId }.take(2).count()
+        return active.messageId.takeIf { matches == 1 }
+    }
+    return active.messageId.takeIf {
+        request.messageId == it.toString() && request.turnId == active.turnId && request.requestKey == key
+    }
+}
+
+fun MessageNode.toDto() = toDto(null)
+
+private fun MessageNode.toDto(approvals: WebApprovals?) = MessageNodeDto(
     id = id.toString(),
-    messages = messages.map { it.toDto() },
+    messages = messages.mapIndexed { index, message ->
+        message.forOrdinaryExport().toWebMessage(approvals?.takeIf { index == selectIndex })
+    },
     selectIndex = selectIndex
 )
 
-fun UIMessage.toDto(): MessageDto = forOrdinaryExport().toWebMessage()
+fun UIMessage.toDto(): MessageDto = forOrdinaryExport().toWebMessage(null)
 
-private fun UIMessage.toWebMessage() = MessageDto(
+private fun UIMessage.toWebMessage(approvals: WebApprovals?) = MessageDto(
     id = id.toString(),
     role = role.name,
-    parts = parts,
+    approvalTurnId = approvals?.turnId,
+    approvalKeys = approvals?.keys.orEmpty(),
+    parts = parts.map { part ->
+        if (part is UIMessagePart.Tool && part.isPending && approvals?.keys?.containsKey(part.toolCallId) != true) {
+            UIMessagePart.Text("工具请求已失效", partId = part.partId)
+        } else part
+    },
     annotations = annotations,
     createdAt = createdAt.toString(),
     finishedAt = finishedAt?.toString(),

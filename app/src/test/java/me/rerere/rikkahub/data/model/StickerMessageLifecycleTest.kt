@@ -4,6 +4,7 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.INFOSET_STICKER_ASSET_METADATA
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.isSticker
 import me.rerere.ai.ui.stickerMetadata
 import org.junit.Assert.assertEquals
@@ -27,7 +28,9 @@ class StickerMessageLifecycleTest {
         assertFalse(conversation.currentMessages.flatMap { it.parts }.localFileUrls().contains(source))
 
         val deleted = conversation.deleteMessage(message.id)!!
-        assertTrue(deleted.messageNodes.isEmpty())
+        val tombstone = deleted.currentMessages.single()
+        assertEquals(message.id, tombstone.id)
+        assertTrue(tombstone.isPermanentlyDeleted)
         // The reusable source never belonged to the conversation, so message cleanup cannot delete it.
         assertTrue(deleted.currentMessages.flatMap { it.parts }.localFileUrls().isEmpty())
     }

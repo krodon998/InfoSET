@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.components.ui
 
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -34,14 +35,21 @@ fun Tag(
     onClick: (() -> Unit)? = null,
     children: @Composable RowScope.() -> Unit
 ) {
-    val background = when (type) {
+    val paper = LocalSoftwareSurface.current
+    val background = if (paper) MaterialTheme.colorScheme.surfaceContainerLow else when (type) {
         TagType.SUCCESS -> MaterialTheme.extendColors.green2
         TagType.ERROR -> MaterialTheme.extendColors.red2
         TagType.WARNING -> MaterialTheme.extendColors.orange2
         TagType.INFO -> MaterialTheme.extendColors.blue2
         else -> MaterialTheme.colorScheme.tertiaryContainer
     }
-    val textColor = when (type) {
+    val textColor = if (paper) {
+        when (type) {
+            TagType.ERROR -> MaterialTheme.colorScheme.error
+            TagType.INFO -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        }
+    } else when (type) {
         TagType.SUCCESS -> MaterialTheme.extendColors.gray8
         TagType.ERROR -> MaterialTheme.extendColors.red8
         TagType.WARNING -> MaterialTheme.extendColors.orange8
@@ -51,7 +59,7 @@ fun Tag(
     ProvideTextStyle(MaterialTheme.typography.labelSmall.copy(color = textColor)) {
         Row(
             modifier = modifier
-                .clip(RoundedCornerShape(50))
+                .clip(if (paper) MaterialTheme.shapes.extraSmall else RoundedCornerShape(50))
                 .background(background)
                 .let {
                     if (onClick != null) {

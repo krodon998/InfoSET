@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import me.rerere.rikkahub.CHAT_LIVE_UPDATE_NOTIFICATION_CHANNEL_ID
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.conversationIntent
+import me.rerere.rikkahub.utils.NotificationUtil
 import kotlin.uuid.Uuid
 
 private const val TAG = "BackgroundShellFgs"
@@ -133,8 +134,7 @@ class BackgroundShellForegroundService : Service() {
     }
 
     private fun buildNotification() =
-        NotificationCompat.Builder(this, CHAT_LIVE_UPDATE_NOTIFICATION_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_infoset)
+        NotificationUtil.appBuilder(this, CHAT_LIVE_UPDATE_NOTIFICATION_CHANNEL_ID)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(getString(R.string.notification_background_shell_running, activeTasks.size))
             .setContentIntent(getConversationPendingIntent(activeTasks.values.last()))

@@ -68,6 +68,29 @@ class ConversationSessionManager(
         }
     }
 
+    /** Match the lock order used for two-window relocation. Always release a partial acquisition. */
+    internal suspend fun <T> withClosedArchiveWindows(ids: Set<Uuid>, block: suspend () -> T): T {
+        val locked = mutableListOf<ConversationSession>()
+        try {
+            for (id in ids.sortedBy { it.toString() }) {
+                val session = acquire(id)
+                try {
+                    session.lockUnloadedArchive()
+                } catch (failure: Throwable) {
+                    session.release()
+                    throw failure
+                }
+                locked.add(session)
+            }
+            return block()
+        } finally {
+            for (session in locked.asReversed()) {
+                session.unlockArchive()
+                session.release()
+            }
+        }
+    }
+
     fun launchWithSession(
         conversationId: Uuid,
         block: suspend (ConversationSession) -> Unit,
@@ -94,8 +117,15 @@ class ConversationSessionManager(
     fun getConversationFlow(conversationId: Uuid): StateFlow<Conversation> =
         getOrCreate(conversationId).state
 
+    /** Passive notification observers must not create or extend a session. */
+    internal fun observeExisting(conversationId: Uuid): Flow<Conversation?> =
+        sessions.map { it[conversationId] }.distinctUntilChanged().flatMapLatest { it?.state ?: flowOf(null) }
+
     fun getProcessingStatusFlow(conversationId: Uuid): StateFlow<String?> =
         getOrCreate(conversationId).processingStatus
+
+    fun getActiveRequestModelFlow(conversationId: Uuid): StateFlow<ActiveChatRequestModel?> =
+        getOrCreate(conversationId).activeRequestModel
 
     fun getReplyMessageIdFlow(conversationId: Uuid): StateFlow<Uuid?> =
         getOrCreate(conversationId).replyMessageId

@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.model
 
+@kotlinx.serialization.Serializable
 data class MemoryAtom(
     val id: String,
     val memoryId: String,
@@ -36,23 +37,29 @@ data class MemoryAtom(
         get() = listOfNotNull(sourceKind, sourceRef).takeIf { it.isNotEmpty() }?.joinToString(":")
 }
 
+@kotlinx.serialization.Serializable
 enum class MemoryAtomState {
     ACTIVE,
     COOLING,
     DORMANT,
+    TOMBSTONED,
 }
 
 enum class MemoryRecallFilterReason {
+    SOURCE_DELETED,
     NO_LEXICAL_MATCH,
     DORMANT_WEAK_CUE,
     DIVERSITY_LIMIT,
     BUDGET_EXCEEDED,
+    TOP_K_LIMIT,
+    BELOW_THRESHOLD,
 }
 
 enum class MemoryAccessMode {
     LEGACY_RECALL,
     PASSIVE_SURFACE,
     ACTIVE_RECALL,
+    SIMULATION,
 }
 
 enum class MemoryRecallFeedback {
@@ -67,6 +74,7 @@ data class MemoryRecallFilters(
     val occurredFrom: Long? = null,
     val occurredTo: Long? = null,
     val sourceRef: String? = null,
+    val conversationRef: String? = null,
 )
 
 data class MemoryRecallCandidate(
@@ -76,9 +84,13 @@ data class MemoryRecallCandidate(
     val lexicalScore: Double,
     val activationScore: Double,
     val importanceScore: Double,
+    val relationScore: Double = 0.0,
+    val stateAtSelection: MemoryAtomState? = null,
     val filteredReason: MemoryRecallFilterReason? = null,
     val injected: Boolean = false,
     val tokenCost: Int = 0,
+    val galaxyLedger: String? = null,
+    val semanticScore: Double? = null,
 )
 
 data class MemoryRecallResult(

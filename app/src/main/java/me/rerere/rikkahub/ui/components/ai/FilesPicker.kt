@@ -8,6 +8,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -24,13 +26,15 @@ import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Badge
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,10 +49,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastForEach
-import kotlin.uuid.Uuid
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.hugeicons.HugeIcons
@@ -62,7 +66,6 @@ import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.Image02
 import me.rerere.hugeicons.stroke.MusicNote03
 import me.rerere.hugeicons.stroke.Package
-import me.rerere.hugeicons.stroke.Package01
 import me.rerere.hugeicons.stroke.PaintBoard
 import me.rerere.hugeicons.stroke.Settings02
 import me.rerere.hugeicons.stroke.Smile
@@ -76,15 +79,17 @@ import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
-import me.rerere.rikkahub.data.model.lastContextTokens
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.ui.components.ui.ExtensionSelector
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
+import me.rerere.rikkahub.ui.hooks.readStringPreference
 import me.rerere.rikkahub.ui.hooks.ChatInputState
-import me.rerere.rikkahub.utils.formatNumber
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.workspace.WorkspaceShellStatus
 import org.koin.compose.koinInject
+import kotlin.uuid.Uuid
 
 // 顺序决定切换方向：往后是进入下一级，往前是返回
 private enum class FilesPickerPage {
@@ -109,13 +114,10 @@ internal fun FilesPicker(
     chatModel: Model?,
     state: ChatInputState,
     mcpManager: McpManager,
-    onCompressContext: (additionalPrompt: String, keepRecentMessages: Int) -> Unit,
     onUpdateAssistant: (Assistant) -> Unit,
     onUpdateWorkspaceCwd: (String?) -> Unit,
     onUpdateSearchMode: (SearchMode) -> Unit,
     onUpdateSearchService: (Int) -> Unit,
-    showCompressDialog: Boolean,
-    onShowCompressDialogChange: (Boolean) -> Unit,
     onDismiss: () -> Unit,
     onTakePic: () -> Unit,
     onPickImage: () -> Unit,
@@ -127,6 +129,12 @@ internal fun FilesPicker(
     onStartVoiceMode: (() -> Unit)? = null,
 ) {
     val settings = LocalSettings.current
+    val host = androidx.compose.ui.platform.LocalContext.current
+    val isMain = remember(assistant.id, conversation.id, conversation.config?.branchJoin) {
+        val saved = host.readStringPreference("infoset.primaryConversationIdV2.${assistant.id}")
+        conversation.config?.branchJoin == null && conversation.id.toString() ==
+            (saved ?: me.rerere.rikkahub.data.model.softwarePrimaryConversationId(assistant.id).toString())
+    }
     val provider = chatModel?.findProvider(providers = settings.providers)
     val navController = LocalNavController.current
     val workspaceRepository: WorkspaceRepository = koinInject()
@@ -201,6 +209,7 @@ internal fun FilesPicker(
                     .padding(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                if (LocalSoftwareSurface.current) PickerSectionTitle("附件")
                 AttachmentGrid(
                     actions = buildList {
                         add(AttachmentAction(HugeIcons.Camera01, R.string.take_picture, onTakePic))
@@ -221,13 +230,47 @@ internal fun FilesPicker(
                 // 分段列表：各项按显示条件依次占位，首尾项才有大圆角
                 val showWorkspace = workspaces.isNotEmpty()
                 val showMcp = settings.mcpServers.isNotEmpty()
-                // 限制了上下文消息数就是滚动上下文，旧消息会自动移出，不需要压缩
-                val showCompress = assistant.contextMessageLimit <= 0
-                val itemCount = 2 + listOf(showWorkspace, showWorkspace && showCwd, showMcp, showCompress).count { it }
+                val itemCount = 3 + listOf(showWorkspace, showWorkspace && showCwd, showMcp).count { it }
                 var itemIndex = 0
+                if (LocalSoftwareSurface.current) PickerSectionTitle("快捷配置")
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+                    verticalArrangement = Arrangement.spacedBy(
+                        if (LocalSoftwareSurface.current) 0.dp else ListItemDefaults.SegmentedGap
+                    ),
                 ) {
+                    ChatPickerSettingRow(
+                        onClick = {
+                            onDismiss()
+                            navController.navigate(
+                                Screen.ChatWindowPicker(
+                                    assistantId = assistant.id.toString(),
+                                    currentConversationId = conversation.id.toString(),
+                                )
+                            )
+                        },
+                        shapes = ListItemDefaults.segmentedShapes(index = itemIndex++, count = itemCount),
+                        leadingContent = {
+                            Icon(HugeIcons.Files02, contentDescription = null)
+                        },
+                        trailingContent = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    if (isMain) "主时间线" else conversation.title.ifBlank { "未命名窗口" },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Icon(HugeIcons.ArrowRight01, contentDescription = null)
+                            }
+                        },
+                    ) {
+                        Text("选择窗口")
+                    }
+
                     SearchPickerListItem(
                         enableSearch = assistant.enableWebSearch,
                         settings = settings,
@@ -258,7 +301,7 @@ internal fun FilesPicker(
 
                         // Workspace CWD
                         if (showCwd) {
-                            SegmentedListItem(
+                            ChatPickerSettingRow(
                                 onClick = { showCwdSheet = true },
                                 shapes = ListItemDefaults.segmentedShapes(index = itemIndex++, count = itemCount),
                                 leadingContent = {
@@ -294,12 +337,12 @@ internal fun FilesPicker(
                     // Extensions (Quick Messages + Prompt Injections + Skills)
                     val activeCount =
                         assistant.quickMessageIds.size +
-                            assistant.modeInjectionIds.size +
+                            settings.modeInjections.count { it.isActiveFor(assistant.modeInjectionIds) } +
                             assistant.lorebookIds.size +
                             assistant.enabledSkills.size
-                    SegmentedListItem(
+                    ChatPickerSettingRow(
                         onClick = { page = FilesPickerPage.EXTENSIONS },
-                        shapes = ListItemDefaults.segmentedShapes(index = itemIndex++, count = itemCount),
+                        shapes = ListItemDefaults.segmentedShapes(index = itemIndex, count = itemCount),
                         leadingContent = {
                             Icon(
                                 imageVector = HugeIcons.Package,
@@ -313,52 +356,6 @@ internal fun FilesPicker(
                         },
                     ) {
                         Text(stringResource(R.string.assistant_page_tab_extensions))
-                    }
-
-                    // Compress History Button
-                    if (showCompress) {
-                        SegmentedListItem(
-                            onClick = { onShowCompressDialogChange(true) },
-                            shapes = ListItemDefaults.segmentedShapes(index = itemIndex++, count = itemCount),
-                            leadingContent = {
-                                Icon(
-                                    imageVector = HugeIcons.Package01,
-                                    contentDescription = null,
-                                )
-                            },
-                            trailingContent = {
-                                val contextTokens = remember(conversation.messageNodes) {
-                                    conversation.lastContextTokens()
-                                }
-                                val contextLength = chatModel?.contextLength?.takeIf { it > 0 }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        if (conversation.messageNodes.isNotEmpty()) {
-                                            Text(
-                                                text = stringResource(R.string.chat_page_message_count, conversation.messageNodes.size),
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                        if (contextTokens != null && contextLength != null) {
-                                            Text(
-                                                text = "${contextTokens.formatNumber()} / ${contextLength.formatNumber()}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                    }
-                                    if (contextTokens != null && contextLength != null) {
-                                        ContextUsageRing(fraction = contextTokens.toFloat() / contextLength)
-                                    }
-                                }
-                            },
-                        ) {
-                            Text(stringResource(R.string.chat_page_compress_context))
-                        }
                     }
                 }
             }
@@ -376,13 +373,46 @@ internal fun FilesPicker(
             onDismiss = { showCwdSheet = false },
         )
     }
+}
 
-    // Compress Context Dialog
-    if (showCompressDialog) {
-        CompressContextDialog(onDismiss = {
-            onShowCompressDialogChange(false)
-            onDismiss()
-        }, onConfirm = onCompressContext)
+@Composable
+private fun PickerSectionTitle(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+    )
+}
+
+@Composable
+internal fun ChatPickerSettingRow(
+    onClick: () -> Unit,
+    shapes: ListItemShapes,
+    modifier: Modifier = Modifier,
+    leadingContent: @Composable () -> Unit,
+    supportingContent: (@Composable () -> Unit)? = null,
+    trailingContent: (@Composable () -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
+    if (LocalSoftwareSurface.current) {
+        ListItem(
+            modifier = modifier.fillMaxWidth().clickable(onClick = onClick),
+            headlineContent = content,
+            leadingContent = leadingContent,
+            supportingContent = supportingContent,
+            trailingContent = trailingContent,
+            colors = CustomColors.listItemColors,
+        )
+        HorizontalDivider(thickness = Dp.Hairline, color = MaterialTheme.colorScheme.outlineVariant)
+    } else {
+        SegmentedListItem(
+            onClick = onClick,
+            modifier = modifier,
+            shapes = shapes,
+            leadingContent = { leadingContent() },
+            supportingContent = supportingContent?.let { slot -> { slot() } },
+            trailingContent = trailingContent?.let { slot -> { slot() } },
+        ) { content() }
     }
 }
 
@@ -401,7 +431,7 @@ private fun WorkspacePickerListItem(
         workspaces.find { it.id == assistant.workspaceId?.toString() }
     }
 
-    SegmentedListItem(
+    ChatPickerSettingRow(
         onClick = { showSheet = true },
         shapes = shapes,
         leadingContent = {
@@ -505,7 +535,8 @@ private fun ExtensionPickerPage(
             onNavigateToSkills = {
                 onDismissAll()
                 navController.navigate(Screen.Skills)
-            })
+            }
+        )
 
         Spacer(modifier = Modifier.height(16.dp))
     }
@@ -539,6 +570,9 @@ private fun AttachmentGrid(
                         modifier = Modifier.weight(1f),
                     )
                 }
+                if (LocalSoftwareSurface.current) {
+                    repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
+                }
             }
         }
     }
@@ -549,6 +583,28 @@ private fun AttachmentTile(
     action: AttachmentAction,
     modifier: Modifier = Modifier,
 ) {
+    if (LocalSoftwareSurface.current) {
+        OutlinedButton(
+            onClick = action.onClick,
+            modifier = modifier.heightIn(min = 56.dp),
+            shape = MaterialTheme.shapes.large,
+            border = BorderStroke(Dp.Hairline, MaterialTheme.colorScheme.outlineVariant),
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Icon(action.icon, null, modifier = Modifier.size(20.dp))
+                Text(
+                    stringResource(action.label),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+        return
+    }
     FilledTonalButton(
         onClick = action.onClick,
         // 按下时圆角收紧
@@ -589,23 +645,6 @@ internal fun CountBadge(count: Int) {
     ) {
         Text(count.toString())
     }
-}
-
-// 上下文使用量进度环，接近上限时变色提醒压缩
-@Composable
-private fun ContextUsageRing(fraction: Float) {
-    val color = when {
-        fraction >= 0.9f -> MaterialTheme.colorScheme.error
-        fraction >= 0.7f -> MaterialTheme.colorScheme.tertiary
-        else -> MaterialTheme.colorScheme.primary
-    }
-    CircularProgressIndicator(
-        progress = { fraction.coerceIn(0f, 1f) },
-        modifier = Modifier.size(24.dp),
-        color = color,
-        strokeWidth = 3.dp,
-        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-    )
 }
 
 @Preview(showBackground = true)

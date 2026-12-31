@@ -146,6 +146,17 @@ internal class SshConnection private constructor(
         }
     }
 
+    /** Dedicated, non-interactive process. Never put conversation data into a shell command. */
+    internal fun openSolChannel(): SshSolBridge {
+        val channel = openChannel { session.openChannel("exec") as ChannelExec }
+        channel.setCommand("infoset-sol-bridge")
+        channel.setPty(false)
+        val input = channel.inputStream
+        val output = channel.outputStream
+        channel.connectExec()
+        return SshSolBridge(input, output, this)
+    }
+
     /** 在带 PTY 的 exec channel 里运行 [command], [onClose] 在 shell 关闭时调用 */
     fun openShell(command: String, columns: Int, rows: Int, onClose: () -> Unit): SshShell {
         val channel = openChannel { session.openChannel("exec") as ChannelExec }
@@ -627,4 +638,30 @@ private class PasswordUserInfo(private val password: String) : UserInfo, UIKeybo
         prompt: Array<out String>?,
         echo: BooleanArray?,
     ): Array<String> = Array(prompt?.size ?: 0) { password }
+}
+
+/**
+ * One pinned SSH destination and a private session per recall. All calls are blocking IO.
+ * Do not select an active workspace implicitly or return this channel to the workspace pool.
+ */
+class SshSolBridge internal constructor(
+    val input: InputStream,
+    val output: OutputStream,
+    private val connection: SshConnection,
+) : Closeable {
+    override fun close() = connection.close()
+
+    companion object {
+        fun open(destination: SshConnectionConfig): SshSolBridge {
+            requireNotNull(destination.hostKey) { "Confirm the Sol host first" }
+            destination.jumpHost?.let { requireNotNull(it.hostKey) { "Confirm the jump host first" } }
+            val connection = awaitInterruptibly({ SshConnection.open(destination) }, onAbandoned = { it.close() })
+            try {
+                return connection.openSolChannel()
+            } catch (failure: Throwable) {
+                connection.close()
+                throw failure
+            }
+        }
+    }
 }

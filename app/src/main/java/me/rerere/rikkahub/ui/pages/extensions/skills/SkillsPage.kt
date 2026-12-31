@@ -1,8 +1,8 @@
 package me.rerere.rikkahub.ui.pages.extensions.skills
 
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.annotation.StringRes
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,12 +11,21 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
+import me.rerere.rikkahub.ui.components.ui.SetGlassSwitch as Switch
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import me.rerere.ai.provider.ModelAbility
+import me.rerere.rikkahub.data.datastore.getCurrentAssistant
+import me.rerere.rikkahub.data.datastore.getCurrentChatModel
+import me.rerere.rikkahub.data.skills.SkillFrontmatterParser
+import me.rerere.rikkahub.ui.context.LocalSettings
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -26,13 +35,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -52,7 +61,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import me.rerere.rikkahub.R
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.Alert01
@@ -62,13 +70,14 @@ import me.rerere.hugeicons.stroke.Download01
 import me.rerere.hugeicons.stroke.FileImport
 import me.rerere.hugeicons.stroke.Puzzle
 import me.rerere.hugeicons.stroke.Search01
+import me.rerere.rikkahub.R
+import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.skills.InvalidSkillDir
 import me.rerere.rikkahub.data.skills.InvalidSkillReason
 import me.rerere.rikkahub.data.skills.SkillMetadata
 import me.rerere.rikkahub.data.skills.SkillValidationError
 import me.rerere.rikkahub.data.skills.SkillValidationException
 import me.rerere.rikkahub.data.skills.SkillValidator
-import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
@@ -78,6 +87,7 @@ import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
 import me.rerere.rikkahub.ui.components.ui.Tag
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import me.rerere.ui.components.RikkaConfirmDialog
@@ -88,6 +98,13 @@ fun SkillsPage() {
     val navController = LocalNavController.current
     val vm = koinViewModel<SkillsVM>()
     val skills by vm.skills.collectAsStateWithLifecycle()
+    val settings = LocalSettings.current
+    val assistant = settings.getCurrentAssistant()
+    val model = settings.getCurrentChatModel()
+    val available = skills.any { it.name in assistant.enabledSkills }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        vm.loadSkills()
+    }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val toaster = LocalToaster.current
     val context = LocalContext.current
@@ -135,7 +152,7 @@ fun SkillsPage() {
         },
         floatingActionButton = {
             FloatingActionButton(onClick = { showImportSheet = true }) {
-                Icon(HugeIcons.Add01, contentDescription = null)
+                Icon(HugeIcons.Add01, contentDescription = stringResource(R.string.skills_page_add_title))
             }
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -151,6 +168,23 @@ fun SkillsPage() {
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            item(key = "skill_contract") {
+                val status = when {
+                    model == null -> R.string.skill_no_model
+                    ModelAbility.TOOL !in model.abilities -> R.string.skill_no_tools
+                    available -> R.string.skill_ready
+                    else -> R.string.skill_inactive
+                }
+                Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        stringResource(R.string.skill_owner, assistant.name.ifBlank { "Aire" },
+                            model?.let { it.displayName.ifBlank { it.modelId } }.orEmpty()),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(stringResource(status), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             if (skills.isEmpty()) {
                 item {
                     ExtensionEmptyState(
@@ -174,7 +208,10 @@ fun SkillsPage() {
                         trailingIcon = {
                             if (searchQuery.isNotEmpty()) {
                                 IconButton(onClick = { searchQuery = "" }) {
-                                    Icon(HugeIcons.Cancel01, contentDescription = stringResource(R.string.skills_page_clear_search))
+                                    Icon(
+                                        HugeIcons.Cancel01,
+                                        contentDescription = stringResource(R.string.skills_page_clear_search)
+                                    )
                                 }
                             }
                         },
@@ -207,6 +244,8 @@ fun SkillsPage() {
             items(filteredSkills, key = { it.skillDir.absolutePath }) { skill ->
                 SkillCard(
                     skill = skill,
+                    enabled = skill.name in assistant.enabledSkills,
+                    onToggle = { vm.setEnabled(assistant.id, skill.name, it) },
                     onClick = { navController.navigate(Screen.SkillDetail(skill.name)) },
                     onDelete = { deleteTarget = skill },
                 )
@@ -251,11 +290,15 @@ fun SkillsPage() {
 
     if (showAddDialog) {
         AddSkillDialog(
+            occupied = skills.map { it.name } + invalidSkillDirs.map { it.dirName },
             onDismiss = { showAddDialog = false },
             onConfirm = { name, content ->
                 vm.saveSkill(name, content) { success ->
-                    showAddDialog = false
-                    if (!success) {
+                    if (success) {
+                        searchQuery = ""
+                        showAddDialog = false
+                        toaster.show(context.getString(R.string.skill_created, name))
+                    } else {
                         toaster.show(context.getString(R.string.skills_page_save_failed))
                     }
                 }
@@ -311,6 +354,7 @@ fun SkillsPage() {
 @Composable
 private fun invalidSkillReasonText(reason: InvalidSkillReason): String = stringResource(
     when (reason) {
+        InvalidSkillReason.DirectoryMismatch -> R.string.skill_mismatch
         InvalidSkillReason.MissingSkillMd -> R.string.skills_page_invalid_reason_missing_skill_md
         InvalidSkillReason.MissingName -> R.string.skills_page_invalid_reason_missing_name
         InvalidSkillReason.MissingDescription -> R.string.skills_page_invalid_reason_missing_description
@@ -372,6 +416,8 @@ private fun InvalidSkillDirsGroup(
 @Composable
 private fun SkillCard(
     skill: SkillMetadata,
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
     onClick: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -424,6 +470,12 @@ private fun SkillCard(
                     )
                 }
             }
+            val toggle = stringResource(R.string.skill_toggle, skill.name)
+            Switch(
+                checked = enabled,
+                onCheckedChange = onToggle,
+                modifier = Modifier.semantics { contentDescription = toggle },
+            )
             // 内置技能只读，不提供删除
             if (!skill.builtin) {
                 ItemActionMenu(
@@ -450,7 +502,10 @@ private fun SkillImportSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
+        sheetState = rememberBottomSheetState(
+            initialValue = SheetValue.Hidden,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+        ),
     ) {
         Column(
             modifier = Modifier
@@ -486,50 +541,76 @@ private fun SkillImportSheet(
 
 @Composable
 private fun AddSkillDialog(
+    occupied: List<String>,
     onDismiss: () -> Unit,
     onConfirm: (name: String, content: String) -> Unit,
 ) {
-    var content by rememberSaveable { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf("") }
+    var description by rememberSaveable { mutableStateOf("") }
+    var body by rememberSaveable { mutableStateOf("") }
+    var raw by rememberSaveable { mutableStateOf("") }
+    var advanced by rememberSaveable { mutableStateOf(false) }
+    val source = if (advanced) raw else ""
+    val validation = remember(source) { SkillValidator.validate(source) }
+    val key = if (advanced) validation.getOrNull() else name
+    val validName = name.length in 1..64 && name.matches(Regex("[a-z0-9]+(-[a-z0-9]+)*"))
+    val error = when {
+        key != null && key in occupied -> stringResource(R.string.skill_occupied)
+        advanced && raw.isNotBlank() && key == null -> {
+            val reason = (validation.exceptionOrNull() as? SkillValidationException)?.error
+            reason?.let { stringResource(it.messageRes, *it.formatArgs) }.orEmpty()
+        }
+        !advanced && name.isNotEmpty() && !validName -> stringResource(R.string.skill_slug_hint)
+        !advanced && description.length > 1024 -> stringResource(R.string.skill_description_limit)
+        else -> null
+    }
+    val complete = if (advanced) key != null && SkillFrontmatterParser.extractBody(raw).isNotBlank()
+        else validName && description.isNotBlank() && body.isNotBlank()
 
-    val validation = remember(content) { SkillValidator.validate(content) }
-    val name = validation.getOrNull()
-    val nameError = content.isNotBlank() && name == null
-    val validationError = (validation.exceptionOrNull() as? SkillValidationException)?.error
-
-    AlertDialog(
+    SoftwareAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.skills_page_add_title)) },
         text = {
-            OutlinedTextField(
-                value = content,
-                onValueChange = { content = it },
-                label = { Text(stringResource(R.string.skills_page_skill_content_label)) },
-                placeholder = {
-                    Text(
-                        "---\nname: my-skill\ndescription: \"...\"\n---\n\n" +
-                            stringResource(R.string.skills_page_skill_body_placeholder),
-                        fontFamily = FontFamily.Monospace,
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.skill_advanced), Modifier.weight(1f))
+                    Switch(checked = advanced, onCheckedChange = { advanced = it })
+                }
+                if (advanced) {
+                    OutlinedTextField(
+                        value = raw, onValueChange = { raw = it },
+                        label = { Text(stringResource(R.string.skills_page_skill_content_label)) },
+                        placeholder = { Text(stringResource(R.string.skills_page_paste_hint)) },
+                        minLines = 7, maxLines = 12, modifier = Modifier.fillMaxWidth(),
+                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     )
-                },
-                supportingText = {
-                    if (nameError) Text(
-                        validationError?.let { stringResource(it.messageRes, *it.formatArgs) }.orEmpty(),
-                        color = MaterialTheme.colorScheme.error
+                } else {
+                    OutlinedTextField(
+                        value = name, onValueChange = { name = it }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.skill_name)) },
+                        placeholder = { Text("example-skill") },
                     )
-                    else if (name != null) Text(stringResource(R.string.skills_page_skill_name, name))
-                    else Text(stringResource(R.string.skills_page_paste_hint))
-                },
-                isError = nameError,
-                minLines = 8,
-                maxLines = 14,
-                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                modifier = Modifier.fillMaxWidth(),
-            )
+                    OutlinedTextField(
+                        value = description, onValueChange = { description = it }, maxLines = 4,
+                        modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.skill_description)) },
+                    )
+                    OutlinedTextField(
+                        value = body, onValueChange = { body = it }, minLines = 4, maxLines = 10,
+                        modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.skill_instructions)) },
+                    )
+                }
+                if (error != null) Text(error, color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall)
+            }
         },
         confirmButton = {
             TextButton(
-                onClick = { name?.let { onConfirm(it, content) } },
-                enabled = name != null,
+                onClick = {
+                    if (advanced) key?.let { onConfirm(it, raw) }
+                    else onConfirm(name, SkillValidator.composeDraft(name, description, body))
+                },
+                enabled = error == null && complete,
             ) {
                 Text(stringResource(R.string.skills_page_save))
             }
@@ -548,7 +629,7 @@ private fun ImportSkillDialog(
     var url by rememberSaveable { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
 
-    AlertDialog(
+    SoftwareAlertDialog(
         onDismissRequest = { if (!loading) onDismiss() },
         title = { Text(stringResource(R.string.skills_page_import_from_github)) },
         text = {

@@ -34,6 +34,12 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 /** Shared archive format and restore lifecycle for local, WebDAV and S3 backups. */
+internal data class BackupContentFingerprint(
+    val appId: String,
+    val bytes: Long,
+    val sha256: String,
+)
+
 class BackupManager(
     private val context: Context,
     private val database: AppDatabase,
@@ -41,19 +47,22 @@ class BackupManager(
     private val json: Json,
 ) {
     private val restoreMutex = Mutex()
+    private val backupKeys = BackupRecoveryKeyStore(context)
 
     suspend fun createBackup(includeDatabase: Boolean, includeFiles: Boolean): File =
         createBackup(BackupSelection.legacy(includeDatabase, includeFiles))
 
-    suspend fun createBackup(selection: BackupSelection): File = withContext(Dispatchers.IO) {
+    suspend fun createBackup(selection: BackupSelection, progress: (String) -> Unit = {}): File = withContext(Dispatchers.IO) {
         val safeSelection = selection.validated()
+        progress("检查备份范围")
+        val recoveryCode = backupKeys.read()
         val timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))
         val archive = File.createTempFile("backup_${timestamp}_", ".zip", context.cacheDir)
         val staging = Files.createTempDirectory(context.cacheDir.toPath(), "backup-").toFile()
         try {
             val settings = settingsStore.awaitLoaded()
             var schemaVersion: Int? = null
-            ZipOutputStream(FileOutputStream(archive)).use { zip ->
+            ZipOutputStream(ProtectedBackupArchive.output(archive, recoveryCode)).use { zip ->
                 if (BackupCategory.SETTINGS in safeSelection.categories) {
                     zip.putNextEntry(ZipEntry("settings.json"))
                     val settingsJson = json.encodeSettings(settings, settingsStore.launchCountFlow.first())
@@ -61,20 +70,26 @@ class BackupManager(
                     zip.closeEntry()
                 }
                 if (BackupCategory.APP_DATA in safeSelection.categories) {
+                    progress("拍摄数据库快照")
                     val snapshot = File(staging, SQLiteConfiguration.DATABASE_NAME)
                     createDatabaseSnapshot(snapshot)
-                    schemaVersion = database.openHelper.writableDatabase.query("PRAGMA user_version").use { cursor ->
-                        check(cursor.moveToFirst()) { "Unable to read database schema version" }
-                        cursor.getInt(0)
-                    }
-                    val export = if (safeSelection.isAllApps) snapshot else {
+                    progress("整理与校验备份数据")
+                    val export = if (safeSelection.isAllApps) {
+                        File(staging, "full-export.db").also {
+                            schemaVersion = SelectiveDatabaseRestore.exportWholeDatabase(context, snapshot, it)
+                        }
+                    } else {
+                        schemaVersion = SelectiveDatabaseRestore.snapshotSchemaVersion(context, snapshot)
                         File(staging, "selected-export.db").also {
                             SelectiveDatabaseRestore.exportSelectedApps(context, snapshot, it, safeSelection.appIds)
                         }
                     }
+                    progress("封装数据库")
                     addFile(zip, export, DatabaseBackup.ARCHIVE_DATABASE)
                 }
                 if (BackupCategory.FILES in safeSelection.categories) {
+                    var copied = 0
+                    progress("保存本地附件")
                     for (folder in ATTACHMENT_FOLDERS) {
                         val directory = File(context.filesDir, folder)
                         val files = if (folder in NESTED_ATTACHMENT_FOLDERS) {
@@ -93,9 +108,12 @@ class BackupManager(
                             val relative = file.relativeTo(directory).invariantSeparatorsPath
                             PendingRestore.resolveInside(directory, relative)
                             addFile(zip, file, "$folder/$relative")
+                            copied++
+                            if (copied % 16 == 0) progress("已封装 $copied 个附件")
                         }
                     }
                 }
+                progress("写入备份清单")
                 zip.putNextEntry(ZipEntry(InfoSetBackupManifest.ARCHIVE_PATH))
                 zip.write(
                     json.encodeToString(
@@ -112,12 +130,76 @@ class BackupManager(
         } catch (e: Throwable) {
             archive.delete()
             // A decoder or SQLite exception can quote the failing row.
-            if (!safeSelection.isAllApps && e is Exception && e !is kotlinx.coroutines.CancellationException) {
-                throw IllegalStateException("Could not export selected app data")
+            if (BackupCategory.APP_DATA in safeSelection.categories &&
+                e is Exception && e !is kotlinx.coroutines.CancellationException) {
+                throw IllegalStateException(if (safeSelection.isAllApps)
+                    "Could not export app data" else "Could not export selected app data")
             }
             throw e
         } finally {
             staging.deleteRecursively()
+        }
+    }
+
+    internal suspend fun createMigrationPreparation(progress: (String) -> Unit):
+        MigrationPreparationResult =
+        MigrationPreparationCollector(context, database, settingsStore, json, backupKeys.read())
+            .create(progress)
+
+    internal suspend fun fingerprintCurrentApp(appId: String): BackupContentFingerprint =
+        withContext(Dispatchers.IO) {
+            val selection = BackupSelection(
+                categories = listOf(BackupCategory.APP_DATA),
+                appIds = listOf(appId),
+            ).validated()
+            val staging = Files.createTempDirectory(context.cacheDir.toPath(), "fingerprint-current-").toFile()
+            try {
+                val snapshot = File(staging, SQLiteConfiguration.DATABASE_NAME)
+                createDatabaseSnapshot(snapshot)
+                val selected = File(staging, "selected.db")
+                SelectiveDatabaseRestore.exportSelectedApps(context, snapshot, selected, selection.appIds)
+                SelectiveDatabaseRestore.fingerprint(context, selected, appId)
+            } finally {
+                staging.deleteRecursively()
+            }
+        }
+
+    internal suspend fun fingerprintSingleAppArchive(archive: File): BackupContentFingerprint =
+        withContext(Dispatchers.IO) {
+            val staging = Files.createTempDirectory(context.cacheDir.toPath(), "fingerprint-archive-").toFile()
+            try {
+                ProtectedBackupArchive.read(
+                    archive,
+                    staging,
+                    backupKeys::read,
+                    requireProtected = true,
+                ) { zip ->
+                    val manifestEntry = requireNotNull(zip.getEntry(InfoSetBackupManifest.ARCHIVE_PATH))
+                    val manifest = zip.getInputStream(manifestEntry).bufferedReader().use {
+                        json.decodeFromString<InfoSetBackupManifest>(it.readText())
+                    }
+                    val selection = manifest.selection.validated()
+                    require(selection.isSingleAppExport)
+                    val databaseEntry = requireNotNull(zip.getEntry(DatabaseBackup.ARCHIVE_DATABASE))
+                    val extracted = File(staging, "selected.db")
+                    zip.getInputStream(databaseEntry).use { input ->
+                        FileOutputStream(extracted).use { output -> input.copyTo(output) }
+                    }
+                    SelectiveDatabaseRestore.fingerprint(context, extracted, selection.appIds.single())
+                }
+            } finally {
+                staging.deleteRecursively()
+            }
+        }
+
+    internal suspend fun inspectSingleApp(archive: File): InfoSetBackupManifest = withContext(Dispatchers.IO) {
+        ProtectedBackupArchive.read(archive, context.cacheDir, backupKeys::read, requireProtected = true) { zip ->
+            val entry = requireNotNull(zip.getEntry(InfoSetBackupManifest.ARCHIVE_PATH))
+            require(entry.size in 1L..65536L)
+            val manifest = zip.getInputStream(entry).bufferedReader().use { json.decodeFromString<InfoSetBackupManifest>(it.readText()) }
+            require(manifest.selection.validated().isSingleAppExport)
+            requireNotNull(zip.getEntry(DatabaseBackup.ARCHIVE_DATABASE))
+            manifest
         }
     }
 
@@ -139,7 +221,10 @@ class BackupManager(
                     )
                     val seen = mutableSetOf<String>()
                     var restoredEntries = 0
-                    ZipFile(archive).use { zip ->
+                    ProtectedBackupArchive.read(archive, staging, backupKeys::read) { zip ->
+                        require(zip.getEntry(MigrationPreparationManifest.ENTRY) == null) {
+                            "搬家准备包不是普通备份，不能在旧家恢复"
+                        }
                         val manifest = zip.getEntry(InfoSetBackupManifest.ARCHIVE_PATH)?.let { entry ->
                             zip.getInputStream(entry).bufferedReader().use { reader ->
                                 json.decodeFromString<InfoSetBackupManifest>(reader.readText())
@@ -161,7 +246,7 @@ class BackupManager(
                             appIds = requested.appIds.filter { it in available.appIds },
                         ).validated()
                         val selectiveDatabase = BackupCategory.APP_DATA in effective.categories &&
-                            !effective.isAllApps
+                            !(manifest?.restoresWholeDatabase(requested) ?: effective.isAllApps)
                         val selectedDatabase = if (selectiveDatabase) {
                             stagedSelectiveDatabase
                         } else {
@@ -284,10 +369,25 @@ class BackupManager(
     private fun isAttachmentOrFalse(name: String): Boolean =
         runCatching { isAttachment(name) }.getOrDefault(false)
 
-    private fun addFile(zip: ZipOutputStream, file: File, name: String) {
+    private suspend fun addFile(zip: ZipOutputStream, file: File, name: String) {
+        // Already compressed attachments gain essentially nothing from a second
+        // DEFLATE pass. Keep data/manifest compression and all ZIP entry formats
+        // compatible with the existing reader; level 0 is still DEFLATE.
+        val media = file.extension.lowercase() in setOf("jpg", "jpeg", "png", "webp", "gif",
+            "mp4", "m4a", "mp3", "aac", "ogg", "flac", "zip", "pdf", "heic", "avif")
+        zip.setLevel(if (media) java.util.zip.Deflater.NO_COMPRESSION else java.util.zip.Deflater.DEFAULT_COMPRESSION)
         zip.putNextEntry(ZipEntry(name))
-        file.inputStream().use { it.copyTo(zip) }
+        val buffer = ByteArray(128 * 1024)
+        file.inputStream().buffered().use { input ->
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val size = input.read(buffer)
+                if (size < 0) break
+                zip.write(buffer, 0, size)
+            }
+        }
         zip.closeEntry()
+        zip.setLevel(java.util.zip.Deflater.DEFAULT_COMPRESSION)
     }
 
     companion object {
@@ -297,6 +397,8 @@ class BackupManager(
         internal val ATTACHMENT_FOLDERS =
             listOf(
                 FileFolders.UPLOAD,
+                FileFolders.MOMENT_IMAGES,
+                FileFolders.MOMENT_VIDEOS,
                 FileFolders.AVATARS,
                 FileFolders.WALLPAPERS,
                 FileFolders.STICKERS,
@@ -312,7 +414,7 @@ class BackupManager(
         private const val LAUNCH_COUNT_KEY = "launchCount"
 
         private fun Json.encodeSettings(settings: Settings, launchCount: Int): String {
-            val fields = encodeToJsonElement(settings).jsonObject + (LAUNCH_COUNT_KEY to JsonPrimitive(launchCount))
+            val fields = BackupSettingsProjection.export(encodeToJsonElement(settings).jsonObject) + (LAUNCH_COUNT_KEY to JsonPrimitive(launchCount))
             return encodeToString(JsonObject(fields))
         }
 

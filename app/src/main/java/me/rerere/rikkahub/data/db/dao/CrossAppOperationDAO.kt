@@ -87,6 +87,13 @@ interface CrossAppOperationDAO {
     )
     suspend fun getConfirmations(operationId: String): List<CrossAppConfirmationEntity>
 
+    @Query("""
+        SELECT COUNT(DISTINCT c.operation_id) FROM cross_app_confirmation c
+        JOIN cross_app_operation o ON o.id = c.operation_id
+        WHERE c.status = 'PENDING' AND o.status = 'WAITING_CONFIRMATION'
+    """)
+    fun observeWaitingForHumanCount(): Flow<Int>
+
     @Query("SELECT * FROM cross_app_confirmation ORDER BY requested_at DESC, operation_id, step_key")
     fun observeConfirmations(): Flow<List<CrossAppConfirmationEntity>>
 
@@ -146,6 +153,9 @@ interface CrossAppOperationDAO {
     @Query("SELECT * FROM home_maintenance_incident WHERE operation_id = :operationId LIMIT 1")
     suspend fun getIncident(operationId: String): HomeMaintenanceIncidentEntity?
 
+    @Query("SELECT * FROM home_maintenance_incident WHERE id = :incidentId LIMIT 1")
+    suspend fun getIncidentById(incidentId: String): HomeMaintenanceIncidentEntity?
+
     @Query(
         "UPDATE home_maintenance_incident SET diagnostic_status = :diagnosticStatus, " +
             "diagnostic_reason = :diagnosticReason, diagnosed_at = :diagnosedAt, updated_at = :diagnosedAt " +
@@ -165,6 +175,23 @@ interface CrossAppOperationDAO {
             "AND recovery_attempt_count = 0"
     )
     suspend fun claimIncidentRecovery(incidentId: String, attemptedAt: Long): Int
+
+    @Query(
+        "UPDATE home_maintenance_incident SET status = 'NEEDS_VERIFICATION', updated_at = :updatedAt, " +
+            "resolved_at = NULL WHERE id = :incidentId AND status = 'OPEN'"
+    )
+    suspend fun markIncidentNeedsVerification(incidentId: String, updatedAt: Long): Int
+
+    @Query(
+        "UPDATE home_maintenance_incident SET status = :status, updated_at = :updatedAt, " +
+            "resolved_at = :resolvedAt WHERE id = :incidentId AND status = 'NEEDS_VERIFICATION'"
+    )
+    suspend fun verifyIncident(
+        incidentId: String,
+        status: String,
+        updatedAt: Long,
+        resolvedAt: Long,
+    ): Int
 
     @Query(
         "UPDATE home_maintenance_incident SET status = :status, updated_at = :updatedAt, " +

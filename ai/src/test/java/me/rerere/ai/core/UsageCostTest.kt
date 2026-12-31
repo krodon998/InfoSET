@@ -51,4 +51,21 @@ class UsageCostTest {
         assertEquals(4.0, model.effectivePricing(1_796_111_999_999L).inputPerMillion)
         assertNull(model.effectivePricing(1_796_112_000_000L).inputPerMillion)
     }
+    @Test fun explicitZeroReplacesSameRequestSnapshotButOmissionDoesNot() {
+        val first = TokenUsage(promptTokens = 100, cachedTokens = 50, cacheWriteTokens = 20,
+            cacheReadReported = true, cacheWriteReported = true)
+        val omitted = TokenUsage(completionTokens = 20, cacheReadReported = false, cacheWriteReported = false)
+        val explicit = omitted.copy(cacheReadReported = true, cacheWriteReported = true)
+        assertEquals(50, first.merge(omitted).cachedTokens)
+        assertEquals(20, first.merge(omitted).cacheWriteTokens)
+        assertEquals(0, first.merge(explicit).cachedTokens)
+        assertEquals(0, first.merge(explicit).cacheWriteTokens)
+        assertEquals(true, first.merge(explicit).cacheReadReported)
+        val next = explicit.copy(promptTokens = 100)
+        assertEquals(50, first.sum(next)?.cachedTokens)
+        assertEquals(true, first.sum(next)?.cacheReadReported)
+        assertEquals(false, first.sum(omitted)?.cacheReadReported)
+        assertEquals(false, first.sum(omitted)?.cacheWriteReported)
+    }
+
 }

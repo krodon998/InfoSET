@@ -1,5 +1,9 @@
 package me.rerere.rikkahub.data.datastore
 
+import me.rerere.rikkahub.data.opening.OpeningEnvironment
+import me.rerere.rikkahub.data.opening.OpeningChoice
+import me.rerere.rikkahub.data.opening.OpeningMode
+import me.rerere.rikkahub.data.opening.OpeningPreferences
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
@@ -55,6 +59,26 @@ class SettingsStoreTest {
     }
 
     private suspend fun reopened(): Settings = open().store.awaitLoaded()
+
+    @Test
+    fun openingPreferencesSurviveRestartAndOlderDataKeepsItsOtherFields() = runBlocking {
+        val oldBackup = me.rerere.rikkahub.utils.JsonInstant.decodeFromString<Settings>(
+            """{"infoOsSettings":{"boldText":true}}""",
+        )
+        assertEquals(OpeningPreferences(), oldBackup.infoOsSettings.opening)
+        assertTrue(oldBackup.infoOsSettings.boldText)
+        val disk = open().disk
+        disk.edit { it[SettingsStore.INFO_OS_SETTINGS] = """{"boldText":true,"opening":{"weather":{"id":"thunder","mode":"AI"}}}""" }
+        val store = open().store
+        val initial = store.awaitLoaded().infoOsSettings
+        assertEquals(OpeningEnvironment.DOWNPOUR_NIGHT, initial.opening.environment)
+        assertEquals(OpeningMode.AI, initial.opening.environmentMode)
+        assertTrue(initial.boldText)
+        val chosen = OpeningPreferences(OpeningChoice("villa", OpeningMode.FIXED),
+            OpeningEnvironment.DOWNPOUR_NIGHT, OpeningMode.REAL_WEATHER)
+        store.update { it.copy(infoOsSettings = it.infoOsSettings.copy(opening = chosen)) }
+        assertEquals(initial.copy(opening = chosen), reopened().infoOsSettings)
+    }
 
     @Test
     fun `typing faster than the disk can write loses no keystroke`() = runBlocking {
@@ -229,6 +253,26 @@ class SettingsStoreTest {
     }
 
     @Test
+    fun retiredTemplatesKeepCustomizationsAndDeletedDefaultsStayDeleted() = runBlocking {
+        val store = open().store
+        val fresh = store.awaitLoaded()
+        assertEquals(DEFAULT_PROVIDERS.map { it.id }, fresh.providers.map { it.id })
+        val legacy = me.rerere.ai.provider.ProviderSetting.OpenAI(
+            id = Uuid.parse("1b1395ed-b702-4aeb-8bc1-b681c4456953"),
+            name = "AiHubMix", baseUrl = "https://aihubmix.com/v1",
+        )
+        assertTrue(legacy.isUnusedRetiredTemplate())
+        assertFalse(legacy.copy(name = "自定义").isUnusedRetiredTemplate())
+        assertFalse(legacy.copy(useResponseApi = true).isUnusedRetiredTemplate())
+        store.update { it.copy(providers = listOf(legacy, DEFAULT_PROVIDERS.first())) }
+        assertEquals(listOf(DEFAULT_PROVIDERS.first().id), store.settingsFlow.value.providers.map { it.id })
+        store.update { it.copy(providers = listOf(legacy.copy(apiKey = "fixture"))) }
+        val kept = reopened().providers.single() as me.rerere.ai.provider.ProviderSetting.OpenAI
+        assertEquals("fixture", kept.apiKey)
+        assertFalse(kept.builtIn)
+    }
+
+    @Test
     fun `settings are normalized as soon as they are updated`() = runBlocking {
         val store = open().store
 
@@ -237,7 +281,8 @@ class SettingsStoreTest {
         }
 
         val settings = store.settingsFlow.value
-        assertEquals(DEFAULT_PROVIDERS.map { it.id }, settings.providers.map { it.id })
+        assertTrue(settings.providers.isEmpty())
+        assertTrue(reopened().providers.isEmpty())
         assertEquals(emptyList<Uuid>(), settings.favoriteModels)
         assertEquals(0, settings.searchServiceSelected)
     }

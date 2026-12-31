@@ -1,12 +1,5 @@
 package me.rerere.rikkahub.ui.pages.assistant
 
-import me.rerere.hugeicons.HugeIcons
-import me.rerere.hugeicons.stroke.Copy01
-import me.rerere.hugeicons.stroke.Add01
-import me.rerere.hugeicons.stroke.Search01
-import me.rerere.hugeicons.stroke.Delete01
-import me.rerere.hugeicons.stroke.Cancel01
-import me.rerere.hugeicons.stroke.Tick01
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -37,13 +30,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -54,17 +47,28 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEach
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Add01
+import me.rerere.hugeicons.stroke.Cancel01
+import me.rerere.hugeicons.stroke.Copy01
+import me.rerere.hugeicons.stroke.Delete01
+import me.rerere.hugeicons.stroke.Search01
+import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.model.MemoryFile
+import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
+import me.rerere.rikkahub.data.repository.memoryId
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
@@ -78,9 +82,11 @@ import me.rerere.rikkahub.ui.hooks.EditStateContent
 import me.rerere.rikkahub.ui.hooks.heroAnimation
 import me.rerere.rikkahub.ui.hooks.useEditState
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantImporter
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.ui.components.RikkaConfirmDialog
 import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.koinInject
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 import kotlin.uuid.Uuid
@@ -125,10 +131,9 @@ fun AssistantPage(vm: AssistantVM = koinViewModel()) {
                     BackButton()
                 },
                 actions = {
-                    IconButton(
-                        onClick = {
-                            createState.open(Assistant())
-                        }) {
+                    IconButton(onClick = {
+                        createState.open(Assistant())
+                    }) {
                         Icon(HugeIcons.Add01, stringResource(R.string.assistant_page_add))
                     }
                 },
@@ -199,6 +204,7 @@ fun AssistantPage(vm: AssistantVM = koinViewModel()) {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
+                    .testTag("assistants.list")
                     .imePadding(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -221,7 +227,7 @@ fun AssistantPage(vm: AssistantVM = koinViewModel()) {
                             },
                             onCopy = {
                                 // 全局记忆是共享的, 复制后的助手本来就能读到, 无需询问
-                                if (!assistant.useGlobalMemory && memories.isNotEmpty()) {
+                                if (!assistant.isSecretary && !assistant.useGlobalMemory && memories.isNotEmpty()) {
                                     cloneWithMemories = false
                                     cloneTarget = assistant
                                 } else {
@@ -309,7 +315,8 @@ private fun AssistantTagsFilterRow(
         ) {
             items(items = settings.assistantTags, key = { tag -> tag.id }) { tag ->
                 ReorderableItem(
-                    state = tagsReorderableState, key = tag.id
+                    state = tagsReorderableState,
+                    key = tag.id
                 ) { isDragging ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -337,7 +344,9 @@ private fun AssistantTagsFilterRow(
                                         modifier = Modifier.size(FilterChipDefaults.IconSize),
                                     )
                                 }
-                            } else null,
+                            } else {
+                                null
+                            },
                             shape = CircleShape,
                             modifier = longPressReorder(isDragging)
                         )
@@ -357,7 +366,10 @@ private fun AssistantCreationSheet(
             onDismissRequest = {
                 state.dismiss()
             },
-            sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
+            sheetState = rememberBottomSheetState(
+                initialValue = SheetValue.Hidden,
+                enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+            ),
             dragHandle = {},
             sheetGesturesEnabled = false
         ) {
@@ -367,6 +379,16 @@ private fun AssistantCreationSheet(
                     .padding(horizontal = 16.dp, vertical = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = !assistant.isSecretary,
+                        onClick = { update(assistant.copy(isSecretary = false,
+                            name = assistant.name.takeUnless { it == "秘书" }.orEmpty())) },
+                        label = { Text("生活 Agent") })
+                    FilterChip(selected = assistant.isSecretary,
+                        onClick = { update(assistant.copy(isSecretary = true,
+                            name = assistant.name.ifBlank { "秘书" })) },
+                        label = { Text("秘书") })
+                }
                 OutlinedTextField(
                     value = assistant.name,
                     onValueChange = {
@@ -381,7 +403,7 @@ private fun AssistantCreationSheet(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                AssistantImporter(
+                if (!assistant.isSecretary) AssistantImporter(
                     onUpdate = {
                         update(it)
                         state.confirm()
@@ -393,16 +415,14 @@ private fun AssistantCreationSheet(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
                 ) {
-                    TextButton(
-                        onClick = {
-                            state.dismiss()
-                        }) {
+                    TextButton(onClick = {
+                        state.dismiss()
+                    }) {
                         Text(stringResource(R.string.assistant_page_cancel))
                     }
-                    Button(
-                        onClick = {
-                            state.confirm()
-                        }) {
+                    Button(onClick = {
+                        state.confirm()
+                    }) {
                         Text(stringResource(R.string.assistant_page_save))
                     }
                 }
@@ -422,9 +442,9 @@ private fun AssistantItem(
     onDelete: () -> Unit,
 ) {
     Card(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().testTag("assistant." + assistant.id),
         onClick = onEdit,
-        shape = RoundedCornerShape(20.dp),
+        shape = if (LocalSoftwareSurface.current) MaterialTheme.shapes.small else RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(
             containerColor = CustomColors.listItemColors.containerColor
         )
@@ -448,7 +468,6 @@ private fun AssistantItem(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-
                 Text(
                     text = assistant.name.ifBlank { stringResource(R.string.assistant_page_default_assistant) },
                     style = MaterialTheme.typography.titleMediumEmphasized,
@@ -460,9 +479,15 @@ private fun AssistantItem(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (assistant.enableMemory) {
+                    if (assistant.isSecretary) {
+                        Tag { Text(if (assistant.secretaryEnabled) "秘书" else "秘书 · 已停用") }
+                    } else if (assistant.enableMemory) {
                         Tag(type = TagType.SUCCESS) {
-                            Text(stringResource(R.string.assistant_page_memory_count, memories.size))
+                            val atoms = koinInject<AtomicMemoryRepository>()
+                            val stars by remember(assistant.memoryId, atoms) { atoms.observeAtoms(assistant.memoryId) }
+                                .collectAsStateWithLifecycle(initialValue = emptyList())
+                            val count = stars.count { it.state != MemoryAtomState.TOMBSTONED }
+                            Text("记忆 $count · 文档 ${memories.size}")
                         }
                     }
 
@@ -471,7 +496,7 @@ private fun AssistantItem(
                             val tag = settings.assistantTags.find { it.id == tagId }
                                 ?: return@fastForEach
                             Surface(
-                                shape = CircleShape,
+                                shape = if (LocalSoftwareSurface.current) MaterialTheme.shapes.extraSmall else CircleShape,
                                 color = MaterialTheme.colorScheme.tertiaryContainer,
                             ) {
                                 Text(

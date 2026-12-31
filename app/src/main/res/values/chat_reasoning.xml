@@ -1,0 +1,6 @@
+<resources>
+  <string name="interface_hide_reasoning">Hide reasoning</string>
+  <string name="interface_hide_reasoning_desc">Hide reasoning text, headings and elapsed time in chat. Tool calls stay visible.</string>
+  <string name="interface_omit_reasoning">Omit reasoning preview</string>
+  <string name="interface_omit_reasoning_desc">Show a collapsed reasoning row during generation. Tap it to read the text.</string>
+</resources>

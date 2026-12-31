@@ -1,0 +1,87 @@
+.is-sky {
+  --ice: #d5e4ff;
+  position: fixed;
+  inset: 0;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  background: radial-gradient(ellipse at 50% 34%, #203453 0, #0f1a32 35%, #050a16 78%);
+  color: #f2f6ff;
+  text-align: center;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  overflow: auto;
+}
+.is-stars {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  opacity: .65;
+  background:
+    radial-gradient(1px 1px at 22% 37%, #ffe6bc, transparent) 0 0/157px 119px,
+    radial-gradient(1.4px 1.4px at 64% 11%, #b5ccff, transparent) 0 0/257px 227px,
+    radial-gradient(1px 1px at 14% 68%, #d2e3ff, transparent) 0 0/119px 189px;
+  mask-image: linear-gradient(170deg, #000, #0009 68%, transparent);
+}
+.is-welcome { width: min(94%, 436px); margin: auto; padding: 30px 0; }
+.is-eclipse {
+  width: clamp(80px, 16vh, 148px);
+  aspect-ratio: 1;
+  margin: 0 auto 20px;
+  border-radius: 50%;
+  position: relative;
+  background: linear-gradient(145deg, #fce3ac, #718ab3 24%, #0c132b 70%, #cbdbff);
+  box-shadow: -7px -3px 40px #ffda952c, 6px 3px 65px #71aaff55;
+}
+.is-eclipse::after {
+  content: ""; position: absolute; inset: 2px 1px 1px 2px; border-radius: 50%;
+  background: radial-gradient(ellipse at 30% 85%, #182943 3%, #060c1b 70%);
+  box-shadow: inset 1px 1px 8px #ffda9530;
+}
+.is-eclipse i,.is-eclipse b {
+  position: absolute; inset: 35% -45%;
+  border: 1px solid #bcd5ff70; border-radius: 50%;
+  transform: rotate(-19deg);
+}
+.is-eclipse b { border-color: transparent transparent #dae8ffbc; z-index: 1; }
+.is-eclipse b::before {
+  content: ""; width: 7px; height: 7px; background: #ffebc3; border-radius: 50%;
+  position: absolute; left: 9%; bottom: 11%; box-shadow: 0 0 13px #ffc771;
+  animation: is-glint 4s ease-in-out infinite alternate;
+}
+.is-sky h1 { font-size: clamp(31px, 5vh, 46px); font-weight: 300; letter-spacing: .105em; margin-bottom: 24px; }
+.is-glass {
+  border: 1px solid #e6f2ff2e; border-radius: 32px;
+  background: linear-gradient(137deg, #e9f3ff13, #bfd4ff08);
+  padding: 28px clamp(18px, 5vw, 34px);
+  backdrop-filter: blur(24px) saturate(135%);
+  box-shadow: inset 1px 1px 1px #ffffff14, 0 18px 52px #01061538;
+  animation: is-open .36s cubic-bezier(.2,.7,.2,1);
+}
+.is-sky h2 { font-size: 21px; font-weight: 500; letter-spacing: .06em; }
+.is-sky p { color: #c9d7eb; font-size: 14px; line-height: 1.75; margin-block: 9px 16px; }
+.is-sky small { color: #a2b1ce; font-size: 12px; display: block; margin-top: 13px; }
+.is-sky button,.is-sky a {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  color: var(--ice); font-size: 14px; min-height: 44px; min-width: 44px;
+  padding: 0 10px; border-radius: 99px; cursor: pointer;
+  transition: transform .26s, background .2s;
+}
+.is-sky :is(button,a):hover { background: #e4efff12; }
+.is-sky :is(button,a):active { transform: scale(.94); }
+.is-sky label { display: flex; align-items: center; gap: 8px; padding: 5px 5px 5px 18px; background: #010a1b60; border: 1px solid #b1c9ff4d; border-radius: 99px; }
+.is-sky input { flex: 1; min-width: 0; height: 44px; outline: none; font-size: 16px; }
+.is-sky label:focus-within,.is-live input:focus { box-shadow: 0 0 0 3px #9abaff33; }
+.is-sky input[inputmode="numeric"] { font-variant-numeric: tabular-nums; letter-spacing: .28em; text-align: center; }
+.is-sky button[type="submit"] { color: #10203a; background: linear-gradient(145deg, #fff4df, #b0caff); }
+.is-sky button:disabled { opacity: .46; cursor: default; }
+.is-welcome nav { display: flex; justify-content: center; gap: 8px; margin-top: 14px; }
+.is-live { display: flex; align-items: center; flex-direction: column; gap: 8px; height: 100dvh; padding: 8px; }
+.is-live header { display: flex; align-items: center; width: min(100%, 780px); }
+.is-live header span { flex: 1; margin-left: 44px; font-size: 18px; letter-spacing: .12em; }
+.is-frame { height: auto; width: auto; max-width: 100%; max-height: 100%; }
+.is-frame:not([src]) { visibility: hidden; }
+@keyframes is-open { from { opacity: .25; transform: translateY(6px) scale(.96); } }
+@keyframes is-glint { to { box-shadow: 0 0 22px 4px #ffdfa292; } }
+@media (max-height: 540px) { .is-eclipse { display: none; } .is-welcome { padding: 12px 0; } .is-sky h1 { margin-bottom: 9px; } }
+@media (prefers-reduced-motion: reduce) { .is-sky *, .is-sky *::before { animation: none !important; transition: none; } }

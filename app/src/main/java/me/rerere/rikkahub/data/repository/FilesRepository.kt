@@ -20,6 +20,8 @@ class FilesRepository(
 
     suspend fun getByPath(relativePath: String): ManagedFileEntity? = dao.getByPath(relativePath)
 
+    fun observeByPath(relativePath: String) = dao.observeByPath(relativePath)
+
     fun listByFolder(folder: String): Flow<List<ManagedFileEntity>> = dao.listByFolder(folder)
 
     suspend fun deleteById(id: Long): Int = dao.deleteById(id)

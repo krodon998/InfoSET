@@ -3,6 +3,7 @@ package me.rerere.ai.provider.providers.chatgpt
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
@@ -12,8 +13,13 @@ import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.UsageWindow
 import me.rerere.ai.provider.providers.openai.ResponseAPI
+import me.rerere.ai.provider.providers.openai.resolveResponseProviderCapabilities
 import me.rerere.ai.provider.supportsBuiltInSearch
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.OpenAIReasoningMetadata
+import me.rerere.ai.ui.ReasoningType
+import me.rerere.ai.ui.toMetadata
 import me.rerere.ai.util.json
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
@@ -25,6 +31,24 @@ import kotlin.time.Instant
 
 class ChatGPTProviderTest {
     private val api = ResponseAPI(OkHttpClient())
+
+    @Test fun capturedQuotaUsesOnlyValidSubscriptionWindows() {
+        val headers = mapOf(
+            "x-codex-primary-used-percent" to "23.5",
+            "x-codex-primary-window-minutes" to "300",
+            "x-codex-primary-reset-at" to "900",
+            "x-codex-secondary-used-percent" to "100",
+            "x-codex-secondary-window-minutes" to "10080",
+            "x-codex-secondary-reset-at" to "1200",
+        )
+        val result = checkNotNull(subscriptionWindows(100, headers::get))
+        assertEquals(listOf(76.5, 0.0), result.windows.map { 100.0 - it.usedPercent })
+        assertTrue(result.limitReached)
+        assertEquals(10080, subscriptionWindows(900, headers::get)?.windows?.single()?.windowMinutes)
+        assertNull(subscriptionWindows(1200, headers::get))
+        assertNull(subscriptionWindows(100) { "NaN" })
+        assertNull(subscriptionWindows(100) { if (it == "x-ratelimit-remaining-tokens") "8" else null })
+    }
 
     private fun codexBody(
         messages: List<UIMessage>,
@@ -112,6 +136,61 @@ class ChatGPTProviderTest {
     }
 
     @Test
+    fun `stateless requests omit legacy plaintext reasoning without dropping dialogue or encrypted replay`() {
+        val legacy = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = listOf(
+                UIMessagePart.Reasoning(reasoning = "legacy thought", reasoningType = ReasoningType.REASONING_TEXT),
+                UIMessagePart.Reasoning(
+                    reasoning = "foreign reasoning",
+                    reasoningType = ReasoningType.REASONING_TEXT,
+                    metadata = OpenAIReasoningMetadata(reasoningId = "rs_old").toMetadata(),
+                ),
+                UIMessagePart.Text("Historical answer"),
+            ),
+        )
+        val live = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = listOf(
+                UIMessagePart.Reasoning(
+                    reasoning = "summary",
+                    reasoningType = ReasoningType.SUMMARY_TEXT,
+                    metadata = OpenAIReasoningMetadata(reasoningId = "rs_live").toMetadata(),
+                ),
+                UIMessagePart.Reasoning(
+                    reasoning = "",
+                    reasoningType = ReasoningType.REASONING_TEXT,
+                    metadata = OpenAIReasoningMetadata(
+                        reasoningId = "rs_live", encryptedContent = "opaque-encrypted"
+                    ).toMetadata(),
+                ),
+                UIMessagePart.Text("Current answer"),
+            ),
+        )
+        val messages = listOf(
+            UIMessage.system("System"), UIMessage.user("First"), legacy,
+            UIMessage.user("Second"), live, UIMessage.user("Continue"),
+        )
+        val params = TextGenerationParams(model = Model(modelId = "gpt-5.5"))
+        for (capabilities in listOf(CODEX_CAPABILITIES, resolveResponseProviderCapabilities("api.openai.com"),
+            resolveResponseProviderCapabilities("example.openai-compatible.test"))) {
+            val input = api.buildRequestBody(capabilities, messages, params, stream = true)["input"]!!.jsonArray
+            val reasoning = input.filter { it.jsonObject["type"]?.jsonPrimitive?.content == "reasoning" }
+            assertEquals(1, reasoning.size)
+            val item = reasoning.single().jsonObject
+            assertEquals("rs_live", item["id"]!!.jsonPrimitive.content)
+            assertEquals("opaque-encrypted", item["encrypted_content"]!!.jsonPrimitive.content)
+            assertFalse("content" in item)
+            assertTrue(input.toString().contains("Historical answer"))
+            assertTrue(input.toString().contains("Current answer"))
+            assertTrue(input.toString().contains("Continue"))
+            assertFalse(input.toString().contains("legacy thought"))
+            assertFalse(input.toString().contains("foreign reasoning"))
+        }
+        assertEquals(3, legacy.parts.size)
+    }
+
+    @Test
     fun `parses visible codex models`() {
         val models = parseCodexModels(
             """
@@ -148,6 +227,7 @@ class ChatGPTProviderTest {
         assertEquals("GPT-5.5", full.displayName)
         assertEquals(listOf(Modality.TEXT, Modality.IMAGE), full.inputModalities)
         assertEquals(listOf(ModelAbility.TOOL, ModelAbility.REASONING), full.abilities)
+        assertEquals(listOf("auto", "low"), full.reasoningLevels.map { it.effort })
         assertEquals(272000, full.contextLength)
         val mini = models[1]
         assertEquals(listOf(Modality.TEXT), mini.inputModalities)

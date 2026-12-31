@@ -27,7 +27,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -66,6 +65,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -87,8 +87,6 @@ import me.rerere.hugeicons.stroke.Share03
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.export.LorebookSerializer
 import me.rerere.rikkahub.data.export.ModeInjectionSerializer
-import me.rerere.rikkahub.ui.hooks.rememberExporter
-import me.rerere.rikkahub.ui.hooks.rememberImporter
 import me.rerere.rikkahub.data.model.InjectionPosition
 import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.PromptInjection
@@ -107,7 +105,10 @@ import me.rerere.rikkahub.ui.components.ui.TagType
 import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 import me.rerere.rikkahub.ui.components.ui.longPressReorder
 import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.rikkahub.ui.hooks.rememberExporter
+import me.rerere.rikkahub.ui.hooks.rememberImporter
 import me.rerere.rikkahub.ui.hooks.useEditState
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import me.rerere.ui.components.FormItem
@@ -130,9 +131,11 @@ private enum class PromptTab(
 }
 
 @Composable
-fun PromptPage(vm: PromptVM = koinViewModel()) {
+fun PromptPage(vm: PromptVM = koinViewModel(), openLorebooks: Boolean = false) {
     val settings by vm.settings.collectAsStateWithLifecycle()
-    val pagerState = rememberPagerState { PromptTab.entries.size }
+    val pagerState = rememberPagerState(
+        initialPage = if (openLorebooks) PromptTab.LOREBOOKS.ordinal else PromptTab.MODE_INJECTIONS.ordinal,
+    ) { PromptTab.entries.size }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     Scaffold(
@@ -353,7 +356,7 @@ private fun ModeInjectionCard(
                     }
                     if (!injection.enabled) {
                         Tag(type = TagType.WARNING) {
-                            Text(stringResource(R.string.prompt_page_disabled))
+                            Text(stringResource(R.string.mode_rule_globally_disabled))
                         }
                     }
                 }
@@ -405,8 +408,13 @@ private fun ModeInjectionEditSheet(
     onConfirm: () -> Unit,
     onEdit: (PromptInjection.ModeInjection) -> Unit
 ) {
-    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
+    val sheetState =
+        rememberBottomSheetState(
+            initialValue = SheetValue.Hidden,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+        )
     val scope = rememberCoroutineScope()
+    var fullEditor by rememberSaveable(injection.id.toString()) { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -436,88 +444,113 @@ private fun ModeInjectionEditSheet(
                 modifier = Modifier.align(Alignment.CenterHorizontally)
             )
 
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                OutlinedTextField(
-                    value = injection.name,
-                    onValueChange = { onEdit(injection.copy(name = it)) },
-                    label = { Text(stringResource(R.string.prompt_page_name)) },
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                FormItem(
-                    label = { Text(stringResource(R.string.prompt_page_enabled)) },
-                    tail = {
-                        Switch(
-                            checked = injection.enabled,
-                            onCheckedChange = { onEdit(injection.copy(enabled = it)) }
-                        )
-                    }
-                )
-
-                OutlinedTextField(
-                    value = injection.priority.toString(),
-                    onValueChange = {
-                        it.toIntOrNull()?.let { p -> onEdit(injection.copy(priority = p)) }
-                    },
-                    label = { Text(stringResource(R.string.prompt_page_priority_label)) },
-                    modifier = Modifier.fillMaxWidth(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
-                )
-
-                Text(
-                    stringResource(R.string.prompt_page_injection_position),
-                    style = MaterialTheme.typography.titleSmall
-                )
-                InjectionPositionSelector(
-                    position = injection.position,
-                    onSelect = { onEdit(injection.copy(position = it)) }
-                )
-
-                AnimatedVisibility(visible = injection.position == InjectionPosition.AT_DEPTH) {
-                    OutlinedTextField(
-                        value = injection.injectDepth.toString(),
-                        onValueChange = {
-                            it.toIntOrNull()?.let { d -> onEdit(injection.copy(injectDepth = d)) }
-                        },
-                        label = { Text(stringResource(R.string.prompt_page_inject_depth)) },
-                        modifier = Modifier.fillMaxWidth(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
-                    )
-                }
-
-                AnimatedVisibility(visible = injection.position.usesStandaloneMessage()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Text(
-                            stringResource(R.string.prompt_page_injection_role),
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                        InjectionRoleSelector(
-                            role = injection.role,
-                            onSelect = { onEdit(injection.copy(role = it)) }
-                        )
-                    }
-                }
-
+            if (fullEditor) {
                 OutlinedTextField(
                     value = injection.content,
                     onValueChange = { onEdit(injection.copy(content = it)) },
                     label = { Text(stringResource(R.string.prompt_page_injection_content)) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(200.dp),
-                    minLines = 5
+                    modifier = Modifier.fillMaxWidth().weight(1f).testTag("prompt.mode.content"),
+                    supportingText = {
+                        Text(
+                            stringResource(R.string.prompt_character_count, injection.content.length)
+                        )
+                    },
                 )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    OutlinedTextField(
+                        value = injection.name,
+                        onValueChange = { onEdit(injection.copy(name = it)) },
+                        label = { Text(stringResource(R.string.prompt_page_name)) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    FormItem(
+                        label = { Text(stringResource(R.string.mode_rule_global_switch)) },
+                        tail = {
+                            Switch(
+                                checked = injection.enabled,
+                                onCheckedChange = { onEdit(injection.copy(enabled = it)) }
+                            )
+                        }
+                    )
+
+                    OutlinedTextField(
+                        value = injection.priority.toString(),
+                        onValueChange = {
+                            it.toIntOrNull()?.let { p -> onEdit(injection.copy(priority = p)) }
+                        },
+                        label = { Text(stringResource(R.string.prompt_page_priority_label)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                    )
+
+                    Text(
+                        stringResource(R.string.prompt_page_injection_position),
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    InjectionPositionSelector(
+                        position = injection.position,
+                        onSelect = { onEdit(injection.copy(position = it)) }
+                    )
+
+                    AnimatedVisibility(visible = injection.position == InjectionPosition.AT_DEPTH) {
+                        OutlinedTextField(
+                            value = injection.injectDepth.toString(),
+                            onValueChange = {
+                                it.toIntOrNull()?.let { d -> onEdit(injection.copy(injectDepth = d)) }
+                            },
+                            label = { Text(stringResource(R.string.prompt_page_inject_depth)) },
+                            supportingText = { Text(stringResource(R.string.prompt_page_inject_depth_hint)) },
+                            modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                        )
+                    }
+
+                    AnimatedVisibility(visible = injection.position.usesStandaloneMessage()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            Text(
+                                stringResource(R.string.prompt_page_injection_role),
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            InjectionRoleSelector(
+                                role = injection.role,
+                                onSelect = { onEdit(injection.copy(role = it)) }
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = injection.content,
+                        onValueChange = { onEdit(injection.copy(content = it)) },
+                        label = { Text(stringResource(R.string.prompt_page_injection_content)) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(200.dp),
+                        supportingText = {
+                            Text(
+                                stringResource(R.string.prompt_character_count, injection.content.length)
+                            )
+                        },
+                        minLines = 5
+                    )
+                }
             }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
             ) {
+                if (!fullEditor) {
+                    TextButton(
+                        onClick = { fullEditor = true }
+                    ) { Text(stringResource(R.string.prompt_edit_fullscreen)) }
+                }
                 TextButton(onClick = onDismiss) {
                     Text(stringResource(R.string.prompt_page_cancel))
                 }
@@ -821,7 +854,11 @@ private fun LorebookEditSheet(
     onConfirm: () -> Unit,
     onEdit: (Lorebook) -> Unit
 ) {
-    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
+    val sheetState =
+        rememberBottomSheetState(
+            initialValue = SheetValue.Hidden,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+        )
     val scope = rememberCoroutineScope()
     val entryEditState = useEditState<PromptInjection.RegexInjection> { edited ->
         val index = book.entries.indexOfFirst { it.id == edited.id }
@@ -1032,7 +1069,7 @@ private fun RegexInjectionEditDialog(
 ) {
     var newKeyword by remember { mutableStateOf("") }
 
-    AlertDialog(
+    SoftwareAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.prompt_page_edit_entry)) },
         text = {
@@ -1086,6 +1123,7 @@ private fun RegexInjectionEditDialog(
                             it.toIntOrNull()?.let { d -> onEdit(entry.copy(injectDepth = d)) }
                         },
                         label = { Text(stringResource(R.string.prompt_page_inject_depth)) },
+                        supportingText = { Text(stringResource(R.string.prompt_page_inject_depth_hint)) },
                         modifier = Modifier.fillMaxWidth(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                     )

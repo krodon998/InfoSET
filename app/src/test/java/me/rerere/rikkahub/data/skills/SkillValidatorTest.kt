@@ -13,6 +13,20 @@ class SkillValidatorTest {
     }
 
     @Test
+    fun formRoundTripsQuotedDescriptionAndRejectsIncompleteNames() {
+        val description = "a: b # cd\n > 30"
+        val source = SkillValidator.composeDraft("yes", description, "Markdown")
+        assertEquals("yes", SkillValidator.validate(source).getOrThrow())
+        assertEquals(description, SkillFrontmatterParser.parse(source)["description"])
+        assertEquals("Markdown", SkillFrontmatterParser.extractBody(source).trim())
+        for (bad in listOf("", "-x", "x--y", "Upper", "../path", "a".repeat(65))) {
+            assertEquals(true, runCatching { SkillValidator.composeDraft(bad, "d", "b") }.isFailure)
+        }
+        assertEquals(true, runCatching { SkillValidator.composeDraft("x", "d", " ") }.isFailure)
+        assertEquals(true, runCatching { SkillValidator.composeDraft("x", "d".repeat(1025), "b") }.isFailure)
+    }
+
+    @Test
     fun `valid skill returns its name`() {
         assertEquals("my-skill", SkillValidator.validate(skill("my-skill")).getOrNull())
         assertEquals("中文技能", SkillValidator.validate(skill("中文技能")).getOrNull())

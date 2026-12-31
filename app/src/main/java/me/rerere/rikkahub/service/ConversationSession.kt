@@ -15,6 +15,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import me.rerere.ai.ui.finishReasoning
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.isAwaitingToolApproval
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
@@ -22,6 +23,14 @@ import kotlin.uuid.Uuid
 
 private const val TAG = "ConversationSession"
 private const val IDLE_TIMEOUT_MS = 5_000L
+
+/** Exact model/provider resolved for the request currently occupying this chat session. */
+data class ActiveChatRequestModel(
+    val modelId: String,
+    val modelDisplayName: String,
+    val providerId: String,
+    val providerName: String,
+)
 
 /** 会话的持久化，由 ChatService 实现 */
 interface ConversationStore {
@@ -53,12 +62,20 @@ class ConversationSession(
     private val initializationMutex = Mutex()
     private val writeMutex = Mutex()
 
-    @Volatile
-    var isInitialized = false
-        private set
+    private val _initialized = MutableStateFlow(false)
+    val initialized = _initialized.asStateFlow()
+    val isInitialized: Boolean get() = _initialized.value
 
     // 上次落库、加载或新建时的状态，内存还是这个实例就说明没有要落库的修改；只在 writeMutex 内修改
-    private var lastWritten: Conversation = initial
+    @Volatile private var lastWritten: Conversation = initial
+
+    /** Do not export a generation that omits user-visible, still-unwritten edits. */
+    internal fun migrationReady(): Boolean {
+        val current = state.value
+        return (!isInitialized || current === lastWritten ||
+            (!existsInDatabase && current.title.isBlank() && current.messageNodes.isEmpty())) &&
+            submittingMessage == null && getJob()?.isActive != true && !hasBackgroundCompression()
+    }
 
     @Volatile
     var existsInDatabase = false
@@ -70,11 +87,29 @@ class ConversationSession(
         private set
 
     val inbox = ConversationInbox()
+    internal val deliveryMutex = Mutex()
+    internal var inboxRecovered = false
 
     /**
      * 页面切换和 SSE 重连只加载一次。[load] 返回 null 表示数据库里没有这个会话，改用 [create] 新建。
      * 加载完成前会话不接受修改，所以不会出现加载结果覆盖新内容的情况。
      */
+    internal suspend fun lockUnloadedArchive() {
+        initializationMutex.lock()
+        if (isInitialized) {
+            initializationMutex.unlock()
+            error("Close the archive window before changing its messages")
+        }
+    }
+
+    internal fun unlockArchive() = initializationMutex.unlock()
+
+    internal suspend fun <T> changeUnloadedArchive(block: suspend () -> T): T =
+        initializationMutex.withLock {
+            check(!isInitialized) { "Close the archive window before changing this batch" }
+            block()
+        }
+
     suspend fun initialize(
         load: suspend () -> Conversation?,
         create: suspend () -> Conversation = { throw IllegalStateException("Conversation $id not found") },
@@ -90,7 +125,7 @@ class ConversationSession(
             }
             synchronized(this) {
                 _state.value = conversation
-                isInitialized = true
+                _initialized.value = true
             }
         }
     }
@@ -104,6 +139,7 @@ class ConversationSession(
         check(isInitialized) { "Conversation $id is not loaded yet" }
         val updated = transform(_state.value) ?: return null
         require(updated.id == id)
+        me.rerere.rikkahub.data.sync.MigrationActivityGate.editorChanged()
         _state.value = updated
         return updated
     }
@@ -112,7 +148,7 @@ class ConversationSession(
      * 把内存此刻的状态落库。落库串行执行，每次都读取最新状态，后执行的一定带着更新的内容；
      * 和上次落库相比没有修改，或者是还没内容的新会话时不写。
      */
-    suspend fun flush(): Conversation {
+    suspend fun flush(): Conversation = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
         if (!isInitialized) return state.value
         return writeMutex.withLock {
             val latest = state.value
@@ -128,6 +164,37 @@ class ConversationSession(
             current
         }
     }
+
+    /**
+     * 流式增量只保全回复节点。持有与整窗写入相同的锁，再取当前分支，避免旧快照覆盖新数据。
+     * 不推进 lastWritten，完整提交仍会处理附件、索引和会话元数据。
+     */
+    internal suspend fun checkpointReply(
+        nodeId: Uuid,
+        messageId: Uuid,
+        write: suspend (Uuid, Int, MessageNode) -> Unit,
+    ): Boolean = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity { writeMutex.withLock {
+        if (!existsInDatabase || !isInitialized) return@withLock false
+        val current = state.value
+        if (current === lastWritten) return@withLock true
+        val nodes = current.messageNodes
+        val index = nodes.indexOfLast { it.id == nodeId }
+        val node = nodes.getOrNull(index) ?: return@withLock false
+        if (node.messages.none { it.id == messageId } || node.messages.any { it.hasBase64Part() }) {
+            return@withLock false
+        }
+        val persisted = lastWritten.messageNodes
+        // 只允许同位更新或在已落库的尾部新增一个节点。排序变动交给完整事务。
+        if (index == persisted.size) {
+            if (index != nodes.lastIndex || nodes.getOrNull(index - 1)?.id != persisted.lastOrNull()?.id) {
+                return@withLock false
+            }
+        } else if (persisted.getOrNull(index)?.id != nodeId) {
+            return@withLock false
+        }
+        write(id, index, node)
+        true
+    } }
 
     /**
      * 只修改还没落库的新会话，只改内存，首次落库时一并写入；会话已经落库时不修改，返回 false。
@@ -152,8 +219,8 @@ class ConversationSession(
         transform: (Conversation) -> Conversation,
         persist: suspend (Conversation) -> Unit,
         expectedIncarnation: Int = incarnation,
-    ): Boolean {
-        return writeMutex.withLock {
+    ): Boolean = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
+        writeMutex.withLock {
             if (incarnation != expectedIncarnation) return@withLock false
             val (before, updated) = synchronized(this) {
                 val before = _state.value
@@ -177,7 +244,7 @@ class ConversationSession(
         conversation: Conversation,
         existsInDatabase: Boolean,
         write: suspend (previous: Conversation?) -> Unit,
-    ) {
+    ) = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
         require(conversation.id == id)
         cancelJobs().forEach { it.join() }
         // 正在进行的加载结束后才替换，否则加载结果会盖掉替换后的状态
@@ -185,8 +252,9 @@ class ConversationSession(
             writeMutex.withLock {
                 write(state.value.takeIf { isInitialized })
                 synchronized(this) {
+                    me.rerere.rikkahub.data.sync.MigrationActivityGate.editorChanged()
                     _state.value = conversation
-                    isInitialized = true
+                    _initialized.value = true
                     incarnation++
                 }
                 lastWritten = conversation
@@ -194,8 +262,11 @@ class ConversationSession(
             }
         }
         processingStatus.value = null
+        activeRequestModel.value = null
         replyMessageId.value = null
         generationStartedAt.value = null
+        approvalContext = null
+        turnControl = null
     }
 
     // 失败和取消也必须保存已收到的内容，且保存完成前不能释放生成任务。
@@ -220,7 +291,14 @@ class ConversationSession(
     private val refCount = AtomicInteger(0)
 
     // 处理状态（如 OCR 识别中）
+    internal val historyPressure = HistoryPressureCache()
+    @Volatile internal var turnControl: me.rerere.ai.agent.TurnControl? = null
+    @Volatile internal var approvalContext: me.rerere.rikkahub.data.ai.ChatTurnContext? = null
+    internal val compressionSignal = CompressionSignal()
     val processingStatus = MutableStateFlow<String?>(null)
+
+    // 当前任务真正解析并交给 Provider 的模型；只在该请求存活期间存在。
+    val activeRequestModel = MutableStateFlow<ActiveChatRequestModel?>(null)
 
     // 最近一轮正在写的助手消息，这一轮还没有输出时为空。重新生成较早的消息时它不在会话末尾，
     // 生成期间那个节点还可能被切到别的分支，只能按 id 找
@@ -232,6 +310,28 @@ class ConversationSession(
     // 生成任务（内聚在 session 中）
     private val _generationJob = MutableStateFlow<Job?>(null)
     private val activeJobs = mutableSetOf<Job>()
+    // Proactive compression is independent of the interactive turn slot.
+    @Volatile private var backgroundCompression: Job? = null
+
+    internal fun hasBackgroundCompression(): Boolean = backgroundCompression != null
+
+    @Synchronized
+    internal fun cancelBackgroundCompression() { backgroundCompression?.cancel() }
+
+    @Synchronized
+    internal fun setBackgroundCompression(job: Job) {
+        check(backgroundCompression == null)
+        backgroundCompression = job
+        activeJobs.add(job)
+        job.invokeOnCompletion {
+            synchronized(this) {
+                activeJobs.remove(job)
+                if (backgroundCompression === job) backgroundCompression = null
+                if (refCount.get() <= 0) scheduleIdleCheck()
+            }
+        }
+        job.start()
+    }
     val generationJob: StateFlow<Job?> = _generationJob.asStateFlow()
     val isGenerating: Boolean get() = _generationJob.value?.isActive == true
 
@@ -251,8 +351,11 @@ class ConversationSession(
     var autoCompressedReplyId: Uuid? = null
 
     val isInUse: Boolean
-        get() = refCount.get() > 0 || _generationJob.value != null ||
-            inbox.state.value.items.isNotEmpty()
+        get() = refCount.get() > 0 || _generationJob.value != null || hasBackgroundCompression() ||
+            inbox.state.value.items.isNotEmpty() ||
+            // A real approval may outlive the screen (e.g. return from Android permissions).
+            // Evicting the session here discards the already compiled prompt and tool registry.
+            (approvalContext != null && state.value.isAwaitingToolApproval)
 
     // 空闲检查任务
     private var idleCheckJob: Job? = null
@@ -282,6 +385,7 @@ class ConversationSession(
                 // A replaced job must not clear or advance its successor.
                 if (_generationJob.compareAndSet(job, null)) {
                     _activity.value = null
+                    activeRequestModel.value = null
                     onGenerationFinished(id, cause)
                     if (refCount.get() <= 0) scheduleIdleCheck()
                 }
@@ -299,9 +403,9 @@ class ConversationSession(
     }
 
     @Synchronized
-    fun cancelJobs(): List<Job> = activeJobs.toList().also { jobs ->
+    fun cancelJobs(cause: CancellationException? = null): List<Job> = activeJobs.toList().also { jobs ->
         // Cancel waiters first so a predecessor finishing cannot start the next approval.
-        jobs.asReversed().forEach { it.cancel() }
+        jobs.asReversed().forEach { it.cancel(cause) }
     }
 
     private fun scheduleIdleCheck() {
@@ -341,6 +445,9 @@ class ConversationSession(
 /** Serialize approval saves without cancelling earlier decisions; stopping cancels the whole chain. */
 /** 会话任务槽里的任务类型 */
 enum class SessionActivity {
+    /** 仅保存分泡，不发起模型调用。 */
+    SavingBubble,
+
     /** 生成回复：发送、重新生成、审批后继续 */
     Generating,
 
@@ -356,5 +463,21 @@ internal suspend fun afterPreviousGeneration(previous: Job?, block: suspend () -
         previous?.cancel()
         withContext(NonCancellable) { previous?.join() }
         throw e
+    }
+}
+
+/** Immutable message instances are reused while streaming. Never key a token count by id alone. */
+internal class HistoryPressureCache {
+    private data class Count(val message: java.lang.ref.WeakReference<me.rerere.ai.ui.UIMessage>, val tokens: Int)
+    private val counts = mutableMapOf<Uuid, Count>()
+    @Synchronized fun estimate(messages: List<me.rerere.ai.ui.UIMessage>): Int {
+        val keep = messages.mapTo(hashSetOf()) { it.id }
+        counts.keys.retainAll(keep)
+        return messages.sumOf { message ->
+            counts[message.id]?.takeIf { it.message.get() === message }?.tokens
+                ?: me.rerere.rikkahub.data.ai.ContextComposer.estimateTokens(message).also {
+                    counts[message.id] = Count(java.lang.ref.WeakReference(message), it)
+                }
+        }
     }
 }

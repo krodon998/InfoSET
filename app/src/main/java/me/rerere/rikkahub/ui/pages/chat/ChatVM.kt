@@ -13,44 +13,59 @@ import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.firebase.analytics.FirebaseAnalytics
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import me.rerere.rikkahub.data.ai.intelligent.UiAction
+import me.rerere.rikkahub.data.ai.intelligent.UiPatches
+import me.rerere.rikkahub.data.ai.intelligent.uiPatches
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.InfoSetQuestionnaire
 import me.rerere.ai.ui.InfoSetQuestionnaireAnswer
 import me.rerere.ai.ui.UIMessage
-import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.UIMessageAnnotation
+import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.isEmptyInputMessage
 import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.chatPickerCandidates
+import me.rerere.rikkahub.data.datastore.chatPickerRef
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.NodeFavoriteTarget
+import me.rerere.rikkahub.data.model.bindConfig
 import me.rerere.rikkahub.data.model.getAssistantOf
 import me.rerere.rikkahub.data.model.getChatModelOf
+import me.rerere.rikkahub.data.repository.ChatTimelineWindow
+import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.FavoriteRepository
+import me.rerere.rikkahub.service.ActiveChatRequestModel
 import me.rerere.rikkahub.service.BackgroundShellManager
 import me.rerere.rikkahub.service.BackgroundShellTask
 import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.service.ChatService
+import me.rerere.rikkahub.service.CompressionEvent
 import me.rerere.rikkahub.service.SessionActivity
-import me.rerere.rikkahub.ui.hooks.writeStringPreference
 import me.rerere.rikkahub.ui.hooks.ChatInputState
+import me.rerere.rikkahub.ui.hooks.writeStringPreference
 import me.rerere.rikkahub.utils.UiState
 import me.rerere.rikkahub.utils.UpdateChecker
 import me.rerere.rikkahub.web.ApiException
@@ -61,6 +76,8 @@ private const val TAG = "ChatVM"
 
 class ChatVM(
     id: String,
+    private val pagedTimeline: Boolean,
+    private val conversationRepo: ConversationRepository,
     private val context: Application,
     private val settingsStore: SettingsStore,
     private val chatService: ChatService,
@@ -69,13 +86,63 @@ class ChatVM(
     private val filesManager: FilesManager,
     private val favoriteRepository: FavoriteRepository,
     private val backgroundShellManager: BackgroundShellManager,
+    private val nudgeRuntime: me.rerere.rikkahub.service.AireNudgeRuntime,
 ) : ViewModel() {
     private val _conversationId: Uuid = Uuid.parse(id)
-    val conversation: StateFlow<Conversation> = chatService.getConversationFlow(_conversationId)
+    private val live = chatService.getConversationFlow(_conversationId)
+    val sessionReady = chatService.getSessionInitializedFlow(_conversationId)
+    private val window = MutableStateFlow<ChatTimelineWindow?>(null)
+    private val pageMutex = Mutex()
+    val conversation: StateFlow<Conversation> = combine(live, sessionReady, window) { current, ready, page ->
+        if (ready) current else page?.display ?: current
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, live.value)
+
+    val reachedStart = combine(sessionReady, window) { ready, page ->
+        ready || (page != null && page.oldestNodeId == null)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    fun showsLiveConversation(value: Conversation): Boolean = sessionReady.value && value == live.value
+
+    suspend fun fullConversation(): Conversation {
+        chatService.initializeConversation(_conversationId)
+        return live.value
+    }
+
+    var failedHistoryPage by mutableStateOf<Uuid?>(null)
+        private set
+
+    suspend fun prependHistory(retryAt: Uuid? = null) {
+        if (!pageMutex.tryLock()) return
+        try {
+            val current = window.value ?: return
+            val before = current.oldestNodeId ?: return
+            if (sessionReady.value || failedHistoryPage != retryAt || (retryAt != null && before != retryAt)) return
+            val older = try {
+                conversationRepo.readTimelinePage(_conversationId, before)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!sessionReady.value) failedHistoryPage = before
+                return
+            }
+            if (!sessionReady.value) {
+                window.value = ChatTimelineWindow(
+                    current.display.copy(messageNodes = older.nodes + current.display.messageNodes),
+                    older.oldestNodeId,
+                )
+                failedHistoryPage = null
+            }
+        } finally {
+            pageMutex.unlock()
+        }
+    }
+
+    internal val readingPosition = ReadingPosition()
     var chatListInitialized by mutableStateOf(false) // 聊天列表是否已经滚动到底部
 
     // 聊天输入状态 - 保存在 ViewModel 中避免 TransactionTooLargeException
-    val inputState = ChatInputState()
+    var inputState = ChatInputState()
+        internal set
 
     val voiceSession = VoiceSessionController(viewModelScope, context::getString) {
         chatService.enqueueVoiceMessage(_conversationId, it)
@@ -92,9 +159,17 @@ class ChatVM(
             .getActivityFlow(_conversationId)
             .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    internal val compressionFlow: StateFlow<CompressionEvent?> = chatService.getCompressionFlow(_conversationId)
+    internal val stagedCheckpoint = chatService.getStagedCheckpoint(_conversationId)
+    internal val preparedCheckpoint = chatService.getPreparedCheckpoint(_conversationId)
+    internal val backgroundCheckpointLandings = chatService.getBackgroundCheckpointLandings(_conversationId)
+
     val processingStatus: StateFlow<String?> =
         chatService
             .getProcessingStatusFlow(_conversationId)
+
+    val activeRequestModel: StateFlow<ActiveChatRequestModel?> =
+        chatService.getActiveRequestModelFlow(_conversationId)
 
     val conversationJobs = chatService
         .getConversationJobs()
@@ -106,7 +181,33 @@ class ChatVM(
 
         // 初始化对话
         viewModelScope.launch {
-            chatService.initializeConversation(_conversationId)
+            val first = try {
+                if (pagedTimeline && !sessionReady.value) conversationRepo.readTimelineStart(_conversationId) else null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                chatService.addError(e, _conversationId)
+                return@launch
+            }
+            val needsRecovery = first?.display?.messageNodes?.lastOrNull()?.currentMessage?.let { last ->
+                last.getTools().any { !it.isExecuted } || last.toolLifecycle?.phase?.let {
+                    it !in setOf(
+                        me.rerere.ai.agent.TurnPhase.COMPLETED,
+                        me.rerere.ai.agent.TurnPhase.CANCELLED,
+                        me.rerere.ai.agent.TurnPhase.INTERRUPTED,
+                    )
+                } == true
+            } == true
+            if (first == null || sessionReady.value || needsRecovery) {
+                fullConversation()
+            } else {
+                val display = first.display.bindConfig(settingsStore.awaitLoaded())
+                settingsStore.selectAssistant(display.assistantId)
+                window.value = first.copy(display = display)
+                sessionReady.first { it }
+                failedHistoryPage = null
+                window.value = null
+            }
         }
 
         // 记住对话ID, 方便下次启动恢复
@@ -147,6 +248,7 @@ class ChatVM(
 
     fun clearAllErrors() = chatService.clearAllErrors()
 
+    val lateResponses = chatService.lateToolResponses
     val messageQueue = chatService.getInboxFlow(_conversationId)
 
     fun removeQueuedMessage(id: Uuid) = chatService.removeInboxItem(_conversationId, id)
@@ -212,6 +314,18 @@ class ChatVM(
     // 设置聊天模型
     fun setChatModel(model: Model) {
         viewModelScope.launch {
+            val settings = settingsStore.awaitLoaded()
+            // Recheck the live conversation owner and policy, even if the sheet opened before an edit.
+            val ownerId = settings.getAssistantOf(live.value).id
+            val ref = settings.chatPickerRef(model)
+            if (ref == null || ref !in settings.chatPickerCandidates(ownerId)) {
+                chatService.addError(
+                    error = IllegalArgumentException("该模型已不可用，请检查当前助手的叙说模型设置和供应商开关。"),
+                    conversationId = _conversationId,
+                    title = "模型不可用于当前叙说",
+                )
+                return@launch
+            }
             chatService.updateChatAssistant(_conversationId) { it.copy(chatModelId = model.id) }
         }
     }
@@ -247,19 +361,25 @@ class ChatVM(
      * @param content 消息内容
      * @param answer 是否触发消息生成，如果为false，则仅添加消息到消息列表中
      */
+    fun interruptAndSend(
+        observed: kotlinx.coroutines.Job?,
+        pendingId: Uuid?,
+        content: List<UIMessagePart>,
+        annotations: List<UIMessageAnnotation>,
+    ) = chatService.interruptAndSend(_conversationId, observed, pendingId, content, annotations)
+
     fun handleMessageSend(
         content: List<UIMessagePart>,
         annotations: List<UIMessageAnnotation> = emptyList(),
         answer: Boolean = true,
-    ) {
-        if (content.isEmptyInputMessage()) return
+    ): kotlinx.coroutines.Deferred<Boolean> {
+        if (content.isEmptyInputMessage()) return kotlinx.coroutines.CompletableDeferred(false)
         analytics.logEvent("ai_send_message", null)
-
-        chatService.sendMessage(_conversationId, content, annotations = annotations, answer = answer)
+        return chatService.sendMessage(_conversationId, content, annotations = annotations, answer = answer)
     }
 
     /**
-     * InfoSET 生活交互入口：记录一次结构化拍一拍并让当前会话自然回应。
+     * InfoSET 生活交互入口：真实拍一拍记在当前会话，是否醒来由同一自主活动执行器决定。
      *
      * UI 入口与动效由表现层决定；这里仅提供稳定调用面。
      */
@@ -279,8 +399,15 @@ class ChatVM(
             senderId = senderId,
             targetId = targetId,
             style = style,
-            requestResponse = requestResponse,
+            requestResponse = false,
         )
+        if (requestResponse) viewModelScope.launch {
+            val owner = conversation.value.assistantId
+            val current = settingsStore.awaitLoaded()
+            if (targetId == owner.toString() && current.assistantId == owner) {
+                nudgeRuntime.nudgeNow(owner.toString())
+            }
+        }
     }
 
     fun handleQuestionnaire(
@@ -311,12 +438,33 @@ class ChatVM(
         )
     }
 
-    fun handleMessageEdit(parts: List<UIMessagePart>, messageId: Uuid) {
+    private val uiWrites = Mutex()
+
+    internal suspend fun archivedUi(window: Uuid): UiPatches =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            chatService.getConversation(window)?.uiPatches().orEmpty()
+        }
+
+    internal fun interact(action: UiAction, done: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val ok = try {
+                uiWrites.withLock { chatService.interact(action) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) { false }
+            done(ok)
+        }
+    }
+
+    suspend fun correctTextPart(messageId: Uuid, index: Int, expected: UIMessagePart.Text, replacement: String): Boolean =
+        chatService.correctTextPart(_conversationId, messageId, index, expected, replacement)
+
+    fun handleMessageEdit(parts: List<UIMessagePart>, messageId: Uuid, conversationId: Uuid = _conversationId) {
         if (parts.isEmptyInputMessage()) return
         analytics.logEvent("ai_edit_message", null)
 
         viewModelScope.launch {
-            chatService.editMessage(_conversationId, messageId, parts)
+            chatService.editMessage(conversationId, messageId, parts)
         }
     }
 
@@ -332,13 +480,100 @@ class ChatVM(
         }
     }
 
-    suspend fun forkMessage(message: UIMessage): Conversation {
-        return chatService.forkConversationAtMessage(_conversationId, message.id)
+    suspend fun prepareBranch(id: Uuid, owner: Uuid, node: Uuid) = chatService.prepareBranch(id, owner, node)
+
+    suspend fun sendFork(
+        source: Uuid, messageId: Uuid, through: Uuid?, content: List<UIMessagePart>,
+        annotations: List<UIMessageAnnotation>, answer: Boolean,
+    ): Conversation? {
+        if (content.isEmptyInputMessage()) return null
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            chatService.sendBranchMessage(source, messageId, through, content, annotations, answer)
+        }
     }
 
-    fun deleteMessage(message: UIMessage) {
+    suspend fun forkMessage(
+        message: UIMessage,
+        throughPartId: Uuid? = null,
+        conversationId: Uuid = _conversationId,
+    ): Conversation {
+        return chatService.forkConversationAtMessage(conversationId, message.id, throughPartId, beforeMessage = false)
+    }
+
+    suspend fun forkEditedMessage(
+        messageId: Uuid,
+        parts: List<UIMessagePart>,
+        conversationId: Uuid = _conversationId,
+    ): Conversation {
+        return chatService.forkConversationAtEditedMessage(
+            conversationId = conversationId,
+            messageId = messageId,
+            parts = parts,
+        )
+    }
+
+    internal val archiveNotice = MutableStateFlow<Pair<Uuid, Uuid>?>(null)
+
+    fun setBubbleHidden(source: Uuid, message: Uuid, key: String, hide: Boolean) {
         viewModelScope.launch {
-            chatService.deleteMessage(_conversationId, message)
+            chatService.setBubbleHidden(source, message, key, hide)
+            if (hide) archiveNotice.value = source to message
+        }
+    }
+
+    fun hideMessage(message: UIMessage, conversationId: Uuid = _conversationId) {
+        viewModelScope.launch {
+            chatService.hideMessage(conversationId, message.id)
+            archiveNotice.value = conversationId to message.id
+        }
+    }
+
+    fun restoreHiddenMessage(message: UIMessage) {
+        viewModelScope.launch {
+            chatService.restoreHiddenMessage(_conversationId, message.id)
+        }
+    }
+
+    fun hideMessages(messages: List<UIMessage>, conversationId: Uuid = _conversationId) {
+        viewModelScope.launch {
+            chatService.setMessagesHidden(conversationId, messages.map { it.id }, hidden = true)
+            messages.firstOrNull()?.let { archiveNotice.value = conversationId to it.id }
+        }
+    }
+
+    fun permanentlyDeleteMessage(message: UIMessage, conversationId: Uuid = _conversationId) {
+        viewModelScope.launch {
+            chatService.deleteMessage(conversationId, message)
+        }
+    }
+
+    fun permanentlyDeleteMessages(messages: List<UIMessage>, conversationId: Uuid = _conversationId) {
+        viewModelScope.launch {
+            chatService.deleteMessages(conversationId, messages.map { it.id })
+        }
+    }
+
+    fun toggleMessageReaction(
+        nodeId: Uuid,
+        messageId: Uuid,
+        partId: Uuid?,
+        actorId: String,
+        actorLabel: String,
+        emoji: String,
+        segmentIndex: Int? = null,
+        conversationId: Uuid = _conversationId,
+    ) {
+        viewModelScope.launch {
+            chatService.toggleMessageReaction(
+                conversationId = conversationId,
+                nodeId = nodeId,
+                messageId = messageId,
+                partId = partId,
+                actorId = actorId,
+                actorLabel = actorLabel,
+                emoji = emoji,
+                segmentIndex = segmentIndex,
+            )
         }
     }
 
@@ -350,26 +585,48 @@ class ChatVM(
         )
     }
 
-    fun regenerateAtMessage(message: UIMessage) {
+    fun regenerateAtMessage(message: UIMessage, conversationId: Uuid = _conversationId) {
         analytics.logEvent("ai_regenerate_at_message", null)
-        chatService.regenerateAtMessage(_conversationId, message.id)
+        chatService.regenerateAtMessage(conversationId, message.id)
+    }
+
+    fun dispatchQueued(id: Uuid, job: kotlinx.coroutines.Job?, pending: Uuid?) =
+        chatService.interruptAndSend(_conversationId, job, pending, emptyList(), emptyList(), id)
+
+    internal fun reconcileOnResume() = chatService.reconcileOnResume(_conversationId)
+
+    internal fun dismissPastApproval(messageId: Uuid) {
+        chatService.dismissPastApproval(_conversationId, messageId)
+    }
+
+    internal fun approveSelection(tools: List<me.rerere.ai.ui.UIMessagePart.Tool>, duration: String, expected: Uuid?) {
+        if (tools.isEmpty()) return
+        chatService.handleToolApproval(_conversationId, tools.first().toolCallId, approved = true,
+            grantDuration = duration.takeIf { it == "session" || it == "always" }, batch = tools, expectedMessage = expected)
     }
 
     fun handleToolApproval(
         toolCallId: String,
         approved: Boolean,
-        reason: String = ""
+        reason: String = "", expected: Uuid? = null
     ) {
         analytics.logEvent("ai_tool_approval", null)
-        chatService.handleToolApproval(_conversationId, toolCallId, approved, reason)
+        chatService.handleToolApproval(
+            _conversationId,
+            toolCallId,
+            approved,
+            if (approved) "" else reason,
+            expectedMessage = expected,
+            grantDuration = reason.takeIf { approved && it in setOf("session", "always") }
+        )
     }
 
     fun handleToolAnswer(
         toolCallId: String,
-        answer: String,
+        answer: String, expected: Uuid? = null,
     ) {
         analytics.logEvent("ai_tool_answer", null)
-        chatService.handleToolApproval(_conversationId, toolCallId, approved = true, answer = answer)
+        chatService.handleToolApproval(_conversationId, toolCallId, approved = true, answer = answer, expectedMessage = expected)
     }
 
     fun stopGeneration() {
@@ -379,8 +636,14 @@ class ChatVM(
     }
 
     fun updateTitle(title: String) {
+        updateTitle(_conversationId, title)
+    }
+
+    fun updateTitle(conversationId: Uuid, title: String) {
+        val normalized = title.trim()
+        if (normalized.isEmpty()) return
         viewModelScope.launch {
-            chatService.updateTitle(_conversationId, title)
+            chatService.updateTitle(conversationId, normalized)
         }
     }
 
@@ -404,8 +667,8 @@ class ChatVM(
         }
     }
 
-    fun translateMessage(message: UIMessage, targetLanguage: Locale) {
-        chatService.translateMessage(_conversationId, message, targetLanguage)
+    fun translateMessage(message: UIMessage, targetLanguage: Locale, conversationId: Uuid = _conversationId) {
+        chatService.translateMessage(conversationId, message, targetLanguage)
     }
 
     fun generateTitle(conversation: Conversation, force: Boolean = false) {
@@ -414,16 +677,16 @@ class ChatVM(
         }
     }
 
-    fun clearTranslationField(messageId: Uuid) {
+    fun clearTranslationField(messageId: Uuid, conversationId: Uuid = _conversationId) {
         viewModelScope.launch {
-            chatService.clearTranslationField(_conversationId, messageId)
+            chatService.clearTranslationField(conversationId, messageId)
         }
     }
 
-    fun selectMessageNode(nodeId: Uuid, selectIndex: Int) {
+    fun selectMessageNode(nodeId: Uuid, selectIndex: Int, conversationId: Uuid = _conversationId) {
         viewModelScope.launch {
             try {
-                chatService.selectMessageNode(_conversationId, nodeId, selectIndex)
+                chatService.selectMessageNode(conversationId, nodeId, selectIndex)
             } catch (e: ApiException) {
                 // 界面上的分支已经过时（比如刚被清理掉），切换不了就算了
                 Log.w(TAG, "selectMessageNode: ${e.message}")
@@ -443,24 +706,28 @@ class ChatVM(
         }
     }
 
-    fun toggleMessageFavorite(node: MessageNode) {
+    fun toggleMessageFavorite(node: MessageNode, conversationId: Uuid = _conversationId) {
         viewModelScope.launch {
-            val currentlyFavorited = favoriteRepository.isNodeFavorited(_conversationId, node.id)
+            val source = if (conversationId == _conversationId) {
+                fullConversation()
+            } else {
+                conversationRepo.getConversationById(conversationId) ?: return@launch
+            }
+            val currentlyFavorited = favoriteRepository.isNodeFavorited(conversationId, node.id)
             if (currentlyFavorited) {
-                favoriteRepository.removeNodeFavorite(_conversationId, node.id)
+                favoriteRepository.removeNodeFavorite(conversationId, node.id)
             } else {
                 favoriteRepository.addNodeFavorite(
                     NodeFavoriteTarget(
-                        conversationId = _conversationId,
-                        conversationTitle = conversation.value.title,
+                        conversationId = conversationId,
+                        conversationTitle = source.title,
                         nodeId = node.id,
                         node = node
                     )
                 )
             }
 
-            chatService.setNodeFavorite(_conversationId, node.id, favorite = !currentlyFavorited)
+            chatService.setNodeFavorite(conversationId, node.id, favorite = !currentlyFavorited)
         }
     }
-
 }

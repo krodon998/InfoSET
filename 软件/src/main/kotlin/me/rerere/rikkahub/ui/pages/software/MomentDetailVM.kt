@@ -8,7 +8,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.map
+import me.rerere.rikkahub.data.db.entity.DynamicPostObjectEntity
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.db.entity.DynamicPostEntity
@@ -37,8 +38,18 @@ private fun commentLines(rows: List<DynamicPostInteractionEntity>): List<Comment
 
 sealed interface MomentState {
     data object Loading : MomentState
+    data object Deleted : MomentState
+    data object Unrestored : MomentState
+    data object Restricted : MomentState
     data object Unavailable : MomentState
-    data class Open(val post: DynamicPostEntity, val comments: List<CommentLine>) : MomentState
+    data class Open(
+        val post: DynamicPostEntity,
+        val comments: List<CommentLine>,
+        val objects: List<DynamicPostObjectEntity>,
+        val reaction: String?,
+        val reactionCount: Int,
+        val favorite: Boolean,
+    ) : MomentState
 }
 
 class MomentDetailVM(
@@ -46,8 +57,28 @@ class MomentDetailVM(
     private val posts: DynamicPostRepository,
     private val saved: SavedStateHandle,
 ) : ViewModel() {
-    val detail = posts.observePublishedDiscussion(postId).map { record ->
-        if (record == null) MomentState.Unavailable else MomentState.Open(record.post, commentLines(record.interactions))
+    suspend fun videoFile(memberId: String, files: me.rerere.rikkahub.data.files.FilesManager) =
+        posts.publishedVideo(postId, memberId, files)
+
+    val detail = combine(
+        posts.observePublishedDiscussion(postId),
+        posts.observeChatMoment(postId),
+    ) { record, availability ->
+        if (record == null) {
+            return@combine when (availability.state) {
+                "DELETED" -> MomentState.Deleted
+                "UNAVAILABLE" -> MomentState.Unrestored
+                "RESTRICTED" -> MomentState.Restricted
+                else -> MomentState.Unavailable
+            }
+        }
+        val reactions = record.interactions.filter { it.type == DynamicPostInteractionTypes.REACTION }
+        MomentState.Open(
+            post = record.post, comments = commentLines(record.interactions), objects = record.objects,
+            reaction = reactions.firstOrNull { it.actorId == INFOSET_USER_ACTOR_ID }?.value,
+            reactionCount = reactions.size,
+            favorite = record.interactions.any { it.actorId == INFOSET_USER_ACTOR_ID && it.type == DynamicPostInteractionTypes.FAVORITE },
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MomentState.Loading)
     val text = saved.getStateFlow("text", "")
     val target = saved.getStateFlow<String?>("target", null)
@@ -65,6 +96,58 @@ class MomentDetailVM(
     fun choose(id: String?) {
         if (!busy) { saved["target"] = id; error = false }
     }
+
+    var changing by mutableStateOf(false)
+        private set
+    var interactionFailed by mutableStateOf(false)
+        private set
+
+    fun react(label: String, value: String) = changeInteraction {
+        posts.setReaction(postId, INFOSET_USER_ACTOR_ID, label, value, toggleIfCurrent = true)
+    }
+
+    fun favorite(label: String) = changeInteraction {
+        posts.setFavorite(postId, INFOSET_USER_ACTOR_ID, label, enabled = true, toggleIfCurrent = true)
+    }
+
+    fun deleteComment(id: String) = changeInteraction {
+        posts.deleteComment(id, INFOSET_USER_ACTOR_ID)
+    }
+
+    private fun changeInteraction(write: suspend () -> Unit) {
+        if (changing || detail.value !is MomentState.Open) return
+        changing = true
+        interactionFailed = false
+        viewModelScope.launch {
+            try {
+                write()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                interactionFailed = true
+            } finally {
+                changing = false
+            }
+        }
+    }
+
+    var leftPublished by mutableStateOf(false)
+        private set
+
+    fun editPublishedBody(body: String, onSaved: () -> Unit) = changeInteraction {
+        posts.editPublishedBody(postId, INFOSET_USER_ACTOR_ID, body)
+        onSaved()
+    }
+
+    fun removePublished(permanently: Boolean) = changeInteraction {
+        val current = detail.value as? MomentState.Open ?: return@changeInteraction
+        if (current.post.authorId != INFOSET_USER_ACTOR_ID) return@changeInteraction
+        if (permanently) posts.deletePost(postId, INFOSET_USER_ACTOR_ID)
+        else posts.archive(postId, INFOSET_USER_ACTOR_ID)
+        leftPublished = true
+    }
+
+    fun handledRemoval() { leftPublished = false }
 
     fun acknowledged() { sentId = null }
 

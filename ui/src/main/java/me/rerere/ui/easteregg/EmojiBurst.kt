@@ -1,5 +1,6 @@
 package me.rerere.ui.easteregg
 
+import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.Composable
@@ -92,6 +93,10 @@ fun EmojiBurstHost(
             val damping = 0.99f
             var lastTime = withFrameNanos { it }
             while (true) {
+                if (particles.isEmpty() && pendingBursts.isEmpty()) {
+                    androidx.compose.runtime.snapshotFlow { pendingBursts.isNotEmpty() }.first { it }
+                    lastTime = withFrameNanos { it }
+                }
                 val now = withFrameNanos { it }
                 val dt = ((now - lastTime) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                 lastTime = now

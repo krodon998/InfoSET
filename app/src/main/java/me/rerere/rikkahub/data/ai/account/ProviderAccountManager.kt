@@ -77,6 +77,12 @@ class ProviderAccountManager(
         appScope.launch(Dispatchers.IO) { migrateLegacyCredentials() }
     }
 
+    fun hasStoredCredential(providerId: Uuid): Boolean = try {
+        credentialVault.read(providerId)?.accessToken?.isNotBlank() == true
+    } catch (_: Exception) {
+        false
+    }
+
     fun startLogin(providerId: Uuid, context: Context) {
         val provider = findAccount(providerId) ?: return
         loginJobs.remove(providerId)?.cancel()
@@ -103,10 +109,10 @@ class ProviderAccountManager(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Login failed for ${provider.name}", e)
+                Log.e(TAG, "Login failed for $providerId (${e.javaClass.simpleName})")
                 setStatus(
                     providerId,
-                    AccountLoginStatus.Failed(e.message ?: e.javaClass.simpleName)
+                    AccountLoginStatus.Failed((e as? OAuthHttpClient.HttpStatusException)?.message ?: "Sign-in failed. Please reconnect.")
                 )
             }
         }
@@ -181,6 +187,7 @@ class ProviderAccountManager(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                setStatus(setting.id, AccountLoginStatus.Failed("Session refresh failed"))
                 throw IllegalStateException(
                     "${latest.name}: failed to refresh sign-in, please sign in again",
                     e
@@ -190,6 +197,7 @@ class ProviderAccountManager(
             if (!replaceCredential(latest.id, expected = credential, credential = refreshed)) {
                 error("${latest.name}: sign-in changed during refresh, please try again")
             }
+            setStatus(setting.id, null)
             refreshed
         }
     }
@@ -287,7 +295,7 @@ class ProviderAccountManager(
             if (!response.isSuccessful) return@use null
             JsonInstant.parseToJsonElement(response.body.string()).jsonObject.claimString("email")
         }
-    }.onFailure { Log.w(TAG, "Failed to fetch Grok userinfo", it) }.getOrNull()
+    }.onFailure { Log.w(TAG, "Failed to fetch Grok userinfo (${it.javaClass.simpleName})") }.getOrNull()
 
     private suspend fun persistCredential(
         providerId: Uuid,

@@ -56,7 +56,11 @@ data class McpTool(
     val name: String = "",
     val description: String? = null,
     val inputSchema: InputSchema? = null,
-    val needsApproval: Boolean = false
+    val needsApproval: Boolean = false,
+    val safeToRetryAfterUnavailable: Boolean = false,
+    /** Server hint plus separate explicit user opt-in; neither creates a standing schedule. */
+    val serverDeclaredReadOnly: Boolean = false,
+    val fixedReadOptIn: String? = null,
 )
 
 @Serializable

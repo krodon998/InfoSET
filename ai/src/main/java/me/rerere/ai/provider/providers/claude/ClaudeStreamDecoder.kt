@@ -1,6 +1,7 @@
 package me.rerere.ai.provider.providers.claude
 
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
@@ -9,6 +10,7 @@ import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.provider.stream.DecodeResult
 import me.rerere.ai.provider.stream.SseEvent
 import me.rerere.ai.provider.stream.StreamChunkDecoder
+import me.rerere.ai.provider.stream.onTransportClose
 import me.rerere.ai.ui.ClaudeReasoningMetadata
 import me.rerere.ai.ui.ServerToolMetadata
 import me.rerere.ai.ui.ServerToolProtocol
@@ -63,7 +65,13 @@ internal class ClaudeStreamDecoder : StreamChunkDecoder {
                 }
                 blocks[index] = ClaudeStreamBlock(kind, blockId, metadata)
                 when (kind) {
-                    "text" -> add(StreamChunk.TextStart(blockId))
+                    "text" -> {
+                        add(StreamChunk.TextStart(blockId))
+                        // Compatible providers may put the opening fence in the first packet.
+                        contentBlock["text"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotEmpty() }?.let {
+                            add(StreamChunk.TextDelta(blockId, it))
+                        }
+                    }
                     "thinking", "redacted_thinking" -> add(StreamChunk.ReasoningStart(blockId, metadata))
                     "tool_use" -> {
                         add(StreamChunk.ToolCallStart(
@@ -155,7 +163,7 @@ internal class ClaudeStreamDecoder : StreamChunkDecoder {
         }
     }
 
-    override fun onClosed(): List<StreamChunk> = finish()
+    override fun onClosed(): List<StreamChunk> = finish().onTransportClose()
 
     private fun finish(): List<StreamChunk> {
         if (finished) return emptyList()
@@ -183,8 +191,10 @@ internal class ClaudeStreamDecoder : StreamChunkDecoder {
             ?: bodyJson["message"]?.jsonObject?.get("usage")?.jsonObject
             ?: return null
         val inputTokens = usageJson["input_tokens"]?.jsonPrimitive?.intOrNull ?: 0
-        val cachedInputTokens = usageJson["cache_read_input_tokens"]?.jsonPrimitive?.intOrNull ?: 0
-        val cachedCreationTokens = usageJson["cache_creation_input_tokens"]?.jsonPrimitive?.intOrNull ?: 0
+        val cachedReadReceipt = (usageJson["cache_read_input_tokens"] as? JsonPrimitive)?.intOrNull?.takeIf { it >= 0 }
+        val cachedInputTokens = cachedReadReceipt ?: 0
+        val cachedWriteReceipt = (usageJson["cache_creation_input_tokens"] as? JsonPrimitive)?.intOrNull?.takeIf { it >= 0 }
+        val cachedCreationTokens = cachedWriteReceipt ?: 0
         val completionTokens = usageJson["output_tokens"]?.jsonPrimitive?.intOrNull ?: 0
         val promptTokens = inputTokens + cachedInputTokens + cachedCreationTokens
         return TokenUsage(
@@ -193,6 +203,8 @@ internal class ClaudeStreamDecoder : StreamChunkDecoder {
             totalTokens = promptTokens + completionTokens,
             cachedTokens = cachedInputTokens,
             cacheWriteTokens = cachedCreationTokens,
+            cacheReadReported = cachedReadReceipt != null,
+            cacheWriteReported = cachedWriteReceipt != null,
         )
     }
 

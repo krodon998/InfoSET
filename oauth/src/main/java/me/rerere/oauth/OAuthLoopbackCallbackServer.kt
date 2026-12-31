@@ -47,6 +47,7 @@ class OAuthLoopbackCallbackServer(
     private val port: Int = 0,
     callbackPath: String = "/oauth/callback",
     private val redirectHost: String = "localhost",
+    private val showVaultReturn: Boolean = false,
 ) {
     private class CallbackRegistration {
         val result = CompletableDeferred<OAuthCallback>()
@@ -147,6 +148,7 @@ class OAuthLoopbackCallbackServer(
 
     private suspend fun handleCallback(call: ApplicationCall) {
         call.response.header(HttpHeaders.CacheControl, "no-store")
+        call.response.header("Referrer-Policy", "no-referrer")
         val state = call.request.queryParameters["state"]
         val registration = state?.let(callbacks::get)
         if (state.isNullOrBlank() || registration == null) {
@@ -177,7 +179,16 @@ class OAuthLoopbackCallbackServer(
             clientId = call.request.queryParameters["client_id"],
             scope = call.request.queryParameters["scope"],
         )
-        val responseHtml = if (error == null) successHtml() else errorHtml()
+        val responseHtml = when {
+            error != null -> errorHtml()
+            showVaultReturn -> callbackPage(
+                tone = "success", symbol = "&#10003;", title = "已收到授权回应",
+                message = "请回到 InfoSET 查看核验结果。",
+                hint = "若按钮无响应，请关闭此标签页，回到原来的私库窗口。",
+                returnPackage = localizedContext?.packageName,
+            )
+            else -> successHtml()
+        }
         if (!registration.claimed.compareAndSet(false, true)) {
             call.respondText(
                 text = callbackAlreadyHandledHtml(),
@@ -248,7 +259,7 @@ class OAuthLoopbackCallbackServer(
         ),
         hint = localizedString(
             R.string.oauth_callback_success_hint,
-            "You can close this tab and return to RikkaHub.",
+            "You can close this tab and return to InfoSET.",
         ),
     )
 
@@ -262,7 +273,7 @@ class OAuthLoopbackCallbackServer(
         ),
         hint = localizedString(
             R.string.oauth_callback_error_hint,
-            "Close this tab and try again from RikkaHub.",
+            "Close this tab and try again from InfoSET.",
         ),
     )
 
@@ -279,7 +290,7 @@ class OAuthLoopbackCallbackServer(
         ),
         hint = localizedString(
             R.string.oauth_callback_invalid_hint,
-            "Return to RikkaHub and start the authorization again.",
+            "Return to InfoSET and start the authorization again.",
         ),
     )
 
@@ -296,7 +307,7 @@ class OAuthLoopbackCallbackServer(
         ),
         hint = localizedString(
             R.string.oauth_callback_handled_hint,
-            "You can safely close this tab and return to RikkaHub.",
+            "You can safely close this tab and return to InfoSET.",
         ),
     )
 
@@ -309,7 +320,11 @@ class OAuthLoopbackCallbackServer(
         title: String,
         message: String,
         hint: String,
+        returnPackage: String? = null,
     ): String {
+        val returnAction = returnPackage?.takeIf { it.matches(Regex("[a-zA-Z0-9_.]+")) }?.let {
+            """<p><a rel="noreferrer" href="intent://vault-return#Intent;scheme=infoset;package=$it;launchFlags=0x30000000;end">返回 InfoSET</a></p>"""
+        }.orEmpty()
         val safeTitle = title.escapeHtml()
         val safeMessage = message.escapeHtml()
         val safeHint = hint.escapeHtml()
@@ -328,7 +343,7 @@ class OAuthLoopbackCallbackServer(
               <meta charset="utf-8">
               <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
               <meta name="color-scheme" content="light dark">
-              <title>$safeTitle · RikkaHub</title>
+              <title>$safeTitle · InfoSET</title>
               <style>
                 :root {
                   color-scheme: light dark;
@@ -417,12 +432,13 @@ class OAuthLoopbackCallbackServer(
             </head>
             <body class="$tone">
               <main role="status" aria-live="polite">
-                <p class="brand">RikkaHub</p>
+                <p class="brand">InfoSET</p>
                 <div class="status">
                   <div class="icon" aria-hidden="true">$symbol</div>
                   <h1>$safeTitle</h1>
                 </div>
                 <p class="message">$safeMessage</p>
+                $returnAction
                 <p class="hint">$safeHint</p>
               </main>
             </body>

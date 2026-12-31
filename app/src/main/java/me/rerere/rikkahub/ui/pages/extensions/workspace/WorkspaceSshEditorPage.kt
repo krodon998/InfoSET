@@ -3,8 +3,8 @@ package me.rerere.rikkahub.ui.pages.extensions.workspace
 import android.net.Uri
 import androidx.activity.compose.ManagedActivityResultLauncher
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.annotation.StringRes
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -67,6 +66,7 @@ import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.CardGroupScope
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.workspace.ssh.SshAuthType
 import me.rerere.workspace.ssh.SshHostKey
@@ -97,7 +97,17 @@ fun WorkspaceSshEditorPage(id: String?) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(if (vm.isNew) stringResource(R.string.workspace_ssh_editor_title_new) else stringResource(R.string.workspace_ssh_editor_title_edit)) },
+                title = {
+                    Text(
+                        if (vm.isNew) {
+                            stringResource(
+                                R.string.workspace_ssh_editor_title_new
+                            )
+                        } else {
+                            stringResource(R.string.workspace_ssh_editor_title_edit)
+                        }
+                    )
+                },
                 navigationIcon = { BackButton() },
                 actions = {
                     IconButton(onClick = vm::save, enabled = !state.busy) {
@@ -229,7 +239,10 @@ fun WorkspaceSshEditorPage(id: String?) {
                         hostKey = state.hostKey,
                     )
                     if (state.jumpHost.enabled) {
-                        hostKeyItem(title = R.string.workspace_ssh_editor_jump_host_key, hostKey = state.jumpHost.hostKey)
+                        hostKeyItem(
+                            title = R.string.workspace_ssh_editor_jump_host_key,
+                            hostKey = state.jumpHost.hostKey
+                        )
                     }
                 }
             }
@@ -257,23 +270,34 @@ fun WorkspaceSshEditorPage(id: String?) {
             is SshEditorError.Resource -> stringResource(error.id)
             is SshEditorError.Message -> error.text
         }
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = vm::dismissError,
-            title = { Text(
+            title = {
+                Text(
                     if (state.canSaveAnyway) {
                         stringResource(R.string.workspace_ssh_editor_connect_failed)
                     } else {
                         stringResource(R.string.workspace_ssh_editor_error)
                     }
-                ) },
+                )
+            },
             text = {
                 Text(
-                    if (state.canSaveAnyway) stringResource(R.string.workspace_ssh_editor_save_anyway_message, message) else message
+                    if (state.canSaveAnyway) {
+                        stringResource(
+                            R.string.workspace_ssh_editor_save_anyway_message,
+                            message
+                        )
+                    } else {
+                        message
+                    }
                 )
             },
             confirmButton = {
                 if (state.canSaveAnyway) {
-                    TextButton(onClick = vm::saveAnyway) { Text(stringResource(R.string.workspace_ssh_editor_save_anyway)) }
+                    TextButton(
+                        onClick = vm::saveAnyway
+                    ) { Text(stringResource(R.string.workspace_ssh_editor_save_anyway)) }
                 } else {
                     TextButton(onClick = vm::dismissError) { Text(stringResource(R.string.confirm)) }
                 }
@@ -398,7 +422,9 @@ private fun CardGroupScope.authItems(
         }
     }
     when (authType) {
-        SshAuthType.PASSWORD -> formItem(headlineContent = { Text(stringResource(R.string.workspace_ssh_editor_password)) }) {
+        SshAuthType.PASSWORD -> formItem(
+            headlineContent = { Text(stringResource(R.string.workspace_ssh_editor_password)) }
+        ) {
             SecretTextField(
                 enabled = enabled,
                 value = password,
@@ -547,7 +573,7 @@ private fun HostKeyDialog(
     onDismiss: () -> Unit,
 ) {
     val changed = pending.expected != null
-    AlertDialog(
+    SoftwareAlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(HugeIcons.Key01, contentDescription = null) },
         title = {

@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.ai.tools.local
 
+import android.content.Context
+import me.rerere.rikkahub.data.files.GeneratedSpeechStore
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -15,6 +17,7 @@ import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.tts.provider.TTSManager
 
 internal fun buildTextToSpeechTool(
+    context: Context,
     eventBus: AppEventBus,
     ttsManager: TTSManager,
     settingsStore: SettingsStore,
@@ -23,7 +26,7 @@ internal fun buildTextToSpeechTool(
     description = """
         Speak text aloud to the user using the device's text-to-speech engine.
         Use this when the user asks you to read something aloud, or when audio output is appropriate.
-        The tool returns immediately; audio plays in the background on the device.
+        The tool generates and stores audio for playback on the device.
         Provide natural, readable text without markdown formatting.
     """.trimIndent().replace("\n", " "),
     systemPrompt = { _, _ ->
@@ -46,9 +49,13 @@ internal fun buildTextToSpeechTool(
     execute = {
         val text = it.jsonObject["text"]?.jsonPrimitive?.contentOrNull
             ?: error("text is required")
-        eventBus.emit(AppEvent.Speak(text))
+        val provider = settingsStore.settingsFlow.value.getSelectedTTSProvider()
+            ?: error("未配置语音合成服务")
+        val audioId = GeneratedSpeechStore(context).generate(ttsManager, provider, text)
+        eventBus.emit(AppEvent.Speak("", audioId))
         val payload = buildJsonObject {
             put("success", true)
+            put("audio_id", audioId)
         }
         listOf(UIMessagePart.Text(payload.toString()))
     }

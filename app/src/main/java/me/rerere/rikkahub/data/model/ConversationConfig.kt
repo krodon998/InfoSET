@@ -18,6 +18,12 @@ import kotlin.uuid.Uuid
  * 模式注入和 Lorebook 同样随会话固定，沿用 [Conversation.modeInjectionIds] 与 [Conversation.lorebookIds]。
  */
 @Serializable
+enum class ConversationContextMode {
+    FLOWING,
+    UNLIMITED,
+}
+
+@Serializable
 data class ConversationConfig(
     val chatModelId: Uuid? = null,
     val reasoningLevel: ReasoningLevel = ReasoningLevel.AUTO,
@@ -25,12 +31,22 @@ data class ConversationConfig(
     val builtInSearch: Boolean = false, // 模型内置搜索，覆盖模型自身的开关
     val mcpServers: Set<Uuid> = emptySet(),
     val workspaceId: Uuid? = null,
+    // Legacy snapshot for backup compatibility. Runtime always reads Assistant.enabledSkills.
     val enabledSkills: Set<String> = emptySet(),
+    // 单个窗口可覆盖上下文策略：默认沿用忆脉流动上下文；UNLIMITED 只放开当前窗口。
+    val contextMode: ConversationContextMode = ConversationContextMode.FLOWING,
+    val windowTokenBudget: Int? = null,
     // Context Composer / 统一时间线的预留状态；均与可见聊天原文独立
     val currentSharedState: String = "",
     val timelineId: String? = null,
     val activeSegmentId: String? = null,
+    val forkOrigin: ConversationForkOrigin? = null,
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val branchJoin: BranchJoin? = null,
     val modelContextCursors: List<ModelContextCursor> = emptyList(),
+    val styleProfileOverride: StyleProfileOverride? = null,
+    val projectContext: ProjectContext? = null,
 )
 
 @Serializable
@@ -52,6 +68,7 @@ private fun Assistant.toConversationConfig() = ConversationConfig(
     mcpServers = mcpServers,
     workspaceId = workspaceId,
     enabledSkills = enabledSkills,
+    styleProfileOverride = styleProfileOverride,
 )
 
 private fun Assistant.withConversationConfig(config: ConversationConfig) = copy(
@@ -60,7 +77,8 @@ private fun Assistant.withConversationConfig(config: ConversationConfig) = copy(
     enableWebSearch = config.enableWebSearch,
     mcpServers = config.mcpServers,
     workspaceId = config.workspaceId,
-    enabledSkills = config.enabledSkills,
+    // Skills belong to the assistant. Old snapshots remain readable but cannot re-enable revoked skills.
+    styleProfileOverride = config.styleProfileOverride,
 )
 
 /** 会话视角下的助手：会话开始后，会话持有的字段覆盖助手自身的值。 */
@@ -87,10 +105,15 @@ fun Conversation.withAssistantUpdate(updated: Assistant, settings: Settings): Co
                     // 内置搜索是模型自身的能力，换模型后跟随新模型的开关
                     settings.findModelById(updated.chatModelId)?.tools?.contains(BuiltInTools.Search) == true
                 },
+                forkOrigin = config.forkOrigin,
+                branchJoin = config.branchJoin,
                 currentSharedState = config.currentSharedState,
                 timelineId = config.timelineId,
                 activeSegmentId = config.activeSegmentId,
                 modelContextCursors = config.modelContextCursors,
+                projectContext = config.projectContext,
+                contextMode = config.contextMode,
+                windowTokenBudget = config.windowTokenBudget,
             ),
             modeInjectionIds = updated.modeInjectionIds,
             lorebookIds = updated.lorebookIds,
@@ -117,7 +140,10 @@ fun Settings.getStoredAssistantOf(conversation: Conversation): Assistant =
 
 /** 会话所属的助手（会话视角）。 */
 fun Settings.getAssistantOf(conversation: Conversation): Assistant {
-    val assistant = getStoredAssistantOf(conversation).withConversation(conversation)
+    // A single activity window follows the current owner settings, not a stale snapshot.
+    val assistant = getStoredAssistantOf(conversation).let {
+        if (conversation.id == activityConversationId(conversation.assistantId)) it else it.withConversation(conversation)
+    }
     if (conversation.config == null) return assistant
     // 助手自身的失效引用在读取设置时已清理，会话上固定的这份在这里滤掉
     return assistant.copy(
@@ -131,6 +157,7 @@ fun Settings.getAssistantOf(conversation: Conversation): Assistant {
 /** 会话使用的聊天模型；会话开始后内置搜索以会话上固定的开关为准。 */
 fun Settings.getChatModelOf(conversation: Conversation): Model? {
     val assistantModel = findModelById(getStoredAssistantOf(conversation).chatModelId ?: chatModelId)
+    if (conversation.id == activityConversationId(conversation.assistantId)) return assistantModel
     val config = conversation.config ?: return assistantModel
     // 固定的模型被删除后退回助手当前的模型，内置搜索也跟随该模型自身的开关
     val model = findModelById(config.chatModelId) ?: return assistantModel

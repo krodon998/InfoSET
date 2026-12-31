@@ -1,11 +1,14 @@
 package me.rerere.rikkahub.ui.components.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
@@ -21,15 +24,16 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import coil3.compose.rememberAsyncImagePainter
-import me.rerere.ui.toast.ToastType
 import com.jvziyaoyao.scale.image.pager.ImagePager
 import com.jvziyaoyao.scale.zoomable.pager.rememberZoomablePagerState
 import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Download01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.ui.toast.ToastType
 import org.koin.compose.koinInject
 
 @Composable
@@ -63,6 +67,11 @@ fun ImagePreviewDialog(
                 },
             )
 
+            IconButton(
+                onClick = onDismissRequest,
+                modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(12.dp)
+                    .zIndex(1f).background(Color.Black.copy(alpha = .45f), CircleShape),
+            ) { Icon(HugeIcons.Cancel01, "关闭预览", tint = Color.White) }
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -80,7 +89,10 @@ fun ImagePreviewDialog(
                                 filesManager.saveMessageImage(context, imgUrl)
                             }.onSuccess {
                                 saving.dismiss()
-                                toaster.show(message = resources.getString(R.string.image_preview_saved), type = ToastType.Success)
+                                toaster.show(
+                                    message = resources.getString(R.string.image_preview_saved),
+                                    type = ToastType.Success
+                                )
                             }.onFailure {
                                 saving.dismiss()
                                 it.printStackTrace()

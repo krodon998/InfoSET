@@ -6,12 +6,36 @@ import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Refresh03
 import me.rerere.hugeicons.stroke.Tick01
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.saveable.rememberSaveable
+import me.rerere.rikkahub.data.datastore.assistantTaskOperations
+import me.rerere.rikkahub.data.datastore.routingForAssistant
+import me.rerere.rikkahub.data.datastore.withAssistantPool
+import me.rerere.rikkahub.data.datastore.withAssistantEffort
+import me.rerere.rikkahub.ui.pages.setting.ModelSelectionPage
+import me.rerere.rikkahub.ui.pages.setting.ContextWorkbenchInfo
+import me.rerere.rikkahub.data.datastore.promptView
+import me.rerere.rikkahub.ui.pages.setting.EffortDialog
+import me.rerere.rikkahub.ui.pages.setting.label
+import me.rerere.rikkahub.ui.pages.setting.labelText
+import me.rerere.rikkahub.ui.pages.setting.VaultModelPicker
+import me.rerere.rikkahub.ui.pages.setting.FastModelDefaults
+import me.rerere.rikkahub.ui.pages.setting.SettingVM
+import me.rerere.hugeicons.stroke.Zap
+import me.rerere.hugeicons.stroke.BubbleChat
+import me.rerere.hugeicons.stroke.ScanText
+import me.rerere.hugeicons.stroke.Translate
+import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import me.rerere.rikkahub.ui.pages.software.localPageTravel
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -23,6 +47,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import me.rerere.rikkahub.ui.components.ui.PagerTab
+import me.rerere.rikkahub.ui.components.ui.PagerTabs
+import me.rerere.rikkahub.ui.components.ui.InkTab
+import androidx.compose.foundation.selection.selectableGroup
+import me.rerere.hugeicons.stroke.AiBrain01
+import me.rerere.hugeicons.stroke.AiEditing
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilterChip
@@ -48,6 +80,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.key
+import kotlinx.coroutines.flow.drop
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,6 +88,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -70,6 +104,23 @@ import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.data.datastore.ModelOperation
+import me.rerere.rikkahub.data.datastore.TaskModelKey
+import me.rerere.rikkahub.data.datastore.routingForTaskProfile
+import me.rerere.rikkahub.data.datastore.localTaskModelProfile
+import me.rerere.rikkahub.data.datastore.withTaskProfilePool
+import me.rerere.rikkahub.data.datastore.withTaskProfileEffort
+import me.rerere.rikkahub.ui.pages.setting.TaskProfileBudgetEditor
+import me.rerere.rikkahub.data.datastore.findModelById
+import me.rerere.rikkahub.data.datastore.resolveModelCandidates
+import me.rerere.ai.provider.ModelType
+import me.rerere.rikkahub.ui.components.ai.ModelField
+import me.rerere.rikkahub.ui.components.ai.ModelListSheet
+import me.rerere.rikkahub.ui.components.ai.ReasoningButton
+import me.rerere.rikkahub.ui.components.ai.rememberModelListState
+import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.rikkahub.data.ai.transformers.DefaultPlaceholderProvider
 import me.rerere.rikkahub.data.ai.transformers.TemplateTransformer
 import me.rerere.rikkahub.data.ai.transformers.TransformerContext
@@ -104,8 +155,24 @@ import org.koin.core.parameter.parametersOf
 import sh.calvin.reorderable.ReorderableColumn
 import kotlin.uuid.Uuid
 
+private enum class AssistantConfigurationTab(
+    override val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    private val title: String
+) : PagerTab {
+    MODEL(HugeIcons.AiBrain01, "模型配置"),
+    PROMPT(HugeIcons.AiEditing, "提示词");
+    override val label: String
+        @Composable get() = title
+}
+
 @Composable
-fun AssistantPromptPage(id: String) {
+fun AssistantPromptPage(id: String) = AgentModelPromptPage(id, compressionOnly = false)
+
+@Composable
+fun AssistantCompressionModelPage(id: String) = AgentModelPromptPage(id, compressionOnly = true)
+
+@Composable
+private fun AgentModelPromptPage(id: String, compressionOnly: Boolean) {
     val vm: AssistantDetailVM = koinViewModel(
         parameters = {
             parametersOf(id)
@@ -113,7 +180,49 @@ fun AssistantPromptPage(id: String) {
     )
     val assistant by vm.assistant.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val providers by vm.providers.collectAsStateWithLifecycle()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val pager = rememberPagerState { AssistantConfigurationTab.entries.size }
+    val navigator = LocalNavController.current
+    val sharedSettings: SettingVM = koinViewModel()
+    var poolOperation by rememberSaveable(id) { mutableStateOf<ModelOperation?>(null) }
+    var effortOperation by rememberSaveable(id) { mutableStateOf<ModelOperation?>(null) }
+    var budgetOperation by rememberSaveable(id) { mutableStateOf<ModelOperation?>(null) }
+    var contextInfoVisible by remember(id) { mutableStateOf(false) }
+    fun taskKey(operation: ModelOperation) = TaskModelKey.forRequest(operation, secretary = assistant.isSecretary)
+    Box(Modifier.fillMaxSize().localPageTravel(poolOperation, if (poolOperation == null) 0 else 1)) {
+    if (!settings.init && assistant.id.toString() == id) {
+        poolOperation?.let { operation ->
+            val key = taskKey(operation)
+            BackHandler { poolOperation = null }
+            ModelSelectionPage(operation, settings.routingForTaskProfile(assistant.id, operation, key.name, ""),
+                defaultSelected = assistant.taskRouting.pools.none { it.operation == operation } &&
+                    settings.localTaskModelProfile(assistant.id, key).pool == null,
+                onDismiss = { poolOperation = null },
+                onReset = { vm.updateSettings { it.withAssistantPool(assistant.id, operation, null)
+                    .withTaskProfilePool(assistant.id, key, null) }; poolOperation = null },
+                onSave = { refs -> vm.updateSettings { it.withAssistantPool(assistant.id, operation, refs)
+                    .withTaskProfilePool(assistant.id, key, refs) }; poolOperation = null },
+                onAdvanced = { budgetOperation = operation })
+            budgetOperation?.let { budget ->
+                TaskProfileBudgetEditor(settings, assistant.id, taskKey(budget),
+                    update = { edit -> vm.updateSettings(edit) }, close = { budgetOperation = null },
+                    chatAdvanced = if (budget == ModelOperation.CHAT && !assistant.isSecretary) {
+                        { poolOperation = null; navigator.navigate(Screen.AssistantRequest(id)) }
+                    } else null)
+            }
+            return@Box
+        }
+        effortOperation?.let { operation ->
+            val key = taskKey(operation)
+            val local = settings.localTaskModelProfile(assistant.id, key)
+            EffortDialog(operation, local.effort ?: assistant.taskRouting.effort[operation], { effortOperation = null }) { range ->
+                vm.updateSettings { it.withAssistantEffort(assistant.id, operation, range)
+                    .withTaskProfileEffort(assistant.id, key, range) }
+                effortOperation = null
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -124,6 +233,10 @@ fun AssistantPromptPage(id: String) {
                 navigationIcon = {
                     BackButton()
                 },
+                actions = {
+                    if (!compressionOnly && !settings.init && pager.currentPage == AssistantConfigurationTab.PROMPT.ordinal && contextInfoVisible)
+                        ContextWorkbenchInfo(true, settings.promptView(assistant.id).contextConfiguration)
+                },
                 scrollBehavior = scrollBehavior,
                 colors = CustomColors.topBarColors,
             )
@@ -131,12 +244,107 @@ fun AssistantPromptPage(id: String) {
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = CustomColors.topBarColors.containerColor,
     ) { innerPadding ->
-        AssistantPromptContent(
-            innerPadding = innerPadding,
-            assistant = assistant,
-            settings = settings,
-            onUpdate = { vm.update(it) }
-        )
+        if (settings.init || assistant.id.toString() != id) {
+            return@Scaffold
+        }
+        Column(Modifier.fillMaxSize().padding(innerPadding)) {
+            if (!compressionOnly && !assistant.isSecretary) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).selectableGroup(),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    AssistantConfigurationTab.entries.forEachIndexed { index, tab ->
+                        InkTab(tab.label, pager, index, Modifier.weight(1f))
+                    }
+                    TextButton(onClick = { navigator.navigate(Screen.AssistantInjections(assistant.id.toString())) },
+                        modifier = Modifier.weight(1f)) {
+                        Text("扩展", style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                    }
+                }
+            } else PagerTabs(pager, AssistantConfigurationTab.entries,
+                contentPadding = PaddingValues(horizontal = 16.dp))
+            HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), beyondViewportPageCount = 1) { page ->
+                when (AssistantConfigurationTab.entries[page]) {
+                    AssistantConfigurationTab.MODEL -> Column(
+                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        val operations = when {
+                            compressionOnly -> listOf(ModelOperation.COMPRESSION)
+                            assistant.isSecretary -> listOf(ModelOperation.CHAT)
+                            else -> assistantTaskOperations.filterNot { it == ModelOperation.COMPRESSION }
+                        }
+                        if (!compressionOnly && !assistant.isSecretary) {
+                            Text("对话", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
+                        }
+                        operations.forEach { operation ->
+                            if (!assistant.isSecretary && !compressionOnly && operation == ModelOperation.BACKGROUND) {
+                                Text("后台任务", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
+                                FastModelDefaults(settings, sharedSettings, assistant.id)
+                            }
+                            val route = settings.routingForTaskProfile(assistant.id, operation, taskKey(operation).name, "")
+                            val models = route.resolveModelCandidates(operation)
+                            val priority = route.modelRoutingPolicy.pools.firstOrNull { it.operation == operation }?.priority.orEmpty()
+                            val first = priority.firstNotNullOfOrNull { ref -> models.find { candidate -> candidate.ref == ref } }
+                                ?: models.firstOrNull()
+                            val name = first?.model?.let { it.displayName.ifBlank { it.modelId } } ?: "未选择"
+                            val range = route.modelRoutingPolicy.effort[operation]
+                            val icon = when (operation) {
+                                ModelOperation.CHAT, ModelOperation.SUGGESTION -> HugeIcons.BubbleChat
+                                ModelOperation.OCR -> HugeIcons.ScanText
+                                ModelOperation.TRANSLATION -> HugeIcons.Translate
+                                else -> HugeIcons.Zap
+                            }
+                            CardGroup {
+                                item(
+                                    modifier = Modifier.testTag("agent.model." + operation.name),
+                                    headlineContent = { Text(if (assistant.isSecretary && operation == ModelOperation.CHAT) "秘书工作模型" else operation.label()) },
+                                    leadingContent = { CardGroupIcon(icon) },
+                                    onClick = { poolOperation = operation },
+                                    supportingContent = {
+                                        Text(name + if (models.size > 1) " · 备用 ${models.size - 1}" else "",
+                                            maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                                            autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = 14.sp))
+                                    },
+                                    trailingContent = {
+                                        TextButton({ effortOperation = operation }) {
+                                            Text(range?.labelText() ?: "思考 · 跟随", maxLines = 1,
+                                                style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    },
+                                )
+                                if (operation == ModelOperation.TITLE) switchItem(
+                                    checked = settings.enableAutoTitle,
+                                    onCheckedChange = { value -> vm.updateSettings { it.copy(enableAutoTitle = value) } },
+                                    headlineContent = { Text(stringResource(R.string.setting_model_page_enable_auto_title)) },
+                                )
+                                if (operation == ModelOperation.SUGGESTION) switchItem(
+                                    checked = settings.enableSuggestion,
+                                    onCheckedChange = { value -> vm.updateSettings { it.copy(enableSuggestion = value) } },
+                                    headlineContent = { Text(stringResource(R.string.setting_model_page_enable_suggestion)) },
+                                )
+                            }
+                        }
+                        if (!compressionOnly && !assistant.isSecretary) VaultModelPicker(settings, sharedSettings, assistant.id)
+                    }
+                    AssistantConfigurationTab.PROMPT -> key(assistant.id) {
+                        if (compressionOnly) {
+                            CompressionTaskPromptEditor(assistant, settings, vm)
+                        } else AssistantPromptStudio(assistant, settings, vm, active = pager.currentPage == AssistantConfigurationTab.PROMPT.ordinal,
+                            onContextVisible = { contextInfoVisible = it }) {
+                            AssistantPromptContent(
+                            innerPadding = PaddingValues(0.dp),
+                            assistant = assistant,
+                            settings = settings,
+                            providers = providers,
+                            onSystemPrompt = { value -> vm.editPromptText(systemPrompt = value) },
+                            onSharedState = { value -> vm.editPromptText(sharedState = value) },
+                                onUpdate = { vm.update(it) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
     }
 }
 
@@ -145,10 +353,25 @@ private fun AssistantPromptContent(
     innerPadding: PaddingValues,
     assistant: Assistant,
     settings: Settings,
+    providers: List<me.rerere.ai.provider.ProviderSetting>,
+    onSystemPrompt: (String) -> Unit,
+    onSharedState: (String) -> Unit,
     onUpdate: (Assistant) -> Unit
 ) {
     val context = LocalContext.current
     val templateTransformer = koinInject<TemplateTransformer>()
+    if (assistant.isSecretary) {
+        Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            val value = rememberTextFieldState(initialText = assistant.systemPrompt)
+            LaunchedEffect(assistant.id) {
+                snapshotFlow { value.text }.drop(1).collect { onSystemPrompt(it.toString()) }
+            }
+            Text("工作指令", style = MaterialTheme.typography.titleMedium)
+            TextArea(state = value, label = "仅用于秘书实际受委托的工作",
+                minLines = 5, maxLines = 12)
+        }
+        return
+    }
 
     Column(
         modifier = Modifier
@@ -166,12 +389,8 @@ private fun AssistantPromptContent(
                     initialText = assistant.systemPrompt,
                 )
                 LaunchedEffect(Unit) {
-                    snapshotFlow { systemPromptValue.text }.collect {
-                        onUpdate(
-                            assistant.copy(
-                                systemPrompt = it.toString()
-                            )
-                        )
+                    snapshotFlow { systemPromptValue.text }.drop(1).collect {
+                        onSystemPrompt(it.toString())
                     }
                 }
 
@@ -213,8 +432,8 @@ private fun AssistantPromptContent(
             ) {
                 val sharedState = rememberTextFieldState(initialText = assistant.currentSharedState)
                 LaunchedEffect(Unit) {
-                    snapshotFlow { sharedState.text }.collect {
-                        onUpdate(assistant.copy(currentSharedState = it.toString()))
+                    snapshotFlow { sharedState.text }.drop(1).collect {
+                        onSharedState(it.toString())
                     }
                 }
                 TextArea(
@@ -344,7 +563,7 @@ private fun AssistantPromptContent(
                             it.fastForEach { message ->
                                 ChatMessage(
                                     node = message.toMessageNode(),
-                                    onFork = {},
+                                    onFork = { _ -> },
                                     onRegenerate = {},
                                     onEdit = {},
                                     onShare = {},
@@ -733,5 +952,109 @@ private fun AssistantRegexCard(
         onDismiss = { showDeleteDialog = false },
     ) {
         Text(stringResource(R.string.common_delete_confirm_message, regex.name))
+    }
+}
+
+@Composable
+private fun AssistantModelControls(
+    assistant: Assistant,
+    settings: Settings,
+    providers: List<me.rerere.ai.provider.ProviderSetting>,
+    onUpdate: (Assistant) -> Unit,
+) {
+    val explicitChatPool = settings.modelRoutingPolicy.pools.firstOrNull {
+        it.operation == ModelOperation.CHAT
+    }
+    val allowedChatRefs = explicitChatPool?.allowedCandidates?.toSet()
+    val selectableProviders = if (allowedChatRefs == null) {
+        providers
+    } else {
+        providers.mapNotNull { provider ->
+            val models = provider.models.filter { model ->
+                allowedChatRefs.any { it.providerId == provider.id && it.modelId == model.id }
+            }
+            provider.copyProvider(models = models).takeIf { models.isNotEmpty() }
+        }
+    }
+    val modelListState = rememberModelListState(
+        modelId = assistant.chatModelId,
+        providers = selectableProviders,
+        type = ModelType.CHAT,
+    )
+    ModelListSheet(
+        state = modelListState,
+        onSelect = { onUpdate(assistant.copy(chatModelId = it.id)) },
+    )
+    val preferredModelId = assistant.chatModelId ?: settings.chatModelId
+    val preferredModel = settings.findModelById(preferredModelId)
+    val preferredProvider = providers.firstOrNull { provider ->
+        provider.models.any { it.id == preferredModelId }
+    }
+    val preferredLabel = listOfNotNull(
+        preferredModel?.let { model -> model.displayName.ifBlank { model.modelId } },
+        preferredProvider?.name?.takeIf(String::isNotBlank),
+    ).distinct().joinToString(" · ").ifBlank { stringResource(R.string.model_list_select_model) }
+    val resolvedChatPool = settings.resolveModelCandidates(ModelOperation.CHAT)
+    val preferredInPool = resolvedChatPool.any { it.model.id == preferredModelId }
+
+    CardGroup {
+        formItem(
+            headlineContent = { Text(stringResource(R.string.assistant_page_chat_model)) },
+            supportingContent = { Text(stringResource(R.string.assistant_page_chat_model_desc)) },
+        ) {
+            ModelField(
+                model = modelListState.currentModel,
+                onClick = { modelListState.open() },
+                placeholder = stringResource(R.string.assistant_page_chat_model_follow_global),
+                onClear = { onUpdate(assistant.copy(chatModelId = null)) },
+            )
+        }
+        item(
+            headlineContent = { Text(stringResource(R.string.assistant_page_chat_model_effective)) },
+            supportingContent = {
+                Text(
+                    when {
+                        explicitChatPool != null && preferredInPool -> stringResource(
+                            R.string.assistant_page_chat_model_pool_preferred,
+                            preferredLabel,
+                            resolvedChatPool.size,
+                        )
+                        explicitChatPool != null -> stringResource(
+                            R.string.assistant_page_chat_model_pool_controlled,
+                            resolvedChatPool.size,
+                        )
+                        assistant.chatModelId != null -> stringResource(
+                            R.string.assistant_page_chat_model_assistant_preferred,
+                            preferredLabel,
+                        )
+                        else -> stringResource(
+                            R.string.assistant_page_chat_model_global_preferred,
+                            preferredLabel,
+                        )
+                    }
+                )
+            },
+        )
+        item(
+            headlineContent = { Text(stringResource(R.string.assistant_page_thinking_budget)) },
+            trailingContent = {
+                ReasoningButton(
+                    reasoningLevel = assistant.reasoningLevel,
+                    onUpdateReasoningLevel = { level ->
+                        onUpdate(assistant.copy(reasoningLevel = level))
+                    }
+                )
+            },
+        )
+        item(
+            headlineContent = { Text(stringResource(R.string.assistant_context_budget)) },
+            supportingContent = { Text(stringResource(R.string.assistant_context_budget_auto_desc)) },
+            trailingContent = { Text(stringResource(R.string.auto)) },
+        )
+        item(
+            headlineContent = { Text(stringResource(R.string.assistant_max_output_tokens)) },
+            supportingContent = { Text(stringResource(R.string.assistant_max_output_tokens_auto_desc)) },
+            trailingContent = { Text(stringResource(R.string.auto)) },
+        )
     }
 }

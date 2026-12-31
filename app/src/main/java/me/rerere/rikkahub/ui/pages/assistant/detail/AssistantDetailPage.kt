@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -44,6 +45,7 @@ import androidx.compose.ui.util.fastForEach
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Brain02
+import me.rerere.hugeicons.stroke.Clock01
 import me.rerere.hugeicons.stroke.Code
 import me.rerere.hugeicons.stroke.McpServer
 import me.rerere.hugeicons.stroke.Message02
@@ -145,18 +147,13 @@ fun AssistantDetailPage(id: String) {
                 val containerColor = MaterialTheme.colorScheme.tertiaryContainer
                 val contentColor = MaterialTheme.colorScheme.onTertiaryContainer
                 CardGroup {
-                    item(
-                        onClick = { navController.navigate(Screen.AssistantInjections(id)) },
-                        leadingContent = { CardGroupIcon(HugeIcons.Puzzle, containerColor = containerColor, contentColor = contentColor) },
-                        supportingContent = { Text(stringResource(R.string.assistant_detail_extensions_desc)) },
-                        headlineContent = { Text(stringResource(R.string.assistant_page_tab_extensions)) },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.AssistantMemory(id)) },
-                        leadingContent = { CardGroupIcon(HugeIcons.Brain02, containerColor = containerColor, contentColor = contentColor) },
-                        supportingContent = { Text(stringResource(R.string.assistant_detail_memory_desc)) },
-                        headlineContent = { Text(stringResource(R.string.assistant_page_tab_memory)) },
-                    )
+                    if (!assistant.isSecretary) {
+                        item(
+                            onClick = { navController.navigate(Screen.AssistantActivity(id)) },
+                            leadingContent = { CardGroupIcon(HugeIcons.Clock01, containerColor = containerColor, contentColor = contentColor) },
+                            headlineContent = { Text(stringResource(R.string.infoos_settings_autonomous_activity)) },
+                        )
+                    }
                     item(
                         onClick = { navController.navigate(Screen.AssistantMcp(id)) },
                         leadingContent = { CardGroupIcon(HugeIcons.McpServer, containerColor = containerColor, contentColor = contentColor) },
@@ -172,16 +169,7 @@ fun AssistantDetailPage(id: String) {
                 }
             }
 
-            item {
-                CardGroup {
-                    item(
-                        onClick = { navController.navigate(Screen.AssistantRequest(id)) },
-                        leadingContent = { CardGroupIcon(HugeIcons.Code) },
-                        supportingContent = { Text(stringResource(R.string.assistant_advanced_settings_desc)) },
-                        headlineContent = { Text(stringResource(R.string.assistant_advanced_settings)) },
-                    )
-                }
-            }
+
         }
     }
 }
@@ -193,6 +181,7 @@ private fun AssistantHeader(
     tags: List<DataTag>,
     modifier: Modifier = Modifier
 ) {
+    val paper = LocalSoftwareSurface.current
     Column(
         modifier = modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -201,10 +190,10 @@ private fun AssistantHeader(
         UIAvatar(
             value = assistant.avatar,
             name = name,
-            shape = MaterialShapes.Cookie12Sided.toShape(),
+            shape = if (paper) androidx.compose.foundation.shape.CircleShape else MaterialShapes.Cookie12Sided.toShape(),
             onUpdate = null,
             modifier = Modifier
-                .size(136.dp)
+                .size(if (paper) 84.dp else 136.dp)
                 .heroAnimation("assistant_${assistant.id}")
         )
 
@@ -216,7 +205,7 @@ private fun AssistantHeader(
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
             style = MaterialTheme.typography.headlineLargeEmphasized.copy(
-                fontWeight = FontWeight.Black,
+                fontWeight = if (paper) FontWeight.Medium else FontWeight.Black,
                 lineHeight = 1.2.em,
                 lineBreak = LineBreak.Heading,
             ),
@@ -233,7 +222,7 @@ private fun AssistantHeader(
             }
         }
 
-        if (assistant.systemPrompt.isNotBlank()) {
+        if (assistant.systemPrompt.isNotBlank() && !assistant.isSecretary) {
             Text(
                 text = assistant.systemPrompt.take(100),
                 style = MaterialTheme.typography.bodyMedium,

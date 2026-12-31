@@ -54,6 +54,8 @@ import me.rerere.hugeicons.stroke.Search01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.utils.Emoji
 import me.rerere.rikkahub.utils.EmojiData
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import org.koin.compose.koinInject
 
 @Preview
@@ -73,6 +75,8 @@ fun EmojiPicker(
 
     val lazyListState: LazyGridState = rememberLazyGridState()
     val coroutineScope = rememberCoroutineScope()
+    val software = LocalSoftwareSurface.current
+    val infoset = Infoset.palette
 
     emojiData.let { data ->
         Box(modifier = modifier) {
@@ -81,8 +85,8 @@ fun EmojiPicker(
                     .fillMaxWidth()
                     .height(height.dp)
                     .background(
-                        MaterialTheme.colorScheme.surface,
-                        RoundedCornerShape(12.dp)
+                        if (software) infoset.sheet else MaterialTheme.colorScheme.surface,
+                        if (software) MaterialTheme.shapes.extraLarge else RoundedCornerShape(12.dp)
                     )
                     .padding(8.dp)
             ) {
@@ -108,7 +112,13 @@ fun EmojiPicker(
                             onSearch = { /* Handle search */ }
                         ),
                         singleLine = true,
-                        shape = RoundedCornerShape(50)
+                        shape = RoundedCornerShape(50),
+                        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = if (software) infoset.accent else MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = if (software) infoset.line2 else MaterialTheme.colorScheme.outline,
+                            focusedContainerColor = if (software) infoset.paper else androidx.compose.ui.graphics.Color.Transparent,
+                            unfocusedContainerColor = if (software) infoset.paper else androidx.compose.ui.graphics.Color.Transparent,
+                        )
                     )
                 }
 
@@ -134,9 +144,9 @@ fun EmojiPicker(
                                 .clip(RoundedCornerShape(20.dp)),
                             colors = CardDefaults.cardColors(
                                 containerColor = if (isSelected) {
-                                    MaterialTheme.colorScheme.primary
+                                    if (software) infoset.accent else MaterialTheme.colorScheme.primary
                                 } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
+                                    if (software) infoset.lineFaint else MaterialTheme.colorScheme.surfaceVariant
                                 }
                             )
                         ) {
@@ -156,9 +166,9 @@ fun EmojiPicker(
                                 },
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                                 color = if (isSelected) {
-                                    MaterialTheme.colorScheme.onPrimary
+                                    if (software) infoset.sheet else MaterialTheme.colorScheme.onPrimary
                                 } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                    if (software) infoset.ink2 else MaterialTheme.colorScheme.onSurfaceVariant
                                 },
                                 style = MaterialTheme.typography.bodyLarge,
                             )
@@ -238,6 +248,8 @@ private fun EmojiItem(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null
 ) {
+    val software = LocalSoftwareSurface.current
+    val infoset = Infoset.palette
     Box(
         modifier = Modifier
             .size(40.dp)
@@ -247,9 +259,13 @@ private fun EmojiItem(
             )
             .clip(RoundedCornerShape(8.dp))
             .background(
-                MaterialTheme.colorScheme.surfaceVariant.copy(
-                    alpha = if (hasVariants) 0.5f else 0.3f
-                )
+                if (software) {
+                    infoset.paper.copy(alpha = if (hasVariants) 1f else .72f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(
+                        alpha = if (hasVariants) 0.5f else 0.3f
+                    )
+                }
             ),
         contentAlignment = Alignment.Center
     ) {
@@ -267,6 +283,8 @@ private fun EmojiModifierPicker(
     onEmojiSelected: (Emoji) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val software = LocalSoftwareSurface.current
+    val infoset = Infoset.palette
     Popup(
         onDismissRequest = onDismiss,
         properties = PopupProperties(
@@ -279,10 +297,11 @@ private fun EmojiModifierPicker(
             modifier = Modifier
                 .wrapContentSize()
                 .padding(16.dp),
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surface,
-            shadowElevation = 8.dp,
-            tonalElevation = 8.dp
+            shape = if (software) MaterialTheme.shapes.extraLarge else RoundedCornerShape(12.dp),
+            color = if (software) infoset.sheet else MaterialTheme.colorScheme.surface,
+            border = if (software) androidx.compose.foundation.BorderStroke(1.dp, infoset.line2) else null,
+            shadowElevation = if (software) 0.dp else 8.dp,
+            tonalElevation = if (software) 0.dp else 8.dp
         ) {
             Column(
                 modifier = Modifier.padding(16.dp)
@@ -302,7 +321,10 @@ private fun EmojiModifierPicker(
                                 .size(48.dp)
                                 .clickable { onEmojiSelected(variant) }
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)),
+                                .background(
+                                    if (software) infoset.paper
+                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(

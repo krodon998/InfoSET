@@ -1,8 +1,9 @@
 // The model exporter stores each material batch in set coordinates.
 // Build an index over the near architecture once, then check the camera's near plane on every orbit.
-import { Box3, DoubleSide, Ray, Vector3 } from "three";
+import { Box3, BufferGeometry, DoubleSide, Matrix4, Ray, Vector3 } from "three";
 import { MeshBVH, CENTER } from "three-mesh-bvh";
 
+const identity = new Matrix4();
 const up = new Vector3(0, 1, 0);
 export function cameraObstacles(model, shelter, target) {
   const solids = [],
@@ -10,10 +11,21 @@ export function cameraObstacles(model, shelter, target) {
   function index(mesh) {
     if (!mesh.isMesh || mesh.isInstancedMesh || (mesh.material.transparent && !/glass/i.test(mesh.material.name)))
       return;
-    const geometry = mesh.geometry;
-    geometry.computeBoundingBox();
-    bounds.copy(geometry.boundingBox).applyMatrix4(mesh.matrixWorld);
-    if (bounds.distanceToPoint(target) > 24) return;
+    // BVH queries below are in world space. Nested carriage, roof and glazing
+    // groups contribute in their authored position, not around the origin.
+    const source=mesh.geometry;
+    if(!source.boundingBox) source.computeBoundingBox();
+    bounds.copy(source.boundingBox).applyMatrix4(mesh.matrixWorld);
+    if(bounds.distanceToPoint(target)>24) return;
+    let geometry=source;
+    if(!mesh.matrixWorld.equals(identity)) {
+      // Rays need positions and indices only. Leave per-vertex colour, UVs
+      // and normals on the render mesh when indexing a transformed assembly.
+      geometry=new BufferGeometry();
+      geometry.setAttribute("position",source.attributes.position.clone().applyMatrix4(mesh.matrixWorld));
+      geometry.setIndex(source.index);
+      geometry.computeBoundingBox();
+    }
     geometry.userData.collisionMaterial = mesh.material.name;
     solids.push(
       new MeshBVH(geometry, {
@@ -37,6 +49,7 @@ function reach(solids, point, direction, maximum, near = 0.06) {
   ray.set(point, direction);
   let nearest = maximum;
   for (const tree of solids) {
+    if(!ray.intersectsBox(tree.geometry.boundingBox)) continue;
     const hit = tree.raycastFirst(ray, DoubleSide, near, nearest);
     if (hit) nearest = hit.distance;
   }
@@ -46,6 +59,14 @@ export function rainFloor(solids, x, z) {
   const start = new Vector3(x, 16, z);
   const d = reach(solids, start, new Vector3(0, -1, 0), 20);
   return Math.max(0.025, start.y - d);
+}
+// x/z is the projected impact at ground level. Cast along the very line
+// drawn on screen, so wind-driven drops meet the upstream edge of a roof.
+export function slantedRainFloor(solids, x, z, top, tiltX, tiltZ) {
+  origin.set(x-top*tiltX,top,z-top*tiltZ);
+  dir.set(tiltX,-1,tiltZ).normalize();
+  const d=reach(solids,origin,dir,(top-.025)/-dir.y);
+  return Math.max(.025,top+d*dir.y);
 }
 function clearance(st, theta, pitch, radius) {
   dir.set(

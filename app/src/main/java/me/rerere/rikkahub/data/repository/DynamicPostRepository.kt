@@ -3,17 +3,30 @@ package me.rerere.rikkahub.data.repository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import me.rerere.rikkahub.data.db.dao.DynamicPostDAO
+import me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity
 import me.rerere.rikkahub.data.db.entity.DynamicPostEntity
 import me.rerere.rikkahub.data.db.entity.DynamicPostInteractionEntity
 import me.rerere.rikkahub.data.db.entity.DynamicPostInteractionTypes
 import me.rerere.rikkahub.data.db.entity.DynamicPostObjectEntity
 import me.rerere.rikkahub.data.db.entity.DynamicPostStatuses
+import me.rerere.rikkahub.data.db.entity.DynamicPostSnapshotState
 import java.time.ZoneId
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
 
 const val DYNAMIC_POST_SOURCE_NATIVE = "NATIVE"
 
+enum class DynamicPostNotificationKind {
+    NEW_POST,
+    COMMENT,
+    REACTION,
+}
+
+fun interface DynamicPostNotifier {
+    fun notify(kind: DynamicPostNotificationKind, actorLabel: String): Boolean
+}
+
+@kotlinx.serialization.Serializable
 data class DynamicPostObjectDraft(
     val kind: String,
     val ref: String,
@@ -24,13 +37,102 @@ data class DynamicPostObjectDraft(
 class DynamicPostRepository(
     private val dao: DynamicPostDAO,
     private val recoveryScheduler: RecoverySchedulerRepository? = null,
+    private val notifier: DynamicPostNotifier = DynamicPostNotifier { _, _ -> true },
 ) {
-    fun observePublishedRows(limit: Int = 100) = dao.observePublishedRows(limit)
+    /** Keep Android notifications and scheduler reconciliation outside the Room transaction. */
+    internal suspend fun <T> nowWrite(reconcile: Boolean = false, block: suspend DynamicPostRepository.() -> T): T {
+        val pending = mutableListOf<Pair<DynamicPostNotificationKind, String>>()
+        val writer = DynamicPostRepository(dao, null, DynamicPostNotifier { kind, label ->
+            pending.add(kind to label)
+        })
+        var result: Result<T>? = null
+        dao.nowTransaction { result = Result.success(writer.block()) }
+        for ((kind, label) in pending) runCatching { notifier.notify(kind, label) }
+        if (reconcile) recoveryScheduler?.reconcile(RecoveryReconcileReason.APP_START)
+        return checkNotNull(result).getOrThrow()
+    }
+
+    internal suspend fun nowState(id: String, actor: String, interactive: Boolean = false): DynamicPostSnapshotState {
+        val state = requireNotNull(dao.snapshotPost(id)) { "post not found: $id" }
+        require(!dao.isPostUnavailable(id)) { "post unavailable: $id" }
+        if (interactive) {
+            require(state.post.status == DynamicPostStatuses.PUBLISHED && state.post.deletedAt == null) {
+                "interactions require a published post"
+            }
+        } else require(state.post.authorId == actor) { "post belongs to another actor: $id" }
+        return state
+    }
+
+    /** Reads by stable ref may follow partner notifications; never expose their drafts or archived posts. */
+    internal suspend fun readableNowPost(id: String, actor: String): DynamicPostSnapshotState {
+        val state = requireNotNull(dao.snapshotPost(id)) { "post not found: $id" }
+        val post = state.post
+        require(!dao.isPostUnavailable(id) && (post.authorId == actor ||
+            (post.authorId == INFOSET_USER_ACTOR_ID && post.status == DynamicPostStatuses.PUBLISHED && post.deletedAt == null)
+        )) { "post unavailable: $id" }
+        return state
+    }
+
+    internal suspend fun nowReceipt(id: String, actor: String) = dao.nowAudit(id, actor)
+
+    internal suspend fun recordNowEvent(row: ActorAuditEventEntity) = dao.insertNowAudit(row)
+
+    internal suspend fun deletionReceipt(post: DynamicPostEntity) =
+        post.deletedAt?.let { dao.deletionReceipt(post.authorId, post.id, it) }
+
+    internal suspend fun rollbackNowInteraction(
+        actor: String, expected: DynamicPostSnapshotState, before: DynamicPostSnapshotState,
+    ) {
+        require(before.post == expected.post && before.objects == expected.objects)
+        require(before.interactions.filterNot { it.actorId == actor } == expected.interactions.filterNot { it.actorId == actor })
+        dao.restoreSnapshots(listOf(expected), listOf(before))
+    }
+
+    internal suspend fun notificationPage(
+        viewer: String, id: String?, unreadOnly: Boolean, stamp: Long?, after: String, limit: Int,
+    ) = dao.notificationPage(viewer, id, unreadOnly, stamp, after, limit)
+
+    internal suspend fun notificationCount(viewer: String) = dao.notificationCount(viewer)
+
+    internal suspend fun notificationValue(id: String) = dao.getInteraction(id)?.takeIf { it.deletedAt == null }
+
+    internal suspend fun ownedPage(
+        authorId: String, status: String?, query: String?, includeDeleted: Boolean,
+        stamp: Long?, after: String, limit: Int,
+    ): Pair<Int, List<DynamicPostEntity>> {
+        require(limit in 1..100) { "limit must be 1..100" }
+        require(status == null || status in DynamicPostStatuses.ALL) { "Unknown post status: $status" }
+        val include = includeDeleted || status == DynamicPostStatuses.DELETED
+        return dao.countOwned(authorId, status, query, include) to
+            dao.pageOwned(authorId, status, query, include, stamp, after, limit + 1)
+    }
+
+    fun observePublishedRows(limit: Int = 100) = dao.observePublishedRows(limit, INFOSET_USER_ACTOR_ID)
 
     fun observePublishedDiscussion(postId: String) = dao.observePublishedDiscussion(postId)
 
     fun observeTimeline(limit: Int = 100): Flow<List<DynamicPostEntity>> =
         dao.observeTimeline(limit)
+
+    fun observeNotificationSummary(
+        viewerId: String = INFOSET_USER_ACTOR_ID,
+        since: Long,
+    ) = dao.observeNotificationSummary(viewerId, since)
+
+    fun observeNotificationRows(
+        viewerId: String = INFOSET_USER_ACTOR_ID,
+        limit: Int = 100,
+    ) = dao.observeNotificationRows(viewerId, limit)
+
+    fun observeChatMoment(postId: String) = dao.observeChatMoment(postId)
+
+    /** Only the local user's native, currently visible post can expose a managed video member. */
+    suspend fun publishedVideo(postId: String, memberId: String, files: me.rerere.rikkahub.data.files.FilesManager): java.io.File? {
+        val visible = observePublishedDiscussion(postId).first() ?: return null
+        if (visible.post.authorId != INFOSET_USER_ACTOR_ID || visible.post.sourceKind != DYNAMIC_POST_SOURCE_NATIVE) return null
+        val member = visible.objects.singleOrNull { it.id == memberId && it.kind == "VIDEO" } ?: return null
+        return files.storedMomentVideo(member.ref)
+    }
 
     fun observeDrafts(authorId: String, limit: Int = 100): Flow<List<DynamicPostEntity>> =
         dao.observeDrafts(authorId, limit)
@@ -48,6 +150,59 @@ class DynamicPostRepository(
         dao.observeInteractions(postId)
 
     suspend fun getPost(postId: String): DynamicPostEntity? = dao.getPost(postId)
+
+    suspend fun snapshotOwned(postIds: List<String>, actorId: String): List<DynamicPostSnapshotState> {
+        require(postIds.isNotEmpty() && postIds.size <= 100 && postIds.distinct().size == postIds.size)
+        return postIds.map { id ->
+            requireNotNull(dao.snapshotPost(id)) { "post not found: " + id }.also {
+                require(it.post.authorId == actorId) { "post belongs to another actor: " + id }
+            }
+        }
+    }
+
+    suspend fun restoreSnapshots(
+        actorId: String,
+        expected: List<DynamicPostSnapshotState>,
+        before: List<DynamicPostSnapshotState>,
+    ) {
+        require(expected.all { it.post.authorId == actorId } && before.all { it.post.authorId == actorId })
+        dao.restoreSnapshots(expected, before)
+        recoveryScheduler?.reconcile(RecoveryReconcileReason.APP_START)
+    }
+
+    suspend fun listOwned(
+        authorId: String,
+        status: String? = null,
+        query: String? = null,
+        includeDeleted: Boolean = false,
+        limit: Int = 50,
+    ): List<DynamicPostEntity> {
+        require(limit in 1..100)
+        status?.let { require(it in DynamicPostStatuses.ALL) { "Unknown post status: " + it } }
+        return dao.listOwned(authorId, status, query?.trim()?.takeIf(String::isNotEmpty), includeDeleted, limit)
+    }
+
+    suspend fun ownedInteractionPage(
+        owner: String, post: String?, kind: String, stamp: Long?, afterId: String, limit: Int,
+    ): List<DynamicPostInteractionEntity> {
+        require(kind in setOf("all", "comments", "reactions") && limit in 1..101)
+        return dao.ownedInteractions(owner, post, kind, stamp, afterId, limit)
+    }
+
+    internal suspend fun interactionTotal(owner: String, post: String?, kind: String) =
+        dao.countInteractions(owner, post, kind)
+
+    suspend fun archiveBatch(postIds: List<String>, actorId: String, now: Long = Clock.System.now().toEpochMilliseconds()): Int =
+        dao.archiveBatch(postIds, actorId, now)
+
+    suspend fun restoreArchiveBatch(postIds: List<String>, actorId: String, now: Long = Clock.System.now().toEpochMilliseconds()): Int =
+        dao.restoreArchiveBatch(postIds, actorId, now)
+
+    suspend fun deletePostBatch(postIds: List<String>, actorId: String, now: Long = Clock.System.now().toEpochMilliseconds()): Int {
+        val changed = dao.deletePostBatch(postIds, actorId, now)
+        recoveryScheduler?.reconcile(RecoveryReconcileReason.APP_START, now)
+        return changed
+    }
 
     suspend fun createDraft(
         authorId: String,
@@ -141,7 +296,7 @@ class DynamicPostRepository(
         }
         val normalizedBody = body.normalized()
         objects?.let(::validateObjects)
-        val effectiveObjects = objects ?: dao.observeObjects(postId).first().map {
+        val effectiveObjects = objects ?: dao.getObjects(postId).map {
             DynamicPostObjectDraft(
                 kind = it.kind,
                 ref = it.ref,
@@ -183,13 +338,25 @@ class DynamicPostRepository(
             "Only your draft or scheduled post can be published"
         }
         recoveryScheduler?.reconcile(RecoveryReconcileReason.APP_START, now)
-        return requireNotNull(dao.getPost(postId))
+        return requireNotNull(dao.getPost(postId)).also { post ->
+            if (post.authorId != INFOSET_USER_ACTOR_ID) {
+                notifier.notify(DynamicPostNotificationKind.NEW_POST, post.authorLabel)
+            }
+        }
     }
 
     suspend fun publishScheduledIfDue(
         postId: String,
         now: Long = Clock.System.now().toEpochMilliseconds(),
-    ): Boolean = dao.publishDue(postId, now, now) == 1
+    ): Boolean {
+        val changed = dao.publishDue(postId, now, now) == 1
+        if (changed) {
+            dao.getPost(postId)?.takeIf { it.authorId != INFOSET_USER_ACTOR_ID }?.let {
+                notifier.notify(DynamicPostNotificationKind.NEW_POST, it.authorLabel)
+            }
+        }
+        return changed
+    }
 
     suspend fun editPublishedBody(
         postId: String,
@@ -202,7 +369,7 @@ class DynamicPostRepository(
             "Only a published post can edit its body"
         }
         val normalizedBody = body.normalized()
-        val objects = dao.observeObjects(postId).first()
+        val objects = dao.getObjects(postId)
         require(normalizedBody != null || objects.isNotEmpty()) {
             "published post cannot become empty"
         }
@@ -254,10 +421,12 @@ class DynamicPostRepository(
         source: String = DYNAMIC_POST_SOURCE_NATIVE,
         sourceRef: String? = null,
         now: Long = Clock.System.now().toEpochMilliseconds(),
+        toggleIfCurrent: Boolean = false,
     ) {
-        requireInteractivePost(postId)
+        val post = requireInteractivePost(postId)
         require(actorId.isNotBlank()) { "actorId must not be blank" }
         require(actorLabel.isNotBlank()) { "actorLabel must not be blank" }
+        val previous = dao.getReaction(postId, actorId)?.value
         val normalized = reaction.normalized()?.uppercase()
         val row = normalized?.let {
             DynamicPostInteractionEntity(
@@ -275,10 +444,20 @@ class DynamicPostRepository(
         }
         dao.replaceActorInteraction(
             interaction = row,
+            toggleIfCurrent = toggleIfCurrent,
             postId = postId,
             actorId = actorId,
             type = DynamicPostInteractionTypes.REACTION,
         )
+        val current = dao.getReaction(postId, actorId)
+        if (
+            actorId != INFOSET_USER_ACTOR_ID &&
+            post.authorId == INFOSET_USER_ACTOR_ID &&
+            current != null &&
+            current.value != previous
+        ) {
+            notifier.notify(DynamicPostNotificationKind.REACTION, actorLabel)
+        }
     }
 
     suspend fun setFavorite(
@@ -289,6 +468,7 @@ class DynamicPostRepository(
         source: String = DYNAMIC_POST_SOURCE_NATIVE,
         sourceRef: String? = null,
         now: Long = Clock.System.now().toEpochMilliseconds(),
+        toggleIfCurrent: Boolean = false,
     ) {
         requireInteractivePost(postId)
         require(actorId.isNotBlank()) { "actorId must not be blank" }
@@ -310,6 +490,7 @@ class DynamicPostRepository(
         }
         dao.replaceActorInteraction(
             interaction = row,
+            toggleIfCurrent = toggleIfCurrent,
             postId = postId,
             actorId = actorId,
             type = DynamicPostInteractionTypes.FAVORITE,
@@ -417,6 +598,9 @@ class DynamicPostRepository(
             updatedAt = now,
         )
         dao.insertPostWithObjects(post, objects.toRows(id, now))
+        if (status == DynamicPostStatuses.PUBLISHED && authorId != INFOSET_USER_ACTOR_ID) {
+            notifier.notify(DynamicPostNotificationKind.NEW_POST, authorLabel)
+        }
         return post
     }
 
@@ -451,6 +635,13 @@ class DynamicPostRepository(
             updatedAt = now,
         )
         dao.insertPublishedComment(row)
+        if (actorId != INFOSET_USER_ACTOR_ID) {
+            val post = dao.getPost(postId)
+            val parentActor = parentInteractionId?.let { dao.getInteraction(it)?.actorId }
+            if (post?.authorId == INFOSET_USER_ACTOR_ID || parentActor == INFOSET_USER_ACTOR_ID) {
+                notifier.notify(DynamicPostNotificationKind.COMMENT, actorLabel)
+            }
+        }
         return row
     }
 

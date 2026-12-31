@@ -1,0 +1,82 @@
+name: InfoSET · V1255 isolated drift dispositions
+on:
+  push:
+    branches: [fix/1255-drift-dispositions, fix/1256-drift-length, fix/tool-efficiency-reliability, fix/1256-urgent-integration, fix/1257-drift-capacity, fix/1257-memory-cache-integration, fix/1258-viewport-integration, fix/1259-memory-product-integration]
+    paths-ignore: ['.github/workflows/migration-recovery.yml']
+permissions:
+  contents: read
+concurrency:
+  group: infoset-v1255-drift-${{ github.ref }}-${{ github.ref_name == 'fix/1256-drift-length' && github.sha || 'rolling' }}
+  cancel-in-progress: true
+env:
+  INFOSET_CENTRAL_MIRROR: google
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+      - working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compile and run scoped JVM tests
+        run: |
+          chmod +x gradlew
+          bash scripts/verify-tool-recovery.sh --continue :app:testGithubDebugUnitTest \
+            --tests '*DriftDisclosureTest' --tests '*DriftBatchPlanningTest' --tests '*MemoryConsolidationRetryTest' --tests '*MemoryConsolidationSchedulerTest' --tests '*MemorySpendingTest' \
+            :ai:testDebugUnitTest --tests '*ResponseApiRequestMessageTest' --tests '*ChatCompletionsUsageParsingTest' --tests '*ChatCompletionsRequestMessageTest' --tests '*AgentLoopTest' :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
+      # Preserve the JVM failure on this job; independently runnable device
+      # gates must not disappear just because one JVM assertion was red.
+      - name: Check disposable emulator APKs
+        id: devicebuild
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          if [[ -n "$(find app/build/outputs/apk/github/debug -type f -iname '*x86_64*.apk' -size +0c -print -quit 2>/dev/null)" && -n "$(find app/build/outputs/apk/androidTest/github/debug -type f -iname '*.apk' -size +0c -print -quit 2>/dev/null)" ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::error::The two installable emulator test APKs were not produced; device coverage is unverified."
+            exit 1
+          fi
+      - name: Enable emulator acceleration
+        id: acceleration
+        if: ${{ !cancelled() && steps.devicebuild.outputs.ready == 'true' }}
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        if: ${{ !cancelled() && steps.acceleration.outcome == 'success' && steps.devicebuild.outputs.ready == 'true' }}
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          cores: 2
+          ram-size: 4096
+          profile: pixel_6
+          script: bash scripts/test-v1253-drift-factory.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: InfoSET-V1255-Drift-Tests
+          path: |
+            app/build/test-results/testGithubDebugUnitTest/TEST-*.xml
+            ai/build/test-results/testDebugUnitTest/TEST-*.xml
+            build/v1253-drift-factory
+          retention-days: 7
+          if-no-files-found: error

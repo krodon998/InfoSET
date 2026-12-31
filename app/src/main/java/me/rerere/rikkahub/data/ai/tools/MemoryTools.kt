@@ -107,6 +107,9 @@ fun buildMemoryTools(
         },
         execute = { args ->
             val path = args.string("path")
+            require(!me.rerere.rikkahub.data.ai.isMemoryProjection(MemoryFile.normalizePath(path).orEmpty())) {
+                "请经星系账本或记忆决策更新此文件"
+            }
             val content = args.string("content")
             guarded(content) {
                 repository.writeFile(assistantId, path, content, args.string("if_version"))
@@ -132,6 +135,9 @@ fun buildMemoryTools(
         },
         execute = { args ->
             val path = args.string("path")
+            require(!me.rerere.rikkahub.data.ai.isMemoryProjection(MemoryFile.normalizePath(path).orEmpty())) {
+                "请经星系账本或记忆决策更新此文件"
+            }
             val newStr = args.string("new_str")
             guarded(newStr) {
                 repository.replaceInFile(assistantId, path, args.string("old_str"), newStr, args.string("if_version"))
@@ -153,6 +159,9 @@ fun buildMemoryTools(
         },
         execute = { args ->
             val path = args.string("path")
+            require(!me.rerere.rikkahub.data.ai.isMemoryProjection(MemoryFile.normalizePath(path).orEmpty())) {
+                "请经星系账本或记忆决策更新此文件"
+            }
             val content = args.string("content")
             if (content.isBlank()) error("content must not be blank")
             guarded(content) {
@@ -174,6 +183,9 @@ fun buildMemoryTools(
         },
         execute = { args ->
             val path = args.string("path")
+            require(!me.rerere.rikkahub.data.ai.isMemoryProjection(MemoryFile.normalizePath(path).orEmpty())) {
+                "请经星系账本或记忆决策更新此文件"
+            }
             repository.deleteFile(assistantId, path, args.string("if_version")).toToolOutput(path)
         }
     ),

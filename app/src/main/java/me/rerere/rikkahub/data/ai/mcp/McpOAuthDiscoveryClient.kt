@@ -77,7 +77,7 @@ internal class McpOAuthDiscoveryClient(
                     return@withContext metadata
                 }
             }
-            error("无法发现授权服务器元数据 (authorization server metadata): $issuer")
+            error("无法发现授权服务器元数据 (authorization server metadata)")
         }
 
     private suspend fun probeResourceMetadataUrl(serverUrl: String): String? {
@@ -139,11 +139,8 @@ internal class McpOAuthDiscoveryClient(
 
     private suspend fun execute(request: Request): String {
         executeRaw(request).use { response ->
-            val body = response.body.string()
-            if (!response.isSuccessful) {
-                throw IOException("HTTP ${response.code} for ${request.url}: ${body.take(300)}")
-            }
-            return body
+            if (!response.isSuccessful) throw IOException("OAuth discovery failed (HTTP ${response.code})")
+            return response.body.string()
         }
     }
 

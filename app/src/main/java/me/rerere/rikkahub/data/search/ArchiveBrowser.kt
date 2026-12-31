@@ -6,8 +6,15 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.UIMessageAnnotation
+import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.partIdAt
-import me.rerere.rikkahub.data.vault.sealPrivateVaultParts
+import me.rerere.rikkahub.data.archive.displayTime
+import me.rerere.rikkahub.data.archive.sourceClock
+import kotlinx.datetime.toJavaLocalDate
+import me.rerere.rikkahub.data.archive.ArchiveMessageTarget
+import me.rerere.rikkahub.data.archive.ArchiveProvenance
+import me.rerere.rikkahub.data.archive.archiveProvenance
+import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import me.rerere.rikkahub.data.model.Conversation
 
 enum class ArchiveBrowseKind {
@@ -27,6 +34,13 @@ data class ArchiveBrowseResult(
     val title: String,
     val createdAt: LocalDateTime,
     val preview: String,
+    val branchIndex: Int = 0,
+    val branchCount: Int = 1,
+    val selectedBranch: Boolean = true,
+    val provenance: ArchiveProvenance,
+    val target: ArchiveMessageTarget,
+    val displayTime: String,
+    val assistantId: String,
 )
 
 private val URL_REGEX = Regex("""https?://[^\s<>()\[\]{}]+""", RegexOption.IGNORE_CASE)
@@ -36,10 +50,10 @@ fun Conversation.projectArchive(
     date: LocalDate? = null,
 ): List<ArchiveBrowseResult> = buildList {
     messageNodes.forEach { node ->
-        node.messages.forEach messageLoop@ { raw ->
-            if (raw.role == MessageRole.TOOL) return@messageLoop
-            val message = raw.sealPrivateVaultParts()
-            if (date != null && message.createdAt.date != date) return@messageLoop
+        node.messages.forEachIndexed messageLoop@ { branchIndex, raw ->
+            if (raw.isPermanentlyDeleted || raw.role == MessageRole.TOOL) return@messageLoop
+            val message = raw.forOrdinaryChat()
+            if (date != null && raw.sourceClock().day() != date.toJavaLocalDate()) return@messageLoop
             when (kind) {
                 ArchiveBrowseKind.MESSAGE -> add(
                     message.result(
@@ -48,6 +62,9 @@ fun Conversation.projectArchive(
                         kind = kind,
                         partId = message.partIdAt(0)?.toString(),
                         preview = message.archivePreview(),
+                        branchIndex = branchIndex,
+                        branchCount = node.messages.size,
+                        selectedBranch = node.selectIndex == branchIndex,
                     )
                 )
 
@@ -60,6 +77,9 @@ fun Conversation.projectArchive(
                                 kind,
                                 message.partIdAt(index)?.toString(),
                                 "图片 · ${part.url.substringAfterLast('/').takeIf { it.isNotBlank() } ?: "image"}",
+                            branchIndex,
+                                node.messages.size,
+                                node.selectIndex == branchIndex,
                             )
                         )
                     }
@@ -74,6 +94,9 @@ fun Conversation.projectArchive(
                                 kind,
                                 message.partIdAt(index)?.toString(),
                                 "视频 · ${part.url.substringAfterLast('/').takeIf { it.isNotBlank() } ?: "video"}",
+                            branchIndex,
+                                node.messages.size,
+                                node.selectIndex == branchIndex,
                             )
                         )
                     }
@@ -88,6 +111,9 @@ fun Conversation.projectArchive(
                                 kind,
                                 message.partIdAt(index)?.toString(),
                                 part.fileName,
+                            branchIndex,
+                                node.messages.size,
+                                node.selectIndex == branchIndex,
                             )
                         )
 
@@ -98,6 +124,9 @@ fun Conversation.projectArchive(
                                 kind,
                                 message.partIdAt(index)?.toString(),
                                 "音频 · ${part.url.substringAfterLast('/').takeIf { it.isNotBlank() } ?: "audio"}",
+                            branchIndex,
+                                node.messages.size,
+                                node.selectIndex == branchIndex,
                             )
                         )
 
@@ -116,6 +145,9 @@ fun Conversation.projectArchive(
                                         kind,
                                         message.partIdAt(index)?.toString(),
                                         match.value.trimEnd('.', ',', ';', '，', '。', '；'),
+                                    branchIndex,
+                                        node.messages.size,
+                                        node.selectIndex == branchIndex,
                                     )
                                 )
                             }
@@ -133,6 +165,9 @@ fun Conversation.projectArchive(
                                 kind,
                                 citationPartId,
                                 citation.url,
+                            branchIndex,
+                                node.messages.size,
+                                node.selectIndex == branchIndex,
                             )
                         )
                     }
@@ -142,7 +177,11 @@ fun Conversation.projectArchive(
     }
 }.distinctBy { result ->
     listOf(result.conversationId, result.messageId, result.partId.orEmpty(), result.preview)
-}.sortedByDescending(ArchiveBrowseResult::createdAt)
+}.sortedWith(
+    compareByDescending<ArchiveBrowseResult> { it.provenance.messageTimeEpochMillis != null }
+        .thenByDescending { it.provenance.messageTimeEpochMillis ?: Long.MIN_VALUE }
+        .thenByDescending { it.provenance.sourceOrder }
+)
 
 private fun UIMessage.result(
     conversation: Conversation,
@@ -150,16 +189,33 @@ private fun UIMessage.result(
     kind: ArchiveBrowseKind,
     partId: String?,
     preview: String,
-) = ArchiveBrowseResult(
+    branchIndex: Int,
+    branchCount: Int,
+    selectedBranch: Boolean,
+) : ArchiveBrowseResult {
+    val provenance = archiveProvenance(conversation.id.toString())
+    return ArchiveBrowseResult(
     kind = kind,
     conversationId = conversation.id.toString(),
     nodeId = nodeId,
     messageId = id.toString(),
     partId = partId,
     title = conversation.title,
+    assistantId = conversation.assistantId.toString(),
     createdAt = createdAt,
     preview = preview,
-)
+    branchIndex = branchIndex,
+    branchCount = branchCount,
+    selectedBranch = selectedBranch,
+    provenance = provenance,
+    target = ArchiveMessageTarget(
+        provenance = provenance,
+        localConversationId = conversation.id.toString(),
+        localMessageId = id.toString(),
+    ),
+    displayTime = provenance.displayTime(),
+    )
+}
 
 private fun UIMessage.archivePreview(): String {
     val text = parts.filterIsInstance<UIMessagePart.Text>()

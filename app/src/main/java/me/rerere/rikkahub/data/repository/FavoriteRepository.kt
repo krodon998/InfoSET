@@ -1,15 +1,33 @@
 package me.rerere.rikkahub.data.repository
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import me.rerere.ai.core.MessageRole
+import me.rerere.ai.ui.isHiddenFromTimeline
+import me.rerere.ai.ui.isPermanentlyDeleted
+import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import kotlinx.coroutines.flow.Flow
 import me.rerere.rikkahub.data.db.dao.FavoriteDAO
 import me.rerere.rikkahub.data.db.entity.FavoriteEntity
 import me.rerere.rikkahub.data.model.FavoriteType
 import me.rerere.rikkahub.data.model.NodeFavoriteTarget
+import me.rerere.rikkahub.data.model.favoriteMessage
 import kotlin.uuid.Uuid
 
 class FavoriteRepository(
     private val dao: FavoriteDAO,
 ) {
+    fun searchableNodes() = dao.observeFavoriteNodes().map { rows ->
+        rows.mapNotNull { row ->
+            val ref = NodeFavoriteAdapter.decodeRef(row.refJson) ?: return@mapNotNull null
+            val message = decodeMessageNodePayload(row.messages).messages.favoriteMessage(row.selected, ref.messageId)
+                ?: return@mapNotNull null
+            if (message.isPermanentlyDeleted || message.isHiddenFromTimeline || message.role == MessageRole.TOOL) return@mapNotNull null
+            row.refKey to (row.title to message.forOrdinaryChat().toText())
+        }.toMap()
+    }.flowOn(Dispatchers.Default)
+
     fun listAll(): Flow<List<FavoriteEntity>> = dao.listAll()
 
     fun listByType(type: FavoriteType): Flow<List<FavoriteEntity>> = dao.listByType(type.value)

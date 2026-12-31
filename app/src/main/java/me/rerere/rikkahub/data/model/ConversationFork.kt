@@ -1,5 +1,11 @@
 package me.rerere.rikkahub.data.model
 
+import me.rerere.ai.core.MessageRole
+import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.isHiddenFromTimeline
+import me.rerere.ai.ui.partIndexOf
+import me.rerere.ai.ui.withStablePartIds
+import me.rerere.ai.ui.isPermanentlyDeleted
 import kotlin.uuid.Uuid
 
 private val forkTitleSuffixRegex = Regex("""\((\d+)\)$""")
@@ -23,27 +29,83 @@ internal fun forkConversationTitle(sourceTitle: String, existingTitles: Set<Stri
 internal fun Conversation.fork(
     messageId: Uuid,
     existingTitles: Set<String>,
+    throughPartId: Uuid? = null,
+    beforeMessage: Boolean = false,
+    newTitle: String = forkConversationTitle(title, existingTitles),
     copyFile: (url: String) -> String,
 ): Conversation? {
     val nodeIndex = messageNodes.indexOfFirst { node -> node.messages.any { it.id == messageId } }
     if (nodeIndex == -1) return null
+    val targetNode = messageNodes[nodeIndex]
+    val targetMessage = targetNode.messages.first { it.id == messageId }
+    val targetPartIndex = throughPartId?.let { partId ->
+        targetMessage.partIndexOf(partId) ?: return null
+    }
+    val forkNodeId = Uuid.random()
+    val childId = Uuid.random()
+    val kept = messageNodes.take(if (beforeMessage) nodeIndex else nodeIndex + 1)
+    val anchorIndex = if (beforeMessage) kept.indexOfLast {
+        !it.currentMessage.isHiddenFromTimeline && !it.currentMessage.isPermanentlyDeleted
+    } else nodeIndex
     return Conversation(
-        id = Uuid.random(),
+        id = childId,
         assistantId = assistantId,
-        title = forkConversationTitle(title, existingTitles),
-        messageNodes = messageNodes.take(nodeIndex + 1).map { node ->
-            node.copy(
-                id = Uuid.random(),
-                messages = node.messages.map { message ->
-                    message.copy(parts = message.parts.map { it.mapLocalFileUrls(copyFile) })
-                },
-            )
+        title = newTitle,
+        messageNodes = kept.mapIndexed { index, node ->
+            if (index == nodeIndex && targetPartIndex != null) {
+                val retained = targetMessage.copy(
+                    parts = targetMessage.parts.take(targetPartIndex + 1).map { it.mapLocalFileUrls(copyFile) },
+                )
+                val stable = retained.withStablePartIds()
+                val retainedPartIds = stable.parts.mapNotNullTo(HashSet()) { it.partId }
+                node.copy(
+                    id = forkNodeId,
+                    messages = listOf(stable),
+                    selectIndex = 0,
+                    reactions = node.reactions.filter {
+                        it.messageId == retained.id && it.partId?.let(retainedPartIds::contains) != false
+                    },
+                )
+            } else {
+                node.copy(
+                    id = if (index == anchorIndex) forkNodeId else Uuid.random(),
+                    messages = node.messages.map { message ->
+                        message.copy(parts = message.parts.map { it.mapLocalFileUrls(copyFile) })
+                    },
+                )
+            }
         },
         customSystemPrompt = customSystemPrompt,
         modeInjectionIds = modeInjectionIds,
         lorebookIds = lorebookIds,
-        config = config,
+        config = config?.copy(branchJoin = null, forkOrigin = ConversationForkOrigin(id, targetNode.id, if (anchorIndex < 0) childId else forkNodeId, if (beforeMessage) null else throughPartId)),
         workspaceCwd = workspaceCwd,
         folderId = folderId,
+    )
+}
+
+/** The selected user turn is a slot to replace. An assistant turn is retained as context. */
+internal fun Conversation.forkForSend(
+    messageId: Uuid,
+    throughPartId: Uuid?,
+    input: UIMessage,
+    copyFile: (String) -> String,
+): Conversation? {
+    require(input.role == MessageRole.USER)
+    val target = getMessageNodeByMessageId(messageId)?.currentMessage ?: return null
+    if (target.id != messageId || target.isPermanentlyDeleted || target.isHiddenFromTimeline) return null
+    val replace = target.role == MessageRole.USER
+    val fork = fork(messageId, emptySet(), throughPartId, beforeMessage = replace,
+        newTitle = "未命名分支", copyFile = copyFile) ?: return null
+    val user = input.withStablePartIds().toMessageNode()
+    val config = fork.config ?: return null
+    val origin = config.forkOrigin ?: return null
+    return fork.copy(
+        messageNodes = fork.messageNodes + user,
+        config = config.copy(forkOrigin = origin.copy(
+            childNode = if (replace) user.id else origin.childNode,
+            partId = if (replace) null else origin.partId,
+            waitForReply = true,
+        )),
     )
 }

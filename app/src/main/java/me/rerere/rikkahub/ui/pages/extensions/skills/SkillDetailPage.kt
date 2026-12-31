@@ -20,7 +20,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
@@ -50,7 +49,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEach
-import me.rerere.rikkahub.R
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
@@ -59,11 +57,13 @@ import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.File02
 import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.FolderOpen
+import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
 import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.fileSizeToString
 import me.rerere.rikkahub.utils.plus
@@ -153,8 +153,11 @@ fun SkillDetailPage(skillName: String) {
             onDismiss = { editingFile = null },
             onConfirm = { content ->
                 vm.saveFile(skillFile.relativePath, content) { error ->
-                    if (error == null) editingFile = null
-                    else toaster.show(error)
+                    if (error == null) {
+                        editingFile = null
+                    } else {
+                        toaster.show(error)
+                    }
                 }
             },
         )
@@ -165,8 +168,11 @@ fun SkillDetailPage(skillName: String) {
             onDismiss = { showAddDialog = false },
             onConfirm = { fileName, content ->
                 vm.saveFile(fileName, content) { error ->
-                    if (error == null) showAddDialog = false
-                    else toaster.show(error)
+                    if (error == null) {
+                        showAddDialog = false
+                    } else {
+                        toaster.show(error)
+                    }
                 }
             },
         )
@@ -347,7 +353,7 @@ private fun EditFileDialog(
 ) {
     var content by remember(skillFile.relativePath) { mutableStateOf(initialContent) }
 
-    AlertDialog(
+    SoftwareAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(skillFile.relativePath, fontFamily = FontFamily.Monospace) },
         text = {
@@ -386,7 +392,7 @@ private fun AddFileDialog(
     var content by rememberSaveable { mutableStateOf("") }
     val fileNameError = fileName.isNotBlank() && (fileName.contains('\\'))
 
-    AlertDialog(
+    SoftwareAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.skill_detail_page_new_file)) },
         text = {
@@ -397,10 +403,12 @@ private fun AddFileDialog(
                     label = { Text(stringResource(R.string.skill_detail_page_file_name)) },
                     placeholder = { Text("examples/basic.md", fontFamily = FontFamily.Monospace) },
                     supportingText = {
-                        if (fileNameError) Text(
-                            stringResource(R.string.skill_detail_page_file_name_invalid),
-                            color = MaterialTheme.colorScheme.error,
-                        )
+                        if (fileNameError) {
+                            Text(
+                                stringResource(R.string.skill_detail_page_file_name_invalid),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
                     },
                     isError = fileNameError,
                     singleLine = true,

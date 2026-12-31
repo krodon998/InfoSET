@@ -1,15 +1,20 @@
 package me.rerere.rikkahub.ui.components.message
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -20,9 +25,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -34,17 +39,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.util.fastForEachIndexed
 import kotlinx.coroutines.delay
 import kotlinx.datetime.toJavaLocalDateTime
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.Model
+import me.rerere.ai.ui.AssistantMessageBreakMode
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.derivedMessageSegments
@@ -55,10 +61,11 @@ import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.Edit01
 import me.rerere.hugeicons.stroke.FavouriteCircle
 import me.rerere.hugeicons.stroke.GitFork
+import me.rerere.hugeicons.stroke.MessageAdd01
 import me.rerere.hugeicons.stroke.MoreVertical
 import me.rerere.hugeicons.stroke.Refresh03
-import me.rerere.hugeicons.stroke.MessageAdd01
 import me.rerere.hugeicons.stroke.Share04
+import me.rerere.hugeicons.stroke.Smile
 import me.rerere.hugeicons.stroke.StopCircle
 import me.rerere.hugeicons.stroke.TextSelection
 import me.rerere.hugeicons.stroke.Translate
@@ -68,6 +75,7 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalTTSState
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import me.rerere.rikkahub.utils.copyMessageToClipboard
 import me.rerere.rikkahub.utils.extractQuotedContentAsText
 import me.rerere.rikkahub.utils.removeBracketedContent
@@ -110,7 +118,7 @@ fun ColumnScope.ChatMessageActionButtons(
             onClick = {
                 context.copyMessageToClipboard(
                     message = message,
-                    messageBreaksEnabled = settings.displaySetting.enableAssistantMessageBreaks,
+                    mode = settings.displaySetting.assistantMessageBreakMode,
                     maxSegments = settings.displaySetting.messageBreakMaxSegments,
                 )
             },
@@ -132,14 +140,16 @@ fun ColumnScope.ChatMessageActionButtons(
             val tts = LocalTTSState.current
             val isSpeaking by tts.isSpeaking.collectAsState()
             val isAvailable by tts.isAvailable.collectAsState()
-            // 朗读中换成带底色的方角按钮
-            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+            // Generated audio is owned by its chronological speaker icon, not the whole-message read-aloud.
+            if (message.parts.filterIsInstance<me.rerere.ai.ui.UIMessagePart.Tool>()
+                    .none { generatedSpeechId(it) != null }
+            ) CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
                 IconToggleButton(
                     checked = isSpeaking,
                     onCheckedChange = { speak ->
                         if (speak) {
                             val text = message.messageBreakDisplayText(
-                                enabled = settings.displaySetting.enableAssistantMessageBreaks,
+                                mode = settings.displaySetting.assistantMessageBreakMode,
                                 maxSegments = settings.displaySetting.messageBreakMaxSegments,
                             )
                             var textToSpeak = text
@@ -276,39 +286,47 @@ private class MessageSheetAction(
 internal data class MessageBubbleTarget(
     val partIndex: Int? = null,
     val segmentIndex: Int? = null,
+    val streaming: Boolean = false,
 )
+
+internal fun UIMessage.segmentForBubbleTarget(
+    target: MessageBubbleTarget,
+    mode: AssistantMessageBreakMode,
+    maxSegments: Int,
+) = target.segmentIndex?.let { index ->
+    derivedMessageSegments(mode, streaming = target.streaming, maxSegments = maxSegments)
+        .getOrNull(index)
+        ?.takeIf { target.partIndex == null || it.sourcePartIndex == target.partIndex }
+}
 
 internal fun UIMessage.textForBubbleTarget(
     target: MessageBubbleTarget,
-    breaksEnabled: Boolean,
+    mode: AssistantMessageBreakMode,
     maxSegments: Int,
 ): String {
-    target.segmentIndex?.let { segmentIndex ->
-        return derivedMessageSegments(enabled = breaksEnabled, maxSegments = maxSegments)
-            .firstOrNull { it.index == segmentIndex }
-            ?.text
-            .orEmpty()
-    }
+    if (target.segmentIndex != null) return segmentForBubbleTarget(target, mode, maxSegments)?.text.orEmpty()
     target.partIndex?.let { partIndex ->
         return (parts.getOrNull(partIndex) as? UIMessagePart.Text)?.text.orEmpty()
     }
-    return messageBreakDisplayText(enabled = breaksEnabled, maxSegments = maxSegments)
+    return messageBreakDisplayText(mode, maxSegments)
 }
 
 /** Compact context menu used by the QQ-style timeline. */
 @Composable
 internal fun ChatMessageContextMenu(
-    message: UIMessage,
-    target: MessageBubbleTarget,
+    contact: OrbitContact? = null,
     isFavorite: Boolean,
     onCopy: () -> Unit,
     onToggleFavorite: (() -> Unit)?,
     onRegenerate: () -> Unit,
     onReply: () -> Unit,
+    onReact: () -> Unit,
+    onMultiSelect: (() -> Unit)?,
     onTranslate: (() -> Unit)?,
     onEdit: () -> Unit,
     onFork: () -> Unit,
     onDelete: () -> Unit,
+    readOnly: Boolean = false,
     onDismissRequest: () -> Unit,
 ) {
     @Composable
@@ -320,7 +338,8 @@ internal fun ChatMessageContextMenu(
     ) {
         Column(
             modifier = modifier
-                .clickable {
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(role = Role.Button) {
                     onDismissRequest()
                     onClick()
                 }
@@ -328,7 +347,12 @@ internal fun ChatMessageContextMenu(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(22.dp))
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp),
+            )
             Text(text = label, style = MaterialTheme.typography.labelMedium)
         }
     }
@@ -339,47 +363,74 @@ internal fun ChatMessageContextMenu(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable {
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(role = Role.Button) {
                     onDismissRequest()
                     onClick()
                 }
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Icon(imageVector = icon, contentDescription = null, tint = color, modifier = Modifier.size(20.dp))
-            Text(text = label, color = color, style = MaterialTheme.typography.bodyLarge)
+            Text(text = label, color = color, style = MaterialTheme.typography.titleMedium)
         }
     }
 
-    Dialog(
+    val paper = LocalSoftwareSurface.current
+    if (paper && !readOnly && LocalOrbitHost.current != null) {
+        OrbitMenu(
+            contact = contact,
+            core = OrbitAction(OrbitEffect.Copy, HugeIcons.Copy01, stringResource(R.string.copy), onCopy),
+            satellites = listOfNotNull(
+                OrbitAction(OrbitEffect.Quote, HugeIcons.MessageAdd01, "引用", onReply),
+                OrbitAction(OrbitEffect.React, HugeIcons.Smile, "回应", onReact),
+                onToggleFavorite?.let { OrbitAction(OrbitEffect.Save, HugeIcons.FavouriteCircle, if (isFavorite) "取消收藏" else "收藏", it) },
+                onTranslate?.let { OrbitAction(OrbitEffect.Translate, HugeIcons.Translate, stringResource(R.string.translate), it) },
+                OrbitAction(OrbitEffect.Renew, HugeIcons.Refresh03, stringResource(R.string.regenerate), onRegenerate),
+                OrbitAction(OrbitEffect.Fork, HugeIcons.GitFork, stringResource(R.string.create_fork), onFork),
+                OrbitAction(OrbitEffect.Edit, HugeIcons.Edit01, stringResource(R.string.edit), onEdit),
+                onMultiSelect?.let { OrbitAction(OrbitEffect.Select, HugeIcons.Share04, "多选", it) },
+            ),
+            delete = OrbitAction(OrbitEffect.Remove, HugeIcons.Delete01, "隐藏 / 删除", onDelete),
+            dismiss = onDismissRequest,
+        )
+        return
+    }
+    // Render at the selected bubble itself. Material places and scrolls the menu within the
+    // available viewport, and grows it from the nearest edge of that exact segment.
+    DropdownMenu(
+        expanded = true,
         onDismissRequest = onDismissRequest,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier.width(264.dp),
+        shape = RoundedCornerShape(22.dp),
+        border = if (paper) BorderStroke(.75.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = if (paper) 0.dp else 8.dp,
+        shadowElevation = 9.dp,
     ) {
-        Surface(
-            modifier = Modifier.width(300.dp),
-            shape = MaterialTheme.shapes.extraLarge,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 8.dp,
-        ) {
-            Column(modifier = Modifier.padding(vertical = 8.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp),
-                ) {
-                    QuickAction(
-                        HugeIcons.Copy01,
-                        stringResource(R.string.copy),
-                        Modifier.weight(1f),
-                        onCopy,
-                    )
+        Column(modifier = Modifier.padding(horizontal = 6.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp),
+            ) {
+                QuickAction(
+                    HugeIcons.Copy01,
+                    stringResource(R.string.copy),
+                    Modifier.weight(1f),
+                    onCopy,
+                )
+                if (!readOnly && onToggleFavorite != null) {
                     QuickAction(
                         HugeIcons.FavouriteCircle,
                         if (isFavorite) "取消收藏" else "收藏",
                         Modifier.weight(1f),
-                        onToggleFavorite ?: {},
+                        onToggleFavorite,
                     )
+                }
+                if (!readOnly) {
                     QuickAction(
                         HugeIcons.Refresh03,
                         stringResource(R.string.regenerate),
@@ -387,13 +438,25 @@ internal fun ChatMessageContextMenu(
                         onRegenerate,
                     )
                 }
-                ListAction(HugeIcons.MessageAdd01, "引用", onClick = onReply)
+            }
+            if (paper) {
+                HorizontalDivider(
+                    Modifier.padding(horizontal = 16.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
+            }
+            ListAction(HugeIcons.MessageAdd01, "引用", onClick = onReply)
+            if (!readOnly) {
+                ListAction(HugeIcons.Smile, "回应", onClick = onReact)
+                if (onMultiSelect != null) {
+                    ListAction(HugeIcons.Share04, "多选", onClick = onMultiSelect)
+                }
                 if (onTranslate != null) {
                     ListAction(HugeIcons.Translate, stringResource(R.string.translate), onClick = onTranslate)
                 }
                 ListAction(HugeIcons.Edit01, stringResource(R.string.edit), onClick = onEdit)
                 ListAction(HugeIcons.GitFork, stringResource(R.string.create_fork), onClick = onFork)
-                ListAction(HugeIcons.Delete01, stringResource(R.string.delete), destructive = true, onClick = onDelete)
+                ListAction(HugeIcons.Delete01, "隐藏 / 删除", destructive = true, onClick = onDelete)
             }
         }
     }
@@ -418,13 +481,16 @@ fun ChatMessageActionsSheet(
     val settings = LocalSettings.current
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
-        sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
+        sheetState = rememberBottomSheetState(
+            initialValue = SheetValue.Hidden,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+        ),
     ) {
         // WebView Preview (only show if message has text content)
         val hasTextContent = message.parts.filterIsInstance<UIMessagePart.Text>()
             .any { it.text.isNotBlank() }
         val derivedSegments = message.derivedMessageSegments(
-            enabled = settings.displaySetting.enableAssistantMessageBreaks,
+            mode = settings.displaySetting.assistantMessageBreakMode,
             maxSegments = settings.displaySetting.messageBreakMaxSegments,
         )
         val actions = buildList {
@@ -441,7 +507,7 @@ fun ChatMessageActionsSheet(
                         MessageSheetAction(
                             HugeIcons.MessageAdd01,
                             stringResource(R.string.chat_page_reply_part, segment.index + 1),
-                            onClick = { onReply(null, segment.index) },
+                            onClick = { onReply(segment.sourcePartIndex, segment.index) },
                         )
                     )
                     add(
@@ -475,9 +541,21 @@ fun ChatMessageActionsSheet(
                     }
                 }
             }
-            add(MessageSheetAction(HugeIcons.TextSelection, stringResource(R.string.select_and_copy), onClick = onSelectAndCopy))
+            add(
+                MessageSheetAction(
+                    HugeIcons.TextSelection,
+                    stringResource(R.string.select_and_copy),
+                    onClick = onSelectAndCopy
+                )
+            )
             if (hasTextContent) {
-                add(MessageSheetAction(HugeIcons.WebDesign01, stringResource(R.string.render_with_webview), onClick = onWebViewPreview))
+                add(
+                    MessageSheetAction(
+                        HugeIcons.WebDesign01,
+                        stringResource(R.string.render_with_webview),
+                        onClick = onWebViewPreview
+                    )
+                )
             }
             add(MessageSheetAction(HugeIcons.Edit01, stringResource(R.string.edit), onClick = onEdit))
             add(MessageSheetAction(HugeIcons.Share04, stringResource(R.string.share), onClick = onShare))
@@ -487,14 +565,17 @@ fun ChatMessageActionsSheet(
                     MessageSheetAction(
                         icon = HugeIcons.FavouriteCircle,
                         label = stringResource(
-                            if (isFavorite) R.string.chat_message_remove_favorite
-                            else R.string.chat_message_add_favorite
+                            if (isFavorite) {
+                                R.string.chat_message_remove_favorite
+                            } else {
+                                R.string.chat_message_add_favorite
+                            }
                         ),
                         onClick = onToggleFavorite,
                     )
                 )
             }
-            add(MessageSheetAction(HugeIcons.Delete01, stringResource(R.string.delete), destructive = true, onClick = onDelete))
+            add(MessageSheetAction(HugeIcons.Delete01, "隐藏 / 删除", destructive = true, onClick = onDelete))
         }
 
         Column(

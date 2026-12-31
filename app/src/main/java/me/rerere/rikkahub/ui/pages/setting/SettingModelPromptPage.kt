@@ -31,7 +31,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEach
-import me.rerere.ai.core.ReasoningLevel
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Heading
@@ -44,7 +43,6 @@ import me.rerere.rikkahub.data.ai.prompts.DEFAULT_SUGGESTION_PROMPT
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_TITLE_PROMPT
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_TRANSLATION_PROMPT
 import me.rerere.rikkahub.data.datastore.Settings
-import me.rerere.rikkahub.ui.components.ai.ReasoningButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.CardGroupScope
@@ -60,44 +58,21 @@ internal fun PromptSettingsPage(settings: Settings, vm: SettingVM, contentPaddin
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item {
-            val containerColor = MaterialTheme.colorScheme.primaryContainer
-            val contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-            // 只有翻译能单独设思考强度，所以自成一组
-            CardGroup {
-                promptItem(
-                    slot = PromptSlot.TRANSLATION,
-                    settings = settings,
-                    iconContainerColor = containerColor,
-                    iconContentColor = contentColor,
-                    onClick = { editing = it },
-                )
-                item(
-                    headlineContent = { Text(stringResource(R.string.assistant_page_thinking_budget)) },
-                    trailingContent = {
-                        ReasoningButton(
-                            reasoningLevel = ReasoningLevel.fromBudgetTokens(settings.translateThinkingBudget),
-                            onUpdateReasoningLevel = {
-                                vm.updateSettings { latest -> latest.copy(translateThinkingBudget = it.budgetTokens) }
-                            },
-                        )
-                    },
-                )
-            }
+            Text("共用后台任务提示词", style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary)
         }
         item {
             val containerColor = MaterialTheme.colorScheme.secondaryContainer
             val contentColor = MaterialTheme.colorScheme.onSecondaryContainer
             CardGroup {
                 PromptSlot.entries.fastForEach { slot ->
-                    if (slot != PromptSlot.TRANSLATION) {
-                        promptItem(
-                            slot = slot,
-                            settings = settings,
-                            iconContainerColor = containerColor,
-                            iconContentColor = contentColor,
-                            onClick = { editing = it },
-                        )
-                    }
+                    promptItem(
+                        slot = slot,
+                        settings = settings,
+                        iconContainerColor = containerColor,
+                        iconContentColor = contentColor,
+                        onClick = { editing = it },
+                    )
                 }
             }
         }

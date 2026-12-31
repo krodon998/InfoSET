@@ -115,6 +115,7 @@ class SettingsStore internal constructor(
         val FAST_MODEL_REASONING_LEVEL = stringPreferencesKey("fast_model_reasoning_level")
         val MEMORY_MODEL = stringPreferencesKey("memory_model")
         val MEMORY_MODEL_REASONING_LEVEL = stringPreferencesKey("memory_model_reasoning_level")
+        val MODEL_ROUTING_POLICY = stringPreferencesKey("model_routing_policy")
         val TRANSLATE_MODEL = stringPreferencesKey("translate_model")
         val ENABLE_SUGGESTION = booleanPreferencesKey("enable_suggestion")
         val IMAGE_GENERATION_MODEL = stringPreferencesKey("image_generation_model")
@@ -131,6 +132,11 @@ class SettingsStore internal constructor(
         val ENABLE_AUTO_COMPRESS = booleanPreferencesKey("enable_auto_compress")
         val AUTO_COMPRESS_THRESHOLD = floatPreferencesKey("auto_compress_threshold")
         val AUTO_COMPRESS_TOKEN_THRESHOLD = intPreferencesKey("auto_compress_token_threshold")
+        val ENABLE_PROACTIVE_COMPRESS = booleanPreferencesKey("enable_proactive_compress")
+        val AUTO_COMPRESS_HEADROOM_TOKENS = intPreferencesKey("auto_compress_headroom_tokens")
+        val COMPRESS_KEEP_RECENT_MESSAGES = intPreferencesKey("compress_keep_recent_messages")
+        val COMPRESSION_OUTPUT_TOKENS = intPreferencesKey("compression_output_tokens")
+        val COMPRESSION_SUMMARY_TARGET_TOKENS = intPreferencesKey("compression_summary_target_tokens")
 
         // 提供商
         val PROVIDERS = stringPreferencesKey("providers")
@@ -182,8 +188,26 @@ class SettingsStore internal constructor(
         // 备份提醒
         val BACKUP_REMINDER_CONFIG = stringPreferencesKey("backup_reminder_config")
 
+        // Aire 自主活动
+        val AUTONOMOUS_ACTIVITY_POLICY = stringPreferencesKey("autonomous_activity_policy")
+
         // InfoOS 系统设置
+        val HABITAT_SETTING = stringPreferencesKey("habitat_setting")
         val INFO_OS_SETTINGS = stringPreferencesKey("info_os_settings")
+        val STYLE_PROFILE = stringPreferencesKey("style_profile")
+        val GRAPH_EDGE_STYLES = stringPreferencesKey("graph_edge_styles")
+        val WINDOW_ORDER = stringPreferencesKey("window_order")
+        val TIMELINE_HIDDEN_WINDOWS = stringPreferencesKey("timeline_hidden_windows")
+        val MEMORY_SYNC = stringPreferencesKey("memory_sync")
+        val MEMORY_UNIVERSE_POLICIES = stringPreferencesKey("memory_universe_policies")
+        val MEMORY_UNIVERSE_ANALYZER_OBSERVATIONS = stringPreferencesKey("memory_universe_analyzer_observations")
+        val MEMORY_UNIVERSE_EVENT_WATERMARKS = stringPreferencesKey("memory_universe_event_watermarks")
+        val MEMORY_UNIVERSE_CALIBRATION_SUMMARY_READ_AT =
+            stringPreferencesKey("memory_universe_calibration_summary_read_at")
+        val MEMORY_UNIVERSE_V2 = booleanPreferencesKey("memory_universe_v2")
+        val MEMORY_UNIVERSE_SAFE_VIEW = booleanPreferencesKey("memory_universe_safe_view")
+        val CONTEXT_CONFIGURATION = stringPreferencesKey("context_configuration")
+        val ASSISTANT_CONTEXTS = stringPreferencesKey("assistant_contexts")
 
         // 统计
         val LAUNCH_COUNT = intPreferencesKey("launch_count")
@@ -192,13 +216,14 @@ class SettingsStore internal constructor(
         val SPONSOR_ALERT_DISMISSED_AT = intPreferencesKey("sponsor_alert_dismissed_at")
 
         // Uses the same DataStore singleton without starting settings flows or requiring Koin.
-        internal suspend fun restoreBeforeInitialization(context: Context, settings: Settings, launchCount: Int) {
+        internal suspend fun restoreBeforeInitialization(context: Context, settings: Settings, launchCount: Int): Unit = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
             require(!settings.init) { "Cannot restore uninitialized settings" }
             // 启动次数和设置在同一次写入里落盘
             context.settingsStore.edit { preferences ->
                 preferences[LAUNCH_COUNT] = launchCount
                 preferences.putSettings(settings.normalized())
             }
+            Unit
         }
     }
 
@@ -250,6 +275,12 @@ class SettingsStore internal constructor(
         .map { preferences -> preferences[LAUNCH_COUNT] ?: 0 }
         .distinctUntilChanged()
 
+    /** Old source metadata only, not a new installation's schema or launch history. */
+    internal suspend fun migrationOriginMetadata(): Pair<Int, Int?> {
+        val preferences = preferencesFlow.first()
+        return (preferences[LAUNCH_COUNT] ?: 0) to preferences[VERSION]
+    }
+
     /**
      * 基于最新的设置做修改，返回时修改已经落盘。
      *
@@ -258,7 +289,7 @@ class SettingsStore internal constructor(
      *
      * 没有「传入整份设置」的版本：界面手里的那份可能已经过时，整份写回会盖掉这期间别处的修改。
      */
-    suspend fun update(fn: (Settings) -> Settings) {
+    suspend fun update(fn: (Settings) -> Settings): Unit = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
         // 加载完成前的修改等真实设置出来再应用。已加载时这里不能挂起：输入框、slider 依赖修改同步生效
         if (state.value.init) awaitLoaded()
         synchronized(stateLock) {
@@ -311,17 +342,18 @@ class SettingsStore internal constructor(
     }
 
     // 只原子地修改单个 key，不经过 Settings
-    suspend fun incrementLaunchCount(): Int {
+    suspend fun incrementLaunchCount(): Int = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
         var count = 0
         dataStore.edit { preferences ->
             count = (preferences[LAUNCH_COUNT] ?: 0) + 1
             preferences[LAUNCH_COUNT] = count
         }
-        return count
+        count
     }
 
-    suspend fun setLaunchCount(count: Int) {
+    suspend fun setLaunchCount(count: Int): Unit = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
         dataStore.edit { preferences -> preferences[LAUNCH_COUNT] = count }
+        Unit
     }
 
     /** 切换当前选中的助手。 */

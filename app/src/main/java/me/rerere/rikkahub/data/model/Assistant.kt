@@ -9,6 +9,8 @@ import me.rerere.ai.provider.CustomHeader
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
+import me.rerere.rikkahub.data.datastore.AutonomousActivityPolicy
+import me.rerere.rikkahub.data.datastore.ModelRoutingPolicy
 import me.rerere.rikkahub.utils.SimpleCache
 import java.util.concurrent.TimeUnit
 import kotlin.uuid.Uuid
@@ -36,6 +38,12 @@ data class Assistant(
     val contextMinimumRecentTurns: Int = 6,
     val streamOutput: Boolean = true,
     val enableMemory: Boolean = false,
+    val atomizationEnabled: Boolean = false,
+    val atomizationInterval: Int = 12,
+    val atomizationModelEnabled: Boolean = false,
+    val atomizationTrigger: String = "interval",
+    val atomizationWindow: String? = null,
+    val autoCommitAtoms: Boolean = false,
     val useGlobalMemory: Boolean = false, // 使用全局共享记忆而非助手隔离记忆
     val autoConsolidateMemory: Boolean = true, // 对话停下来后在后台自动整理记忆; 关闭后只能手动整理
     val enableRecentChatsReference: Boolean = false,
@@ -60,7 +68,46 @@ data class Assistant(
     val enableTimeReminder: Boolean = false, // 时间间隔提醒注入
     val timeReminderIntervalMinutes: Int = 60, // 时间提醒间隔（分钟，至少 1 分钟）
     val allowConversationSystemPrompt: Boolean = false, // 允许对话单独重写 system prompt
+    // Conversation mode style; copied into ConversationConfig when a conversation becomes persistent.
+    val styleProfileOverride: StyleProfileOverride? = null,
+    val autonomousActivityOverride: AutonomousActivityPolicy? = null,
+    val recallPolicy: RecallPolicy = RecallPolicy(),
+    val promptBook: PromptBook = PromptBook(),
+    /** Optional task route overrides. Memory processing and private vault keep their dedicated policies. */
+    val taskRouting: ModelRoutingPolicy = ModelRoutingPolicy(),
+    /** A work-only Agent. Existing installations have no implicitly enabled secretary. */
+    val isSecretary: Boolean = false,
+    val secretaryEnabled: Boolean = true,
+    /** Explicit read-only home capabilities; the delegator's live authorization still applies. */
+    val secretaryLocalReads: Set<String> = emptySet(),
+    /** Per-owner document capacities, distinct from task model input/output limits. */
+    val memoryLedgerCapacity: MemoryLedgerCapacity = MemoryLedgerCapacity(),
+    val atomAutoTrigger: MemoryAutoTrigger = MemoryAutoTrigger(),
+    val galaxyAutoTrigger: MemoryAutoTrigger = MemoryAutoTrigger(),
+    val decisionAutoTrigger: MemoryAutoTrigger = MemoryAutoTrigger(),
 )
+
+/** Blank disables that OR condition. All blank runs on a genuine change as before. */
+@Serializable
+data class MemoryAutoTrigger(
+    val minimumChanges: Int? = null,
+    val cooldownMinutes: Int? = null,
+    val maxWaitMinutes: Int? = null,
+)
+
+/** Optional settings deserialize safely from old installations; a blank editor restores its default. */
+@Serializable
+data class MemoryLedgerCapacity(
+    val galaxyChars: Int = 3700,
+    val totalChars: Int = 8000,
+    val injectionChars: Int = 1320,
+) {
+    fun normalized() = copy(
+        galaxyChars = galaxyChars.coerceIn(200, 12000),
+        totalChars = totalChars.coerceIn(200, 12000),
+        injectionChars = injectionChars.coerceIn(200, 6000),
+    )
+}
 
 const val AUTO_CONTEXT_TOKEN_BUDGET = 48_000
 val SUPPORTED_CONTEXT_TOKEN_BUDGET_OVERRIDES = listOf(32_000, 48_000, 64_000)
@@ -68,8 +115,11 @@ val SUPPORTED_CONTEXT_TOKEN_BUDGET_OVERRIDES = listOf(32_000, 48_000, 64_000)
 fun Assistant.effectiveContextTokenBudget(): Int =
     contextTokenBudgetOverride ?: contextTokenBudget
 
+internal fun Assistant.contextBudgetFor(model: me.rerere.ai.provider.Model): Int =
+    availableContextTokens(effectiveContextTokenBudget(), model.contextLength, maxTokens ?: model.maxOutputTokens)
+
 fun Assistant.withContextTokenBudgetOverride(value: Int?): Assistant {
-    require(value == null || value in SUPPORTED_CONTEXT_TOKEN_BUDGET_OVERRIDES)
+    require(value == null || value in 1_000..16_000_000)
     return copy(contextTokenBudgetOverride = value)
 }
 
@@ -197,7 +247,9 @@ sealed class PromptInjection {
         override val content: String = "",
         override val injectDepth: Int = 4,
         override val role: MessageRole = MessageRole.USER,
-    ) : PromptInjection()
+    ) : PromptInjection() {
+        fun isActiveFor(selectedIds: Set<Uuid>): Boolean = enabled && id in selectedIds
+    }
 
     /**
      * 正则注入 - 基于内容匹配触发（世界书）

@@ -8,6 +8,49 @@ import org.junit.Test
 
 class ContextComposerTest {
     @Test
+    fun archivedJoinSummariesCannotDisplaceCurrentMessageEvenWithAnUnlimitedSlot() {
+        val current = ContextComposer.item(
+            id = "now", layer = ContextLayerKind.CURRENT_USER_MESSAGE, contentKind = ContextContentKind.RAW,
+            source = "current_turn", selectionReason = "current",
+            provenance = ContextProvenance("current_message", "now"),
+            messages = listOf(UIMessage.user("这个家还很差")), required = true,
+        )
+        val old = (1..4).map { i ->
+            ContextComposer.item(
+                id = "branch-join:$i", layer = ContextLayerKind.RETRIEVED_EVIDENCE,
+                contentKind = ContextContentKind.SUMMARY, source = "branch_join", selectionReason = "old",
+                provenance = ContextProvenance("branch_join", i.toString()),
+                messages = listOf(UIMessage.user("这个家归档摘要$i")), priority = Int.MAX_VALUE, required = true,
+            )
+        }
+        for (enabled in listOf(false, true)) for (budget in listOf(0, 999999)) {
+            val result = ContextComposer.compile(listOf(
+                ContextLayer(kind = ContextLayerKind.RETRIEVED_EVIDENCE, source = "recall",
+                    selectionReason = "history", enabled = enabled, items = old),
+                ContextLayer(kind = ContextLayerKind.CURRENT_USER_MESSAGE, source = "input",
+                    selectionReason = "current", items = listOf(current)),
+            ), budget)
+            assertEquals(listOf("now"), result.selectedItems.map { it.id })
+            assertEquals(4, result.droppedCandidates.size)
+        }
+    }
+
+    @Test
+    fun repeatedReadProjectionKeepsAnAnchorAfterTrimmingAndNeverEditsHistory() {
+        val body = "投射回读".repeat(160)
+        fun read(id: String, input: String = "x") = UIMessage.assistant("").copy(parts = listOf(
+            me.rerere.ai.ui.UIMessagePart.Tool(id, "memory_atom_read", input,
+                listOf(me.rerere.ai.ui.UIMessagePart.Text(body)))))
+        val history = listOf(read("a"), read("b"), read("c", "different"))
+        val projected = history.projectRepeatedResults()
+        assertEquals(history[0], projected[0])
+        assertTrue(projected[1].parts.toString().contains("identical_result_to_call"))
+        assertEquals(history[2], projected[2])
+        assertEquals(history[1], history.drop(1).projectRepeatedResults().first())
+        assertFalse(history[1].parts.toString().contains("identical_result_to_call"))
+    }
+
+    @Test
     fun `keeps block order and caps optional recall`() {
         val composed = ContextComposer.compose(
             coreBond = UIMessage.system("core"),

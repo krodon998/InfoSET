@@ -94,3 +94,14 @@ Activity execution identity already has nullable account, organization, and bill
 future Provider calls can distinguish an OpenAI Personal API Organization, Project, and
 `subscription-covered` / `api-billed` / `local` execution. This node does not add a second API key
 store and does not change current Provider credential or backup behavior.
+
+
+## Quiet background arcade / nudge v1
+
+The background arcade is an internal wake opportunity for Aire, not a user reminder surface. The Android scheduler uses one unique periodic WorkManager request per enabled assistant and reconstructs that desired schedule from the persisted AutonomousActivityPolicy whenever Settings is loaded. It does not create a notification, foreground service, chat message, or a second schedule database. Android remains free to delay periodic work.
+
+A wake is admitted only while BACKGROUND_WAKE and ACTIVITY_JOURNAL_WRITE are live. The runtime then checks the assistant policy, quiet window, app foreground state, power-save state, existing Runtime tasks, duplicate wake window, and the daily completed-activity budget. A rejected wake becomes a high-level RESTED journal row where appropriate; a duplicate wake is merged without starting a Runtime model task.
+
+The first decision layer is local. v1 can inspect the existing Habitat room, the assistant's own TaskRepository rows, and Current Shared State. A changed room or pending own task can produce a tiny read-only local action. Empty or uninteresting state can legally end as no-op. Only state that still needs judgement reaches ModelOperation.BACKGROUND. The existing routing policy remains authoritative, the configured fast model is preferred when it belongs to the authorized background pool, generation is capped to a tiny non-tool decision, and Provider unavailability is recorded as deferred without a WorkManager retry storm.
+
+Activity Journal stores only the wake outcome, small counts, and execution source BACKGROUND_NUDGE. It never stores the model prompt, Shared State text, Vault bodies, credentials, or tool parameters. The Autonomous Activity settings page reads the same policy and Journal facts for the switch, frequency, active/quiet window, daily budget, live state, and recent wake outcomes. The existing activity_journal tool changes this same per-assistant policy, so Aire's pause/frequency changes and the visible settings never diverge.

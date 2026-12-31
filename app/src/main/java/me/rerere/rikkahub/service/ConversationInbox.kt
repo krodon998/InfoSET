@@ -3,8 +3,8 @@ package me.rerere.rikkahub.service
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.UIMessageAnnotation
+import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.isEmptyInputMessage
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.localFileUrls
@@ -22,6 +22,7 @@ data class QueuedMessage(
     val annotations: List<UIMessageAnnotation> = emptyList(),
     val answer: Boolean = true,
     val isEditing: Boolean = false,
+    val immediate: Boolean = false,
     // Optional in-memory observer; null result means the queued message was withdrawn.
     val reply: CompletableDeferred<String?>? = null,
 ) : InboxItem
@@ -75,6 +76,29 @@ class MessageQueuePausedException : IllegalStateException()
 class ConversationInbox {
     private val mutableState = MutableStateFlow(InboxState())
     val state = mutableState.asStateFlow()
+    // A recovered item or an unselected item in a paused queue needs an explicit send.
+    private val manual = mutableSetOf<Uuid>()
+
+    /** 回收的消息只作草稿，不重放请求、打断或语音回调。 */
+    @Synchronized
+    internal fun restore(messages: List<QueuedMessage>, afterInterrupt: Boolean = false) {
+        val current = state.value
+        val seen = current.messages.mapTo(mutableSetOf()) { it.id }
+        val added = messages.filter { seen.add(it.id) }.map {
+            it.copy(immediate = false, isEditing = false, reply = null)
+        }
+        if (added.isEmpty()) return
+        manual.addAll(added.map { it.id })
+        // 插话可能赶在旧输入写入历史之前。回收旧输入时保留已经确认的插话顺序，
+        // 最后一条插话出队后由 takeNext 停在草稿上。重启或主动暂停时仍需手动发送。
+        val at = if (afterInterrupt && !current.paused) {
+            current.items.takeWhile { it is QueuedMessage && it.immediate && it.id !in manual }.size
+        } else 0
+        mutableState.value = current.copy(
+            items = current.items.take(at) + added + current.items.drop(at),
+            paused = at == 0,
+        )
+    }
 
     @Synchronized
     fun enqueue(
@@ -82,19 +106,58 @@ class ConversationInbox {
         annotations: List<UIMessageAnnotation> = emptyList(),
         answer: Boolean = true,
         reply: CompletableDeferred<String?>? = null,
+        first: Boolean = false,
     ) {
-        if (parts.isEmptyInputMessage()) {
+        if (parts.isEmptyInputMessage() && parts.none { it is UIMessagePart.Notice }) {
             reply?.complete(null)
             return
         }
-        mutableState.value = state.value.copy(
-            items = state.value.items + QueuedMessage(
-                parts = parts.toList(),
-                annotations = annotations.toList(),
-                answer = answer,
-                reply = reply,
-            ),
-        )
+        val item =
+            QueuedMessage(immediate = first, parts = parts.toList(), annotations = annotations.toList(), answer = answer, reply = reply)
+        enqueue(item)
+    }
+
+    @Synchronized
+    internal fun enqueue(item: QueuedMessage) {
+        val items = state.value.items
+        if (items.any { it.id == item.id }) return
+        mutableState.value = state.value.copy(items = if (item.immediate) {
+            val at = items.indexOfLast { it is QueuedMessage && it.immediate } + 1
+            items.take(at) + item + items.drop(at)
+        } else items + item)
+    }
+
+    /** An explicit new send may pass drafts held by a failed turn or process recovery.
+     * It never releases those drafts and never interrupts an active generation. */
+    @Synchronized
+    internal fun submit(item: QueuedMessage) {
+        if (state.value.paused && state.value.messages.isEmpty()) resume()
+        if (state.value.paused) {
+            enqueue(item)
+            promote(item.id)
+            resume()
+        } else {
+            enqueue(if (manual.isNotEmpty()) item.copy(immediate = true) else item)
+        }
+    }
+
+    @Synchronized
+    fun promote(id: Uuid): Boolean {
+        val current = state.value
+        val item = current.messages.firstOrNull { it.id == id && !it.isEditing } ?: return false
+        if (item.immediate && !current.paused) return false
+        if (current.paused) {
+            // A row arrow is consent for this one request, even if the earlier user turn
+            // failed or an interrupt had already been waiting at the front.
+            current.messages.mapTo(manual) { it.id }
+        }
+        manual.remove(id)
+        val rest = current.items.filterNot { it.id == id }.map {
+            if (current.paused && it is QueuedMessage && it.immediate) it.copy(immediate = false) else it
+        }
+        val at = rest.indexOfLast { it is QueuedMessage && it.immediate } + 1
+        mutableState.value = current.copy(items = rest.take(at) + item.copy(immediate = true) + rest.drop(at))
+        return true
     }
 
     /** 放入一条通知；同一来源已有没发出的通知时原地替换 */
@@ -129,7 +192,12 @@ class ConversationInbox {
         if (current.paused) return null
         val head = current.messages.firstOrNull()
         if (head != null && !head.isEditing) {
-            mutableState.value = current.copy(items = current.items.filterNot { it.id == head.id })
+            if (head.id in manual) return null
+            val items = current.items.filterNot { it.id == head.id }
+            mutableState.value = current.copy(
+                items = items,
+                paused = items.filterIsInstance<QueuedMessage>().firstOrNull()?.id in manual,
+            )
             return InboxTurn.Message(head)
         }
         return InboxTurn.Notices.takeIf { current.notices.isNotEmpty() }
@@ -149,6 +217,7 @@ class ConversationInbox {
     fun remove(id: Uuid): InboxItem? {
         val removed = state.value.items.find { it.id == id } ?: return null
         mutableState.value = state.value.copy(items = state.value.items.filterNot { it.id == id })
+        manual.remove(id)
         (removed as? QueuedMessage)?.reply?.complete(null)
         return removed
     }
@@ -192,7 +261,8 @@ class ConversationInbox {
     }
 
     @Synchronized
-    fun resume() {
-        mutableState.value = state.value.copy(paused = false)
+    fun resume(confirmed: Boolean = false) {
+        if (confirmed) manual.clear()
+        mutableState.value = state.value.copy(paused = state.value.messages.firstOrNull()?.id in manual)
     }
 }

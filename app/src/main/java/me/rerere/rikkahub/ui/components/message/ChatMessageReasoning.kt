@@ -70,8 +70,8 @@ private class ReasoningState(
     var expandState by mutableStateOf(ReasoningCardState.Collapsed)
     var duration by mutableStateOf(initialDuration)
 
-    fun onExpandedChange(nextExpanded: Boolean, loading: Boolean) {
-        expandState = if (loading) {
+    fun onExpandedChange(nextExpanded: Boolean, previewWhenCollapsed: Boolean) {
+        expandState = if (previewWhenCollapsed) {
             if (nextExpanded) ReasoningCardState.Expanded else ReasoningCardState.Preview
         } else {
             if (nextExpanded) ReasoningCardState.Expanded else ReasoningCardState.Collapsed
@@ -80,20 +80,20 @@ private class ReasoningState(
 }
 
 @Composable
-private fun rememberReasoningState(reasoning: UIMessagePart.Reasoning): Pair<ReasoningState, Boolean> {
+private fun rememberReasoningState(reasoning: UIMessagePart.Reasoning, live: Boolean): Pair<ReasoningState, Boolean> {
     val settings = LocalSettings.current
-    val loading = reasoning.finishedAt == null
+    val loading = live && reasoning.finishedAt == null
     val scrollState = rememberScrollState()
 
-    val state = remember(reasoning.createdAt) {
+    val state = remember(reasoning.createdAt, settings.displaySetting.showThinkingContent) {
         ReasoningState(
             scrollState = scrollState,
             initialDuration = reasoning.finishedAt?.let { it - reasoning.createdAt }
-                ?: (Clock.System.now() - reasoning.createdAt)
+                ?: if (loading) Clock.System.now() - reasoning.createdAt else Duration.ZERO
         )
     }
 
-    LaunchedEffect(reasoning.reasoning, loading) {
+    LaunchedEffect(state, reasoning.reasoning, loading) {
         if (loading) {
             if (!state.expandState.expanded && settings.displaySetting.showThinkingContent)
                 state.expandState = ReasoningCardState.Preview
@@ -108,7 +108,7 @@ private fun rememberReasoningState(reasoning: UIMessagePart.Reasoning): Pair<Rea
         }
     }
 
-    LaunchedEffect(loading) {
+    LaunchedEffect(state, loading) {
         if (loading) {
             while (isActive) {
                 state.duration = (reasoning.finishedAt ?: Clock.System.now()) - reasoning.createdAt
@@ -197,17 +197,21 @@ fun ChainOfThoughtScope.ChatMessageReasoningStep(
     assistant: Assistant?,
     fadeHeight: Float = 64f,
     collapsedAdaptiveWidth: Boolean = false,
+    live: Boolean = true,
+    compactReceipt: Boolean = false,
 ) {
-    val (state, loading) = rememberReasoningState(reasoning)
+    val (state, loading) = rememberReasoningState(reasoning, live)
     val thinkingTitle = reasoning.reasoning.extractThinkingTitle()
-    val showThinkingTitle = loading && thinkingTitle != null
+    val showPreview = LocalSettings.current.displaySetting.showThinkingContent
+    val showThinkingTitle = loading && showPreview && thinkingTitle != null
     val chatFontFamily = LocalTextStyle.current.fontFamily
 
     ControlledChainOfThoughtStep(
         expanded = state.expandState == ReasoningCardState.Expanded,
-        onExpandedChange = { state.onExpandedChange(it, loading) },
+        onExpandedChange = { state.onExpandedChange(it, loading && showPreview) },
         icon = {
-            Icon(
+            if (compactReceipt) OpenActionGlyph(ThinkingStep.ReasoningStep(reasoning), live)
+            else Icon(
                 imageVector = HugeIcons.Idea01,
                 contentDescription = null,
                 modifier = Modifier.size(16.dp),
@@ -219,11 +223,12 @@ fun ChainOfThoughtScope.ChatMessageReasoningStep(
                 ReasoningTitle(title = thinkingTitle!!)
             } else {
                 Text(
-                    text = stringResource(
+                    text = if (!live && reasoning.finishedAt == null) stringResource(R.string.deep_thinking)
+                    else stringResource(
                         R.string.deep_thinking_seconds,
                         state.duration.toDouble(DurationUnit.SECONDS).toFloat()
                     ),
-                    style = MaterialTheme.typography.titleSmall.copy(fontFamily = chatFontFamily),
+                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = chatFontFamily),
                     color = MaterialTheme.colorScheme.secondary,
                     modifier = Modifier.shimmer(isLoading = loading),
                 )
@@ -268,7 +273,7 @@ private fun ReasoningTitle(title: String) {
     ) {
         Text(
             text = it,
-            style = MaterialTheme.typography.titleSmall.copy(fontFamily = chatFontFamily),
+            style = MaterialTheme.typography.labelMedium.copy(fontFamily = chatFontFamily),
             color = MaterialTheme.colorScheme.secondary,
             modifier = Modifier
                 .padding(horizontal = 4.dp)

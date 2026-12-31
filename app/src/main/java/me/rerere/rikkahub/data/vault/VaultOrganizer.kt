@@ -1,5 +1,9 @@
 package me.rerere.rikkahub.data.vault
 
+import me.rerere.rikkahub.data.ai.prompts.privateOrganization
+
+import me.rerere.rikkahub.data.ai.prompts.TaskPrompt
+
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.*
@@ -10,10 +14,14 @@ internal interface VaultMetadataGrant {
     val expiresAt: Long
     suspend fun inspect(): JsonObject
     suspend fun revise(version: String, patch: JsonObject)
+    suspend fun rollback(version: String) {
+        throw UnsupportedOperationException("Vault metadata rollback is unavailable")
+    }
 }
 
 internal enum class VaultMetadataChange(val fields: Set<String>) {
-    TITLE(setOf("title")), CATEGORY(setOf("category")), BOTH(setOf("title", "category")), CLEAR_TITLE(emptySet())
+    TITLE(setOf("title")), CATEGORY(setOf("category")), BOTH(setOf("title", "category")),
+    CLEAR_TITLE(emptySet()), ROLLBACK(emptySet())
 }
 
 internal class VaultOrganization(val lease: VaultActorLease, val grant: VaultMetadataGrant)
@@ -37,6 +45,13 @@ internal object VaultOrganizer {
             val grant = checkNotNull(session).grant
             val snapshot = grant.inspect()
             val version = snapshot.getValue("version").jsonPrimitive.content
+            if (change == VaultMetadataChange.ROLLBACK) {
+                check(allowed())
+                grant.rollback(version)
+                check(allowed())
+                success = true
+                return "已整理"
+            }
             val patch = if (change == VaultMetadataChange.CLEAR_TITLE) {
                 buildJsonObject { put("clear_title", true) }
             } else {
@@ -51,8 +66,8 @@ internal object VaultOrganizer {
                     }
                 }
                 check(allowed())
-                val output = brain.run("你是 Aire。参考获准的信息整理自己的一条私密记录。只返回 JSON 对象，" +
-                    "字段为 " + change.fields.joinToString() + "。title 是简短标题，category 是简短分类；保留原语言。", input.toString())
+                val output = brain.run(brain.instruction(TaskPrompt.PRIVATE_ORGANIZE,
+                    privateOrganization).replace("{{fields}}", change.fields.joinToString()), input.toString())
                 val fields = Json.parseToJsonElement(output).jsonObject
                 require(fields.keys == change.fields)
                 for ((key, element) in fields) {

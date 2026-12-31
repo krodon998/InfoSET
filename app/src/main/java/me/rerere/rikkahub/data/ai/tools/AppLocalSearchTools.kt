@@ -25,7 +25,8 @@ fun buildAppLocalSearchTools(
             Search exactly one InfoSET App at a time. Chat searches only the current actor's chat
             content. Settings and the App drawer return navigation entries only, never business
             content from another App. Use capabilities to list allowed App scopes and state to read
-            this actor's persisted search navigation state.
+            this actor's persisted search navigation state. These scopes describe searchable apps only.
+            For requests about available actions, use the callable tools supplied with this request.
         """.trimIndent().replace("\n", " "),
         parameters = {
             InputSchema.Obj(
@@ -48,6 +49,7 @@ fun buildAppLocalSearchTools(
             val output = when (input.requiredString("action")) {
                 "capabilities" -> buildJsonObject {
                     put("status", "listed")
+                    put("scope_kind", "searchable_apps")
                     put("scopes", buildJsonArray {
                         runtime.capabilities().forEach { capability ->
                             add(buildJsonObject {

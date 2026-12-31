@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.data.ai.transformers
 
 import kotlinx.datetime.LocalDateTime
+import java.time.ZoneId
+import kotlin.time.Instant
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
@@ -19,6 +21,44 @@ class TimeReminderTransformerTest {
 
     private fun getMessageText(msg: UIMessage): String =
         msg.parts.filterIsInstance<UIMessagePart.Text>().joinToString("") { it.text }
+
+    @Test
+    fun `runtime clock advances across midnight despite old reminders and short message gaps`() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val messages = listOf(
+            userMessage("First", LocalDateTime(2026, 12, 23, 23, 54, 0)),
+            userMessage("Second", LocalDateTime(2026, 12, 24, 0, 20, 0)),
+            userMessage("Third", LocalDateTime(2026, 12, 24, 1, 31, 0)),
+            userMessage("Fourth", LocalDateTime(2026, 12, 24, 1, 42, 0)),
+        )
+        val now = Instant.parse("2026-12-23T17:51:39Z")
+        val injected = runtimeTimeReminder(messages, 60, now, zone)
+        assertTrue(injected.contains("2026-12-24 01:51 +08:00 [Asia/Shanghai]"))
+        assertFalse(injected.contains("23:54"))
+        assertFalse(injected.contains("elapsed since"))
+        assertTrue(runtimeTimeReminder(messages, 5, now, zone).contains("9 min"))
+        assertEquals(injected, runtimeTimeReminder(messages, 60, Instant.parse("2026-12-23T17:51:59Z"), zone))
+        assertTrue(runtimeTimeReminder(messages, 60, Instant.parse("2026-12-23T17:52:00Z"), zone).contains("01:52"))
+    }
+
+    @Test
+    fun `runtime time works without history and tracks timezone changes`() {
+        val now = Instant.parse("2026-12-23T17:51:00Z")
+        assertTrue(runtimeTimeReminder(emptyList(), 60, now, ZoneId.of("UTC")).contains("2026-12-23 17:51 Z [UTC]"))
+        assertTrue(runtimeTimeReminder(emptyList(), 60, now, ZoneId.of("Asia/Shanghai")).contains("2026-12-24 01:51 +08:00"))
+    }
+
+    @Test
+    fun `legacy wall time cannot override fresh clock after timezone change`() {
+        val old = userMessage("Previous", LocalDateTime(2026, 12, 24, 1, 42, 0))
+        val now = Instant.parse("2026-12-23T17:51:00Z")
+        val utc = runtimeTimeReminder(listOf(old), 5, now, ZoneId.of("UTC"))
+        assertTrue(utc.contains("2026-12-23 17:51 Z [UTC]"))
+        assertFalse(utc.contains("elapsed since"))
+        val local = runtimeTimeReminder(listOf(old), 5, now, ZoneId.of("Asia/Shanghai"))
+        assertTrue(local.contains("local-clock estimate"))
+        assertTrue(local.contains("9 min"))
+    }
 
     @Test
     fun `single message should inject current time before first user message`() {
@@ -135,5 +175,31 @@ class TimeReminderTransformerTest {
     fun `empty messages should return empty`() {
         val result = applyTimeReminder(emptyList())
         assertEquals(0, result.size)
+    }
+
+    @Test fun stableRecordedTimeNeverChangesWhenUserMessageBecomesHistory() {
+        val first = userMessage("First", LocalDateTime(2026, 12, 23, 23, 54, 0))
+        val second = userMessage("Second", LocalDateTime(2026, 12, 24, 1, 42, 0))
+        val projected = listOf(first).withStableSentTimes().single()
+        val next = listOf(first, UIMessage.assistant("reply"), second).withStableSentTimes()
+        assertEquals(projected, next.first())
+        assertEquals(first.parts, projected.parts.drop(1))
+        assertTrue(projected.toText().contains("2026-12-23T23:54"))
+        assertTrue(projected.toText().contains("original timezone not recorded"))
+        assertTrue(next.last().toText().contains("not current device time"))
+        assertEquals(listOf(first.copy(isSynthetic = true)), listOf(first.copy(isSynthetic = true)).withStableSentTimes())
+    }
+
+    @Test fun actualOnDemandClockReadsEachInvocationAcrossMidnightAndLongApproval() = kotlinx.coroutines.runBlocking {
+        var now = java.time.ZonedDateTime.parse("2026-12-23T23:54:00+08:00[Asia/Shanghai]")
+        val tool = me.rerere.rikkahub.data.ai.tools.local.buildTimeInfoTool { now }
+        suspend fun read() = tool.execute(kotlinx.serialization.json.JsonObject(emptyMap()))
+            .filterIsInstance<UIMessagePart.Text>().single().text
+        assertTrue(read().contains("2026-12-23T23:54"))
+        now = now.plusHours(2)
+        val after = read()
+        assertTrue(after.contains("2026-12-24T01:54"))
+        assertTrue(after.contains("Asia/Shanghai"))
+        assertFalse(after.contains("2026-12-23T23:54"))
     }
 }

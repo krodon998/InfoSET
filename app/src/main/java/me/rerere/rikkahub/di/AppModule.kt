@@ -9,7 +9,10 @@ import me.rerere.rikkahub.data.ai.ChatRequestFactory
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
 import me.rerere.rikkahub.data.ai.tools.local.LocalTools
 import me.rerere.rikkahub.data.event.AppEventBus
+import me.rerere.rikkahub.data.opening.OpeningMapCatalog
+import me.rerere.rikkahub.data.opening.OpeningSceneResolver
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
+import me.rerere.rikkahub.service.AppDiagnosticCenter
 import me.rerere.rikkahub.service.BackgroundShellManager
 import me.rerere.rikkahub.service.ChatFloatingTracker
 import me.rerere.rikkahub.service.ChatNotificationManager
@@ -24,13 +27,24 @@ import me.rerere.rikkahub.utils.SoundEffectPlayer
 import me.rerere.rikkahub.utils.UpdateChecker
 import me.rerere.rikkahub.web.WebServerManager
 import me.rerere.tts.provider.TTSManager
+import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.module
 
 val appModule = module {
     single<Json> { JsonInstant }
+    single {
+        androidContext().assets.open(
+            "converter/maps.json"
+        ).bufferedReader().use { OpeningMapCatalog.read(it.readText()) }
+    }
+    single { OpeningSceneResolver(catalog = get(), ai = getOrNull(), weather = getOrNull()) }
 
     single {
         AppEventBus()
+    }
+
+    single {
+        AppDiagnosticCenter()
     }
 
     single {
@@ -38,7 +52,7 @@ val appModule = module {
     }
 
     single {
-        LocalTools(get(), get(), get(), get(), get(), get(), get())
+        LocalTools(get(), get(), get(), get(), get(), get(), get(), get(), get())
     }
 
     single {
@@ -103,19 +117,44 @@ val appModule = module {
             appScope = get(),
             tracker = get(),
             phoneUseManager = get(),
+            settingsStore = get(),
             lazyChatService = lazy { get() },
         )
     }
 
     single {
         ChatToolFactory(
+            memoryScheduler = lazy { get() },
+            vaultProviders = get(),
+            vaultAvailability = get(),
+            chatGptMigrator = get(),
+            filesManager = get(),
+            sourceHttpClient = get(),
+            backupManager = get(),
+            database = get(),
+            lazyChatService = lazy { get() },
+            runtimeModels = get(),
+            memoryMeter = get(),
+            github = get(),
             daddyHome = get(),
             context = get(),
             memoryRepository = get(),
             atomicMemoryRepository = get(),
+            memoryGalaxyRepository = get(),
+            memoryGalaxyService = get(),
+            universeAnalysisRunner = get(),
+            galaxyTransfers = get(),
+            atomMerges = get(),
+            atomSnapshots = get(),
+            mailboxDraftService = get(),
             sharedStateRepository = get(),
             dynamicPostRepository = get(),
+            favoriteRepository = get(),
+            habitatRoomRepository = get(),
             objectReferenceRepository = get(),
+            sourceMigrationRepository = get(),
+            readingRepository = get(),
+            lifeRandom = get(),
             crossAppOperationRepository = get(),
             navigationOriginRepository = get(),
             recoverySchedulerRepository = get(),
@@ -126,6 +165,7 @@ val appModule = module {
             skillManager = get(),
             workspaceRepository = get(),
             backgroundShellManager = get(),
+            settingsStore = get(),
         )
     }
 
@@ -144,9 +184,17 @@ val appModule = module {
             chatToolFactory = get(),
             memoryRepository = get(),
             atomicMemoryRepository = get(),
+            memoryGalaxyRepository = get(),
+            conversationRepository = get(),
             sharedStateRepository = get(),
+            runtimeModelExecutor = get(),
+            settingsStore = get(),
             templateTransformer = get(),
             workspaceRepository = get(),
+            dynamicPostRepository = get(),
+            memoryMeter = get(),
+            objectReferences = get(),
+            readingRepository = get(),
         )
     }
 
@@ -165,6 +213,11 @@ val appModule = module {
             filesManager = get(),
             folderRepository = get(),
             backgroundShellManager = get(),
+            runtimeModelExecutor = get(),
+            diagnosticCenter = get(),
+            atomicMemoryRepository = get(),
+            cacheUsageRecorder = get(),
+            cacheHttpClient = get(),
         )
     }
 

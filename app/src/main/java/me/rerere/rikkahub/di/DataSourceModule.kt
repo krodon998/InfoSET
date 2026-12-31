@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.di
 
+import me.rerere.rikkahub.data.sync.withMigrationGuard
 import android.content.Context
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -8,7 +9,10 @@ import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.http.HttpHeaders
 import io.pebbletemplates.pebble.PebbleEngine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.serialization.json.Json
+import me.rerere.ai.core.VaultToolRequest
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.common.http.AcceptLanguageBuilder
 import me.rerere.mediagen.provider.MediaGenerationManager
@@ -19,8 +23,7 @@ import me.rerere.rikkahub.data.ai.AIRequestInterceptor
 import me.rerere.rikkahub.data.ai.ConversationMetaGenerator
 import me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler
 import me.rerere.rikkahub.data.ai.MemoryConsolidator
-import me.rerere.ai.core.VaultToolRequest
-import me.rerere.rikkahub.data.ai.credentialHeaders
+import me.rerere.ai.provider.providers.openai.isDirectOfficialOpenAITextEndpoint
 import me.rerere.rikkahub.data.ai.RequestLoggingInterceptor
 import me.rerere.rikkahub.data.ai.TranslationHandler
 import me.rerere.rikkahub.data.ai.UsageRecorder
@@ -28,6 +31,7 @@ import me.rerere.rikkahub.data.ai.account.GitHubAccountManager
 import me.rerere.rikkahub.data.ai.account.GitHubCredentialVault
 import me.rerere.rikkahub.data.ai.account.ProviderAccountManager
 import me.rerere.rikkahub.data.ai.account.ProviderCredentialVault
+import me.rerere.rikkahub.data.ai.credentialHeaders
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.transformers.AssistantTemplateLoader
 import me.rerere.rikkahub.data.ai.transformers.TemplateTransformer
@@ -36,17 +40,25 @@ import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.AppDatabaseFactory
 import me.rerere.rikkahub.data.db.fts.MessageFtsManager
 import me.rerere.rikkahub.data.remote.ModelsDevUpdater
-import me.rerere.rikkahub.data.repository.DaddyHomeRepository
-import me.rerere.rikkahub.data.repository.GitHubHomeGateway
 import me.rerere.rikkahub.data.remote.RemoteFileStore
 import me.rerere.rikkahub.data.remote.RikkaHubAPI
 import me.rerere.rikkahub.data.remote.SettingsProxyAuthenticator
 import me.rerere.rikkahub.data.remote.SettingsProxySelector
 import me.rerere.rikkahub.data.remote.SettingsSocks5Authenticator
 import me.rerere.rikkahub.data.remote.SponsorAPI
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
+import me.rerere.rikkahub.data.repository.GitHubHomeGateway
+import me.rerere.rikkahub.data.runtime.ModelRoutingEngine
+import me.rerere.rikkahub.data.runtime.ProviderAvailabilityRepository
+import me.rerere.rikkahub.data.runtime.ProviderRuntimeQuotaRepository
+import me.rerere.rikkahub.data.runtime.RuntimeExecutionStore
+import me.rerere.rikkahub.data.runtime.RuntimeFactStore
+import me.rerere.rikkahub.data.runtime.RuntimeModelExecutor
+import me.rerere.rikkahub.data.runtime.RuntimeReconcileCoordinator
 import me.rerere.rikkahub.data.sync.BackupManager
 import me.rerere.rikkahub.data.sync.S3Sync
 import me.rerere.rikkahub.data.sync.webdav.WebDavSync
+import me.rerere.rikkahub.service.AireNudgeRuntime
 import me.rerere.rikkahub.service.memoryDreamKeepAlive
 import me.rerere.search.SearchService
 import okhttp3.MediaType.Companion.toMediaType
@@ -66,7 +78,23 @@ val dataSourceModule = module {
 
     single {
         val context: Context = get()
-        AppDatabaseFactory.create(context)
+        val settings = get<SettingsStore>()
+        // Room opens lazily on its query executor. A first write must not outrun the settings observer.
+        val db = AppDatabaseFactory.create(context, inboxRecipient = {
+            val loaded = settings.settingsFlow.value.takeUnless { it.init }
+                ?: kotlinx.coroutines.runBlocking { settings.awaitLoaded() }
+            loaded.assistants.firstOrNull { it.id == loaded.assistantId }?.id?.toString().orEmpty()
+        })
+        get<AppScope>().launch {
+            settings.awaitLoaded()
+            settings.settingsFlow.map { current ->
+                current.assistants.firstOrNull { it.id == current.assistantId }?.id?.toString().orEmpty()
+            }.distinctUntilChanged().collect { actor ->
+                me.rerere.rikkahub.data.ai.tools.HomeToolAccess.initialize(context, actor)
+                db.sharedStateDao().setEventRule(me.rerere.rikkahub.data.db.entity.AireEventRule("", "bound", actor))
+            }
+        }
+        db
     }
 
     single {
@@ -99,6 +127,10 @@ val dataSourceModule = module {
 
     single {
         get<AppDatabase>().memoryAtomDao()
+    }
+
+    single {
+        get<AppDatabase>().memoryGalaxyDao()
     }
 
     single {
@@ -173,10 +205,20 @@ val dataSourceModule = module {
         get<AppDatabase>().recoveryScheduleDao()
     }
 
+    single {
+        get<AppDatabase>().habitatRoomDao()
+    }
+
     single { DaddyHomeRepository(dao = get()) }
 
+    single { RuntimeFactStore(database = get(), usageDao = get()) }
+
     single {
-        UsageRecorder(dao = get(), scope = get<AppScope>())
+        UsageRecorder(
+            dao = get(),
+            scope = get<AppScope>(),
+            runtimeFacts = get<me.rerere.rikkahub.data.runtime.RuntimeFactStore>()
+        )
     }
 
     single {
@@ -190,14 +232,29 @@ val dataSourceModule = module {
             filesManager = get(),
             githubAccountManager = get(),
             daddyHomeRepository = get(),
+            diagnosticCenter = get(),
         )
     }
 
     single {
+        me.rerere.rikkahub.data.repository.DreamMaintenance(get(), get(), get(), get(), get(), get(), get(), get<Context>().applicationContext)
+    }
+
+    single {
+        val syncContext = get<Context>().applicationContext
         MemoryConsolidator(
-            providerManager = get(),
-            usageRecorder = get(),
+            ledgerCacheDir = java.io.File(syncContext.noBackupFilesDir, "memory-ledger-cursors"),
+            ledgerProofContext = syncContext,
+            onMemoryChanged = { id -> me.rerere.rikkahub.service.enqueueDreamSync(syncContext, id) },
+            maintenance = get(),
+            runtimeModelExecutor = get(),
             memoryRepository = get(),
+            atomicMemoryRepository = get(),
+            memoryGalaxyRepository = get(),
+            memoryGalaxyService = get(),
+            universeAnalysisRunner = get(),
+            eventRunner = get(),
+            database = get(),
             conversationRepo = get(),
             consolidationDao = get(),
             settingsStore = get(),
@@ -210,15 +267,16 @@ val dataSourceModule = module {
             worker = get<MemoryConsolidator>(),
             keepAlive = memoryDreamKeepAlive(get<Context>()),
             isAppVisible = { ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) },
+            diagnosticCenter = get(),
         )
     }
 
     single {
-        TranslationHandler(providerManager = get(), usageRecorder = get())
+        TranslationHandler(runtimeModelExecutor = get())
     }
 
     single {
-        ConversationMetaGenerator(context = get(), providerManager = get(), usageRecorder = get())
+        ConversationMetaGenerator(runtimeModelExecutor = get())
     }
 
     single<OkHttpClient> {
@@ -239,7 +297,7 @@ val dataSourceModule = module {
             level = HttpLoggingInterceptor.Level.HEADERS
         }
         lateinit var client: OkHttpClient
-        client = OkHttpClient.Builder()
+        client = OkHttpClient.Builder().withMigrationGuard()
             .proxySelector(SettingsProxySelector(settingsStore))
             .proxyAuthenticator(SettingsProxyAuthenticator(settingsStore))
             .connectTimeout(20, TimeUnit.SECONDS)
@@ -292,8 +350,12 @@ val dataSourceModule = module {
             .addNetworkInterceptor(RequestLoggingInterceptor())
             .addInterceptor(AIRequestInterceptor())
             .addInterceptor { chain ->
-                if (chain.request().tag(VaultToolRequest::class.java) != null) chain.proceed(chain.request())
-                else httpLogger.intercept(chain)
+                if (chain.request().tag(VaultToolRequest::class.java) != null ||
+                    chain.request().url.isDirectOfficialOpenAITextEndpoint()) {
+                    chain.proceed(chain.request())
+                } else {
+                    httpLogger.intercept(chain)
+                }
             }
             .build()
         client.also { SearchService.init(it, get()) }
@@ -318,6 +380,56 @@ val dataSourceModule = module {
 
     single { ProviderCredentialVault.create(get()) }
     single { GitHubCredentialVault.create(get()) }
+
+    single { RuntimeExecutionStore.create(get()) }
+    single { ProviderAvailabilityRepository(accounts = get()) }
+    single { ProviderRuntimeQuotaRepository(providerManager = get()) }
+    single {
+        ModelRoutingEngine(
+            settingsStore = get(),
+            availability = get(),
+            quota = get(),
+            usageDao = get(),
+            runtimeStore = get(),
+            runtimeFacts = get(),
+            daddyHome = get(),
+        )
+    }
+    single {
+        RuntimeReconcileCoordinator(
+            scope = get(),
+            settingsStore = get(),
+            accounts = get(),
+            mcpManager = get(),
+            daddyHome = get(),
+            engine = get(),
+        )
+    }
+    single { me.rerere.rikkahub.data.runtime.MemoryMeter(get()) }
+    single {
+        RuntimeModelExecutor(
+            meter = get(),
+            providerManager = get(),
+            usageRecorder = get(),
+            routingEngine = get(),
+            runtimeFacts = get(),
+            settingsStore = get(),
+        )
+    }
+
+    single {
+        AireNudgeRuntime(
+            context = get(),
+            settingsStore = get(),
+            home = get(),
+            habitat = get(),
+            tasks = get(),
+            sharedState = get(),
+            runtimeModels = get(),
+            archive = get(),
+            chat = lazy { get<me.rerere.rikkahub.service.ChatService>() },
+        )
+    }
 
     single {
         GitHubAccountManager(
@@ -356,6 +468,7 @@ val dataSourceModule = module {
         HttpClient(OkHttp) {
             engine {
                 config {
+                    withMigrationGuard()
                     connectTimeout(20, TimeUnit.SECONDS)
                     readTimeout(10, TimeUnit.MINUTES)
                     writeTimeout(120, TimeUnit.SECONDS)

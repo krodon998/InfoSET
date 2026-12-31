@@ -1,0 +1,103 @@
+name: Atlas · Android visual regression
+on:
+  push:
+    branches: [design/atlas-p22-1227]
+permissions:
+  contents: read
+env:
+  INFOSET_CENTRAL_MIRROR: google
+jobs:
+  capture:
+    if: github.repository == 'krodon998/InfoSET'
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(contains(github.event.head_commit.message, '[compare]') && '["baseline","current"]' || '["current"]') }}
+    env:
+      ATLAS_VARIANT: ${{ matrix.variant }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 12
+      - name: Use only the original product sources for the comparison
+        if: matrix.variant == 'baseline'
+        run: |
+          # Pin the build in which the crowded six-folder sky was captured.
+          ui=app/src/androidTest/java/me/rerere/rikkahub/ui/software
+          git restore --source=003baab1d2dda94c1261ebf29a37ade88f71e941 -- app/src/main app/src/test 软件/src/main \
+            "$ui/P14Surfaces.kt" "$ui/MemoryUniverseP14PhenomenaTest.kt"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+      - working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compile and check display, input and data boundaries
+        run: |
+          chmod +x gradlew
+          bash scripts/verify-tool-recovery.sh :app:testGithubDebugUnitTest \
+            --tests '*GalaxyRecordTest' --tests '*SectionLensTest' --tests '*SkyMotionTest' --tests '*GlassMotionTest' \
+            --tests '*StarDepthOpacityTest' --tests '*BubbleMotionTest' --tests '*BubbleVisibilityTest' \
+            --tests '*BookLiftTest' --tests '*TimelineCompassTest' --tests '*UniverseAnalyzerTest' --tests '*ArmillaryMotionTest' \
+            --tests '*PromptBookActivePresetTest' --tests '*GlassLabTest' --tests '*MessageHitActionsTest' \
+            --tests '*ModelEffortSliderTest' --tests '*CompressionRecoveryTest' --tests '*TaskPromptTest' \
+            --tests '*UniverseRendererStateTest' --tests '*UniverseRendererAllocationTest' --tests '*LabelLayoutTest' \
+            --tests '*OverviewVolumeTest' --tests '*OverviewSceneP8Test' --tests '*P8LabelAcceptanceTest' \
+            --tests '*HitIndexTest' --tests '*UniverseSearchTest' --tests '*UniverseSemanticsTest' \
+            --tests '*CacheLimitTest' --tests '*CacheKeepAliveEvidenceTest' --tests '*CacheUsageTest' \
+            --tests '*ChatInputStateTest' --tests '*ToolPresentationTest' --tests '*QuietInteractionHapticsTest' \
+            :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
+      - name: Release compiler memory before starting Android
+        run: ./gradlew --stop
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Use the repository's pinned Mesa path for native UI journeys
+        run: |
+          Xvfb :97 -screen 0 1280x1600x24 -nolisten tcp > "$RUNNER_TEMP/atlas-xvfb.log" 2>&1 &
+          display_pid=$!
+          for attempt in {1..30}; do
+            kill -0 "$display_pid" || { cat "$RUNNER_TEMP/atlas-xvfb.log"; exit 1; }
+            [[ -S /tmp/.X11-unix/X97 ]] && break
+            sleep 1
+          done
+          test -S /tmp/.X11-unix/X97
+          echo "DISPLAY=:97" >> "$GITHUB_ENV"
+          echo "LIBGL_ALWAYS_SOFTWARE=true" >> "$GITHUB_ENV"
+          echo "GALLIUM_DRIVER=llvmpipe" >> "$GITHUB_ENV"
+          echo "LP_NUM_THREADS=2" >> "$GITHUB_ENV"
+      - uses: ReactiveCircus/android-emulator-runner@v2
+        with:
+          emulator-build: 13610412
+          api-level: 35
+          target: default
+          cores: 2
+          ram-size: 4096
+          emulator-options: -no-snapshot -no-window -memory 4096 -skin 720x1560 -gpu host -noaudio -no-boot-anim -camera-back none -camera-front none -feature -Vulkan
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: bash scripts/capture-atlas.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: atlas-${{ matrix.variant }}-${{ github.run_number }}-${{ github.run_attempt }}
+          path: |
+            build/atlas
+            build/software74-preview
+            app/build/test-results/testGithubDebugUnitTest/*.xml
+          retention-days: 14

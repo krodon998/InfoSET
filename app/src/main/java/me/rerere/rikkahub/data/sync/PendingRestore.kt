@@ -92,7 +92,12 @@ internal class PendingRestore(
                 val appContext = requireNotNull(context) {
                     "Selective restore requires an Android context"
                 }
-                DatabaseBackup.createFileSnapshot(appContext, databaseFile, original)
+                if (!original.isFile) {
+                    val temporary = File(original.parentFile, original.name + ".tmp")
+                    check(!temporary.exists() || temporary.delete()) { "Cannot replace incomplete rollback snapshot" }
+                    DatabaseBackup.createFileSnapshot(appContext, databaseFile, temporary)
+                    move(temporary, original)
+                }
                 selectiveOriginal = original
                 SelectiveDatabaseRestore.merge(
                     context = appContext,
@@ -100,6 +105,9 @@ internal class PendingRestore(
                     backupDatabase = selectedDatabase,
                     selectedAppIds = selectedApps,
                 )
+                if (InfoSetBackupApp.ACTIVITY.appId in selectedApps) {
+                    RecoveryScheduleRestoreLedger.mergeFinalOutcomes(appContext, databaseFile, original)
+                }
             }
             val settings = File(pending, "settings.json")
             if (settings.isFile) restoreSettings(settings.readText())

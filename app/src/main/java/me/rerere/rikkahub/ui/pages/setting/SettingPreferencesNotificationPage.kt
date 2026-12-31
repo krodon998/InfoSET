@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.pages.setting
 
 import android.annotation.SuppressLint
+import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -13,7 +14,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
@@ -23,6 +23,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -31,13 +32,17 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import java.time.Instant
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.rikkahub.BuildConfig
+import me.rerere.rikkahub.MAILBOX_NOTIFICATION_CHANNEL_ID
+import me.rerere.rikkahub.MOMENT_COMMENT_NOTIFICATION_CHANNEL_ID
+import me.rerere.rikkahub.MOMENT_POST_NOTIFICATION_CHANNEL_ID
+import me.rerere.rikkahub.MOMENT_REACTION_NOTIFICATION_CHANNEL_ID
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.DisplaySetting
 import me.rerere.rikkahub.ui.components.nav.BackButton
@@ -48,10 +53,12 @@ import me.rerere.rikkahub.ui.components.ui.permission.PermissionManager
 import me.rerere.rikkahub.ui.components.ui.permission.PermissionNotification
 import me.rerere.rikkahub.ui.components.ui.permission.rememberPermissionState
 import me.rerere.rikkahub.ui.components.ui.switchItem
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import me.rerere.rikkahub.utils.toLocalDateTime
 import org.koin.androidx.compose.koinViewModel
+import java.time.Instant
 
 private val UPDATE_PAUSE_DAY_OPTIONS = listOf(7, 14, 21)
 private const val MILLIS_PER_DAY = 24 * 60 * 60 * 1_000L
@@ -73,19 +80,25 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
         displaySetting.updateCheckDisabledUntilEpochMillis <= System.currentTimeMillis()
 
     val permissionState = rememberPermissionState(
-        permissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) setOf(
-            PermissionNotification
-        ) else emptySet(),
+        permissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            setOf(
+                PermissionNotification
+            )
+        } else {
+            emptySet()
+        },
     )
     PermissionManager(permissionState = permissionState)
 
     val context = LocalContext.current
     var canDrawOverlays by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var ignoringBatteryOptimizations by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
+    var notificationChannelRefresh by remember { mutableIntStateOf(0) }
     // 从系统设置页授权回来后刷新
     LifecycleResumeEffect(Unit) {
         canDrawOverlays = Settings.canDrawOverlays(context)
         ignoringBatteryOptimizations = isIgnoringBatteryOptimizations(context)
+        notificationChannelRefresh++
         onPauseOrDispose {}
     }
 
@@ -125,7 +138,11 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
                                 selectedUpdatePauseDays = UPDATE_PAUSE_DAY_OPTIONS.first()
                                 showUpdatePauseDialog = true
                             },
-                            headlineContent = { Text(stringResource(R.string.setting_display_page_show_updates_title)) },
+                            headlineContent = {
+                                Text(
+                                    stringResource(R.string.setting_display_page_show_updates_title)
+                                )
+                            },
                             supportingContent = {
                                 Text(
                                     if (updateChecksEnabled) {
@@ -147,7 +164,62 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
                 }
             }
             item {
-                CardGroup(title = { Text(stringResource(R.string.setting_page_preferences_notification_background_generation)) }) {
+                CardGroup(title = { Text("信箱 · Android 外部通知") }) {
+                    item(
+                        onClick = { openNotificationChannelSettings(context, MAILBOX_NOTIFICATION_CHANNEL_ID) },
+                        headlineContent = { Text("未来信到期") },
+                        supportingContent = {
+                            val refresh = notificationChannelRefresh
+                            Text(
+                                if (refresh >= 0 &&
+                                    isNotificationChannelEnabled(context, MAILBOX_NOTIFICATION_CHANNEL_ID)) {
+                                    "系统允许 · 通知内容保持封存"
+                                } else {
+                                    "系统已关闭"
+                                }
+                            )
+                        },
+                        trailingContent = {
+                            Icon(HugeIcons.ArrowRight01, contentDescription = null)
+                        },
+                    )
+                }
+            }
+            item {
+                CardGroup(title = { Text("此刻 · Android 外部通知") }) {
+                    listOf(
+                        MOMENT_POST_NOTIFICATION_CHANNEL_ID to "新动态",
+                        MOMENT_COMMENT_NOTIFICATION_CHANNEL_ID to "评论与回复",
+                        MOMENT_REACTION_NOTIFICATION_CHANNEL_ID to "Reaction",
+                    ).forEach { (channelId, label) ->
+                        item(
+                            onClick = { openNotificationChannelSettings(context, channelId) },
+                            headlineContent = { Text(label) },
+                            supportingContent = {
+                                val refresh = notificationChannelRefresh
+                                Text(
+                                    if (refresh >= 0 && isNotificationChannelEnabled(context, channelId)) {
+                                        "系统允许"
+                                    } else {
+                                        "系统已关闭"
+                                    }
+                                )
+                            },
+                            trailingContent = {
+                                Icon(HugeIcons.ArrowRight01, contentDescription = null)
+                            },
+                        )
+                    }
+                }
+            }
+            item {
+                CardGroup(
+                    title = {
+                        Text(
+                            stringResource(R.string.setting_page_preferences_notification_background_generation)
+                        )
+                    }
+                ) {
                     switchItem(
                         checked = displaySetting.enableNotificationOnMessageGeneration,
                         onCheckedChange = {
@@ -156,8 +228,16 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
                             }
                             updateDisplaySetting(displaySetting.copy(enableNotificationOnMessageGeneration = it))
                         },
-                        supportingContent = { Text(stringResource(R.string.setting_display_page_notification_message_generated_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_display_page_notification_message_generated)) },
+                        supportingContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_notification_message_generated_desc)
+                            )
+                        },
+                        headlineContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_notification_message_generated)
+                            )
+                        },
                     )
                     if (displaySetting.enableNotificationOnMessageGeneration) {
                         switchItem(
@@ -165,8 +245,16 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
                             onCheckedChange = {
                                 updateDisplaySetting(displaySetting.copy(enableLiveUpdateNotification = it))
                             },
-                            supportingContent = { Text(stringResource(R.string.setting_display_page_live_update_notification_desc)) },
-                            headlineContent = { Text(stringResource(R.string.setting_display_page_live_update_notification)) },
+                            supportingContent = {
+                                Text(
+                                    stringResource(R.string.setting_display_page_live_update_notification_desc)
+                                )
+                            },
+                            headlineContent = {
+                                Text(
+                                    stringResource(R.string.setting_display_page_live_update_notification)
+                                )
+                            },
                         )
                     }
                     switchItem(
@@ -178,13 +266,27 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
                         supportingContent = {
                             Text(stringResource(R.string.setting_page_preferences_notification_floating_window_desc))
                         },
-                        headlineContent = { Text(stringResource(R.string.setting_page_preferences_notification_floating_window)) },
+                        headlineContent = {
+                            Text(
+                                stringResource(R.string.setting_page_preferences_notification_floating_window)
+                            )
+                        },
                     )
                     if (displaySetting.enableFloatingChatWindow && !canDrawOverlays) {
                         item(
                             onClick = ::requestOverlayPermission,
-                            headlineContent = { Text(stringResource(R.string.setting_page_preferences_notification_overlay_permission)) },
-                            supportingContent = { Text(stringResource(R.string.setting_page_preferences_notification_overlay_permission_desc)) },
+                            headlineContent = {
+                                Text(
+                                    stringResource(R.string.setting_page_preferences_notification_overlay_permission)
+                                )
+                            },
+                            supportingContent = {
+                                Text(
+                                    stringResource(
+                                        R.string.setting_page_preferences_notification_overlay_permission_desc
+                                    )
+                                )
+                            },
                             trailingContent = {
                                 Icon(HugeIcons.ArrowRight01, contentDescription = null)
                             },
@@ -192,7 +294,11 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
                     }
                     item(
                         onClick = { openBatteryOptimizationSettings(context, ignoringBatteryOptimizations) },
-                        headlineContent = { Text(stringResource(R.string.setting_page_preferences_notification_battery_optimization)) },
+                        headlineContent = {
+                            Text(
+                                stringResource(R.string.setting_page_preferences_notification_battery_optimization)
+                            )
+                        },
                         supportingContent = {
                             Text(
                                 stringResource(
@@ -214,7 +320,7 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
     }
 
     if (showUpdatePauseDialog) {
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = { showUpdatePauseDialog = false },
             title = { Text(stringResource(R.string.setting_update_reminder_pause_title)) },
             text = {
@@ -255,7 +361,7 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
                         updateDisplaySetting(
                             displaySetting.copy(
                                 updateCheckDisabledUntilEpochMillis =
-                                    System.currentTimeMillis() + selectedUpdatePauseDays * MILLIS_PER_DAY,
+                                System.currentTimeMillis() + selectedUpdatePauseDays * MILLIS_PER_DAY,
                             )
                         )
                         showUpdatePauseDialog = false
@@ -270,6 +376,38 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
                 }
             },
         )
+    }
+}
+
+private fun isNotificationChannelEnabled(context: Context, channelId: String): Boolean {
+    if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
+    val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+    return manager.getNotificationChannel(channelId)?.importance != NotificationManager.IMPORTANCE_NONE
+}
+
+private fun openNotificationChannelSettings(context: Context, channelId: String) {
+    val intents = buildList {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            add(
+                Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
+                }
+            )
+        }
+        add(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        })
+        add(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri()))
+    }
+    for (intent in intents) {
+        try {
+            context.startActivity(intent)
+            return
+        } catch (_: ActivityNotFoundException) {
+            // Try the next supported system page.
+        }
     }
 }
 

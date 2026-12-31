@@ -38,6 +38,15 @@ class NotificationConfig {
 
 object NotificationUtil {
 
+    // SystemUI owns the leading app badge (package icon or status mask, depending on OS).
+    // largeIcon is trailing content artwork, not the app identity; never duplicate the badge there.
+    internal fun appBuilder(
+        context: Context,
+        channelId: String,
+        smallIcon: Int = R.drawable.ic_stat_infoset,
+    ): NotificationCompat.Builder = NotificationCompat.Builder(context, channelId)
+        .setSmallIcon(smallIcon)
+
     /**
      * 检查是否有通知权限
      */
@@ -83,10 +92,9 @@ object NotificationUtil {
         channelId: String,
         config: NotificationConfig
     ): NotificationCompat.Builder {
-        return NotificationCompat.Builder(context, channelId).apply {
+        return appBuilder(context, channelId, config.smallIcon).apply {
             setContentTitle(config.title)
             setContentText(config.content)
-            setSmallIcon(config.smallIcon)
             setAutoCancel(config.autoCancel)
             setOngoing(config.ongoing)
             setOnlyAlertOnce(config.onlyAlertOnce)

@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.ai.mcp
 
+import me.rerere.ai.core.ToolTiming
+import me.rerere.ai.core.timedToolStage
 import android.util.Log
 import io.ktor.client.HttpClient
 import io.ktor.client.request.HttpRequestBuilder
@@ -77,10 +79,21 @@ internal class McpStatusStore {
         status.map { it[configId] ?: McpStatus.Idle }.distinctUntilChanged()
 
     fun update(configId: Uuid, status: McpStatus) {
+        if (status == McpStatus.Connected) _lastDiagnostics.update { it - configId }
         _status.update { current -> current + (configId to status) }
     }
 
+    private val _lastDiagnostics = MutableStateFlow<Map<Uuid, McpDiagnostic>>(emptyMap())
+    val lastDiagnostics = _lastDiagnostics.asStateFlow()
+
+    fun fail(configId: Uuid, receipt: McpDiagnostic, authorize: Boolean = false) {
+        _lastDiagnostics.update { it + (configId to receipt) }
+        Log.w(TAG, receipt.safeText())
+        update(configId, if (authorize) McpStatus.NeedsAuthorization else McpStatus.Error(receipt.summary, receipt.safeText()))
+    }
+
     fun remove(configId: Uuid) {
+        _lastDiagnostics.update { it - configId }
         _status.update { current -> current - configId }
     }
 }
@@ -152,14 +165,16 @@ internal class McpSessionRegistry(
         val sdkClient = session.client
             ?: throw McpClientUnavailableException("MCP client $serverId is not connected")
         val config = session.connectedConfig ?: session.config
-        Log.i(TAG, "Calling tool $toolName on $serverId (${config.commonOptions.name})")
+        Log.i(TAG, "Calling MCP tool on server $serverId")
         return try {
-            sdkClient.callTool(
-                request = CallToolRequest(
-                    params = CallToolRequestParams(name = toolName, arguments = args),
-                ),
-                options = RequestOptions(timeout = 120.seconds),
-            )
+            timedToolStage(ToolTiming.Stage.NETWORK) {
+                sdkClient.callTool(
+                    request = CallToolRequest(
+                        params = CallToolRequestParams(name = toolName, arguments = args),
+                    ),
+                    options = RequestOptions(timeout = 120.seconds),
+                )
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -167,6 +182,39 @@ internal class McpSessionRegistry(
                 statusStore.update(config.id, McpStatus.NeedsAuthorization)
             }
             throw e
+        }
+    }
+
+    /** One pre-approved fixed read from the same live registry/client. No refresh,
+     * fallback account, reconnect dispatch, or post-dispatch retry. */
+    suspend fun callFixedRead(grant: FixedMcpReadGrant, authorized: suspend () -> Boolean): CallToolResult? {
+        val id = runCatching { Uuid.parse(grant.serverId) }.getOrNull() ?: return null
+        val session = sessions[id] ?: throw McpClientUnavailableException("fixed_read_not_connected")
+        return session.lifecycleMutex.withLock {
+            fun exactConfig(): Pair<McpServerConfig, McpTool>? {
+                val cfg = settingsStore.settingsFlow.value.mcpServers.singleOrNull { it.id == id } ?: return null
+                val tool = cfg.commonOptions.tools.singleOrNull { it.name == grant.toolName } ?: return null
+                return (cfg to tool).takeIf { grant.matches(cfg, tool, System.currentTimeMillis()) }
+            }
+            val (desired, selected) = exactConfig() ?: return@withLock null
+            if (sessions[id] !== session || !hasSameConnectionParameters(session.connectedConfig, desired) ||
+                !authorized()) return@withLock null
+            val client = session.client ?: throw McpClientUnavailableException("fixed_read_not_connected")
+            // Revalidate the server's advertised read hint and schema rather than using its old saved description.
+            val advertised = client.listTools().tools.singleOrNull { it.name == grant.toolName }
+                ?: return@withLock null
+            if (advertised.annotations?.readOnlyHint != true || advertised.description != selected.description ||
+                advertised.inputSchema.toSchema() != selected.inputSchema || !authorized()) return@withLock null
+            val (live, _) = exactConfig() ?: return@withLock null
+            if (sessions[id] !== session || session.client !== client ||
+                !hasSameConnectionParameters(session.connectedConfig, live)) return@withLock null
+            timedToolStage(ToolTiming.Stage.NETWORK) {
+                client.callTool(
+                    request = CallToolRequest(params = CallToolRequestParams(
+                        name = grant.toolName, arguments = grant.arguments)),
+                    options = RequestOptions(timeout = 120.seconds),
+                )
+            }
         }
     }
 
@@ -247,19 +295,26 @@ internal class McpSessionRegistry(
             val oldClient = session.client
             session.client = null
             session.connectedConfig = null
-            oldClient?.let { closeClient(it, config.commonOptions.name) }
+            oldClient?.let { closeClient(it) }
 
-            val sdkClient = createSdkClient(config)
-            val transport = createTransport(config)
-            installTransportCallbacks(config, sdkClient, transport)
-
+            var openingClient: Client? = null
+            var phase = McpPhase.PREPARE
+            val trace = McpSetupTrace(config.transportKind)
             try {
+                val sdkClient = createSdkClient(config)
+                openingClient = sdkClient
+                val transport = createTransport(config, trace)
+                installTransportCallbacks(config, sdkClient, transport)
+                phase = McpPhase.INITIALIZE
+                trace.begin()
                 sdkClient.connect(transport)
+                phase = McpPhase.LIST_TOOLS
+                trace.begin()
                 val syncedConfig = syncTools(session, sdkClient, config)
                 if (sessions[config.id] !== session ||
                     !hasSameConnectionParameters(config, syncedConfig)
                 ) {
-                    closeClient(sdkClient, config.commonOptions.name)
+                    closeClient(sdkClient)
                     return@withLock ConnectResult.Stale
                 }
 
@@ -268,21 +323,23 @@ internal class McpSessionRegistry(
                 session.client = sdkClient
                 session.reconnectAttempt = 0
                 statusStore.update(config.id, McpStatus.Connected)
-                Log.i(TAG, "Connected MCP server ${config.id} (${config.commonOptions.name})")
+                Log.i(TAG, "Connected MCP server ${config.id}")
                 ConnectResult.Success
             } catch (e: CancellationException) {
-                closeClient(sdkClient, config.commonOptions.name)
+                openingClient?.let { closeClient(it) }
                 throw e
             } catch (e: Exception) {
-                closeClient(sdkClient, config.commonOptions.name)
-                Log.e(TAG, "Failed to connect MCP server ${config.id}", e)
-                if (oauthCoordinator.needsAuthorization(config, e)) {
-                    statusStore.update(config.id, McpStatus.NeedsAuthorization)
-                    ConnectResult.NeedsAuthorization
-                } else {
-                    statusStore.update(config.id, McpStatus.Error.from(e))
-                    ConnectResult.Failed
+                val receipt = McpDiagnostic.capture(e, phase, config.transportKind, trace.stop(), session.reconnectAttempt)
+                openingClient?.let { closeClient(it) }
+                if (sessions[config.id] !== session || !hasSameConnectionParameters(config, session.config)) {
+                    return@withLock ConnectResult.Stale
                 }
+                val authorize = oauthCoordinator.needsAuthorization(config, e, receipt)
+                if (sessions[config.id] !== session || !hasSameConnectionParameters(config, session.config)) return@withLock ConnectResult.Stale
+                statusStore.fail(config.id, receipt, authorize)
+                if (authorize) ConnectResult.NeedsAuthorization else ConnectResult.Failed
+            } finally {
+                trace.stop()
             }
         }
     }
@@ -312,11 +369,8 @@ internal class McpSessionRegistry(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    if (oauthCoordinator.needsAuthorization(config, e)) {
-                        statusStore.update(config.id, McpStatus.NeedsAuthorization)
-                    } else {
-                        statusStore.update(config.id, McpStatus.Error.from(e))
-                    }
+                    val receipt = McpDiagnostic.capture(e, McpPhase.LIST_TOOLS, config.transportKind)
+                    statusStore.fail(config.id, receipt, oauthCoordinator.needsAuthorization(config, e, receipt))
                 }
             }
         }
@@ -351,11 +405,11 @@ internal class McpSessionRegistry(
         transport: AbstractTransport,
     ) {
         transport.onClose {
-            Log.i(TAG, "Transport closed for ${config.id} (${config.commonOptions.name})")
+            Log.i(TAG, "Transport closed for ${config.id}")
             requestReconnect(config.id, sdkClient)
         }
         transport.onError { error ->
-            Log.e(TAG, "Transport error for ${config.id}: ${error.message}")
+            Log.e(TAG, "Transport error for ${config.id} (${error.javaClass.simpleName})")
             if (!isSseStreamGiveUpError(error)) requestReconnect(config.id, sdkClient)
         }
     }
@@ -381,8 +435,9 @@ internal class McpSessionRegistry(
                     val failedClient = session.client
                     session.client = null
                     session.connectedConfig = null
-                    failedClient?.let { closeClient(it, session.config.commonOptions.name) }
-                    statusStore.update(configId, McpStatus.Error("连接断开，已达最大重连次数"))
+                    failedClient?.let { closeClient(it) }
+                    val last = statusStore.lastDiagnostics.value[configId]
+                    statusStore.update(configId, McpStatus.Error("连接断开，已达最大重连次数", last?.safeText()))
                     return@withLock
                 }
 
@@ -433,30 +488,30 @@ internal class McpSessionRegistry(
             val sdkClient = session.client
             session.client = null
             session.connectedConfig = null
-            sdkClient?.let { closeClient(it, session.config.commonOptions.name) }
+            sdkClient?.let { closeClient(it) }
         }
     }
 
-    private suspend fun closeClient(client: Client, serverName: String) {
+    private suspend fun closeClient(client: Client) {
         runCatching { client.close() }
-            .onFailure { Log.w(TAG, "Failed to close MCP client $serverName", it) }
+            .onFailure { Log.w(TAG, "Failed to close MCP client (${it.javaClass.simpleName})") }
     }
 
     private fun createSdkClient(config: McpServerConfig): Client = Client(
         clientInfo = Implementation(name = config.commonOptions.name, version = "1.0")
     )
 
-    private fun createTransport(config: McpServerConfig): AbstractTransport = when (config) {
+    private fun createTransport(config: McpServerConfig, trace: McpSetupTrace): AbstractTransport = when (config) {
         is McpServerConfig.SseTransportServer -> SseClientTransport(
             urlString = config.url,
             client = httpClient,
-            requestBuilder = { appendResolvedHeaders(config) },
+            requestBuilder = { trace.attach(this); appendResolvedHeaders(config) },
         )
 
         is McpServerConfig.StreamableHTTPServer -> StreamableHttpClientTransport(
             url = config.url,
             client = httpClient,
-            requestBuilder = { appendResolvedHeaders(config) },
+            requestBuilder = { trace.attach(this); appendResolvedHeaders(config) },
         )
     }
 
@@ -522,14 +577,23 @@ private fun McpServerConfig.resolvedHeaders(): List<Pair<String, String>> {
 private fun mergeTools(storedTools: List<McpTool>, serverTools: List<Tool>): List<McpTool> {
     val toolsByName = storedTools.associateBy { it.name }
     return serverTools.map { serverTool ->
-        toolsByName[serverTool.name]?.copy(
+        val readOnly = serverTool.annotations?.readOnlyHint == true
+        val schema = serverTool.inputSchema.toSchema()
+        val previous = toolsByName[serverTool.name]
+        previous?.copy(
             description = serverTool.description,
-            inputSchema = serverTool.inputSchema.toSchema(),
+            inputSchema = schema,
+            serverDeclaredReadOnly = readOnly,
+            fixedReadOptIn = previous.fixedReadOptIn.takeIf {
+                readOnly && previous.serverDeclaredReadOnly &&
+                    previous.description == serverTool.description && previous.inputSchema == schema
+            },
         ) ?: McpTool(
             name = serverTool.name,
             description = serverTool.description,
             enable = true,
-            inputSchema = serverTool.inputSchema.toSchema(),
+            inputSchema = schema,
+            serverDeclaredReadOnly = readOnly,
         )
     }
 }

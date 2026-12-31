@@ -19,6 +19,7 @@ data class NodeFavoriteListItem(
     val conversationTitle: String,
     val preview: String,
     val createdAt: Long,
+    val messageId: Uuid? = null,
 )
 
 class FavoriteVM(
@@ -36,6 +37,7 @@ class FavoriteVM(
                     refKey = entity.refKey,
                     conversationId = ref.conversationId,
                     nodeId = ref.nodeId,
+                    messageId = ref.messageId,
                     conversationTitle = meta?.title.orEmpty(),
                     preview = meta?.previewText ?: "",
                     createdAt = entity.createdAt,
@@ -44,9 +46,10 @@ class FavoriteVM(
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    suspend fun removeFavorite(refKey: String) {
-        favoriteRepository.deleteByRefKey(refKey)
-    }
+    val searchableNodes = favoriteRepository.searchableNodes()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), emptyMap())
+
+    suspend fun removeFavorite(refKey: String) = favoriteRepository.deleteByRefKey(refKey) > 0
 
     suspend fun getEntityByRefKey(refKey: String): FavoriteEntity? {
         return favoriteRepository.getByRefKey(refKey)

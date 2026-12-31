@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.components.ai
 
+import androidx.compose.foundation.border
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
@@ -131,6 +133,17 @@ internal fun PickerHero(
     contentColor: Color,
     modifier: Modifier = Modifier,
 ) {
+    if (LocalSoftwareSurface.current) {
+        Box(
+            modifier.size(48.dp).border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.small),
+            contentAlignment = Alignment.Center,
+        ) {
+            androidx.compose.animation.Crossfade(targetState = icon, label = "picker instrument") { glyph ->
+                Icon(glyph, contentDescription = null, modifier = Modifier.size(23.dp), tint = contentColor)
+            }
+        }
+        return
+    }
     val morphs = remember(shapes) { shapes.zipWithNext { from, to -> Morph(from, to) } }
     val path = remember { Path() }
     val position by animateFloatAsState(

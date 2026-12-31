@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Brand the OAuth module's system notification without coupling its standalone UI to the app. -->
+    <item type="drawable" name="oauth_ic_notification">@drawable/ic_stat_infoset</item>
+    <!-- Compatibility names remain resolvable but cannot supply a stale bitmap at any density. -->
+    <item type="mipmap" name="ic_launcher">@mipmap/infoset_planet</item>
+    <item type="drawable" name="ic_stat_rikkahub">@drawable/ic_stat_infoset</item>
+</resources>

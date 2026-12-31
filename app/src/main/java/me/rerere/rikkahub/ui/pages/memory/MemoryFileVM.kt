@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.memory
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.SharingStarted
@@ -36,10 +37,17 @@ class MemoryFileVM(
 
     val state: StateFlow<MemoryFileState> =
         if (normalizedPath == null) {
-            flowOf(MemoryFileState.Missing)
+            flowOf(MemoryFileState.Missing).also {
+                Log.i("MemorySource", "vm missing invalid path memoryId=$memoryId rawPath=$path")
+            }
         } else {
             memoryRepository.getFilesFlow(memoryId).map { files ->
-                files.find { it.path == normalizedPath }?.let(MemoryFileState::Loaded) ?: MemoryFileState.Missing
+                val file = files.find { it.path == normalizedPath }
+                Log.i(
+                    "MemorySource",
+                    "vm lookup memoryId=$memoryId path=$normalizedPath files=${files.size} found=${file != null}"
+                )
+                file?.let(MemoryFileState::Loaded) ?: MemoryFileState.Missing
             }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, MemoryFileState.Loading)
 

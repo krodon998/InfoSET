@@ -3,20 +3,20 @@ package me.rerere.rikkahub.ui.pages.home
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.data.ai.account.GitHubAccountManager
 import me.rerere.rikkahub.data.ai.account.GitHubAccountStatus
 import me.rerere.rikkahub.data.ai.account.ProviderAccountManager
-import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
 import me.rerere.rikkahub.data.ai.mcp.isOfficialGitHubMcp
 import me.rerere.rikkahub.data.ai.mcp.withOfficialGitHubMcp
@@ -108,6 +108,20 @@ class DaddyHomeVM(
             }.onSuccess {
                 _messages.emit(if (enabled) "官方 GitHub MCP 已接入 Daddy" else "官方 GitHub MCP 已停用")
             }.onFailure { _messages.emit(it.message ?: "GitHub MCP 更新失败") }
+        }
+    }
+
+    fun setJournalConsent(actor: Uuid, enabled: Boolean) {
+        viewModelScope.launch {
+            val scope = me.rerere.rikkahub.data.vault.JOURNAL_SCOPE
+            val write = DaddyCapability.PRIVATE_VAULT_APPEND
+            runCatching {
+                if (enabled) {
+                    repository.grant(write, scope, actor.toString())
+                } else {
+                    repository.revoke(write, scope, actor.toString())
+                }
+            }.onFailure { _messages.emit("日记授权更新失败") }
         }
     }
 

@@ -29,6 +29,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.core.TokenUsage
@@ -74,6 +75,7 @@ import me.rerere.common.http.await
 import me.rerere.common.http.jsonPrimitiveOrNull
 import me.rerere.common.http.sse.newEventSource
 import okhttp3.MediaType.Companion.toMediaType
+import me.rerere.ai.provider.MemorySingleDispatch
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -236,6 +238,7 @@ private fun ServerToolMetadata.maxIndex(): Int? = listOfNotNull(callIndex, resul
 
 class ClaudeProvider(private val client: OkHttpClient, context: Context? = null) : Provider<ProviderSetting.Claude> {
     private val keyRoulette = if (context != null) KeyRoulette.lru(context) else KeyRoulette.default()
+    private val memoryTransport by lazy { MemorySingleDispatch.create(client) }
 
     override suspend fun getQuota(providerSetting: ProviderSetting.Claude): ProviderQuota? =
         client.runQuotaQuery(providerSetting) {
@@ -285,7 +288,8 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
         messages: List<UIMessage>,
         params: TextGenerationParams
     ): TextGenerationResult = withContext(Dispatchers.IO) {
-        generateClaudeWithPauseTurn(messages, params.model) { requestMessages ->
+        generateClaudeWithPauseTurn(messages, params.model,
+            maxContinuations = if (params.singleDispatch) 0 else MAX_PAUSE_TURN_CONTINUATIONS) { requestMessages ->
             generateTextOnce(providerSetting, requestMessages, params)
         }
     }
@@ -308,7 +312,7 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
 
         logRequestBody(TAG, "generateText") { json.encodeToString(requestBody) }
 
-        val response = client.newCall(request).await()
+        val response = (if (params.singleDispatch) memoryTransport else client).newCall(request).await()
         if (!response.isSuccessful) {
             throw Exception("Failed to get response: ${response.code} ${response.body?.string()}")
         }
@@ -336,7 +340,8 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
         providerSetting: ProviderSetting.Claude,
         messages: List<UIMessage>,
         params: TextGenerationParams
-    ): Flow<StreamChunk> = streamClaudeWithPauseTurn(messages, params.model) { requestMessages ->
+    ): Flow<StreamChunk> = streamClaudeWithPauseTurn(messages, params.model,
+        maxContinuations = if (params.singleDispatch) 0 else MAX_PAUSE_TURN_CONTINUATIONS) { requestMessages ->
         streamTextOnce(providerSetting, requestMessages, params)
     }
 
@@ -418,7 +423,7 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
             }
         }
 
-        val eventSource = client.newEventSource(request, listener)
+        val eventSource = (if (params.singleDispatch) memoryTransport else client).newEventSource(request, listener)
 
         awaitClose {
             Log.d(TAG, "Closing eventSource")
@@ -510,7 +515,13 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
                         add(buildJsonObject {
                             put("name", tool.name)
                             put("description", tool.description)
-                            put("input_schema", json.encodeToJsonElement(tool.parameters()))
+                            put(
+                                "input_schema",
+                                json.encodeToJsonElement(
+                                    tool.parameters()
+                                        ?: InputSchema.Obj(properties = JsonObject(emptyMap()))
+                                )
+                            )
                         })
                     }
                 }
@@ -925,8 +936,10 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
             ?: bodyJson["message"]?.jsonObject?.get("usage")?.jsonObject
             ?: return null
         val inputTokens = usageJson["input_tokens"]?.jsonPrimitive?.intOrNull ?: 0
-        val cachedInputTokens = usageJson["cache_read_input_tokens"]?.jsonPrimitiveOrNull?.intOrNull ?: 0
-        val cachedCreationTokens = usageJson["cache_creation_input_tokens"]?.jsonPrimitiveOrNull?.intOrNull ?: 0
+        val cachedReadReceipt = (usageJson["cache_read_input_tokens"] as? JsonPrimitive)?.intOrNull?.takeIf { it >= 0 }
+        val cachedInputTokens = cachedReadReceipt ?: 0
+        val cachedWriteReceipt = (usageJson["cache_creation_input_tokens"] as? JsonPrimitive)?.intOrNull?.takeIf { it >= 0 }
+        val cachedCreationTokens = cachedWriteReceipt ?: 0
         val completionTokens = usageJson["output_tokens"]?.jsonPrimitive?.intOrNull ?: 0
         val promptTokens = inputTokens + cachedInputTokens + cachedCreationTokens
         return TokenUsage(
@@ -935,6 +948,8 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
             totalTokens = promptTokens + completionTokens,
             cachedTokens = cachedInputTokens,
             cacheWriteTokens = cachedCreationTokens,
+            cacheReadReported = cachedReadReceipt != null,
+            cacheWriteReported = cachedWriteReceipt != null,
         )
     }
 }

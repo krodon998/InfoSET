@@ -1,0 +1,17 @@
+<resources>
+    <string name="skill_no_model">No chat model selected.</string>
+    <string name="skill_no_tools">This model cannot call tools. Enabled skills are unavailable.</string>
+    <string name="skill_ready">The default model can call use_skill when needed. Windows use their own model.</string>
+    <string name="skill_inactive">The default model supports tools. Enable a skill below to make use_skill available.</string>
+    <string name="skill_owner">%1$s · %2$s</string>
+    <string name="skill_created">Saved %1$s. Turn it on to use it.</string>
+    <string name="skill_mismatch">Folder name and skill name differ</string>
+    <string name="skill_toggle">Enable %1$s</string>
+    <string name="skill_occupied">This name is taken. Edit the existing skill or choose a different name.</string>
+    <string name="skill_slug_hint">Use 1–64 lowercase letters or digits with single hyphens between words.</string>
+    <string name="skill_description_limit">Keep the description within 1024 characters.</string>
+    <string name="skill_advanced">Advanced · SKILL.md</string>
+    <string name="skill_name">Name</string>
+    <string name="skill_description">Description · When to use it</string>
+    <string name="skill_instructions">Instructions · Markdown</string>
+</resources>

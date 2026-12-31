@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.components.ui.permission
 
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -94,10 +95,11 @@ private fun PermissionRequestCard(
 ) {
     PermissionManager(permissionState = permissionState)
 
+    val paper = LocalSoftwareSurface.current
     Surface(
         onClick = { permissionState.requestPermissions() },
         modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.extraLarge,
+        shape = if (paper) MaterialTheme.shapes.small else MaterialTheme.shapes.extraLarge,
         color = MaterialTheme.colorScheme.tertiaryContainer,
         contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
     ) {
@@ -109,7 +111,7 @@ private fun PermissionRequestCard(
             Box(
                 modifier = Modifier
                     .size(56.dp)
-                    .background(MaterialTheme.colorScheme.tertiary, MaterialShapes.Cookie9Sided.toShape()),
+                    .background(MaterialTheme.colorScheme.tertiary, if (paper) MaterialTheme.shapes.small else MaterialShapes.Cookie9Sided.toShape()),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(

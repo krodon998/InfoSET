@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.pages.stats
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +32,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -60,18 +62,28 @@ import me.rerere.hugeicons.stroke.Rocket01
 import me.rerere.hugeicons.stroke.Upload02
 import me.rerere.hugeicons.stroke.Zap
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.UsageSource
+import me.rerere.rikkahub.data.ai.cachePercentage
+import me.rerere.rikkahub.data.ai.reportedCacheRate
 import me.rerere.rikkahub.data.db.dao.SourceUsage
+import me.rerere.rikkahub.data.runtime.RuntimeFactStore
+import me.rerere.rikkahub.data.runtime.RuntimeTaskCostSummary
 import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.components.nav.SingleTitleBar
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
+import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.koinInject
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.time.format.TextStyle
@@ -86,13 +98,32 @@ fun StatsPage(vm: StatsVM = koinViewModel()) {
     val stats by vm.stats.collectAsStateWithLifecycle()
     val usage by vm.usage.collectAsStateWithLifecycle()
     val range by vm.range.collectAsStateWithLifecycle()
+    val runtimeFacts = koinInject<RuntimeFactStore>()
+    val navController = LocalNavController.current
+    val taskCosts by produceState(
+        initialValue = emptyList<RuntimeTaskCostSummary>(),
+        key1 = range,
+        key2 = usage,
+    ) {
+        val today = LocalDate.now()
+        val since = range.days
+            ?.let { today.minusDays(it - 1L).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() }
+            ?: 0L
+        value = runtimeFacts.recentTaskCostSummaries(since)
+    }
+
+    val unmeteredAttempts by produceState(initialValue = 0L, key1 = range, key2 = usage) {
+        val today = LocalDate.now()
+        val since = range.days?.let { today.minusDays(it - 1L).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() } ?: 0L
+        value = runtimeFacts.finishedAttemptsWithoutUsage(since)
+    }
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            LargeFlexibleTopAppBar(
+            SingleTitleBar(
                 title = { Text(stringResource(R.string.stats_page_title)) },
                 navigationIcon = { BackButton() },
                 scrollBehavior = scrollBehavior,
@@ -111,14 +142,14 @@ fun StatsPage(vm: StatsVM = koinViewModel()) {
                 CircularProgressIndicator()
             }
         } else {
-            LazyColumn(
+            FadingColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = padding + PaddingValues(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 item {
                     HeatmapCard(
-                        requestsPerDay = stats.requestsPerDay,
+                        messagesPerDay = stats.messagesPerDay,
                         modifier = Modifier.padding(horizontal = 8.dp),
                     )
                 }
@@ -135,6 +166,11 @@ fun StatsPage(vm: StatsVM = koinViewModel()) {
                         modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 16.dp),
                     )
                 }
+                if (unmeteredAttempts > 0) item {
+                    Text("另有 $unmeteredAttempts 次已结束的路由尝试没有关联用量（可能未发送或回执缺失）；未知费用不计为免费。",
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 usage?.let { usage ->
                     if (usage.totals.promptTokens + usage.totals.completionTokens == 0L) {
                         item {
@@ -149,10 +185,18 @@ fun StatsPage(vm: StatsVM = koinViewModel()) {
                         }
                         item {
                             RankingCard(
-                                title = stringResource(R.string.stats_page_by_model),
+                                title = "配置模型（按原配置归属）",
                                 items = usage.models.map { model ->
-                                    (model.name ?: stringResource(R.string.stats_page_unknown_model)) to model.totalTokens
+                                    (model.name ?: stringResource(R.string.stats_page_unknown_model)) to
+                                        model.totalTokens
                                 },
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                            )
+                        }
+                        if (usage.reportedModels.isNotEmpty()) item {
+                            RankingCard(
+                                title = "服务商回执模型（同一用量，按回执查看）",
+                                items = usage.reportedModels.map { it.actualModelName.orEmpty().ifBlank { "未报告／历史未知" } to it.totalTokens },
                                 modifier = Modifier.padding(horizontal = 8.dp),
                             )
                         }
@@ -163,7 +207,13 @@ fun StatsPage(vm: StatsVM = koinViewModel()) {
                                 modifier = Modifier.padding(horizontal = 8.dp),
                             )
                         }
+
                     }
+                }
+                if (taskCosts.isNotEmpty()) item {
+                    RuntimeTaskCostCard(tasks = taskCosts,
+                        onOpen = { navController.navigate(Screen.RuntimeTaskCost(it)) },
+                        modifier = Modifier.padding(horizontal = 8.dp))
                 }
             }
         }
@@ -171,7 +221,59 @@ fun StatsPage(vm: StatsVM = koinViewModel()) {
 }
 
 @Composable
-private fun HeatmapCard(requestsPerDay: Map<LocalDate, Int>, modifier: Modifier = Modifier) {
+private fun RuntimeTaskCostCard(
+    tasks: List<RuntimeTaskCostSummary>,
+    onOpen: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        colors = CustomColors.cardColorsOnSurfaceContainer,
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("任务费用详情", style = MaterialTheme.typography.titleMedium)
+            tasks.take(12).forEach { task ->
+                val tokens = task.totalUsage?.let { it.promptTokens + it.completionTokens }
+                val cost = when {
+                    task.estimatedCostMicros != null -> runtimeCostLabel(task.estimatedCostMicros)
+                    task.hasUnknownCost -> "费用未知"
+                    else -> "无计费用量"
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.medium)
+                        .clickable { onOpen(task.taskId) }
+                        .padding(vertical = 6.dp, horizontal = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        "${task.operation} · ${task.attemptCount} 次调用",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        listOfNotNull(tokens?.let { "$it tok" }, cost).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun runtimeCostLabel(micros: Long): String =
+    if (micros <= 0L) {
+        "\$0"
+    } else {
+        "\$" + String.format(Locale.US, "%.6f", micros / 1_000_000.0).trimEnd('0').trimEnd('.')
+    }
+
+@Composable
+private fun HeatmapCard(messagesPerDay: Map<LocalDate, Int>, modifier: Modifier = Modifier) {
     Card(
         modifier = modifier.fillMaxWidth(),
         colors = CustomColors.cardColorsOnSurfaceContainer,
@@ -182,7 +284,7 @@ private fun HeatmapCard(requestsPerDay: Map<LocalDate, Int>, modifier: Modifier 
         ) {
             Text(stringResource(R.string.stats_page_heatmap_title), style = MaterialTheme.typography.titleMedium)
 
-            ChatHeatmap(requestsPerDay = requestsPerDay)
+            ChatHeatmap(messagesPerDay = messagesPerDay)
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -210,14 +312,14 @@ private fun HeatmapCard(requestsPerDay: Map<LocalDate, Int>, modifier: Modifier 
 }
 
 @Composable
-private fun ChatHeatmap(requestsPerDay: Map<LocalDate, Int>) {
+private fun ChatHeatmap(messagesPerDay: Map<LocalDate, Int>) {
     val today = LocalDate.now()
     val startSunday = today
         .with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
         .minusWeeks(52)
 
     val numWeeks = 53
-    val activeCounts = requestsPerDay.values.filter { it > 0 }.sorted()
+    val activeCounts = messagesPerDay.values.filter { it > 0 }.sorted()
     val q1 = activeCounts.getOrElse((activeCounts.size * 0.25).toInt()) { 1 }
     val q2 = activeCounts.getOrElse((activeCounts.size * 0.50).toInt()) { 2 }
     val q3 = activeCounts.getOrElse((activeCounts.size * 0.75).toInt()) { 3 }
@@ -308,7 +410,7 @@ private fun ChatHeatmap(requestsPerDay: Map<LocalDate, Int>) {
                         for (dow in 0..6) {
                             val date = startSunday.plusDays((weekIdx * 7 + dow).toLong())
                             val isFuture = date.isAfter(today)
-                            val count = if (isFuture) 0 else (requestsPerDay[date] ?: 0)
+                            val count = if (isFuture) 0 else (messagesPerDay[date] ?: 0)
                             val alpha = when {
                                 isFuture -> -1f
                                 count == 0 -> 0f
@@ -454,13 +556,24 @@ private fun UsageTotalsGrid(usage: UsageStats, modifier: Modifier = Modifier) {
                 modifier = Modifier.weight(1f),
                 icon = HugeIcons.PercentCircle,
                 label = stringResource(R.string.stats_page_cache_hit_rate),
-                value = if (totals.promptTokens > 0) {
-                    "%.1f%%".format(totals.cachedTokens * 100.0 / totals.promptTokens)
-                } else {
-                    "-"
-                },
+                value = reportedCacheRate(totals.promptTokens, totals.cachedTokens, totals.cacheWriteTokens,
+                    readReported = totals.unknownReadRequests == 0L) ?: "未知",
             )
         }
+        if (totals.unknownReadRequests > 0 || totals.unknownWriteRequests > 0) {
+            Text("读取未完整报告 " + totals.unknownReadRequests + " 次 · 写入未完整报告 " + totals.unknownWriteRequests + " 次",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (totals.cacheWriteTokens > 0) {
+            Text("缓存写入（已报告拆分）：30 分钟 " + formatTokens(totals.cacheWrite30mTokens) +
+                " · 12 小时 " + formatTokens(totals.cacheWrite12hTokens) +
+                (if (totals.unknownWriteSplitRequests > 0) " · " + totals.unknownWriteSplitRequests + " 次拆分未知" else ""),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (totals.unknownCostRequests > 0) Text("有 " + totals.unknownCostRequests + " 次调用价格未知（不能计为免费）",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("其中推理 token（供应商报告）：" + if (totals.reasoningTokens > 0) formatTokens(totals.reasoningTokens) else "0 或未报告",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -497,7 +610,11 @@ private fun UsageTrendCard(usage: UsageStats, modifier: Modifier = Modifier) {
                     ?: stringResource(R.string.stats_page_usage_period_total),
                 promptTokens = selected?.promptTokens ?: usage.totals.promptTokens,
                 cachedTokens = selected?.cachedTokens ?: usage.totals.cachedTokens,
+                cacheWriteTokens = selected?.cacheWriteTokens ?: usage.totals.cacheWriteTokens,
                 completionTokens = selected?.completionTokens ?: usage.totals.completionTokens,
+                reasoningTokens = selected?.reasoningTokens ?: usage.totals.reasoningTokens,
+                unknownReadRequests = selected?.unknownReadRequests ?: usage.totals.unknownReadRequests,
+                unknownWriteRequests = selected?.unknownWriteRequests ?: usage.totals.unknownWriteRequests,
             )
             UsageColumnChart(
                 points = usage.points,
@@ -510,7 +627,16 @@ private fun UsageTrendCard(usage: UsageStats, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun UsageReadout(label: String, promptTokens: Long, cachedTokens: Long, completionTokens: Long) {
+private fun UsageReadout(
+    label: String,
+    promptTokens: Long,
+    cachedTokens: Long,
+    cacheWriteTokens: Long,
+    completionTokens: Long,
+    reasoningTokens: Long,
+    unknownReadRequests: Long,
+    unknownWriteRequests: Long,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
             text = label,
@@ -533,7 +659,16 @@ private fun UsageReadout(label: String, promptTokens: Long, cachedTokens: Long, 
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            reportedCacheRate(promptTokens, cachedTokens, cacheWriteTokens, readReported = unknownReadRequests == 0L)?.let { rate ->
+                Text(
+                    text = "写入 ${formatTokens(cacheWriteTokens)}" + (if (unknownWriteRequests == 0L) " · 普通输入 ${formatTokens(promptTokens - cachedTokens - cacheWriteTokens)}" else "（写入不完整）") + " · 命中 $rate",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
+        Text("其中推理 token：" + if (reasoningTokens > 0) formatTokens(reasoningTokens) else "0 或未报告",
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -553,7 +688,12 @@ private fun UsageColumnChart(
     }
     val xFormatter = remember(byMonth) { DateTimeFormatter.ofPattern(if (byMonth) "yyyy-MM" else "M/d") }
     val xLabels = remember(points, labelStyle) {
-        val indexes = if (points.size >= 3) listOf(0, points.lastIndex / 2, points.lastIndex) else points.indices.toList()
+        val indexes = if (points.size >=
+            3) {
+            listOf(0, points.lastIndex / 2, points.lastIndex)
+        } else {
+            points.indices.toList()
+        }
         indexes.map { it to textMeasurer.measure(points[it].date.format(xFormatter), labelStyle) }
     }
     val axisWidth = (yLabels.maxOfOrNull { it.size.width } ?: 0).toFloat()
@@ -725,6 +865,9 @@ private fun sourceLabel(source: SourceUsage): String {
             UsageSource.TRANSLATION -> R.string.stats_page_source_translation
             UsageSource.MEMORY -> R.string.stats_page_source_memory
             UsageSource.OCR -> R.string.stats_page_source_ocr
+            UsageSource.BACKGROUND -> R.string.infoos_settings_autonomous_activity
+            UsageSource.SECRETARY -> return if (java.util.Locale.getDefault().language == "zh") "秘书" else "Secretary"
+            UsageSource.CACHE_KEEPALIVE -> return if (java.util.Locale.getDefault().language == "zh") "缓存保活" else "Cache keepalive"
         }
     )
 }

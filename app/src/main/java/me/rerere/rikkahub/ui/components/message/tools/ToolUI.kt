@@ -106,6 +106,8 @@ object ToolUIRegistry {
         CalendarCreateToolUI,
         ChartDisplayToolUI,
         MailboxWriteToolUI,
+        ObjectReferenceToolUI,
+        CrossAppOperationToolUI,
         UseSkillToolUI,
         RecentChatsToolUI,
         ConversationSearchToolUI,

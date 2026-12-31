@@ -55,7 +55,10 @@ import kotlin.time.Clock
  * 该类保存着一次响应流的合并状态，不是无状态转换器。每条并发响应流都必须使用独立实例，且
  * 事件应按 Provider 产生的顺序交给同一实例处理。
  */
-class StreamChunkHandler(private val model: Model? = null) {
+class StreamChunkHandler(
+    private val model: Model? = null,
+    private val authoredMessageBreakLimit: Int? = null,
+) {
     // Map 的值是对应 part 在当前助手消息 parts 列表中的下标。
     private val textPartIndexes = mutableMapOf<String, Int>()
     private val reasoningPartIndexes = mutableMapOf<String, Int>()
@@ -92,7 +95,9 @@ class StreamChunkHandler(private val model: Model? = null) {
                 }
             }
             is StreamChunk.TextDelta -> {
-                if (messageBreakChunkTrackers.getOrPut(chunk.id, ::MessageBreakChunkTracker).append(chunk.text)) {
+                if (authoredMessageBreakLimit != null &&
+                    messageBreakChunkTrackers.getOrPut(chunk.id, ::MessageBreakChunkTracker).append(chunk.text)
+                ) {
                     MessageBreakTelemetry.recordCrossChunk()
                 }
                 val index = textPartIndexes[chunk.id]
@@ -326,7 +331,7 @@ class StreamChunkHandler(private val model: Model? = null) {
             is StreamChunk.Finish -> copy(
                 finishedAt = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
             ).finishReasoning().also { finished ->
-                recordMessageBreakMetrics(finished)
+                authoredMessageBreakLimit?.let { recordMessageBreakMetrics(finished, it) }
                 // Finish 同时结束尚未显式结束的 reasoning，并释放本次响应流的索引状态。
                 textPartIndexes.clear()
                 reasoningPartIndexes.clear()
@@ -358,13 +363,15 @@ private fun mergeMetadata(old: JsonObject?, new: JsonObject?): JsonObject? = whe
 fun List<UIMessage>.handleTextGenerationResult(
     result: TextGenerationResult,
     model: Model? = null,
+    authoredMessageBreakLimit: Int? = null,
 ): List<UIMessage> {
     require(isNotEmpty()) { "messages must not be empty" }
     val incoming = result.message.copy(
         modelId = model?.id,
         usage = result.usage,
         finishedAt = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()),
-    ).finishReasoning().also(::recordMessageBreakMetrics)
+    ).finishReasoning()
+    authoredMessageBreakLimit?.let { recordMessageBreakMetrics(incoming, it) }
     return if (last().role != incoming.role) {
         this + incoming
     } else {
@@ -376,9 +383,9 @@ fun List<UIMessage>.handleTextGenerationResult(
     }
 }
 
-private fun recordMessageBreakMetrics(message: UIMessage) {
+private fun recordMessageBreakMetrics(message: UIMessage, maxSegments: Int) {
     message.parts.filterIsInstance<UIMessagePart.Text>().forEach { part ->
-        val result = parseMessageBreaks(part.text)
+        val result = parseMessageBreaks(part.text, maxSegments = maxSegments)
         MessageBreakTelemetry.recordFinal(result)
         result.warnings.forEach { warning ->
             Log.w(

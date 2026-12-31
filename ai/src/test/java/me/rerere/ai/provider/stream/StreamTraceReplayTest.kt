@@ -492,10 +492,41 @@ class StreamTraceReplayTest {
         putJsonArray("annotations") {
             annotations.forEach { annotation ->
                 when (annotation) {
+                    is UIMessageAnnotation.ArchiveOrigin -> add(buildJsonObject {
+                        put("type", "archive_origin")
+                        put("source", annotation.source)
+                        put("sourceConversationId", annotation.sourceConversationId)
+                        put("sourceNodeId", annotation.sourceNodeId)
+                        put("sourceMessageId", annotation.sourceMessageId)
+                    })
                     is UIMessageAnnotation.UrlCitation -> add(buildJsonObject {
                         put("type", "url_citation")
                         put("title", annotation.title)
                         put("url", annotation.url)
+                    })
+                    is UIMessageAnnotation.MessageLifecycle -> add(buildJsonObject {
+                        put("type", "message_lifecycle")
+                        put("state", annotation.state.name)
+                    })
+                    is UIMessageAnnotation.MessageRevision -> add(buildJsonObject {
+                        put("type", "message_revision")
+                        put("originalPartCount", annotation.originalParts.size)
+                        put("previousDisplayCount", annotation.previousDisplayParts.size)
+                        put("revisedAtEpochMillis", annotation.revisedAtEpochMillis)
+                    })
+                    is UIMessageAnnotation.MomentReference -> add(buildJsonObject {
+                        put("type", "moment_reference")
+                        put("postId", annotation.postId)
+                    })
+                    is UIMessageAnnotation.LetterReference -> add(buildJsonObject {
+                        put("type", "letter_reference")
+                        put("letterId", annotation.letterId)
+                    })
+                    is UIMessageAnnotation.ChatObjectReference -> add(buildJsonObject {
+                        put("type", "chat_object_reference")
+                        put("kind", annotation.kind)
+                        put("objectId", annotation.objectId)
+                        annotation.documentVersion?.let { put("documentVersion", it) }
                     })
                     is UIMessageAnnotation.ReplyReference -> add(buildJsonObject {
                         put("type", "reply_reference")

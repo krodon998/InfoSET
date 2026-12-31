@@ -30,7 +30,7 @@ fun buildBackupScopeTools(assistant: Assistant): List<Tool> = listOf(
         description = """
             List or validate InfoSET backup scopes. Single-app exports contain only that app's canonical
             tables and owner-scoped stable object references. This tool never creates, reads or restores
-            an archive; those actions require the human backup UI.
+            an archive. Use domain_snapshot to create, inspect or stage a single-app data restore.
         """.trimIndent().replace("\n", " "),
         parameters = {
             InputSchema.Obj(

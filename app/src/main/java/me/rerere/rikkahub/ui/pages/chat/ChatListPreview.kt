@@ -53,13 +53,16 @@ import kotlinx.datetime.toJavaLocalDateTime
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Attachment01
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.FavouriteCircle
 import me.rerere.hugeicons.stroke.Image01
-import me.rerere.hugeicons.stroke.Package01
+import me.rerere.rikkahub.ui.components.ai.CheckpointGlyph
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import me.rerere.hugeicons.stroke.Search01
 import me.rerere.hugeicons.stroke.SearchRemove
 import me.rerere.hugeicons.stroke.Wrench01
@@ -106,6 +109,7 @@ private data class PreviewRound(
 private fun List<MessageNode>.toPreviewRounds(): List<PreviewRound> {
     val groups = mutableListOf<MutableList<IndexedValue<MessageNode>>>()
     forEachIndexed { index, node ->
+        if (node.currentMessage.isPermanentlyDeleted) return@forEachIndexed
         // 检查点本身是 USER 消息会自己开一组；它后面的节点也要另起一组，不能并进检查点卡片
         val afterCheckpoint = groups.lastOrNull()?.last()?.value?.currentMessage?.isContextCheckpoint == true
         if (node.currentMessage.role == MessageRole.USER || groups.isEmpty() || afterCheckpoint) {
@@ -440,18 +444,8 @@ private fun PreviewCheckpointCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    imageVector = HugeIcons.Package01,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Text(
-                    text = stringResource(R.string.chat_page_compress_checkpoint_title),
-                    style = MaterialTheme.typography.titleSmallEmphasized,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
+                val description = stringResource(R.string.chat_page_compress_checkpoint_title)
+                CheckpointGlyph(Modifier.weight(1f).height(34.dp).semantics { contentDescription = description })
                 round.user?.let { user ->
                     Text(
                         text = remember(user.createdAt) {

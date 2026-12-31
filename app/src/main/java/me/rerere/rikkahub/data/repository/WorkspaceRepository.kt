@@ -45,6 +45,20 @@ import java.io.InputStream
 import java.io.OutputStream
 import kotlin.uuid.Uuid
 
+data class WorkspaceTextSearchMatch(
+    val path: String,
+    val line: Int?,
+    val text: String?,
+    val pathMatch: Boolean,
+)
+
+data class WorkspaceFileDigest(
+    val path: String,
+    val sizeBytes: Long,
+    val updatedAt: Long,
+    val sha256: String,
+)
+
 class WorkspaceRepository(
     private val dao: WorkspaceDAO,
     private val manager: WorkspaceManager,
@@ -82,6 +96,8 @@ class WorkspaceRepository(
     suspend fun getById(id: String): WorkspaceEntity? = dao.getById(id)
 
     suspend fun create(name: String): WorkspaceEntity {
+        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.beginLocalMutation()
+        try {
         val id = Uuid.random().toString()
         val now = System.currentTimeMillis()
         val finalName = name.trim().ifBlank { "Workspace" }
@@ -99,6 +115,7 @@ class WorkspaceRepository(
         manager.ensureWorkspace(workspace.root)
         dao.upsert(workspace)
         return workspace
+        } finally { migrationLease.close() }
     }
 
     /** 用一条临时连接测试 SSH 配置; [id] 不为空时, 表单里留空的凭据沿用该工作区已保存的值 */
@@ -111,6 +128,8 @@ class WorkspaceRepository(
 
     /** 新建 ([id] 为 null) 或更新 SSH 工作区 */
     suspend fun saveSsh(id: String?, draft: SshWorkspaceDraft): WorkspaceEntity {
+        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.beginLocalMutation()
+        try {
         val existing = id?.let { dao.getById(it) ?: error("Workspace not found: $it") }
         require(existing == null || existing.isSsh()) { "Not an SSH workspace: $id" }
         val finalName = draft.name.trim().ifBlank { "Workspace" }
@@ -139,9 +158,12 @@ class WorkspaceRepository(
         dao.upsert(workspace)
         withContext(Dispatchers.IO) { sshPool.close(workspace.id) }
         return workspace
+        } finally { migrationLease.close() }
     }
 
     suspend fun rename(id: String, name: String): Boolean {
+        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.beginLocalMutation()
+        try {
         val workspace = dao.getById(id) ?: return false
         val finalName = name.trim().ifBlank { workspace.name }
         require(!isNameTaken(finalName, excludeId = id)) {
@@ -154,6 +176,7 @@ class WorkspaceRepository(
             )
         )
         return true
+        } finally { migrationLease.close() }
     }
 
     /** 名字是否已被其他 workspace 占用（trim 后精确匹配，排除 [excludeId] 自身） */
@@ -209,6 +232,8 @@ class WorkspaceRepository(
         url: String,
         onProgress: (RootfsInstallProgress) -> Unit = {},
     ): Boolean {
+        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.enter()
+        try {
         val workspace = dao.getById(id) ?: return false
         require(workspace.capabilities().rootfs) { "Rootfs is not available for ${workspace.type} workspaces" }
         updateShellState(workspace, WorkspaceShellStatus.INSTALLING.name)
@@ -234,6 +259,7 @@ class WorkspaceRepository(
             updateShellState(workspace, WorkspaceShellStatus.BROKEN.name)
             throw e
         }
+        } finally { migrationLease.close() }
     }
 
     /** 工作区在执行环境内的目录约定, 工作区不存在时返回 null */
@@ -260,12 +286,139 @@ class WorkspaceRepository(
         path: String,
     ): String = readFromBackend(id) { it.readText(path) }
 
+    suspend fun searchFiles(
+        id: String,
+        query: String,
+        path: String = "",
+        limit: Int = 50,
+    ): List<WorkspaceTextSearchMatch> = withContext(Dispatchers.IO) {
+        val workspace = dao.getById(id) ?: error("Workspace not found: $id")
+        val backend = backendOf(workspace)
+        val needle = query.trim()
+        require(needle.isNotEmpty()) { "Search query is required" }
+        require(limit in 1..100) { "limit must be between 1 and 100" }
+
+        val pending = ArrayDeque<String>()
+        pending.addLast(path.trim('/'))
+        val results = mutableListOf<WorkspaceTextSearchMatch>()
+        val visited = hashSetOf<String>()
+
+        while (pending.isNotEmpty() && results.size < limit) {
+            val directory = pending.removeFirst()
+            if (!visited.add(directory)) continue
+            val entries = try {
+                backend.listFiles(WorkspaceStorageArea.FILES, directory)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            for (entry in entries) {
+                if (results.size >= limit) break
+                val relative = entry.path.trimStart('/')
+                if (entry.isDirectory) {
+                    pending.addLast(relative)
+                    continue
+                }
+                val pathMatch = relative.contains(needle, ignoreCase = true)
+                if (pathMatch) {
+                    results += WorkspaceTextSearchMatch(relative, null, null, true)
+                    if (results.size >= limit) break
+                }
+                val text = try {
+                    backend.readText(relative)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    continue
+                }
+                text.lineSequence().forEachIndexed { index, line ->
+                    if (results.size >= limit) return@forEachIndexed
+                    if (line.contains(needle, ignoreCase = true)) {
+                        results += WorkspaceTextSearchMatch(
+                            path = relative,
+                            line = index + 1,
+                            text = line.take(2_000),
+                            pathMatch = pathMatch,
+                        )
+                    }
+                }
+            }
+        }
+        results
+    }
+
+
     suspend fun writeText(
         id: String,
         path: String,
         text: String,
         overwrite: Boolean,
-    ): WorkspaceFileEntry = withBackend(id) { it.writeText(path, text, overwrite) }
+    ): WorkspaceFileEntry = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity { withBackend(id) { it.writeText(path, text, overwrite) } }
+
+    suspend fun inventoryFiles(
+        id: String,
+        path: String = "",
+        limit: Int = 2_000,
+    ): List<WorkspaceFileEntry> = withContext(Dispatchers.IO) {
+        require(limit in 1..5_000) { "limit must be between 1 and 5000" }
+        val workspace = dao.getById(id) ?: error("Workspace not found: $id")
+        val backend = backendOf(workspace)
+        val pending = ArrayDeque<String>()
+        pending.addLast(path.trim('/'))
+        val visited = hashSetOf<String>()
+        val files = mutableListOf<WorkspaceFileEntry>()
+        var directories = 0
+        while (pending.isNotEmpty() && files.size < limit && directories < limit * 2) {
+            val directory = pending.removeFirst()
+            if (!visited.add(directory)) continue
+            directories++
+            // Inventory is an integrity primitive: an unreadable directory must not silently
+            // become a valid partial fingerprint.
+            val entries = backend.listFiles(WorkspaceStorageArea.FILES, directory)
+            for (entry in entries) {
+                if (entry.isDirectory) {
+                    pending.addLast(entry.path.trimStart('/'))
+                } else {
+                    files += entry
+                    if (files.size >= limit) break
+                }
+            }
+        }
+        files.sortedBy { it.path }
+    }
+
+    suspend fun digestFile(
+        id: String,
+        path: String,
+    ): WorkspaceFileDigest = withContext(Dispatchers.IO) {
+        val workspace = dao.getById(id) ?: error("Workspace not found: $id")
+        val backend = backendOf(workspace)
+        val relative = path.replace('\\', '/').trim().trimStart('/')
+        require(relative.isNotBlank()) { "File path is required" }
+        val parent = relative.substringBeforeLast('/', "")
+        val name = relative.substringAfterLast('/')
+        val entry = backend.listFiles(WorkspaceStorageArea.FILES, parent)
+            .firstOrNull { it.name == name && !it.isDirectory }
+            ?: error("File not found: $path")
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        val sink = object : java.io.OutputStream() {
+            override fun write(value: Int) {
+                digest.update(value.toByte())
+            }
+            override fun write(buffer: ByteArray, offset: Int, length: Int) {
+                digest.update(buffer, offset, length)
+            }
+        }
+        backend.exportFile(WorkspaceStorageArea.FILES, relative, sink)
+        WorkspaceFileDigest(
+            path = relative,
+            sizeBytes = entry.sizeBytes,
+            updatedAt = entry.updatedAt,
+            sha256 = digest.digest().joinToString("") { "%02x".format(it) },
+        )
+    }
+
 
     /**
      * 读取文本用于应用内预览/编辑, 支持两个存储区.
@@ -298,7 +451,7 @@ class WorkspaceRepository(
         destinationPath: String,
         fileName: String,
         inputStream: InputStream,
-    ): WorkspaceFileEntry = withBackend(id) { it.importFile(area, destinationPath, fileName, inputStream) }
+    ): WorkspaceFileEntry = me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity { withBackend(id) { it.importFile(area, destinationPath, fileName, inputStream) } }
 
     /** 宿主机上可直接访问的文件; 没有本地落点的工作区返回 null */
     suspend fun resolveFile(
@@ -341,10 +494,13 @@ class WorkspaceRepository(
         text: String,
         overwrite: Boolean,
     ): WorkspaceFileEntry {
+        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.beginLocalMutation()
+        try {
         val workspace = dao.getById(id) ?: error("Workspace not found: $id")
         return runInterruptible(Dispatchers.IO) {
             backendOf(workspace).writeAbsoluteText(path, text, overwrite)
         }
+        } finally { migrationLease.close() }
     }
 
     /** 按环境内绝对路径导出文件内容, 本地工作区支持 /workspace、bind mount 与 Rootfs 内部路径 */
@@ -360,8 +516,23 @@ class WorkspaceRepository(
         path: String,
         recursive: Boolean,
     ): Boolean = withContext(Dispatchers.IO) {
+        me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
         val workspace = dao.getById(id) ?: return@withContext false
         backendOf(workspace).deleteFile(area, path, recursive)
+        }
+    }
+
+    suspend fun moveFile(
+        id: String,
+        area: WorkspaceStorageArea,
+        source: String,
+        target: String,
+        overwrite: Boolean = false,
+    ): WorkspaceFileEntry = withContext(Dispatchers.IO) {
+        me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
+        val workspace = dao.getById(id) ?: error("Workspace not found: $id")
+        backendOf(workspace).moveFile(area, source, target, overwrite)
+        }
     }
 
     suspend fun executeCommand(
@@ -371,11 +542,14 @@ class WorkspaceRepository(
         timeoutMillis: Long = WorkspaceManager.DEFAULT_COMMAND_TIMEOUT_MS,
         stdin: ByteArray? = null,
     ): WorkspaceCommandResult {
+        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.beginLocalMutation()
+        try {
         val workspace = dao.getById(id) ?: error("Workspace not found: $id")
         // runInterruptible 让协程取消转化为线程中断，从而打断阻塞的 Process.waitFor 并杀掉进程
         return runInterruptible(Dispatchers.IO) {
             backendOf(workspace).executeCommand(command, cwd, timeoutMillis, stdin)
         }
+        } finally { migrationLease.close() }
     }
 
     /** 在后台启动命令并立即返回, 进程的生命周期由调用方管理 */
@@ -387,6 +561,8 @@ class WorkspaceRepository(
     ): WorkspaceBackgroundCommand = withBackend(id) { it.startBackgroundCommand(command, cwd, taskId) }
 
     suspend fun delete(id: String): Boolean {
+        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.beginLocalMutation()
+        try {
         val workspace = dao.getById(id) ?: return false
         dao.deleteById(id)
         withContext(Dispatchers.IO) {
@@ -395,6 +571,7 @@ class WorkspaceRepository(
         }
         cleanupAssistantReferences(id)
         return true
+        } finally { migrationLease.close() }
     }
 
     private suspend fun cleanupAssistantReferences(workspaceId: String) {

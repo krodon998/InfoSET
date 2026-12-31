@@ -14,7 +14,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,6 +41,7 @@ import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupValue
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
+import me.rerere.rikkahub.ui.components.ui.SetGlassSlider
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.theme.rememberChatFontFamily
@@ -84,7 +84,7 @@ fun FontSettingsContent(
             headlineContent = { Text(stringResource(R.string.setting_display_page_font_size_title)) },
             trailingContent = { CardGroupValue("${(displaySetting.fontSizeRatio * 100).toInt()}%") },
         ) {
-            Slider(
+            SetGlassSlider(
                 value = displaySetting.fontSizeRatio,
                 onValueChange = { onDisplaySettingChange(displaySetting.copy(fontSizeRatio = it)) },
                 valueRange = 0.5f..2f,
@@ -178,8 +178,12 @@ fun FontSettingsContent(
 }
 
 private val CustomFontMimeTypes = arrayOf(
-    "font/*", "application/x-font-ttf", "application/x-font-otf",
-    "application/vnd.ms-opentype", "application/octet-stream", "*/*",
+    "font/*",
+    "application/x-font-ttf",
+    "application/x-font-otf",
+    "application/vnd.ms-opentype",
+    "application/octet-stream",
+    "*/*",
 )
 private val CustomFontExtensions = setOf("ttf", "otf", "ttc")
 private data class ImportedChatFont(val relativePath: String, val displayName: String)

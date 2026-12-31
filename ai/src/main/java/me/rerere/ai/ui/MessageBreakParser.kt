@@ -4,6 +4,19 @@ import me.rerere.ai.core.MessageRole
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
+enum class AssistantMessageBreakMode {
+    OFF,
+    FRONTEND_AUTO,
+    MODEL_AUTHORED,
+    ;
+
+    fun authoredLimit(maxSegments: Int): Int? = maxSegments.takeIf { this == MODEL_AUTHORED }
+
+    companion object {
+        fun fromLegacy(enabled: Boolean) = if (enabled) MODEL_AUTHORED else OFF
+    }
+}
+
 object MessageBreakConfig {
     const val TAG = "<message_break/>"
     const val DEFAULT_MAX_SEGMENTS = 3
@@ -27,6 +40,7 @@ data class MessageBreakParseResult(
     val fallback: Boolean = false,
     val warnings: List<MessageBreakWarning> = emptyList(),
     val fenceLiteralCount: Int = 0,
+    val sourceRanges: List<IntRange> = emptyList(),
 )
 
 data class DerivedMessageSegment(
@@ -34,6 +48,8 @@ data class DerivedMessageSegment(
     val index: Int,
     val sourcePartIndex: Int,
     val text: String,
+    /** UTF-16 indices into the original text part, never a search for the rendered substring. */
+    val sourceRange: IntRange,
 )
 
 /**
@@ -46,6 +62,7 @@ fun parseMessageBreaks(
     raw: String,
     streaming: Boolean = false,
     maxSegments: Int = MessageBreakConfig.DEFAULT_MAX_SEGMENTS,
+    includeSourceRanges: Boolean = false,
 ): MessageBreakParseResult {
     val effectiveMaxSegments = maxSegments.coerceAtLeast(1)
     val visibleRaw = if (streaming) raw.removeIncompleteMessageBreakSuffix() else raw
@@ -55,16 +72,30 @@ fun parseMessageBreaks(
     val segments = mutableListOf<String>()
     val current = mutableListOf<String>()
     val warnings = mutableListOf<MessageBreakWarning>()
-    var fence: Fence? = null
+    var fence: MessageBreakFence? = null
     var fenceLiteralCount = 0
 
-    fun flush() {
+    val ranges = mutableListOf<IntRange>()
+    var segmentStart = 0
+    var nextLine = 0
+
+    fun flush(end: Int) {
         val segment = current.joinToString("\n").trim('\n', '\r')
         current.clear()
-        if (segment.isNotBlank()) segments += segment
+        if (segment.isBlank()) return
+        segments += segment
+        if (includeSourceRanges) {
+            var start = segmentStart
+            var stop = end
+            while (start < stop && visibleRaw[start] in "\r\n") start++
+            while (stop > start && visibleRaw[stop - 1] in "\r\n") stop--
+            ranges += start until stop
+        }
     }
 
     lines.forEachIndexed { index, originalLine ->
+        val lineStart = nextLine
+        nextLine += originalLine.length + 1
         val line = originalLine.removeSuffix("\r")
         val activeFence = fence
         if (activeFence != null) {
@@ -74,7 +105,7 @@ fun parseMessageBreaks(
             return@forEachIndexed
         }
 
-        Fence.opening(line)?.let { opening ->
+        MessageBreakFence.opening(line)?.let { opening ->
             fence = opening
             current += originalLine
             return@forEachIndexed
@@ -93,13 +124,15 @@ fun parseMessageBreaks(
             }
             if (current.all { it.isBlank() }) {
                 current.clear()
+                segmentStart = nextLine
                 return@forEachIndexed
             }
             if (segments.size >= effectiveMaxSegments - 1) {
                 warnings += MessageBreakWarning(MessageBreakWarningCode.SEGMENT_LIMIT_EXCEEDED, index + 1)
                 return@forEachIndexed
             }
-            flush()
+            flush(lineStart)
+            segmentStart = nextLine
             return@forEachIndexed
         }
 
@@ -107,58 +140,80 @@ fun parseMessageBreaks(
             return MessageBreakParseResult(
                 segments = listOf(visibleRaw),
                 fallback = true,
+                sourceRanges = if (includeSourceRanges) listOf(visibleRaw.indices) else emptyList(),
                 warnings = listOf(MessageBreakWarning(MessageBreakWarningCode.INVALID_TAG, index + 1)),
                 fenceLiteralCount = fenceLiteralCount,
             )
         }
         current += escaped
     }
-    flush()
+    flush(visibleRaw.length)
     return MessageBreakParseResult(
         segments = segments,
         warnings = warnings,
         fenceLiteralCount = fenceLiteralCount,
+        sourceRanges = ranges,
     )
 }
 
+/** The Boolean entry point keeps existing callers and authored-marker tests compatible. */
 fun UIMessage.derivedMessageSegments(
     enabled: Boolean,
     streaming: Boolean = false,
     maxSegments: Int = MessageBreakConfig.DEFAULT_MAX_SEGMENTS,
+): List<DerivedMessageSegment> =
+    derivedMessageSegments(AssistantMessageBreakMode.fromLegacy(enabled), streaming, maxSegments)
+
+fun UIMessage.derivedMessageSegments(
+    mode: AssistantMessageBreakMode,
+    streaming: Boolean = false,
+    maxSegments: Int = MessageBreakConfig.DEFAULT_MAX_SEGMENTS,
 ): List<DerivedMessageSegment> {
-    var segmentIndex = 0
+    val effective = if (role == MessageRole.ASSISTANT) mode else AssistantMessageBreakMode.OFF
     return buildList {
         parts.forEachIndexed { partIndex, part ->
-            if (part !is UIMessagePart.Text) return@forEachIndexed
-            val texts = if (enabled && role == MessageRole.ASSISTANT) {
-                parseMessageBreaks(part.text, streaming = streaming, maxSegments = maxSegments).segments
-            } else {
-                listOf(part.text)
+            if (part !is UIMessagePart.Text || part.text.isBlank()) return@forEachIndexed
+            val result = when (effective) {
+                AssistantMessageBreakMode.OFF -> MessageBreakParseResult(
+                    segments = listOf(part.text),
+                    sourceRanges = listOf(part.text.indices),
+                )
+                AssistantMessageBreakMode.FRONTEND_AUTO ->
+                    parseNaturalParagraphs(part.text, streaming && partIndex == parts.lastIndex)
+                AssistantMessageBreakMode.MODEL_AUTHORED ->
+                    parseMessageBreaks(part.text, streaming, maxSegments, includeSourceRanges = true)
             }
-            texts.filter(String::isNotBlank).forEach { text ->
+            result.segments.forEachIndexed { localIndex, text ->
+                val index = size
                 add(
                     DerivedMessageSegment(
-                        id = "${this@derivedMessageSegments.id}:$segmentIndex",
-                        index = segmentIndex,
+                        id = "${this@derivedMessageSegments.id}:$index",
+                        index = index,
                         sourcePartIndex = partIndex,
                         text = text,
+                        sourceRange = result.sourceRanges[localIndex],
                     )
                 )
-                segmentIndex++
             }
         }
     }
 }
 
 fun UIMessage.messageBreakDisplayText(
-    enabled: Boolean,
+    mode: AssistantMessageBreakMode,
     maxSegments: Int = MessageBreakConfig.DEFAULT_MAX_SEGMENTS,
-): String = if (enabled && role == MessageRole.ASSISTANT) {
-    derivedMessageSegments(enabled = true, maxSegments = maxSegments)
+): String = if (mode == AssistantMessageBreakMode.MODEL_AUTHORED && role == MessageRole.ASSISTANT) {
+    derivedMessageSegments(mode, maxSegments = maxSegments)
         .joinToString("\n\n", transform = DerivedMessageSegment::text)
 } else {
+    // Copy the whole reply verbatim, including line endings and all original paragraph separators.
     toText()
 }
+
+fun UIMessage.messageBreakDisplayText(
+    enabled: Boolean,
+    maxSegments: Int = MessageBreakConfig.DEFAULT_MAX_SEGMENTS,
+): String = messageBreakDisplayText(AssistantMessageBreakMode.fromLegacy(enabled), maxSegments)
 
 /** Runtime-only counters. No parser result or segment array is persisted into conversation data. */
 object MessageBreakTelemetry {
@@ -204,7 +259,7 @@ internal class MessageBreakChunkTracker {
     }
 }
 
-private data class Fence(val marker: Char, val length: Int) {
+internal data class MessageBreakFence(val marker: Char, val length: Int) {
     fun closes(line: String): Boolean {
         val trimmed = line.trimStart().trimEnd()
         return trimmed.length >= length && trimmed.all { it == marker }
@@ -213,9 +268,9 @@ private data class Fence(val marker: Char, val length: Int) {
     companion object {
         private val regex = Regex("^ {0,3}(`{3,}|~{3,})(?:.*)$")
 
-        fun opening(line: String): Fence? {
+        fun opening(line: String): MessageBreakFence? {
             val marker = regex.matchEntire(line)?.groupValues?.get(1) ?: return null
-            return Fence(marker.first(), marker.length)
+            return MessageBreakFence(marker.first(), marker.length)
         }
     }
 }

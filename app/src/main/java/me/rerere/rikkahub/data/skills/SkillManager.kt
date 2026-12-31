@@ -38,15 +38,17 @@ class SkillManager(
      */
     fun ensureBuiltinSkillsExtracted() {
         if (builtinExtracted) return
+        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.beginLocalMutation()
+        try {
         synchronized(builtinLock) {
             if (builtinExtracted) return
-            runCatching {
+            builtinExtracted = runCatching {
                 BuiltinSkills.extractIfNeeded(context, getBuiltinSkillsDir())
             }.onFailure {
                 Log.w(TAG, "ensureBuiltinSkillsExtracted: Failed to extract builtin skills", it)
-            }
-            builtinExtracted = true
+            }.isSuccess
         }
+        } finally { migrationLease.close() }
     }
 
     /**
@@ -83,18 +85,34 @@ class SkillManager(
         .sortedBy { it.dirName }
 
     suspend fun deleteInvalidSkillDir(dirName: String): Boolean = withContext(Dispatchers.IO) {
+        me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
         val dir = SkillPaths.resolveSkillDir(getSkillsDir(), dirName) ?: return@withContext false
         if (!dir.isDirectory) return@withContext false
         // 列表展示期间目录可能已在工作区里补全成有效技能，删除前再确认一次
         if (parseSkillDir(dir, builtin = false).isSuccess) return@withContext false
         dir.deleteRecursively()
+        }
     }
 
     // 跳过隐藏目录，如原子写入残留的 .<name>.staging.N.tmp
     private fun skillDirsIn(root: File): List<File> =
-        root.listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") }.orEmpty()
+        root.listFiles()?.filter {
+            it.isDirectory && !it.name.startsWith(".") && SkillPaths.resolveSkillDir(root, it.name) != null
+        }.orEmpty()
+
+    @Synchronized
+    fun createSkill(name: String, content: String): SkillMetadata? {
+        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.beginLocalMutation()
+        try {
+        val dir = resolveSkillDir(name) ?: return null
+        if (dir.exists() || findSkill(name) != null || SkillFrontmatterParser.extractBody(content).isBlank()) return null
+        return saveSkill(name, content)
+        } finally { migrationLease.close() }
+    }
 
     fun saveSkill(name: String, content: String): SkillMetadata? {
+        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.beginLocalMutation()
+        try {
         // 通过原子写入(staging + rename)落盘，避免直接 mkdirs 失败时
         // writeText 抛出 FileNotFoundException 导致崩溃
         if (!saveSkillFileBytesAtomically(name, mapOf("SKILL.md" to content.toByteArray()))) {
@@ -102,9 +120,11 @@ class SkillManager(
         }
         val skillDir = resolveSkillDir(name) ?: return null
         return parseSkillDir(skillDir, builtin = false).getOrNull()
+        } finally { migrationLease.close() }
     }
 
     suspend fun deleteSkill(skill: SkillMetadata): Boolean = withContext(Dispatchers.IO) {
+        me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
         if (skill.builtin) return@withContext false
         val name = skill.name
         // 按技能实际所在的目录删除：在工作区里直接创建、复制或改过 name 的技能，
@@ -128,6 +148,7 @@ class SkillManager(
             }
         }
         deleted
+        }
     }
 
     /**
@@ -137,7 +158,9 @@ class SkillManager(
      * 导致 enabledSkills 残留"幽灵"技能名，使扩展入口角标计数偏大。
      */
     suspend fun pruneOrphanedEnabledSkills(): List<SkillMetadata> = withContext(Dispatchers.IO) {
+        me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
         val skills = listSkills()
+        if (!builtinExtracted) return@withContext skills
         val existing = skills.mapTo(HashSet()) { it.name }
         settingsStore.update { settings ->
             var changed = false
@@ -153,17 +176,25 @@ class SkillManager(
             if (changed) settings.copy(assistants = newAssistants) else settings
         }
         skills
+        }
     }
 
     fun saveSkillFile(skillName: String, relativePath: String, content: String): Boolean {
+        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.beginLocalMutation()
+        try {
         val skillDir = resolveSkillDir(skillName) ?: return false
         val target = SkillPaths.resolveSkillFile(skillDir, relativePath) ?: return false
+        if (relativePath == "SKILL.md" && SkillValidator.validate(content).getOrNull() != skillName) return false
         val parent = target.parentFile ?: return false
         // 先写同目录临时文件再 rename 覆盖，避免写到一半失败时损坏原文件；
         // IO 异常（如 mkdirs 失败导致 FileNotFoundException）转为返回 false，不向调用方抛出
-        val tempFile = parent.resolve(".${target.name}.tmp")
-        return try {
+        val tempFile = try {
             if (!parent.exists() && !parent.mkdirs()) return false
+            File.createTempFile(".skill-edit-", ".tmp", parent)
+        } catch (_: java.io.IOException) {
+            return false
+        }
+        return try {
             tempFile.writeText(content)
             tempFile.renameTo(target)
         } catch (e: Exception) {
@@ -172,9 +203,13 @@ class SkillManager(
         } finally {
             if (tempFile.exists()) tempFile.delete()
         }
+        } finally { migrationLease.close() }
     }
 
+    @Synchronized
     fun saveSkillFileBytesAtomically(skillName: String, files: Map<String, ByteArray>): Boolean {
+        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.beginLocalMutation()
+        try {
         val skillMd = files["SKILL.md"] ?: return false
         // 目录名必须和 SKILL.md 的 name 一致，否则之后按名字找不到目录
         if (SkillValidator.validate(skillMd.toString(Charsets.UTF_8)).getOrNull() != skillName) {
@@ -223,12 +258,16 @@ class SkillManager(
                 backupDir.deleteRecursively()
             }
         }
+        } finally { migrationLease.close() }
     }
 
     fun deleteSkillFile(skillName: String, relativePath: String): Boolean {
+        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.beginLocalMutation()
+        try {
         val skillDir = resolveSkillDir(skillName) ?: return false
         val target = SkillPaths.resolveSkillFile(skillDir, relativePath) ?: return false
-        return target.delete()
+        return relativePath != "SKILL.md" && target.delete()
+        } finally { migrationLease.close() }
     }
 
     private fun resolveSkillDir(skillName: String): File? {
@@ -247,11 +286,13 @@ class SkillManager(
 
     /** 解析技能目录；无法识别时为 [InvalidSkillException]，读文件失败时为 IO 异常 */
     private fun parseSkillDir(skillDir: File, builtin: Boolean): Result<SkillMetadata> = runCatching {
-        val skillFile = skillDir.resolve("SKILL.md")
+        val skillFile = SkillPaths.resolveSkillFile(skillDir, "SKILL.md")
+            ?: throw InvalidSkillException(InvalidSkillReason.MissingSkillMd)
         if (!skillFile.isFile) throw InvalidSkillException(InvalidSkillReason.MissingSkillMd)
         val frontmatter = SkillFrontmatterParser.parse(skillFile.readText())
         val name = frontmatter["name"]?.takeIf { it.isNotBlank() }
             ?: throw InvalidSkillException(InvalidSkillReason.MissingName)
+        if (name != skillDir.name) throw InvalidSkillException(InvalidSkillReason.DirectoryMismatch)
         val description = frontmatter["description"]?.takeIf { it.isNotBlank() }
             ?: throw InvalidSkillException(InvalidSkillReason.MissingDescription)
         SkillMetadata(
@@ -271,6 +312,7 @@ data class InvalidSkillDir(
 )
 
 enum class InvalidSkillReason {
+    DirectoryMismatch,
     MissingSkillMd,
     MissingName,
     MissingDescription,

@@ -22,9 +22,11 @@ import me.rerere.hugeicons.stroke.Sun01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.components.nav.SingleTitleBar
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 
@@ -35,7 +37,7 @@ fun SettingPreferencesPage() {
 
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            SingleTitleBar(
                 title = {
                     Text(stringResource(R.string.setting_page_preferences))
                 },
@@ -49,7 +51,7 @@ fun SettingPreferencesPage() {
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = CustomColors.topBarColors.containerColor
     ) { contentPadding ->
-        LazyColumn(
+        FadingColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = contentPadding + PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -60,25 +62,53 @@ fun SettingPreferencesPage() {
                 CardGroup {
                     item(
                         onClick = { navController.navigate(Screen.SettingPreferencesTheme) },
-                        leadingContent = { CardGroupIcon(HugeIcons.Sun01, containerColor = containerColor, contentColor = contentColor) },
+                        leadingContent = {
+                            CardGroupIcon(
+                                HugeIcons.Sun01,
+                                containerColor = containerColor,
+                                contentColor = contentColor
+                            )
+                        },
                         headlineContent = { Text(stringResource(R.string.setting_page_preferences_theme)) },
                         supportingContent = { Text(stringResource(R.string.setting_page_preferences_theme_desc)) },
                     )
                     item(
                         onClick = { navController.navigate(Screen.SettingPreferencesNotification) },
-                        leadingContent = { CardGroupIcon(HugeIcons.Notification01, containerColor = containerColor, contentColor = contentColor) },
+                        leadingContent = {
+                            CardGroupIcon(
+                                HugeIcons.Notification01,
+                                containerColor = containerColor,
+                                contentColor = contentColor
+                            )
+                        },
                         headlineContent = { Text(stringResource(R.string.setting_page_preferences_notification)) },
-                        supportingContent = { Text(stringResource(R.string.setting_page_preferences_notification_desc)) },
+                        supportingContent = {
+                            Text(
+                                stringResource(R.string.setting_page_preferences_notification_desc)
+                            )
+                        },
                     )
                     item(
                         onClick = { navController.navigate(Screen.SettingPreferencesGeneral) },
-                        leadingContent = { CardGroupIcon(HugeIcons.Settings03, containerColor = containerColor, contentColor = contentColor) },
+                        leadingContent = {
+                            CardGroupIcon(
+                                HugeIcons.Settings03,
+                                containerColor = containerColor,
+                                contentColor = contentColor
+                            )
+                        },
                         headlineContent = { Text(stringResource(R.string.setting_page_preferences_general)) },
                         supportingContent = { Text(stringResource(R.string.setting_page_preferences_general_desc)) },
                     )
                     item(
                         onClick = { navController.navigate(Screen.SettingPreferencesUI) },
-                        leadingContent = { CardGroupIcon(HugeIcons.PaintBoard, containerColor = containerColor, contentColor = contentColor) },
+                        leadingContent = {
+                            CardGroupIcon(
+                                HugeIcons.PaintBoard,
+                                containerColor = containerColor,
+                                contentColor = contentColor
+                            )
+                        },
                         headlineContent = { Text(stringResource(R.string.setting_page_preferences_ui)) },
                         supportingContent = { Text(stringResource(R.string.setting_page_preferences_ui_desc)) },
                     )

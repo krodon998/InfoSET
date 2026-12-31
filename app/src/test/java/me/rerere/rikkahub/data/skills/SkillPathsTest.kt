@@ -9,6 +9,29 @@ import org.junit.Test
 
 class SkillPathsTest {
     @Test
+    fun supportingFilesMustBeLinkedAndCannotAliasAnotherSkill() {
+        val root = Files.createTempDirectory("skills").toFile()
+        try {
+            val dir = root.resolve("first").apply { mkdirs() }
+            for (path in listOf("scripts/sample.sh", "references/sub/one.md", "assets/palette.json")) {
+                val file = dir.resolve(path).apply { parentFile!!.mkdirs(); writeText("data") }
+                assertEquals(file.canonicalFile, SkillPaths.linkedFile(dir, "[file]($path)", path))
+                assertNull(SkillPaths.linkedFile(dir, "`[file]($path)`", path))
+            }
+            val other = root.resolve("other").apply { mkdirs() }
+            other.resolve("note").writeText("private")
+            Files.createSymbolicLink(dir.resolve("alias").toPath(), other.toPath())
+            assertNull(SkillPaths.linkedFile(dir, "[file](alias/note)", "alias/note"))
+            Files.createSymbolicLink(root.resolve("redirect").toPath(), other.toPath())
+            assertNull(SkillPaths.resolveSkillDir(root, "redirect"))
+        } finally {
+            root.resolve("first/alias").delete()
+            root.resolve("redirect").delete()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `parse supports CRLF frontmatter`() {
         val content = "---\r\nname: test-skill\r\ndescription: test\r\n---\r\n\r\nbody"
 

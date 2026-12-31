@@ -1,16 +1,16 @@
 package me.rerere.rikkahub.ui.pages.backup.components
 
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import kotlin.system.exitProcess
 
 @Composable
 fun BackupDialog() {
-    AlertDialog(
+    SoftwareAlertDialog(
         onDismissRequest = {},
         title = { Text(stringResource(R.string.backup_page_restart_app)) },
         text = { Text(stringResource(R.string.backup_page_restart_desc)) },

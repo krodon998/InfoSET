@@ -1,0 +1,60 @@
+name: InfoSET · Phase 0 mailbox sealed migration
+on:
+  push:
+    branches: [fix/v1253-mail-seal, fix/v1253-mail-seal-inventory]
+permissions:
+  contents: read
+concurrency:
+  group: infoset-phase0-mailseal-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  INFOSET_CENTRAL_MIRROR: google
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+      - working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compile old-side mailbox partition and run JVM crypto tests
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testGithubDebugUnitTest --tests '*MigrationMailSealCodecTest' :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          cores: 2
+          ram-size: 4096
+          profile: pixel_6
+          script: bash scripts/test-phase0-mailseal.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase0-mailseal-synthetic-evidence
+          path: |
+            app/build/test-results/testGithubDebugUnitTest/TEST-*MigrationMailSealCodecTest*.xml
+            build/phase0-mailseal/
+          if-no-files-found: warn

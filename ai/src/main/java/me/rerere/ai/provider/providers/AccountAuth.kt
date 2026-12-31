@@ -5,6 +5,7 @@ import me.rerere.ai.provider.AccountCredentialProvider
 import me.rerere.ai.provider.CustomHeader
 import me.rerere.ai.provider.OAuthCredential
 import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.provider.providers.openai.ResponsesOpaqueScope
 import me.rerere.ai.util.mergeCustomHeaders
 import okhttp3.Authenticator
 import okhttp3.OkHttpClient
@@ -56,8 +57,12 @@ private class AccountTokenAuthenticator(
             runBlocking { credentials.getCredential(tag.setting, rejectedAccessToken = rejected) }
         }.getOrNull() ?: return null
         if (credential.accessToken == rejected) return null
-        return response.request.newBuilder()
+        val refreshed = response.request.newBuilder()
             .apply { applyCredential(credential, tag.applyHeaders) }
             .build()
+        val priorScope = response.request.tag(ResponsesOpaqueScope::class.java)?.value
+        // Never resend a paid/authenticated body containing one account's opaque state under another account.
+        if (priorScope != null && priorScope != refreshed.tag(ResponsesOpaqueScope::class.java)?.value) return null
+        return refreshed
     }
 }

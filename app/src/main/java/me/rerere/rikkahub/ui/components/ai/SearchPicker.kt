@@ -96,7 +96,7 @@ internal fun SearchPickerListItem(
     val mode = searchModeOf(enableSearch, model)
     val currentService = settings.searchServices.getOrNull(settings.searchServiceSelected)
 
-    SegmentedListItem(
+    ChatPickerSettingRow(
         onClick = onClick,
         shapes = shapes,
         modifier = modifier,
@@ -113,18 +113,26 @@ internal fun SearchPickerListItem(
                 )
             }
         },
-        supportingContent = {
-            Text(
-                text = when (mode) {
-                    SearchMode.OFF -> stringResource(R.string.search_picker_status_off)
-                    SearchMode.LOCAL -> currentService?.displayName
-                        ?: stringResource(R.string.search_picker_local_title)
+        trailingContent = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = when (mode) {
+                        SearchMode.OFF -> stringResource(R.string.search_picker_status_off)
+                        SearchMode.LOCAL -> currentService?.displayName
+                            ?: stringResource(R.string.search_picker_local_title)
 
-                    SearchMode.BUILT_IN -> stringResource(R.string.search_picker_model_title)
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+                        SearchMode.BUILT_IN -> stringResource(R.string.search_picker_model_title)
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Icon(HugeIcons.ArrowRight01, contentDescription = null, modifier = Modifier.size(18.dp))
+            }
         },
     ) {
         Text(stringResource(R.string.use_web_search))

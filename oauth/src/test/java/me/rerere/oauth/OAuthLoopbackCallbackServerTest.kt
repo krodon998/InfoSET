@@ -34,7 +34,10 @@ class OAuthLoopbackCallbackServerTest {
                         "&client_id=oaiapp_123&scope=openid%20offline_access"
                 ).use { response ->
                     assertEquals(200, response.code)
-                    assertTrue(response.body.string().contains("Authorization complete"))
+                    val html = response.body.string()
+                    assertTrue(html.contains("<title>Authorization complete · InfoSET</title>"))
+                    assertTrue(html.contains("return to InfoSET"))
+                    assertFalse(html.contains("RikkaHub"))
                 }
             }
 
@@ -44,6 +47,27 @@ class OAuthLoopbackCallbackServerTest {
             assertEquals("oaiapp_123", callback?.clientId)
             assertEquals("openid offline_access", callback?.scope)
             assertFalse(callback?.error != null)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun vaultReturnPageNeverEchoesTheGrantAndRejectsReplay() = runBlocking {
+        val server = OAuthLoopbackCallbackServer(redirectHost = "127.0.0.1", showVaultReturn = true)
+        val session = server.openSession("fixture-state")
+        val url = session.redirectUri + "?code=fixture-code&state=fixture-state"
+        try {
+            execute(url).use {
+                assertEquals(200, it.code)
+                val html = it.body.string()
+                assertTrue(html.contains("已收到授权回应"))
+                assertFalse(html.contains("fixture-code"))
+                assertFalse(html.contains("fixture-state"))
+                assertEquals("no-referrer", it.header("Referrer-Policy"))
+            }
+            execute(url).use { assertEquals(409, it.code) }
+            assertEquals("fixture-code", session.awaitCallback(2.seconds)?.code)
         } finally {
             session.close()
         }

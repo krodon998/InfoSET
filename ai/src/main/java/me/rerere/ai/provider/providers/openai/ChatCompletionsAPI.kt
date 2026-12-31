@@ -1,11 +1,7 @@
 package me.rerere.ai.provider.providers.openai
 
 import android.util.Log
-import java.io.IOException
 import kotlinx.coroutines.CancellationException
-import me.rerere.ai.core.VaultToolRequest
-import me.rerere.ai.core.VAULT_UNAVAILABLE
-import me.rerere.ai.core.isPrivateVaultTool
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
@@ -36,6 +32,10 @@ import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.core.TokenUsage
+import me.rerere.ai.core.VAULT_UNAVAILABLE
+import me.rerere.ai.core.VaultToolRequest
+import me.rerere.ai.core.carriesVaultTools
+import me.rerere.ai.core.hasDirectory
 import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
@@ -70,18 +70,20 @@ import me.rerere.common.http.jsonPrimitiveOrNull
 import me.rerere.common.http.sse.newEventSource
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
+import me.rerere.ai.provider.MemorySingleDispatch
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
+import java.io.IOException
 import kotlin.time.Clock
 
 private const val TAG = "ChatCompletionsAPI"
 
 private fun protocolError(privateTurn: Boolean, error: Throwable): Throwable = when {
-    !privateTurn || error is CancellationException -> error
+    !privateTurn || error is CancellationException || error is OfficialTextHttpFailure -> error
     error is IOException -> IOException(VAULT_UNAVAILABLE)
     else -> IllegalStateException(VAULT_UNAVAILABLE)
 }
@@ -90,6 +92,7 @@ class ChatCompletionsAPI(
     private val client: OkHttpClient,
     private val keyRoulette: KeyRoulette
 ) : OpenAIImpl {
+    private val memoryTransport by lazy { MemorySingleDispatch.create(client) }
     override suspend fun generateText(
         providerSetting: ProviderSetting.OpenAI,
         messages: List<UIMessage>,
@@ -102,10 +105,11 @@ class ChatCompletionsAPI(
                 providerSetting = providerSetting
             )
 
-        val privateTurn = params.tools.any { isPrivateVaultTool(it.name) } ||
-            messages.any { message -> message.getTools().any { isPrivateVaultTool(it.toolName) } }
+        val privateTurn = carriesVaultTools(params.tools, messages)
+        val suppressLogging = privateTurn || params.tools.hasDirectory() ||
+            (providerSetting.baseUrl + providerSetting.chatCompletionsPath).toHttpUrl().isDirectOfficialOpenAITextEndpoint()
         val request = Request.Builder()
-            .tag(VaultToolRequest::class.java, if (privateTurn) VaultToolRequest else null)
+            .tag(VaultToolRequest::class.java, if (privateTurn || params.tools.hasDirectory()) VaultToolRequest else null)
             .url("${providerSetting.baseUrl}${providerSetting.chatCompletionsPath}")
             .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
             .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
@@ -117,17 +121,19 @@ class ChatCompletionsAPI(
             .configureSessionHeaders(providerSetting.baseUrl, params.sessionId)
             .build()
 
-        if (!privateTurn) logRequestBody(TAG, "generateText") { json.encodeToString(requestBody) }
+        if (!suppressLogging) logRequestBody(TAG, "generateText") { json.encodeToString(requestBody) }
 
         try {
-            val response = client.newCall(request).await()
+            val response = (if (params.singleDispatch) memoryTransport else client).newCall(request).await()
             if (!response.isSuccessful) {
                 response.use {
+                    if (request.url.isDirectOfficialOpenAITextEndpoint()) throw it.officialTextHttpFailure()
                     if (privateTurn) throw IllegalStateException(VAULT_UNAVAILABLE)
                     throw Exception("Failed to get response: ${it.code} ${it.body?.string()}")
                 }
             }
 
+            runCatching { params.wirePrefixCapture?.observe(requestBody, request, response.request, privateTurn) }
             val bodyStr = response.body?.string() ?: ""
             val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
 
@@ -141,14 +147,17 @@ class ChatCompletionsAPI(
                 ?.jsonPrimitive
                 ?.content
                 ?: "unknown"
-            val usage = parseTokenUsage(bodyJson["usage"] as? JsonObject)
+            val usage = parseTokenUsage(bodyJson["usage"] as? JsonObject)?.copy(
+                serviceTier = bodyJson["service_tier"]?.jsonPrimitive?.contentOrNull,
+            )
 
             TextGenerationResult(
                 id = id,
                 model = model,
                 message = parseMessage(message),
-                finishReason = finishReason,
-                usage = usage
+                finishReason = if (message["refusal"]?.jsonPrimitiveOrNull?.contentOrNull?.isNotBlank() == true) "refusal" else finishReason,
+                usage = usage,
+                modelEvidenceSource = model.takeIf(String::isNotBlank)?.let { "response.model" },
             )
         } catch (e: Exception) {
             throw protocolError(privateTurn, e)
@@ -167,10 +176,11 @@ class ChatCompletionsAPI(
             stream = true,
         )
 
-        val privateTurn = params.tools.any { isPrivateVaultTool(it.name) } ||
-            messages.any { message -> message.getTools().any { isPrivateVaultTool(it.toolName) } }
+        val privateTurn = carriesVaultTools(params.tools, messages)
+        val suppressLogging = privateTurn || params.tools.hasDirectory() ||
+            (providerSetting.baseUrl + providerSetting.chatCompletionsPath).toHttpUrl().isDirectOfficialOpenAITextEndpoint()
         val request = Request.Builder()
-            .tag(VaultToolRequest::class.java, if (privateTurn) VaultToolRequest else null)
+            .tag(VaultToolRequest::class.java, if (privateTurn || params.tools.hasDirectory()) VaultToolRequest else null)
             .url("${providerSetting.baseUrl}${providerSetting.chatCompletionsPath}")
             .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
             .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
@@ -183,7 +193,7 @@ class ChatCompletionsAPI(
             .configureSessionHeaders(providerSetting.baseUrl, params.sessionId)
             .build()
 
-        if (!privateTurn) logRequestBody(TAG, "streamText") { json.encodeToString(requestBody) }
+        if (!suppressLogging) logRequestBody(TAG, "streamText") { json.encodeToString(requestBody) }
 
         // just for debugging response body
         // println(client.newCall(request).await().body?.string())
@@ -193,19 +203,23 @@ class ChatCompletionsAPI(
         fun sendChunks(chunks: Iterable<StreamChunk>) {
             chunks.forEach { chunk ->
                 trySend(chunk).onFailure { e ->
-                    if (!privateTurn) Log.w(TAG, "onEvent: chunk dropped (${e?.message})")
+                    if (!suppressLogging) Log.w(TAG, "onEvent: chunk dropped (${e?.message})")
                 }
             }
         }
 
         val listener = object : EventSourceListener() {
+            override fun onOpen(eventSource: EventSource, response: Response) {
+                runCatching { params.wirePrefixCapture?.observe(requestBody, request, response.request, privateTurn) }
+            }
+
             override fun onEvent(
                 eventSource: EventSource,
                 id: String?,
                 type: String?,
                 data: String
             ) {
-                if (!privateTurn) Log.d(TAG, "onEvent: $data")
+                if (!suppressLogging) Log.d(TAG, "onEvent: $data")
                 try {
                     val result = decoder.accept(SseEvent(id = id, event = type, data = data))
                     sendChunks(result.chunks)
@@ -216,26 +230,36 @@ class ChatCompletionsAPI(
             }
 
             override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
+                if (request.url.isDirectOfficialOpenAITextEndpoint() && response != null && !response.isSuccessful) {
+                    close(response.officialTextHttpFailure())
+                    return
+                }
                 if (privateTurn) {
                     close(protocolError(true, t ?: IllegalStateException(VAULT_UNAVAILABLE)))
                     return
                 }
                 var exception = t
 
-                t?.printStackTrace()
-                println("[onFailure] 发生错误: ${t?.javaClass?.name} ${t?.message} / $response")
+                if (!suppressLogging) {
+                    t?.printStackTrace()
+                    println("[onFailure] 发生错误: ${t?.javaClass?.name} ${t?.message} / $response")
+                }
 
                 val bodyRaw = response?.body?.stringSafe()
                 try {
                     if (!bodyRaw.isNullOrBlank()) {
                         val bodyElement = Json.parseToJsonElement(bodyRaw)
-                        println(bodyElement)
                         exception = bodyElement.parseErrorDetail()
-                        Log.i(TAG, "onFailure: $exception")
+                        if (!suppressLogging) {
+                            println(bodyElement)
+                            Log.i(TAG, "onFailure: $exception")
+                        }
                     }
                 } catch (e: Throwable) {
-                    Log.w(TAG, "onFailure: failed to parse from $bodyRaw")
-                    e.printStackTrace()
+                    if (!suppressLogging) {
+                        Log.w(TAG, "onFailure: failed to parse from $bodyRaw")
+                        e.printStackTrace()
+                    }
                     exception = e
                 } finally {
                     close(exception)
@@ -248,7 +272,7 @@ class ChatCompletionsAPI(
             }
         }
 
-        val eventSource = client.newEventSource(request, listener)
+        val eventSource = (if (params.singleDispatch) memoryTransport else client).newEventSource(request, listener)
 
         awaitClose {
             println("[awaitClose] 关闭eventSource ")
@@ -257,7 +281,7 @@ class ChatCompletionsAPI(
         // trySend 在缓冲满时会静默丢弃 delta，导致回复中间缺字 (#1295)，因此缓冲必须无界
     }.buffer(Channel.UNLIMITED).flowOn(Dispatchers.IO)
 
-    private fun buildChatCompletionRequest(
+    internal fun buildChatCompletionRequest(
         messages: List<UIMessage>,
         params: TextGenerationParams,
         providerSetting: ProviderSetting.OpenAI,
@@ -270,9 +294,15 @@ class ChatCompletionsAPI(
             put(
                 "messages",
                 buildMessages(
-                    messages = messages,
+                    messages = if (host == "api.deepseek.com") messages.map { message ->
+                        // Never copy a different model's private reasoning into this endpoint.
+                        if (message.role != MessageRole.ASSISTANT || message.modelId == params.model.id) message
+                        else message.copy(parts = message.parts.filterNot { it is UIMessagePart.Reasoning })
+                    } else messages,
                     includeHistoryReasoning = providerSetting.includeHistoryReasoning,
                     reasoningReplayFormat = when (host) {
+                        "api.deepseek.com" -> if (params.tools.isNotEmpty() && ModelAbility.TOOL in params.model.abilities)
+                            ReasoningReplayFormat.DEEPSEEK_TOOLS else ReasoningReplayFormat.REASONING_CONTENT
                         "openrouter.ai" -> ReasoningReplayFormat.OPENROUTER_DETAILS
                         "api.mistral.ai" -> ReasoningReplayFormat.MISTRAL_THINKING_CHUNK
                         else -> ReasoningReplayFormat.REASONING_CONTENT
@@ -475,7 +505,8 @@ class ChatCompletionsAPI(
                     }
                 }
             }
-        }.mergeCustomBody(params.customBody)
+        }.mergeCustomBody(params.customBody).normalizeEffort(params.model.modelId)
+            .withOfficialTextPrivacy((providerSetting.baseUrl + providerSetting.chatCompletionsPath).toHttpUrl())
     }
 
     private fun isModelAllowTemperature(model: Model): Boolean {
@@ -525,9 +556,11 @@ class ChatCompletionsAPI(
                 is PartGroup.Content -> {
                     // 从当前 group 中提取 reasoning（保持顺序）
                     if (includeReasoning) {
-                        group.parts.filterIsInstance<UIMessagePart.Reasoning>().firstOrNull()?.let {
-                            reasoningPart = it
-                        }
+                        val fragments = group.parts.filterIsInstance<UIMessagePart.Reasoning>()
+                        if (reasoningReplayFormat == ReasoningReplayFormat.DEEPSEEK_TOOLS && fragments.isNotEmpty()) {
+                            val combined = reasoningPart?.reasoning.orEmpty() + fragments.joinToString("") { it.reasoning }
+                            reasoningPart = fragments.first().copy(reasoning = combined)
+                        } else if (fragments.isNotEmpty()) reasoningPart = fragments.first()
                     }
                     group.parts
                         .filter { it is UIMessagePart.Text || it is UIMessagePart.Image }
@@ -608,7 +641,10 @@ class ChatCompletionsAPI(
             }
 
             // reasoning_content
-            if (hasReasoning && mistralThinking == null) {
+            if (reasoningReplayFormat == ReasoningReplayFormat.DEEPSEEK_TOOLS) {
+                // Even a text-only history row needs the field when tools are advertised.
+                put("reasoning_content", reasoningPart?.reasoning.orEmpty())
+            } else if (hasReasoning && mistralThinking == null) {
                 if (!reasoningDetails.isNullOrEmpty()) {
                     put("reasoning_details", reasoningDetails)
                 } else {
@@ -685,7 +721,7 @@ class ChatCompletionsAPI(
 
     private fun JsonArrayBuilder.addNonAssistantMessage(message: UIMessage) {
         add(buildJsonObject {
-            put("role", JsonPrimitive(message.role.name.lowercase()))
+            put("role", JsonPrimitive(if (message.isSynthetic && message.developerInstruction) "developer" else message.role.name.lowercase()))
 
             if (message.parts.isOnlyTextPart()) {
                 put("content", message.parts.filterIsInstance<UIMessagePart.Text>().first().text)
@@ -858,21 +894,22 @@ class ChatCompletionsAPI(
 
     private fun parseTokenUsage(jsonObject: JsonObject?): TokenUsage? {
         if (jsonObject == null) return null
+        fun count(value: kotlinx.serialization.json.JsonElement?): Int? =
+            (value as? JsonPrimitive)?.intOrNull?.takeIf { it >= 0 }
+        val details = jsonObject["prompt_tokens_details"] as? JsonObject
+        val cachedReceipt = count(details?.get("cached_tokens")) ?: count(jsonObject["cached_tokens"])
+            ?: count(jsonObject["prompt_cache_hit_tokens"])
+        val writeReceipt = count(details?.get("cache_write_tokens")) ?: count(jsonObject["cache_creation_input_tokens"])
         return TokenUsage(
             promptTokens = jsonObject["prompt_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
             completionTokens = jsonObject["completion_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
             totalTokens = jsonObject["total_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
             // 各 provider 汇报缓存命中的字段形状不统一，按方言兜底解析（#1576）：
             // OpenAI 嵌套 -> Moonshot 顶层 cached_tokens -> DeepSeek prompt_cache_hit_tokens
-            cachedTokens =
-            jsonObject["prompt_tokens_details"]?.jsonObjectOrNull?.get("cached_tokens")?.jsonPrimitive?.intOrNull
-                ?: jsonObject["cached_tokens"]?.jsonPrimitive?.intOrNull
-                ?: jsonObject["prompt_cache_hit_tokens"]?.jsonPrimitive?.intOrNull
-                ?: 0,
-            cacheWriteTokens =
-            jsonObject["prompt_tokens_details"]?.jsonObjectOrNull?.get("cache_write_tokens")?.jsonPrimitive?.intOrNull
-                ?: jsonObject["cache_creation_input_tokens"]?.jsonPrimitive?.intOrNull
-                ?: 0,
+            cachedTokens = cachedReceipt ?: 0,
+            cacheWriteTokens = writeReceipt ?: 0,
+            cacheReadReported = cachedReceipt != null,
+            cacheWriteReported = writeReceipt != null,
             reasoningTokens =
             jsonObject["completion_tokens_details"]?.jsonObjectOrNull?.get("reasoning_tokens")?.jsonPrimitive?.intOrNull
                 ?: jsonObject["reasoning_tokens"]?.jsonPrimitive?.intOrNull
@@ -889,6 +926,7 @@ class ChatCompletionsAPI(
 
 /** 历史 assistant 消息里的思考内容按什么格式回传给接口 */
 internal enum class ReasoningReplayFormat {
+    DEEPSEEK_TOOLS,
     /** 通用的 reasoning_content 字段 */
     REASONING_CONTENT,
 

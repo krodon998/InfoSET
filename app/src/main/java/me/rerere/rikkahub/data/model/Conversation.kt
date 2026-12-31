@@ -10,11 +10,29 @@ import me.rerere.ai.ui.ModelSnapshot
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.withStablePartIds
+import me.rerere.ai.ui.activeApprovalTools
+import me.rerere.ai.agent.TurnPhase
+import me.rerere.ai.ui.argumentsComplete
+import me.rerere.ai.ui.isPermanentlyDeleted
+import me.rerere.ai.ui.isHiddenFromTimeline
 import me.rerere.ai.util.InstantSerializer
 import me.rerere.rikkahub.data.datastore.DEFAULT_ASSISTANT_ID
 import me.rerere.rikkahub.data.datastore.Settings
 import java.time.Instant
 import kotlin.uuid.Uuid
+
+// Keep reasoning, receipts, attachments and edited versions in the archive. Whitespace
+// in an otherwise empty provider frame is not an assistant answer.
+private fun UIMessage.isEmptyRuntimeSeed(): Boolean =
+    role == MessageRole.ASSISTANT && runtimeTaskId != null && !isContextCheckpoint &&
+        !isPermanentlyDeleted && annotations.isEmpty() && translation.isNullOrBlank() &&
+        inlineUiState.isEmpty() && parts.all { part ->
+            when (part) {
+                is UIMessagePart.Text -> part.text.isBlank()
+                is UIMessagePart.Reasoning -> part.reasoning.isBlank()
+                else -> false
+            }
+        }
 
 @Serializable
 data class Conversation(
@@ -112,6 +130,37 @@ data class Conversation(
         return copy(messageNodes = messageNodes.toMutableList().also { it[index] = updated })
     }
 
+    /**
+     * Provider/runtime 在首 token 前失败时，AgentLoop 会把本步回滚到空 seed。
+     * 这类空助手版本只用于生成中的状态回滚，不应作为一条真实聊天消息留在时间线。
+     * 已有正文/工具/通知的部分回复一律保留；重新生成时也只移除本次空分支，不碰旧分支。
+     */
+    fun removeEmptyRuntimeReply(runtimeTaskId: String): Conversation = pruneRuntimeSeeds(runtimeTaskId)
+
+    /** Opening a window can reveal several consecutive empty retries. Stop at the first real version. */
+    fun removeStaleEmptyRuntimeReplies(): Conversation = pruneRuntimeSeeds(null)
+
+    private fun pruneRuntimeSeeds(task: String?): Conversation {
+        fun disposable(message: UIMessage) =
+            (task == null || message.runtimeTaskId == task) && message.isEmptyRuntimeSeed()
+
+        var changed = false
+        val nodes = messageNodes.mapNotNull { node ->
+            if (!disposable(node.currentMessage)) return@mapNotNull node
+            changed = true
+            var first = node.selectIndex
+            var end = first + 1
+            while (first > 0 && disposable(node.messages[first - 1])) first--
+            if (first == 0) {
+                while (end < node.messages.size && disposable(node.messages[end])) end++
+            }
+            val kept = node.messages.take(first) + node.messages.drop(end)
+            if (kept.isEmpty()) null
+            else node.copy(messages = kept, selectIndex = (first - 1).coerceAtLeast(0))
+        }
+        return if (changed) copy(messageNodes = nodes) else this
+    }
+
     companion object {
         fun ofId(
             id: Uuid,
@@ -132,8 +181,17 @@ data class MessageNode(
     val id: Uuid = Uuid.random(),
     val messages: List<UIMessage>,
     val selectIndex: Int = 0,
+    /**
+     * Lightweight social reactions belong to the conversation archive itself. A reaction points at a concrete
+     * message/version (and optionally one stable part) so switching branches never moves it to another response.
+     * Keeping them in the serialized node also makes old JSON/backups forward-compatible without another Room table.
+     */
+    val reactions: List<MessageReaction> = emptyList(),
     @Transient
     val isFavorite: Boolean = false,
+    /** UI-only owner for paged narration/history rows; never serialized into the window payload. */
+    @Transient
+    val sourceConversationId: Uuid? = null,
 ) {
     val currentMessage get() = if (messages.isEmpty() || selectIndex !in messages.indices) {
         throw IllegalStateException(
@@ -152,6 +210,18 @@ data class MessageNode(
         )
     }
 }
+
+@Serializable
+data class MessageReaction(
+    val messageId: Uuid,
+    val partId: Uuid? = null,
+    val actorId: String,
+    val actorLabel: String,
+    val emoji: String,
+    @Serializable(with = InstantSerializer::class)
+    val createdAt: Instant = Instant.now(),
+    val segmentIndex: Int? = null,
+)
 
 /**
  * 最近一次回复结束时的上下文占用（token），取不到时返回 null。
@@ -178,26 +248,75 @@ internal fun Conversation.insertContextCheckpoint(afterNodeId: Uuid, summary: St
 
 /** 有工具调用在等待用户审批：这一轮还没结束，排队的消息要等审批完成后再发 */
 internal val Conversation.isAwaitingToolApproval: Boolean
-    get() = currentMessages.any { message -> message.getTools().any { it.isPending } }
+    get() = pendingToolCalls.isNotEmpty()
 
 /** 等待用户审批的工具调用，和 [isAwaitingToolApproval] 的判断一致 */
 internal val Conversation.pendingToolCalls: List<UIMessagePart.Tool>
-    get() = currentMessages.flatMap { message -> message.getTools().filter { it.isPending } }
+    get() = messageNodes.lastOrNull()?.currentMessage?.activeApprovalTools(id).orEmpty()
+
+/** Protect only the live turn. A stale, unselected tool cannot freeze the whole archive. */
+internal fun Conversation.blocksCompression(node: MessageNode): Boolean {
+    if (node.id != messageNodes.lastOrNull()?.id) return false
+    val message = node.currentMessage
+    return pendingToolCalls.isNotEmpty() || message.forGeneration(
+        isTail = true, approvedMessage = message.id, resumedTask = null, conversationId = id,
+    )?.getTools()?.any { it.canResumeExecution } == true
+}
 
 /**
- * 去掉还有未执行、又没法继续执行的工具调用的消息（比如还在等待审批），这样的消息发给模型会被拒绝。
- * 已经批准、拒绝或回答过的工具调用之后会继续执行，保留。只处理下标小于 [untilNode] 的节点。
+ * 只裁剪模型请求中的未完成调用。不要把结果写回存档，也不要改选其他分支。
+ * 同一条回复前面可能已有正文、完成的操作和附件。
  */
-internal fun Conversation.withoutUnresumableToolCalls(untilNode: Int = messageNodes.size): Conversation {
-    val nodes = messageNodes.mapIndexedNotNull { index, node ->
-        if (index >= untilNode) return@mapIndexedNotNull node
-        val unexecuted = node.currentMessage.getTools().filter { !it.isExecuted }
-        if (unexecuted.isEmpty() || unexecuted.any { it.canResumeExecution }) return@mapIndexedNotNull node
-        val messages = node.messages.filter { it.id != node.currentMessage.id }
-        if (messages.isEmpty()) return@mapIndexedNotNull null
-        node.copy(messages = messages, selectIndex = (node.selectIndex - 1).coerceIn(messages.indices))
+internal fun UIMessage.forGeneration(
+    isTail: Boolean,
+    approvedMessage: Uuid?,
+    resumedTask: String?,
+    conversationId: Uuid? = null,
+    retryableTool: String? = null,
+): UIMessage? {
+    // An interrupted reasoning preview can be inspected locally, but cannot be used
+    // as an empty assistant answer (or continued as the next turn's seed).
+    if (role == MessageRole.ASSISTANT && runtimeTaskId != null && !isContextCheckpoint &&
+        (interruption != null || isEmptyRuntimeSeed()) &&
+        parts.all { it is UIMessagePart.Reasoning || (it is UIMessagePart.Text && it.text.isBlank()) }
+    ) return null
+    val tools = getTools()
+    val open = tools.filterNot { it.isExecuted }
+    if (open.isEmpty()) return this
+    val explicit = approvedMessage == id
+    val recovering = resumedTask != null && resumedTask == runtimeTaskId
+    val snapshot = toolLifecycle
+    val owner = snapshot == null || (
+        snapshot.conversationId == conversationId?.toString() &&
+            snapshot.turnId == (runtimeTaskId ?: id.toString()) &&
+            snapshot.phase !in setOf(TurnPhase.INTERRUPTED, TurnPhase.CANCELLED, TurnPhase.COMPLETED)
+        )
+    val eligible = if (isTail && role == MessageRole.ASSISTANT && !isPermanentlyDeleted &&
+        !isHiddenFromTimeline && (interruption == null || interruption == "interrupted_before_dispatch") &&
+        owner && (explicit || recovering)
+    ) {
+        val count = tools.groupingBy { it.toolCallId }.eachCount()
+        open.filter { call ->
+            call.startedAt == null && call.finishedAt == null && count[call.toolCallId] == 1 &&
+                call.argumentsComplete() && (snapshot == null || snapshot.calls[call.toolCallId] in
+                    setOf(TurnPhase.APPLYING_RESULT, TurnPhase.BUILDING_TOOL_CALL, TurnPhase.AWAITING_APPROVAL))
+        }
+    } else emptyList()
+    // The runtime can wake one explicitly retryable read. Keep Auto so the agent still
+    // checks the live permission and the target policy before actually dispatching it.
+    val safeRead = recovering && open.size == 1 && eligible.singleOrNull()?.let {
+        it.toolName == retryableTool && it.approvalState == me.rerere.ai.ui.ToolApprovalState.Auto
+    } == true
+    val resume = safeRead || (eligible.none { it.isPending } && eligible.any { it.canResumeExecution })
+    val safe = parts.filterNot { part ->
+        part is UIMessagePart.Tool && !part.isExecuted &&
+            (!resume || part !in eligible || (!explicit && !safeRead && !part.canResumeExecution))
     }
-    return if (nodes == messageNodes) this else copy(messageNodes = nodes)
+    return when {
+        safe.isEmpty() -> null
+        safe.size == parts.size -> this
+        else -> copy(parts = safe)
+    }
 }
 
 fun UIMessage.toMessageNode(): MessageNode {

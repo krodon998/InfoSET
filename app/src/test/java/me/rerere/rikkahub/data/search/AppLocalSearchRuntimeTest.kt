@@ -8,7 +8,7 @@ import org.junit.Test
 
 class AppLocalSearchRuntimeTest {
     @Test
-    fun `search is confined to exactly one registered App and actor`() = runBlocking {
+    fun `search is confined to exactly one registered App and actor`(): Unit = runBlocking {
         val store = FakeStateStore()
         var seenActor = ""
         val provider = FakeProvider(AppLocalSearchApps.CHAT, AppLocalSearchKind.BUSINESS_CONTENT) {

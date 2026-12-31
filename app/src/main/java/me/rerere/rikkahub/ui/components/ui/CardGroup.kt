@@ -2,11 +2,14 @@ package me.rerere.rikkahub.ui.components.ui
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.foundation.LocalIndication
+import androidx.compose.animation.core.snap
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
+import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,8 +21,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.ListItem
@@ -29,22 +34,35 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEachIndexed
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import me.rerere.rikkahub.ui.theme.CustomColors
 
 private val CardGroupCorner = 20.dp
@@ -142,7 +160,7 @@ private class CardGroupScopeImpl : CardGroupScope {
     }
 }
 
-// 带开关的项，点整行也能切换
+// 普通设置项只在开关本体接收指针；整行语义仍提供带标题的读屏操作。
 fun CardGroupScope.switchItem(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
@@ -150,16 +168,25 @@ fun CardGroupScope.switchItem(
     enabled: Boolean = true,
     supportingContent: (@Composable () -> Unit)? = null,
     leadingContent: (@Composable () -> Unit)? = null,
+    controlTestTag: String? = null,
     headlineContent: @Composable () -> Unit,
 ) = item(
-    onClick = if (enabled) {
-        { onCheckedChange(!checked) }
-    } else null,
-    modifier = modifier,
+    modifier = modifier.semantics(mergeDescendants = true) {
+        role = Role.Switch
+        toggleableState = ToggleableState(checked)
+        if (!enabled) disabled()
+        else onClick { onCheckedChange(!checked); true }
+    },
     supportingContent = supportingContent,
     leadingContent = leadingContent,
     trailingContent = {
-        Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
+        // The thumb alone accepts direct touch; the row remains the labeled accessible switch.
+        SetGlassSwitch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+            modifier = Modifier.clearAndSetSemantics { controlTestTag?.let { testTag = it } },
+        )
     },
     headlineContent = headlineContent,
 )
@@ -179,6 +206,19 @@ fun CardGroupIcon(
     containerColor: Color = MaterialTheme.colorScheme.secondaryContainer,
     contentColor: Color = MaterialTheme.colorScheme.onSecondaryContainer,
 ) {
+    if (LocalSoftwareSurface.current) {
+        val accent = MaterialTheme.colorScheme.primary
+        Box(
+            modifier.size(32.dp).background(
+                Brush.linearGradient(listOf(accent.copy(alpha = .14f), accent.copy(alpha = .045f))),
+                RoundedCornerShape(10.dp),
+            ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = accent)
+        }
+        return
+    }
     val animatedContainerColor by animateColorAsState(
         targetValue = containerColor,
         animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
@@ -207,19 +247,23 @@ fun CardGroupIcon(
 fun CardGroupValue(
     text: String,
     modifier: Modifier = Modifier,
+    textAlpha: Float = 1f,
 ) {
+    // Very long values (a nickname, version or translated option) must leave space for the title.
+    val limit = (LocalConfiguration.current.screenWidthDp.dp * .38f).coerceAtMost(200.dp)
     Surface(
-        modifier = modifier,
-        shape = CircleShape,
+        modifier = modifier.widthIn(max = limit),
+        shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.secondaryContainer,
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
     ) {
         Text(
             text = text,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.alpha(textAlpha).padding(horizontal = 10.dp, vertical = 4.dp),
             // 等宽数字，拖动滑块时标签宽度不跳
             style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-            maxLines = 1,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -233,7 +277,7 @@ private fun CardGroupFormItem(
 ) {
     Surface(
         modifier = item.modifier.fillMaxWidth(),
-        shape = cardGroupItemShape(index, count),
+        shape = if (LocalSoftwareSurface.current) paperGroupShape(index, count) else cardGroupItemShape(index, count),
         color = CustomColors.listItemColors.containerColor,
     ) {
         Column(
@@ -243,7 +287,12 @@ private fun CardGroupFormItem(
             if (item.headlineContent != null || item.leadingContent != null || item.trailingContent != null) {
                 Row(
                     // 和 ListItem 一致：带说明文字时，两侧内容靠上对齐
-                    verticalAlignment = if (item.supportingContent != null) Alignment.Top else Alignment.CenterVertically,
+                    verticalAlignment = if (item.supportingContent !=
+                        null) {
+                        Alignment.Top
+                    } else {
+                        Alignment.CenterVertically
+                    },
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     item.leadingContent?.invoke()
@@ -282,35 +331,47 @@ private fun CardGroupListItem(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
 
+    val paper = LocalSoftwareSurface.current
+    val env = Infoset.env
+    val quiet = env.reducedMotion || env.lowGpu || env.thermalSevere || systemReducedMotion()
+    val cornerMotion: androidx.compose.animation.core.AnimationSpec<androidx.compose.ui.unit.Dp> = when {
+        quiet -> snap<androidx.compose.ui.unit.Dp>()
+        isPressed -> InfosetMotion.press()
+        else -> InfosetMotion.release()
+    }
+    val inner = if (paper) 0.dp else CardGroupInnerCorner
     val topCorner by animateDpAsState(
-        targetValue = if (isPressed || count == 1 || isFirst) CardGroupCorner else CardGroupInnerCorner,
-        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        targetValue = if (isPressed || count == 1 || isFirst) CardGroupCorner else inner,
+        animationSpec = cornerMotion,
     )
     val bottomCorner by animateDpAsState(
-        targetValue = if (isPressed || count == 1 || isLast) CardGroupCorner else CardGroupInnerCorner,
-        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        targetValue = if (isPressed || count == 1 || isLast) CardGroupCorner else inner,
+        animationSpec = cornerMotion,
     )
 
     ListItem(
         headlineContent = item.headlineContent ?: {},
         modifier = item.modifier
             .fillMaxWidth()
+            .then(if (item.onClick != null) Modifier.setPressFeedback(interactionSource) else Modifier)
             .clip(
                 RoundedCornerShape(
-                    topStart = topCorner,
-                    topEnd = topCorner,
-                    bottomStart = bottomCorner,
-                    bottomEnd = bottomCorner,
+                    topStart = topCorner.coerceAtLeast(0.dp),
+                    topEnd = topCorner.coerceAtLeast(0.dp),
+                    bottomStart = bottomCorner.coerceAtLeast(0.dp),
+                    bottomEnd = bottomCorner.coerceAtLeast(0.dp),
                 )
             )
             .then(
                 if (item.onClick != null) {
                     Modifier.clickable(
                         interactionSource = interactionSource,
-                        indication = LocalIndication.current,
+                        indication = null,
                         onClick = item.onClick,
                     )
-                } else Modifier
+                } else {
+                    Modifier
+                }
             ),
         overlineContent = item.overlineContent,
         supportingContent = item.supportingContent,
@@ -318,6 +379,12 @@ private fun CardGroupListItem(
         trailingContent = item.trailingContent,
         colors = item.colors ?: CustomColors.listItemColors,
     )
+}
+
+private fun paperGroupShape(index: Int, count: Int): RoundedCornerShape {
+    val top = if (index == 0) CardGroupCorner else 0.dp
+    val bottom = if (index == count - 1) CardGroupCorner else 0.dp
+    return RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
 }
 
 @Composable
@@ -333,13 +400,14 @@ fun CardGroup(
         if (title != null) {
             CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.primary) {
                 ProvideTextStyle(MaterialTheme.typography.titleSmallEmphasized) {
-                    Box(modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 8.dp)) {
+                    Box(modifier = Modifier.semantics { heading() }.padding(start = 12.dp, top = 4.dp, bottom = 8.dp)) {
                         title()
                     }
                 }
             }
         }
         val count = scope.items.size
+        val paper = LocalSoftwareSurface.current
         scope.items.fastForEachIndexed { index, item ->
             val formContent = item.formContent
             if (formContent != null) {
@@ -347,8 +415,18 @@ fun CardGroup(
             } else {
                 CardGroupListItem(item = item, count = count, index = index)
             }
-            if (index != count - 1) {
-                Spacer(modifier = Modifier.height(CardGroupItemSpacing))
+            if (index < count - 1) {
+                if (paper) {
+                    val iconColumn = item.leadingContent != null && scope.items[index + 1].leadingContent != null
+                    HorizontalDivider(
+                        modifier = Modifier.background(CustomColors.listItemColors.containerColor)
+                            .padding(start = if (iconColumn) 64.dp else 16.dp, end = 16.dp),
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = .084f),
+                        thickness = androidx.compose.ui.unit.Dp.Hairline,
+                    )
+                } else {
+                    Spacer(modifier = Modifier.height(CardGroupItemSpacing))
+                }
             }
         }
     }

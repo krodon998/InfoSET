@@ -1,0 +1,35 @@
+--- a/index.ts
++++ b/index.ts
+@@ -28,0 +29,2 @@
++const NATIVE_ISSUER = NATIVE_RESOURCE.slice(0, -"/read".length);
++const NATIVE_AUTHORIZE = `${NATIVE_ISSUER}/authorize`;
+@@ -385 +387 @@
+-async function oauthAuthorize(req: Request): Promise<Response> {
++async function oauthAuthorize(req: Request, nativeEndpoint = false): Promise<Response> {
+@@ -436 +438 @@
+-    <form method="post" action="${request.redirectUri === NATIVE_CALLBACK ? "https://aire-private-vault-personal-20261028.icika.chatgpt.site" : PLUGIN_ORIGIN}/oauth/authorize" autocomplete="off">
++    <form method="post" action="${htmlEscape(request.redirectUri === NATIVE_CALLBACK ? NATIVE_AUTHORIZE : `${PLUGIN_ORIGIN}/oauth/authorize`)}" autocomplete="off">
+@@ -460,0 +463,10 @@
++  if (nativeEndpoint) {
++    if (request.redirectUri !== NATIVE_CALLBACK || !request.state?.trim() ||
++      [...new Set(params.keys())].some((key) => params.getAll(key).length !== 1)) {
++      throw new HttpError(400, "Invalid native authorization request");
++    }
++    if (!isEntryResource(request.resource) && params.has("entry_tag")) {
++      throw new HttpError(400, "Unexpected record reference");
++    }
++  }
++  const issuer = nativeEndpoint ? NATIVE_ISSUER : OAUTH_ISSUER;
+@@ -465 +477 @@
+-      iss: OAUTH_ISSUER,
++      iss: issuer,
+@@ -497 +509 @@
+-    iss: OAUTH_ISSUER,
++    iss: issuer,
+@@ -1640,0 +1653,6 @@
++      if (url.pathname.endsWith("/native/authorize")) {
++        if (req.method !== "POST") throw new HttpError(405, "POST required");
++        if (req.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/x-www-form-urlencoded")
++          throw new HttpError(415, "Form body required");
++        return await oauthAuthorize(req, true);
++      }

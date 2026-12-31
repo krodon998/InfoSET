@@ -18,6 +18,13 @@ class PdfParserTest {
     }
 
     @Test
+    fun pageApiPreservesRealPdfPageBoundaries() {
+        val pages = PdfParser.parsePages(fixture("filters_encodings.pdf"))
+        assertEquals(1, pages.size)
+        assertContains(pages.single(), "ASCII85 filter: Café naïve résumé")
+    }
+
+    @Test
     fun filtersAndSimpleFontEncodings() {
         val text = parse("filters_encodings.pdf")
         assertContains(

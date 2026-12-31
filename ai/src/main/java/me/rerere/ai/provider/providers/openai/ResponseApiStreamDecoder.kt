@@ -3,6 +3,7 @@ package me.rerere.ai.provider.providers.openai
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
@@ -11,6 +12,7 @@ import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.provider.stream.DecodeResult
 import me.rerere.ai.provider.stream.SseEvent
 import me.rerere.ai.provider.stream.StreamChunkDecoder
+import me.rerere.ai.provider.stream.onTransportClose
 import me.rerere.ai.ui.OpenAIReasoningMetadata
 import me.rerere.ai.ui.ReasoningType
 import me.rerere.ai.ui.ServerToolStatus
@@ -20,8 +22,14 @@ import me.rerere.ai.util.json
 import me.rerere.ai.util.parseErrorDetail
 import me.rerere.common.http.jsonObjectOrNull
 
-internal class ResponseApiStreamDecoder : StreamChunkDecoder {
+internal class ResponseApiStreamDecoder(
+    private var opaqueReplayScope: String? = null,
+    private val directOfficial: Boolean = false,
+    private val observeMetadata: ((JsonObject) -> Unit)? = null,
+) : StreamChunkDecoder {
     private val state = ResponseStreamState()
+
+    internal fun bindOpaqueScope(scope: String?) { opaqueReplayScope = scope }
 
     override fun accept(event: SseEvent): DecodeResult {
         if (state.finished) return DecodeResult(completed = true)
@@ -35,7 +43,7 @@ internal class ResponseApiStreamDecoder : StreamChunkDecoder {
         return DecodeResult(chunks, completed)
     }
 
-    override fun onClosed(): List<StreamChunk> = state.finish()
+    override fun onClosed(): List<StreamChunk> = state.finish().onTransportClose()
 
     private fun parseEvent(payload: JsonObject): List<StreamChunk> {
         val chunkType = payload["type"]?.jsonPrimitive?.content ?: error("chunk type not found")
@@ -103,11 +111,12 @@ internal class ResponseApiStreamDecoder : StreamChunkDecoder {
                         state.reasoningMetadata[id] = OpenAIReasoningMetadata(
                             reasoningId = id,
                             encryptedContent = item["encrypted_content"]?.jsonPrimitive?.contentOrNull,
+                            responseOriginScope = opaqueReplayScope,
                         ).toMetadata()
                         emptyList()
                     }
                     else -> if (isOpenAIServerToolCall(type)) {
-                        state.startServerTool(item.toOpenAIServerTool())
+                        state.startServerTool(item.toOpenAIServerTool(opaqueReplayScope))
                     } else {
                         emptyList()
                     }
@@ -122,6 +131,7 @@ internal class ResponseApiStreamDecoder : StreamChunkDecoder {
                         val metadata = OpenAIReasoningMetadata(
                             reasoningId = id,
                             encryptedContent = item["encrypted_content"]?.jsonPrimitive?.contentOrNull,
+                            responseOriginScope = opaqueReplayScope,
                         ).toMetadata()
                         state.reasoningMetadata[id] = metadata
                         state.endReasoningItem(id, metadata)
@@ -136,7 +146,7 @@ internal class ResponseApiStreamDecoder : StreamChunkDecoder {
                     "function_call" -> state.endTool(state.toolCallIdsByItemId.remove(id) ?: id)
                     "function_call_output" -> functionCallOutput(item)
                     else -> if (isOpenAIServerToolCall(type)) {
-                        val tool = item.toOpenAIServerTool()
+                        val tool = item.toOpenAIServerTool(opaqueReplayScope)
                         state.endServerTool(
                             id = tool.toolCallId,
                             input = tool.input,
@@ -202,6 +212,7 @@ internal class ResponseApiStreamDecoder : StreamChunkDecoder {
 
     private fun parseTerminalResponse(payload: JsonObject): List<StreamChunk> {
         val response = payload["response"]?.jsonObject
+        response?.let { runCatching { observeMetadata?.invoke(it) } }
         val status = response?.get("status")?.jsonPrimitive?.contentOrNull
             ?: payload["type"]?.jsonPrimitive?.contentOrNull?.removePrefix("response.")
         val incompleteReason = response?.get("incomplete_details")?.jsonObjectOrNull
@@ -213,26 +224,33 @@ internal class ResponseApiStreamDecoder : StreamChunkDecoder {
         }
 
         return buildList {
-            parseUsage(response?.get("usage") as? JsonObject)?.let { add(StreamChunk.Usage(it)) }
+            parseUsage(response?.get("usage") as? JsonObject)?.let {
+                add(StreamChunk.Usage(it.copy(serviceTier = response?.get("service_tier")?.jsonPrimitive?.contentOrNull)))
+            }
             addAll(state.finish(
                 finishReason = finishReason,
                 responseId = response?.get("id")?.jsonPrimitive?.contentOrNull,
                 model = response?.get("model")?.jsonPrimitive?.contentOrNull,
+                modelEvidenceSource = response?.get("model")
+                    ?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank)
+                    ?.let { "response.model" },
             ))
         }
     }
 
     private fun failWithResponseError(payload: JsonObject): Nothing {
-        val response = payload["response"]?.jsonObject
+        val response = payload["response"] as? JsonObject
         return failWithError(
             response?.get("error")?.takeUnless { it is JsonNull }
                 ?: response
-                ?: payload
+                ?: payload,
+            responseFailed = true,
         )
     }
 
-    private fun failWithError(error: JsonElement): Nothing {
+    private fun failWithError(error: JsonElement, responseFailed: Boolean = false): Nothing {
         state.abort()
+        if (directOfficial) throw officialResponsesFailure(error as? JsonObject, streamError = !responseFailed)
         throw error.parseErrorDetail()
     }
 
@@ -252,16 +270,18 @@ internal class ResponseApiStreamDecoder : StreamChunkDecoder {
 
     private fun parseUsage(usage: JsonObject?): TokenUsage? {
         if (usage == null) return null
+        val cachedReceipt = (usage["input_tokens_details"] as? JsonObject)?.get("cached_tokens")
+            ?.let { it as? JsonPrimitive }?.intOrNull?.takeIf { it >= 0 }
+        val writeReceipt = responseCacheWrittenTokensOrNull(usage)
         return TokenUsage(
             promptTokens = usage["input_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
             completionTokens = usage["output_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
             totalTokens = usage["total_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
-            cachedTokens = usage["input_tokens_details"]?.jsonObjectOrNull
-                ?.get("cached_tokens")?.jsonPrimitive?.intOrNull ?: 0,
-            cacheWriteTokens = usage["input_tokens_details"]?.jsonObjectOrNull
-                ?.get("cache_write_tokens")?.jsonPrimitive?.intOrNull
-                ?: usage["cache_creation_input_tokens"]?.jsonPrimitive?.intOrNull
-                ?: 0,
+            cachedTokens = cachedReceipt ?: 0,
+            cacheReadReported = cachedReceipt != null,
+            cacheWriteReported = writeReceipt != null,
+            cacheWriteTokens = writeReceipt ?: 0,
+            cacheWriteTtlUsage = responseCacheWriteBreakdown(usage),
             reasoningTokens = usage["output_tokens_details"]?.jsonObjectOrNull
                 ?.get("reasoning_tokens")?.jsonPrimitive?.intOrNull ?: 0,
         )
@@ -402,6 +422,7 @@ internal class ResponseApiStreamDecoder : StreamChunkDecoder {
             finishReason: String? = null,
             responseId: String? = null,
             model: String? = null,
+            modelEvidenceSource: String? = null,
         ): List<StreamChunk> {
             if (finished) return emptyList()
             finished = true
@@ -414,7 +435,7 @@ internal class ResponseApiStreamDecoder : StreamChunkDecoder {
                 openImageIds.toList().forEach { addAll(endImage(it)) }
                 openToolIds.toList().forEach { addAll(endTool(it)) }
                 openServerToolIds.clear()
-                add(StreamChunk.Finish(finishReason, responseId, model))
+                add(StreamChunk.Finish(finishReason, responseId, model, modelEvidenceSource))
             }
         }
     }

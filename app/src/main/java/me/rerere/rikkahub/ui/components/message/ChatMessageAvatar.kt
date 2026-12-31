@@ -1,7 +1,13 @@
 package me.rerere.rikkahub.ui.components.message
 
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -17,78 +23,131 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.isEmptyUIMessage
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.model.Assistant
-import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
 import me.rerere.rikkahub.ui.components.ui.UIAvatar
 import me.rerere.rikkahub.ui.context.LocalSettings
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 
 @Composable
-fun ChatMessageUserAvatar(
+internal fun ChatMessageLayout(
     message: UIMessage,
-    avatar: Avatar,
-    nickname: String,
-    modifier: Modifier = Modifier,
+    assistant: Assistant?,
+    model: Model?,
+    loading: Boolean,
+    modifier: Modifier,
+    onTapAssistant: (() -> Unit)?,
+    translationButton: (@Composable () -> Unit)? = null,
+    content: @Composable () -> Unit,
 ) {
-    val settings = LocalSettings.current
-    if (message.role == MessageRole.USER && !message.parts.isEmptyUIMessage() && settings.displaySetting.showUserAvatar) {
-        Row(
-            modifier = modifier,
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = nickname.ifEmpty { stringResource(R.string.user_default_name) },
-                style = MaterialTheme.typography.labelLargeEmphasized,
-                maxLines = 1,
-            )
+    val settings = LocalSettings.current.displaySetting
+    val user = message.role == MessageRole.USER
+    val translationRail = if (translationButton != null) 36.dp else 28.dp
+    val align = if (user) Alignment.End else Alignment.Start
+    val showIdentity = !message.parts.isEmptyUIMessage() || (loading && message.role == MessageRole.ASSISTANT)
+    val userAvatar: @Composable () -> Unit = {
+        if (user && showIdentity && settings.showUserAvatar) {
             UIAvatar(
-                name = nickname,
+                name = settings.userNickname,
+                value = settings.userAvatar,
                 modifier = Modifier.size(28.dp),
-                value = avatar,
-                loading = false,
+                loading = false
             )
+        }
+    }
+    if (LocalSoftwareSurface.current) {
+        val assistantIcon = showIdentity && message.role == MessageRole.ASSISTANT &&
+            (assistant?.useAssistantAvatar == true || (model != null && settings.showModelIcon))
+        val hasAvatar = assistantIcon || (user && showIdentity && settings.showUserAvatar)
+        // Keep the switch in the portrait rail. Long translations must not move its tap target.
+        Row(
+            modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            if (!user && (assistantIcon || translationButton != null)) {
+                Column(Modifier.width(translationRail), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (assistantIcon) Box(Modifier.size(28.dp), contentAlignment = Alignment.TopCenter) {
+                        ChatMessageAssistantAvatar(message.role, loading, model, assistant,
+                            onDoubleTap = onTapAssistant, portraitOnly = true)
+                    }
+                    translationButton?.invoke()
+                }
+            }
+            Column(
+                Modifier.weight(1f).then(if (translationButton != null &&
+                    !me.rerere.rikkahub.ui.pages.software.systemReducedMotion()) Modifier.animateContentSize() else Modifier),
+                horizontalAlignment = align,
+                verticalArrangement = Arrangement.spacedBy(ChatBubbleGap),
+            ) {
+                content()
+                if (showIdentity && message.role == MessageRole.ASSISTANT && settings.showModelName) {
+                    val name = if (assistant?.useAssistantAvatar == true) assistant.name else model?.displayName
+                    if (!name.isNullOrBlank()) Text(name, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                }
+            }
+            if (user && (hasAvatar || translationButton != null)) {
+                Column(Modifier.width(translationRail), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    userAvatar()
+                    translationButton?.invoke()
+                }
+            }
+        }
+    } else {
+        Column(modifier.fillMaxWidth(), horizontalAlignment = align, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (showIdentity) {
+                if (user) {
+                    userAvatar()
+                } else {
+                    ChatMessageAssistantAvatar(message.role, loading, model, assistant, onDoubleTap = onTapAssistant)
+                }
+            }
+            content()
+            translationButton?.invoke()
         }
     }
 }
 
 @Composable
-fun ChatMessageAssistantAvatar(
-    message: UIMessage,
+internal fun ChatMessageAssistantAvatar(
+    role: MessageRole,
     loading: Boolean,
     model: Model?,
     assistant: Assistant?,
     modifier: Modifier = Modifier,
+    onDoubleTap: (() -> Unit)? = null,
+    portraitOnly: Boolean = false,
 ) {
     val settings = LocalSettings.current
     val showIcon = settings.displaySetting.showModelIcon
     val useAssistantAvatar = assistant?.useAssistantAvatar == true
-    if (message.role == MessageRole.ASSISTANT && (model != null || useAssistantAvatar)) {
+    if (role == MessageRole.ASSISTANT && (model != null || useAssistantAvatar)) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            modifier = modifier
+            modifier = modifier.then(
+                if (onDoubleTap != null) {
+                    Modifier.combinedClickable(onClick = {}, onDoubleClick = onDoubleTap)
+                } else {
+                    Modifier
+                }
+            )
         ) {
             if (useAssistantAvatar) {
-                if (showIcon) {
-                    UIAvatar(
-                        name = assistant.name,
-                        modifier = Modifier.size(28.dp),
-                        value = assistant.avatar,
-                        loading = loading,
+                UIAvatar(
+                    name = assistant.name,
+                    modifier = Modifier.size(28.dp),
+                    value = assistant.avatar,
+                    loading = loading,
+                )
+                if (!portraitOnly) {
+                    Text(
+                        text = assistant.name.ifEmpty { stringResource(R.string.assistant_page_default_assistant) },
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                }
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    if (settings.displaySetting.showModelName) {
-                        Text(
-                            text = assistant.name.ifEmpty { stringResource(R.string.assistant_page_default_assistant) },
-                            style = MaterialTheme.typography.labelLargeEmphasized,
-                            maxLines = 1,
-                        )
-                    }
                 }
             } else if (model != null) {
                 if (showIcon) {
@@ -98,18 +157,20 @@ fun ChatMessageAssistantAvatar(
                         loading = loading
                     )
                 }
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    if (settings.displaySetting.showModelName) {
-                        Text(
-                            text = model.displayName,
-                            style = MaterialTheme.typography.labelLargeEmphasized,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                if (!portraitOnly) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (settings.displaySetting.showModelName) {
+                            Text(
+                                text = model.displayName,
+                                style = MaterialTheme.typography.labelLargeEmphasized,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }

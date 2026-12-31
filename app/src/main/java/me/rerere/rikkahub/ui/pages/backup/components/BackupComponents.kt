@@ -28,7 +28,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularWavyProgressIndicator
+import me.rerere.rikkahub.ui.components.ui.RouteProgressRing
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingToolbarDefaults.ScreenOffset
 import androidx.compose.material3.FloatingToolbarDefaults.floatingToolbarVerticalNestedScroll
@@ -49,6 +49,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -60,14 +61,13 @@ import me.rerere.hugeicons.stroke.CloudDownload
 import me.rerere.hugeicons.stroke.CloudUpload
 import me.rerere.hugeicons.stroke.Connect
 import me.rerere.hugeicons.stroke.FileZip
-import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.CardGroupScope
-import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
-import me.rerere.rikkahub.ui.components.ui.ConnectedMultiChoiceButtons
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.FilterChip
 import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.UiState
@@ -86,7 +86,7 @@ internal fun BackupActionIcon(
             modifier = Modifier.size(40.dp),
             contentAlignment = Alignment.Center,
         ) {
-            CircularWavyProgressIndicator(modifier = Modifier.size(24.dp))
+            RouteProgressRing(modifier = Modifier.size(24.dp))
         }
     } else {
         CardGroupIcon(icon)
@@ -98,22 +98,23 @@ internal fun <T> CardGroupScope.backupContentItem(
     options: List<T>,
     selected: List<T>,
     onChange: (List<T>) -> Unit,
+    title: Int = R.string.backup_page_backup_items,
     label: @Composable (T) -> String,
 ) = formItem(
-    headlineContent = { Text(stringResource(R.string.backup_page_backup_items)) },
+    headlineContent = { Text(stringResource(title)) },
 ) {
-    ConnectedMultiChoiceButtons(
-        options = options,
-        selected = selected,
-        onToggle = { option, checked ->
-            onChange(if (checked) selected + option else selected - option)
-        },
-    ) { option, isSelected ->
-        ConnectedChoiceLabel(
-            text = label(option),
-            selected = isSelected,
-            icon = HugeIcons.Tick01,
-        )
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        options.forEach { option ->
+            val checked = option in selected
+            FilterChip(
+                selected = checked,
+                onClick = { onChange(if (checked) selected - option else selected + option) },
+                label = { Text(label(option), modifier = Modifier.alpha(if (checked) 1f else 0.9f)) },
+            )
+        }
     }
 }
 
@@ -206,7 +207,7 @@ internal fun RemoteBackupLayout(
                     enabled = !isBackingUp,
                 ) {
                     if (isBackingUp) {
-                        CircularWavyProgressIndicator(modifier = Modifier.size(ButtonDefaults.IconSize))
+                        RouteProgressRing(modifier = Modifier.size(ButtonDefaults.IconSize))
                     } else {
                         Icon(
                             imageVector = HugeIcons.CloudUpload,
@@ -317,7 +318,7 @@ internal fun <T> BackupFilesSheet(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center,
                     ) {
-                        CircularWavyProgressIndicator()
+                        RouteProgressRing()
                     }
                 }
 
@@ -383,7 +384,7 @@ private fun BackupFileItem(
                     enabled = enabled,
                 ) {
                     if (isRestoring) {
-                        CircularWavyProgressIndicator(modifier = Modifier.size(ButtonDefaults.IconSize))
+                        RouteProgressRing(modifier = Modifier.size(ButtonDefaults.IconSize))
                         Spacer(Modifier.width(ButtonDefaults.IconSpacing))
                     }
                     Text(

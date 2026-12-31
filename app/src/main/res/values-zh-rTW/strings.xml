@@ -10,7 +10,7 @@
   <string name="app_name">InfoSET</string>
   <string name="asr_button_content_description">語音辨識</string>
   <string name="asr_button_stop">停止</string>
-  <string name="assistant_detail_basic_desc">設定名稱、頭像、模型與參數</string>
+  <string name="assistant_detail_basic_desc">設定名稱與頭像</string>
   <string name="assistant_detail_extensions_desc">管理提示注入、背景知識庫與技能</string>
   <string name="assistant_detail_local_tools_desc">啟用本機工具如 JavaScript 引擎</string>
   <string name="assistant_detail_mcp_desc">為助理設定 MCP 伺服器工具</string>
@@ -112,7 +112,7 @@
   <string name="assistant_page_remove">移除</string>
   <string name="assistant_page_remove_background">移除背景</string>
   <string name="assistant_page_save">保存</string>
-  <string name="assistant_page_search_placeholder">搜尋助理</string>
+  <string name="assistant_page_search_placeholder">搜尋 Agent</string>
   <string name="assistant_page_select_background">選擇背景圖片</string>
   <string name="assistant_page_select_from_gallery">從相簿選擇</string>
   <string name="assistant_page_stream_output">串流輸出</string>
@@ -124,7 +124,7 @@
   <string name="assistant_page_tab_local_tools">本地工具</string>
   <string name="assistant_page_tab_mcp">MCP</string>
   <string name="assistant_page_tab_memory">記憶</string>
-  <string name="assistant_page_tab_prompt">提示詞</string>
+  <string name="assistant_page_tab_prompt">模型與提示詞</string>
   <string name="assistant_page_tab_request">自定義請求</string>
   <string name="assistant_page_tags">標籤</string>
   <string name="assistant_page_temperature">溫度</string>
@@ -138,7 +138,7 @@
   <string name="assistant_page_thinking_budget">思考預算</string>
   <string name="assistant_page_time_reminder">時間提醒</string>
   <string name="assistant_page_time_reminder_desc">自動在時間間隔較大的訊息前插入時間提醒，幫助 AI 理解對話間隔</string>
-  <string name="assistant_page_title">助手設定</string>
+  <string name="assistant_page_title">Agent</string>
   <string name="assistant_page_top_p">Top P</string>
   <string name="assistant_page_top_p_value">Top P: %s</string>
   <string name="assistant_page_top_p_warning">請不要修改此值, 除非你知道自己在做什麼</string>
@@ -219,7 +219,7 @@
   <string name="cancel_edit">取消編輯</string>
   <string name="chain_of_thought_collapse">收合</string>
   <string name="chain_of_thought_show_more_steps">顯示更多 %d 個步驟</string>
-  <string name="chat_input_placeholder">輸入訊息與AI聊天</string>
+  <string name="chat_input_placeholder">輸入訊息</string>
   <string name="chat_input_unsupported_file_type">不支援的檔案類型：%s</string>
   <string name="chat_input_file_read_failed">檔案讀取失敗：%s</string>
   <string name="chat_message_add_favorite">加入最愛</string>
@@ -473,10 +473,14 @@
   <string name="prompt_page_edit_lorebook">編輯 Lorebook</string>
   <string name="prompt_page_edit_mode_injection">編輯模式注入</string>
   <string name="prompt_page_empty_hint">點擊下方按鈕以新增</string>
+  <string name="mode_rule_globally_disabled">全域已停用</string>
+  <string name="mode_rule_global_switch">全域啟用此規則</string>
+  <string name="mode_rule_disabled_hint">全域已停用，可在「管理」中啟用。</string>
   <string name="prompt_page_enabled">已啟用</string>
   <string name="prompt_page_entries_count_format">%d 個項目</string>
   <string name="prompt_page_entries_format">項目（%d）</string>
-  <string name="prompt_page_inject_depth">注入深度</string>
+  <string name="prompt_page_inject_depth">倒數第幾則訊息</string>
+  <string name="prompt_page_inject_depth_hint">填 1 表示在最新訊息前，填 2 表示在上一則訊息前。</string>
   <string name="prompt_page_injection_content">注入內容</string>
   <string name="prompt_page_injection_position">注射位置</string>
   <string name="prompt_page_injection_role">注入角色</string>
@@ -489,7 +493,7 @@
   <string name="prompt_page_name">名稱</string>
   <string name="prompt_page_new_keyword">新關鍵字</string>
   <string name="prompt_page_position_after_system">系統提示之後</string>
-  <string name="prompt_page_position_at_depth">在深度</string>
+  <string name="prompt_page_position_at_depth">在倒數第 N 則訊息前</string>
   <string name="prompt_page_position_before_system">系統提示之前</string>
   <string name="prompt_page_position_bottom_of_chat">最新訊息之前</string>
   <string name="prompt_page_position_top_of_chat">聊天頂端</string>
@@ -752,8 +756,8 @@
   <string name="setting_model_page_translate_prompt_vars">變數: 原始文字: {source_text}, 目標語言: {target_lang}</string>
   <string name="setting_page_about">關於</string>
   <string name="setting_page_about_desc">關於本APP</string>
-  <string name="setting_page_assistant">助手</string>
-  <string name="setting_page_assistant_desc">設定個性化助手 (智能體)</string>
+  <string name="setting_page_assistant">Agent</string>
+  <string name="setting_page_assistant_desc">管理 Agent 的獨立設定</string>
   <string name="setting_page_built_in_tools">內置工具</string>
   <string name="setting_page_built_in_tools_desc">選擇模型支援的內置工具，這些工具直接由API內置，無需APP提供，目前此功能僅支援Gemini官方API。</string>
   <string name="setting_page_built_in_tools_image_generation">圖像生成</string>
@@ -1306,8 +1310,8 @@
   <string name="setting_page_preferences_network_auto_retry_desc">發生網路錯誤時自動重試模型請求，最多重試 3 次。</string>
   <string name="setting_tts_page_default_playback_speed">預設播放速度</string>
   <string name="setting_tts_page_default_playback_speed_description">在本機套用至每個 TTS 提供者，不變更其合成設定。</string>
-  <string name="search_page_scope_current_assistant">目前助手</string>
-  <string name="search_page_scope_all_assistants">全部助手</string>
+  <string name="search_page_scope_current_assistant">目前 Agent</string>
+  <string name="search_page_scope_all_assistants">所有 Agent</string>
   <string name="chat_page_voice_title">語音模式</string>
   <string name="chat_page_voice_select_model">請先選擇聊天模型</string>
   <string name="chat_page_voice_finish_dictation">請先完成目前的語音輸入</string>
@@ -1957,4 +1961,6 @@
   <string name="setting_search_placeholder">搜尋設定</string>
   <string name="setting_search_clear">清除設定搜尋</string>
   <string name="setting_search_no_results">找不到相關設定</string>
+  <string name="infoos_settings_aire_intelligence">Agent與智能</string>
+  <string name="aire_activity_journal">前往棲所查看活動紀錄</string>
 </resources>

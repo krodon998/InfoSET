@@ -6,6 +6,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,6 +34,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.infoSetQuestionnaireAnswerOrNull
+import me.rerere.ai.ui.infoSetQuestionnaireOrNull
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Notification01
 import me.rerere.rikkahub.R
@@ -43,65 +49,117 @@ fun ChatMessageNotices(
     message: UIMessage,
     onRetry: (() -> Unit)?,
     onDelete: () -> Unit,
+    onMultiSelect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val notices = remember(message.parts) { message.parts.filterIsInstance<UIMessagePart.Notice>() }
+    val questionnaireNotices = remember(notices) {
+        notices.mapNotNull { notice -> notice.infoSetQuestionnaireOrNull() }
+    }
+    val questionnaireAnswers = remember(notices) {
+        notices.mapNotNull { notice -> notice.infoSetQuestionnaireAnswerOrNull() }
+    }
+    val genericNotices = remember(notices) {
+        notices.filter { notice ->
+            notice.infoSetQuestionnaireOrNull() == null &&
+                notice.infoSetQuestionnaireAnswerOrNull() == null
+        }
+    }
 
-    Surface(
-        onClick = { expanded = !expanded },
+    Column(
         modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            notices.forEach { notice ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        imageVector = HugeIcons.Notification01,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = notice.title,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+        questionnaireNotices.forEach { questionnaire ->
+            QuestionnaireNoticeActions(onDelete, onMultiSelect) { gesture ->
+                ChatQuestionnaireCard(questionnaire = questionnaire, modifier = gesture)
             }
-            AnimatedVisibility(
-                visible = expanded,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut(),
+        }
+        questionnaireAnswers.forEach { answer ->
+            QuestionnaireNoticeActions(onDelete, onMultiSelect) { gesture ->
+                ChatQuestionnaireAnswerCard(answer = answer, modifier = gesture)
+            }
+        }
+
+        if (genericNotices.isNotEmpty()) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .combinedClickable(onClick = { expanded = !expanded }, onLongClick = onMultiSelect),
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    notices.forEach { notice ->
-                        Text(
-                            text = notice.text,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                    ) {
-                        if (onRetry != null) {
-                            TextButton(onClick = onRetry) { Text(stringResource(R.string.chat_page_notice_retry)) }
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    genericNotices.forEach { notice ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = HugeIcons.Notification01,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = notice.title,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
-                        TextButton(onClick = onDelete) { Text(stringResource(R.string.delete)) }
+                    }
+                    AnimatedVisibility(
+                        visible = expanded,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut(),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            genericNotices.forEach { notice ->
+                                Text(
+                                    text = notice.text,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
                 }
             }
+        }
+
+        if (genericNotices.isNotEmpty() || onRetry != null) Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            if (onRetry != null) {
+                TextButton(onClick = onRetry) {
+                    Text(stringResource(R.string.chat_page_notice_retry))
+                }
+            }
+            if (genericNotices.isNotEmpty()) TextButton(onClick = onDelete) { Text(stringResource(R.string.delete)) }
+        }
+    }
+}
+
+
+@Composable
+private fun QuestionnaireNoticeActions(
+    onDelete: () -> Unit,
+    onMultiSelect: () -> Unit,
+    card: @Composable (Modifier) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        card(Modifier.combinedClickable(onClick = {}, onLongClickLabel = "消息操作", onLongClick = { open = true }))
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(text = { Text("多选") }, onClick = { open = false; onMultiSelect() })
+            DropdownMenuItem(text = { Text(stringResource(R.string.delete)) }, onClick = { open = false; onDelete() })
         }
     }
 }
