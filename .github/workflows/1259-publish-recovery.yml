@@ -1,0 +1,93 @@
+name: InfoSET · 1259 verified artifact publish recovery
+on:
+  push:
+    branches: [fix/1259-publish-recovery]
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: infoset-1259-publish-recovery
+  cancel-in-progress: false
+env:
+  SOURCE_SHA: f1d6b761cd94821971d4c3844b5062d8e510da5e
+  SOURCE_RUN_ID: "52869688414"
+  SOURCE_TEST_SHA: 5486d429aed08971a78db80836179773d3dc0d04
+  SIGNED_ARTIFACT_ID: "18291763871"
+  SIGNED_ARTIFACT_ZIP_SHA: 6e600b090558bbed0e3122bcf639fd3a9443a1372c389afac00e702aa80dd727
+  INFOSET_NEXT_VERSION_NAME: 0.1.0-preview.1259-rc.1
+  INFOSET_NEXT_VERSION_CODE: "899174462"
+  INFOSET_BASELINE_TAG: v0.1.0-preview.1258-rc.1
+  INFOSET_BASELINE_VERSION_CODE: "899174461"
+  INFOSET_BASELINE_SOURCE_HEAD: af91cc29533cfb2653e55257c3569e5caad32246
+  INFOSET_BASELINE_ARM64_SHA256: 974199dbc672f9346a2bdeb879dc4030d845a4ac1950b2c79e9defa6474a426d
+jobs:
+  publish-exact-signed-candidate:
+    if: github.repository == 'krodon998/InfoSET' && github.ref == 'refs/heads/fix/1259-publish-recovery'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f1d6b761cd94821971d4c3844b5062d8e510da5e
+          persist-credentials: false
+      - name: Verify exact source and all original gates
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          remote="repos/$GITHUB_REPOSITORY"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(gh api "$remote/git/ref/heads/fix/tool-efficiency-reliability" --jq .object.sha)" = "$SOURCE_SHA"
+          test "$(gh api "$remote/commits/$INFOSET_BASELINE_TAG" --jq .sha)" = "$INFOSET_BASELINE_SOURCE_HEAD"
+          test "$(gh api "$remote/actions/runs/$SOURCE_RUN_ID" --jq .head_sha)" = "$SOURCE_SHA"
+          gh api "$remote/actions/runs/$SOURCE_RUN_ID/jobs?filter=latest&per_page=100" > /tmp/source-jobs.json
+          python3 - <<'PY'
+          import json
+          jobs=json.load(open('/tmp/source-jobs.json'))['jobs']
+          expected={'check (1)','check (2)','check (3)','check (4)','1259 rc.1 APK · Build and sign ARM64 release'}
+          assert {j['name'] for j in jobs if j['name'] in expected and j['conclusion']=='success'}==expected
+          assert len(jobs)==6
+          assert any(j['name']=='1259 rc.1 APK · Publish GitHub Release' and j['conclusion']=='failure' for j in jobs)
+          print('Original signed candidate plus all four release checks verified.')
+          PY
+          for run in 52856824108 52856824155 52856824225 52856824489 52856824144 52856824152 52856824111 52856824358 52856824136 52856824194 52856824244 52856824362 52856824254 52856824151 52856824154 52856824120 52856824237 52856824301 52856824294 52856824290 52856824245 52856824231 52856824296; do
+            gh api "$remote/actions/runs/$run" | jq -e --arg s "$SOURCE_TEST_SHA" '.head_sha == $s and .conclusion == "success"' >/dev/null
+          done
+          test "$(gh api "$remote/git/matching-refs/tags/v$INFOSET_NEXT_VERSION_NAME" --jq 'length')" = 0
+          gh api "$remote/actions/artifacts/$SIGNED_ARTIFACT_ID" | jq -e --arg id "$SOURCE_RUN_ID" --arg digest "sha256:$SIGNED_ARTIFACT_ZIP_SHA" '.workflow_run.id == ($id|tonumber) and .digest == $digest and .name == "InfoSET-arm64-release-candidate" and .expired == false' >/dev/null
+      - name: Download and verify the exact already-signed candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$SIGNED_ARTIFACT_ID/zip" > /tmp/candidate.zip
+          echo "$SIGNED_ARTIFACT_ZIP_SHA  /tmp/candidate.zip" | sha256sum -c -
+          mkdir candidate
+          unzip -q /tmp/candidate.zip -d candidate
+          grep -Fxq "source_head=$SOURCE_SHA" candidate/release-verification.txt
+          grep -Fxq "workflow_run_id=$SOURCE_RUN_ID" candidate/release-verification.txt
+          grep -Fxq 'signing_certificate_sha256=41c52a187f055ef3bb60009e3ecd9708c12aa5eb318355c1bf80c03249489774' candidate/release-verification.txt
+          apk=candidate/app/build/outputs/apk/github/release/app-github-arm64-v8a-release.apk
+          grep -Fxq "arm64_sha256=$(sha256sum "$apk" | cut -d' ' -f1)" candidate/release-verification.txt
+          cat candidate/release-verification.txt
+      - name: Publish verified original artifact with corrected metadata assertions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('scripts/publish-tool-preview.sh')
+          s=p.read_text()
+          changes={
+              '8a980b06ff6c8b0c2264212a046f3f0fd5206bb4':'af91cc29533cfb2653e55257c3569e5caad32246',
+              'list(range(628, 634))':'list(range(634, 642))',
+              '[[ "$GITHUB_REF" == refs/heads/fix/tool-efficiency-reliability ]]':'[[ "$GITHUB_REF" == refs/heads/fix/1259-publish-recovery ]]',
+          }
+          for a,b in changes.items():
+              assert s.count(a)==1, a
+              s=s.replace(a,b)
+          s=s.replace('GITHUB_SHA','SOURCE_SHA').replace('GITHUB_RUN_ID','SOURCE_RUN_ID')
+          Path('/tmp/publish-1259-verified.sh').write_text(s)
+          PY
+          bash /tmp/publish-1259-verified.sh
