@@ -22,6 +22,9 @@ import me.rerere.rikkahub.data.ai.account.ProviderCredentialVault
 import me.rerere.rikkahub.data.runtime.ProviderAvailabilityRepository
 import me.rerere.rikkahub.data.ai.ContextComposer
 import me.rerere.rikkahub.data.ai.ContextInsertionPoint
+import me.rerere.rikkahub.data.ai.ContextCachePolicy
+import me.rerere.rikkahub.data.ai.ContextConfiguration
+import me.rerere.rikkahub.data.ai.defaultContextSlots
 import me.rerere.rikkahub.data.datastore.contextFor
 import me.rerere.rikkahub.data.datastore.saveContextFor
 import me.rerere.rikkahub.data.datastore.SettingsStore
@@ -374,6 +377,115 @@ class V1253ChatWireJourneyTest {
             store.update { prior }
             manager.registerProvider("openai", originalApi)
             manager.registerProvider("chatgpt", originalAccount)
+        }
+    }
+}
+
+/** Real default runtime and real three-step directory tools on official Sol. No external provider. */
+@RunWith(AndroidJUnit4::class)
+class V1260DefaultRuntimeCacheJourneyTest {
+    @Test(timeout=180_000)
+    fun defaultStableRouteAllowsGrowingHistoryAcrossActualToolTurnsWithoutCachingLiveRuntime() = runBlocking<Unit> {
+        check(InstrumentationRegistry.getArguments().getString("disposableChatWire")=="yes" && Build.HARDWARE in setOf("ranchu","goldfish"))
+        val ctx=InstrumentationRegistry.getInstrumentation().targetContext
+        val k=GlobalContext.get()
+        val store=k.get<SettingsStore>()
+        val manager=k.get<ProviderManager>()
+        val archive=k.get<ConversationRepository>()
+        val factory=k.get<ChatRequestFactory>()
+        val prior=store.awaitLoaded()
+        val oldApi=manager.getProvider("openai")
+        val model=Model(modelId="gpt-5.6-sol",contextLength=64000,maxOutputTokens=4096,
+            abilities=listOf(ModelAbility.TOOL,ModelAbility.REASONING))
+        val provider=ProviderSetting.OpenAI(name="Synthetic official cache",models=listOf(model),
+            apiKey="synthetic-only",baseUrl="https://api.openai.com/v1",useResponseApi=true)
+        val wire=ChatWireFixture("api",model.modelId)
+        manager.registerProvider("openai",OpenAIProvider(wire.client,ctx))
+        val actor=Assistant(name="Default runtime cache fixture",systemPrompt="Stable synthetic identity. ".repeat(600),
+            enableMemory=false,autoConsolidateMemory=false,streamOutput=false,
+            recallPolicy=RecallPolicy(RecallPreferences(includeSegments=false,includeAtoms=false,includeArchive=false,
+                includeGalaxyLedgers=false,semanticRecall=false)),enableTimeReminder=true,timeReminderIntervalMinutes=60,
+            contextTokenBudget=32000,localTools=emptyList(),mcpServers=emptySet())
+        fun configuration(denyHistory:Boolean=false) = ContextConfiguration(slots=defaultContextSlots().map { slot ->
+            when {
+                slot.id=="core_identity" -> slot.copy(cachePolicy=ContextCachePolicy.CACHEABLE)
+                denyHistory && slot.id=="recent_raw" -> slot.copy(cachePolicy=ContextCachePolicy.NO_CACHE)
+                else -> slot // Every other built-in remains at the actual default, including runtime.
+            }
+        })
+        var chat=Conversation.ofId(Uuid.random(),assistantId=actor.id).updateCurrentMessages(listOf(
+            UIMessage.user("Historical initial fixture"),UIMessage.assistant("Historical reply fixture")))
+        try {
+            store.update { it.copy(assistants=it.assistants+actor,assistantId=actor.id,providers=listOf(provider),
+                chatModelId=model.id,fastModelId=model.id,memoryModelId=model.id,modelRoutingPolicy=ModelRoutingPolicy(),
+                contextConfiguration=configuration()) }
+            archive.insertConversation(chat)
+            suspend fun request(user:String,tools:Boolean=true):List<JsonObject> {
+                val start=wire.bodies.size
+                chat=chat.updateCurrentMessages(chat.currentMessages+UIMessage.user(user))
+                archive.updateConversation(chat)
+                val context=factory.createContext(store.awaitLoaded(),chat)
+                val(request,hooks)=factory.createAgent(context,chat.currentMessages,MutableStateFlow<String?>(null))
+                wire.toolBatches=if(tools) 2 else 0
+                val result=runAgent(request,hooks).filterIsInstance<AgentEvent.Finished>().single()
+                assertEquals("fixture response",result.message.toText().trim())
+                if(tools) {
+                    assertEquals(3,result.message.getTools().size)
+                    assertTrue(result.message.getTools().all { it.isExecuted && it.startedAt!=null && it.finishedAt!=null })
+                }
+                chat=chat.updateCurrentMessages(chat.currentMessages+result.message)
+                archive.updateConversation(chat)
+                return wire.bodies.drop(start)
+            }
+            fun rows(body:JsonObject)=body.getValue("input").jsonArray
+            fun markers(body:JsonObject)=rows(body).flatMap { row ->
+                (row.jsonObject["content"] as? JsonArray).orEmpty().mapNotNull { part ->
+                    part.jsonObject["prompt_cache_breakpoint"]?.let { marker ->
+                        part.jsonObject.getValue("text").jsonPrimitive.content to marker.jsonObject
+                    }
+                }
+            }
+            fun toolRows(body:JsonObject)=rows(body).filter { it.jsonObject["type"] in
+                setOf(JsonPrimitive("function_call"),JsonPrimitive("function_call_output")) }
+            val one=request("First actual tool turn")
+            val two=request("Second actual tool turn")
+            val three=request("Third actual tool turn")
+            assertEquals(listOf(3,3,3),listOf(one.size,two.size,three.size))
+            val all=one+two+three
+            for(body in all) {
+                assertEquals(JsonPrimitive("flex"),body["service_tier"])
+                assertEquals(JsonPrimitive("explicit"),body["prompt_cache_options"]?.jsonObject?.get("mode"))
+                assertEquals(JsonPrimitive("12h"),body["prompt_cache_options"]?.jsonObject?.get("ttl"))
+                assertTrue(markers(body).all { (text,marker) -> marker["ttl"]==JsonPrimitive("12h") && "<time_reminder>" !in text })
+                assertTrue(rows(body).any { "context_segment=" in it.toString() })
+                assertTrue(rows(body).any { "<time_reminder>" in it.toString() })
+                assertEquals(all.first()["tools"],body["tools"])
+            }
+            fun markerTexts(body:JsonObject)=markers(body).map { it.first }
+            assertTrue("default runtime must not permanently block the preceding history",
+                markerTexts(one.last()).contains("Historical initial fixture"))
+            assertFalse(markerTexts(one.last()).contains("First actual tool turn"))
+            assertTrue(markerTexts(two.last()).contains("First actual tool turn"))
+            assertFalse(markerTexts(two.last()).contains("Second actual tool turn"))
+            assertTrue(markerTexts(three.last()).containsAll(listOf("First actual tool turn","Second actual tool turn")))
+            assertFalse(markerTexts(three.last()).contains("Third actual tool turn"))
+            assertEquals(6,toolRows(one.last()).size)
+            assertEquals(toolRows(one.last()),toolRows(two.last()).take(6))
+            assertEquals(toolRows(two.last()),toolRows(three.last()).take(12))
+            store.update { it.copy(contextConfiguration=configuration(denyHistory=true)) }
+            val blocked=request("History explicitly not cacheable",tools=false).single()
+            assertTrue(rows(blocked).toString().contains("First actual tool turn"))
+            assertTrue(markerTexts(blocked).none { it.contains("actual tool turn") || it=="Historical initial fixture" })
+            File(ctx.cacheDir,"v1260-default-runtime-cache.json").writeText(buildJsonObject {
+                put("passed",true);put("externalProviderCalls",0);put("actualRequests",wire.bodies.size)
+                put("toolTurns",3);put("explicitDefaultHistoryGrows",true)
+                put("liveTimeUnmarked",true);put("noCacheHistoryStops",true)
+            }.toString())
+        } finally {
+            archive.deleteConversation(chat)
+            store.update{prior}
+            manager.registerProvider("openai",oldApi)
+            wire.client.dispatcher.executorService.shutdown();wire.client.connectionPool.evictAll()
         }
     }
 }

@@ -148,9 +148,16 @@ object ContextProviderAdapter {
                     ContextLayerKind.RETRIEVED_EVIDENCE, ContextLayerKind.CURRENT_USER_MESSAGE)
         }
         fun cacheDirective(item: ContextItem): PromptCacheDirective = when {
+            item.cachePolicy == ContextCachePolicy.NO_CACHE || item.scope?.contains("once=true") == true -> PromptCacheDirective.NO_BREAKPOINT
+            // The untouched built-in split contains route identity and invariant UI guidance,
+            // not a live clock, recall, event or user prompt. Keep its actual order and text;
+            // marking this stable block lets the explicit prefix reach subsequent history.
+            item.layer == ContextLayerKind.RUNTIME_STATE && item.stableRuntimeRoute &&
+                item.contentKind == ContextContentKind.RUNTIME && item.slotId == "runtime_state" &&
+                item.insertionPoint == ContextInsertionPoint.BEFORE_RECENT &&
+                item.cachePolicy == ContextCachePolicy.FOLLOW_PROVIDER -> PromptCacheDirective.INHERIT_REQUEST_TTL
             item.layer in setOf(ContextLayerKind.RUNTIME_STATE, ContextLayerKind.RETRIEVED_EVIDENCE,
                 ContextLayerKind.CURRENT_USER_MESSAGE) -> PromptCacheDirective.NO_BREAKPOINT
-            item.cachePolicy == ContextCachePolicy.NO_CACHE || item.scope?.contains("once=true") == true -> PromptCacheDirective.NO_BREAKPOINT
             item.cachePolicy == ContextCachePolicy.TTL_12H -> PromptCacheDirective.TTL_12H
             item.cachePolicy == ContextCachePolicy.TTL_30M -> PromptCacheDirective.TTL_30M
             else -> PromptCacheDirective.INHERIT_REQUEST_TTL

@@ -77,6 +77,8 @@ data class ContextItem(
     val trimmedFromTokens: Int? = null,
     /** Internal tail-placement default is not a user's explicit provider cache opt-in. */
     val implicitNoCache: Boolean = false,
+    /** Request-only classification set solely by the default runtime split. */
+    val stableRuntimeRoute: Boolean = false,
 ) {
     val sourceType get() = provenance.sourceType
     val sourceId get() = provenance.sourceId
