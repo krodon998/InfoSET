@@ -712,7 +712,9 @@ class MemoryConsolidator(
         }.toMutableList()
         val referenceIndex = if (groups.size > 1) MemoryReferenceIndex(eligible, scopes, emptySet()) else null
         val maintained = linkedSetOf<String>()
-        val cleaner = maintenance?.takeUnless { review || driftOnly }
+        // 确定性 sweep（合并完全相同的原子、本地改写）在 drift 批也要跑，先把重复清掉；
+        // 但模型 memory_dream_tidy（可合并/删除/改写）仍只在非 drift 批注入（见下方 canTidy）。
+        val cleaner = maintenance?.takeUnless { review }
         var carryIds = emptyList<String>()
         val totalAtoms = groups.sumOf { it.size }
         var completedDriftAtoms = 0
@@ -790,7 +792,7 @@ class MemoryConsolidator(
                 index++
                 continue
             }
-            val canTidy = cleaner != null && group.isNotEmpty() && cleaner.allowed(memoryId, actor.id)
+            val canTidy = !driftOnly && cleaner != null && group.isNotEmpty() && cleaner.allowed(memoryId, actor.id)
             val optional = if (canTidy) listOf(requireNotNull(cleaner).tool(memoryId, actor.id, group, maintained,
                 assignmentPage = dynamicDrift))
                 else emptyList()
