@@ -29,6 +29,16 @@ class ReasoningVisibilityTest {
             MessagePartBlock.ThinkingBlock(listOf(ThinkingStep.ToolStep(tool))),
             MessagePartBlock.ContentBlock(answer, 3),
         ), parts.groupMessageParts(hideThinkingProcess = true))
-        assertEquals(3, (parts.groupMessageParts().first() as MessagePartBlock.ThinkingBlock).steps.size)
+        // Since 0e128392, ask_user is non-foldable: it splits the ThinkingBlock run.
+        // groupMessageParts() on [reasoning, tool(ask_user), reasoning, answer] now yields 4 blocks:
+        //   ThinkingBlock([ReasoningStep]), ThinkingBlock([ToolStep(ask_user)]),
+        //   ThinkingBlock([ReasoningStep]), ContentBlock(answer, 3)
+        val allBlocks = parts.groupMessageParts()
+        assertEquals(4, allBlocks.size)
+        assertEquals(1, (allBlocks[0] as MessagePartBlock.ThinkingBlock).steps.size)
+        assertEquals(ThinkingStep.ReasoningStep(reasoning), (allBlocks[0] as MessagePartBlock.ThinkingBlock).steps[0])
+        assertEquals(ThinkingStep.ToolStep(tool), (allBlocks[1] as MessagePartBlock.ThinkingBlock).steps[0])
+        assertEquals(ThinkingStep.ReasoningStep(reasoning), (allBlocks[2] as MessagePartBlock.ThinkingBlock).steps[0])
+        assertEquals(MessagePartBlock.ContentBlock(answer, 3), allBlocks[3])
     }
 }

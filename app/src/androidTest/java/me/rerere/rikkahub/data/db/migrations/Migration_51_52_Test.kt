@@ -13,6 +13,7 @@ import me.rerere.rikkahub.data.db.AppDatabaseFactory
 import me.rerere.rikkahub.data.repository.HABITAT_VAULT_OBJECT_ID
 import me.rerere.rikkahub.data.repository.HABITAT_VAULT_SOURCE_APP
 import me.rerere.rikkahub.data.repository.HABITAT_VAULT_SOURCE_TYPE
+import me.rerere.rikkahub.data.repository.HabitatContainers
 import me.rerere.rikkahub.data.repository.HabitatRoomRepository
 import me.rerere.rikkahub.data.repository.ObjectRef
 import org.junit.Assert.assertEquals
@@ -61,8 +62,11 @@ class Migration_51_52_Test {
                 val room = HabitatRoomRepository(reopened.habitatRoomDao())
                 room.ensureStructuralVault()
                 val vault = room.snapshot().single()
+                // d3a74ffd introduced the STRUCTURE container; vault now lives at slot 0 within it.
+                // The old design (commit 607670dd) used slotIndex = 100 without a container column.
                 assertEquals(HABITAT_VAULT_OBJECT_ID, vault.objectRow.id)
-                assertEquals(100, vault.placements.single().slotIndex)
+                assertEquals(HabitatContainers.STRUCTURE, vault.placements.single().containerKey)
+                assertEquals(0, vault.placements.single().slotIndex)
                 assertEquals(target.objectId, vault.links.single().sourceObjectId)
                 assertEquals(target, room.vaultSourceRef())
             } finally {

@@ -4,6 +4,7 @@ import androidx.room.testing.MigrationTestHelper
 import androidx.test.platform.app.InstrumentationRegistry
 import io.requery.android.database.sqlite.RequerySQLiteOpenHelperFactory
 import kotlinx.coroutines.runBlocking
+import me.rerere.rikkahub.data.db.APP_DATABASE_VERSION
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.AppDatabaseFactory
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyAliasEntity
@@ -35,7 +36,9 @@ class MemoryV53RestoreTest {
             }
             val room = AppDatabaseFactory.create(context, name)
             try {
-                assertEquals(53, room.openHelper.writableDatabase.version)
+                // Schema has evolved past v53; the invariant under test is that a v52
+                // database migrates to the CURRENT schema with legacy rows preserved.
+                assertEquals(APP_DATABASE_VERSION, room.openHelper.writableDatabase.version)
                 assertEquals("Legacy atom", room.memoryAtomDao().getAtom("legacy")?.statement)
             } finally {
                 room.close()
