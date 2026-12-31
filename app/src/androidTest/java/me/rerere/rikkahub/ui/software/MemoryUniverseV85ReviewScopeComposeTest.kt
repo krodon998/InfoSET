@@ -13,6 +13,9 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
+import androidx.work.await
+import me.rerere.rikkahub.data.repository.memoryId
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.ai.UsageSource
 import me.rerere.rikkahub.data.ai.UsageTag
@@ -52,6 +55,91 @@ class MemoryUniverseV85ReviewScopeComposeTest {
         val node = if (dialog) compose.onNode(isDialog()) else compose.onRoot()
         File(dir, "$name.png").outputStream().use {
             check(node.captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it))
+        }
+    }
+
+    @Test fun completedOldReportShowsFourStaleNotesNotPendingOrGlobalDecisionAndRetriesOnlyThose() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val k = GlobalContext.get()
+        val db = k.get<AppDatabase>()
+        val store = k.get<SettingsStore>()
+        val atoms = k.get<me.rerere.rikkahub.data.repository.AtomicMemoryRepository>()
+        val galaxies = k.get<me.rerere.rikkahub.data.repository.MemoryGalaxyRepository>()
+        val service = k.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>()
+        val chats = k.get<me.rerere.rikkahub.data.repository.ConversationRepository>()
+        val meter = k.get<me.rerere.rikkahub.data.runtime.MemoryMeter>()
+        val prior = runBlocking { store.awaitLoaded() }
+        val previousLimits = runBlocking { meter.load().limits }
+        val owner = Assistant(name = "合成旧报告", enableMemory = true, atomizationModelEnabled = true, useGlobalMemory = false)
+        val library = owner.memoryId
+        val messages = List(16) { UIMessage.user("独立阅读记录第 $it 页") }
+        val window = me.rerere.rikkahub.data.model.Conversation.ofId(kotlin.uuid.Uuid.random(), assistantId = owner.id)
+            .updateCurrentMessages(messages)
+        val ids = List(16) { UUID.randomUUID().toString() }
+        val rows = runBlocking {
+            store.update { it.copy(assistants = it.assistants + owner) }
+            // No provider request may be dispatched by this synthetic UI journey.
+            meter.configure { it.copy(enabled = true, paused = true) }
+            chats.insertConversation(window)
+            val g = galaxies.create(library, "Infoset设定", "synthetic")
+            messages.forEachIndexed { i, msg ->
+                val ref = me.rerere.rikkahub.data.repository.AtomicMemoryRepository.chatSourceRef(window.id.toString(), msg.id.toString())
+                val atom = MemoryAtom(ids[i], library, msg.toText(), sourceKind = "CHAT", sourceRef = ref,
+                    sourceExcerpt = msg.toText(), createdAt = 1, updatedAt = 1)
+                atoms.insertRevision(me.rerere.rikkahub.data.repository.AtomRevision(atom, setOf("CHAT" to ref)))
+                service.assign(library, me.rerere.rikkahub.data.memory.universe.UniverseActor.User,
+                    listOf(atom.id), g.id, reason = "synthetic")
+            }
+            galaxies.observeAll(library).first()
+        }
+        val source = rows.single { it.name == "Infoset设定" }
+        val session = GalaxyReviews(app, owner.id, library, source.id)
+        val old = ReviewProgress(UUID.randomUUID().toString(), source.id, source.revision, ids, 0, 16,
+            completed = 9, processedCursor = 16, pendingDecision = false, globalDecisionDeferred = true,
+            decisionSteps = 1, versions = ids.associateWith { 1L },
+            notes = ids.take(4).map { me.rerere.rikkahub.data.repository.ReviewNote(it, -1L, rewrite = "旧建议") })
+        session.save(old)
+        try {
+            compose.setContent {
+                var opened by remember { mutableStateOf(false) }
+                InfosetVisualTheme(night = true) {
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        me.rerere.rikkahub.ui.context.LocalToaster provides me.rerere.ui.toast.rememberToasterState()) {
+                        if (!opened) me.rerere.rikkahub.ui.pages.assistant.detail.ObservedGalaxyWorkspaceRow(
+                            owner, library, source, 16) { _, _ -> opened = true }
+                        else GalaxyReviewPage(source, rows, owner, "", false, {}, {}, {})
+                    }
+                }
+            }
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("待复核 4").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("待复核 4").assertIsDisplayed()
+            compose.onAllNodesWithText("待审 4").assertCountEquals(0)
+            compose.onNodeWithTag("memory.galaxy.workspace.row/" + source.id).performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("memory.review.retryStale").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("memory.review.workCount").assertTextContains("16/16", substring = true)
+            compose.onNodeWithText("9/9 批").assertIsDisplayed()
+            compose.onNodeWithTag("memory.review.warning").assertTextContains("4 条建议已失效", substring = true)
+            compose.onAllNodesWithText("总决策待更新", substring = true).assertCountEquals(0)
+            compose.onAllNodesWithText("继续决策").assertCountEquals(0)
+            compose.onAllNodesWithText("整理结束 · 部分完成").assertCountEquals(0)
+            compose.onAllNodesWithTag("memory.review.pendingList").assertCountEquals(0)
+            compose.onNodeWithTag("memory.review.retryStale").assertIsEnabled().performClick()
+            compose.onNodeWithText("复核失效建议？").assertIsDisplayed()
+            compose.onNodeWithText("继续复核").performClick()
+            compose.waitUntil(10_000) { session.read()?.run != old.run }
+            val retry = requireNotNull(session.read())
+            assertEquals(ids.take(4).toSet(), retry.ids.toSet())
+            assertEquals(old, session.readRun(old.run))
+            assertEquals(9, session.readRun(old.run)?.completed)
+            assertEquals(16, session.readRun(old.run)?.processedStart)
+        } finally {
+            runBlocking {
+                androidx.work.WorkManager.getInstance(app).cancelUniqueWork(session.name).await()
+                chats.getConversationById(window.id)?.let { chats.deleteConversation(it) }
+                atoms.deleteAll(library); galaxies.deleteAll(library)
+                meter.configure { previousLimits }
+                store.update { prior }
+            }
         }
     }
 

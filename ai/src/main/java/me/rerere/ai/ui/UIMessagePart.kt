@@ -214,8 +214,9 @@ sealed class UIMessagePart {
         override val partId: Uuid? = null,
         // Local-only provider response boundary. Null retains legacy history behaviour.
         val dispatchBatchId: String? = null,
-        // Request-only historical projection; never persisted or inferred from an output alone.
+        // Request-only history/current projection; never persisted or inferred from an output alone.
         @kotlinx.serialization.Transient val promptCacheDirective: PromptCacheDirective? = null,
+        @kotlinx.serialization.Transient val promptCacheToolOutput: Boolean = false,
     ) : UIMessagePart() {
         /** Whether the tool has been executed (has output) */
         val isExecuted: Boolean get() = output.isNotEmpty()

@@ -474,11 +474,22 @@ fun ChatPage(
     }
     val historyCount = archive?.itemCount ?: 0
     fun returnToLatest() {
+        val wasFollowing = readingPosition.preferLatestRefresh
         readingPosition.requestLatest()
         if (archive != null && !archive.hasNewestPage()) {
-            if (archiveInitialKey != Int.MAX_VALUE) archiveInitialKey = Int.MAX_VALUE
-            else archive.refresh()
-        } else chatListState.requestScrollToItem(Int.MAX_VALUE / 2)
+            // A default/newest refresh already in flight does not need to be
+            // discarded just because a user sends another message. A genuine
+            // old-page intent, however, must explicitly request the latest.
+            val latestRequest = archiveInitialKey == null || archiveInitialKey == Int.MAX_VALUE
+            if (!wasFollowing || !latestRequest) {
+                if (archiveInitialKey != Int.MAX_VALUE) archiveInitialKey = Int.MAX_VALUE
+                else archive.refresh()
+            } else if (archive.loadState.refresh is androidx.paging.LoadState.Error) {
+                archive.retry()
+            }
+        }
+        // Also position the bounded local tail while the new global page loads.
+        chatListState.requestScrollToItem(Int.MAX_VALUE / 2)
     }
     LaunchedEffect(chatListState, vm, pagedTimeline, reachedStart, conversation.messageNodes.size, archive, viewportRouteActive) {
         if (pagedTimeline && viewportRouteActive) {
@@ -1325,7 +1336,7 @@ private fun ChatPageContent(
                                             vm.handleMessageSend(outgoing(), inputState.outgoingAnnotations())
                                         }
                                     }
-                                    if (pendingFork == null && readingPosition.preferLatestRefresh) onLatest()
+                                    if (pendingFork == null) onLatest()
                                 },
                                 onCancelClick = {
                                     vm.stopGeneration()
@@ -1349,9 +1360,9 @@ private fun ChatPageContent(
                                                 annotations = inputState.outgoingAnnotations(),
                                             )
                                         }
-                                        if (pendingFork == null && !queued && !chatListState.isScrollInProgress) {
-                                            if (readingPosition.preferLatestRefresh) onLatest()
-                                        }
+                                        // This is a deliberate outgoing message, not an incoming
+                                        // background event. Return to the actual latest even from history.
+                                        if (pendingFork == null) onLatest()
                                     }
                                 },
                                 onLongSendClick = {
@@ -1374,7 +1385,7 @@ private fun ChatPageContent(
                                                 answer = false,
                                             )
                                         }
-                                        if (pendingFork == null && readingPosition.preferLatestRefresh) onLatest()
+                                        if (pendingFork == null) onLatest()
                                     }
                                 },
                                 onUpdateChatModel = vm::setChatModel,

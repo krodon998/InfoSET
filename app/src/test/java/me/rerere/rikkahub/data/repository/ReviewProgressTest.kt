@@ -23,7 +23,8 @@ class ReviewProgressTest {
         assertEquals(setOf("source", "destination"), completed.affectedGalaxyIds)
         assertTrue(completed.done)
         assertTrue(completed.globalDecisionDeferred)
-        assertTrue(completed.label.contains("待其他星系整理"))
+        assertTrue(completed.label.contains("复核完成"))
+        assertFalse(completed.label.contains("总决策"))
         val verified = scoped.copy(ledgerIds = listOf("fact")).advanceLedger(0, writes = 0, verified = 1)
         assertEquals(1, verified.ledgerVerifiedCount)
         assertEquals(0, verified.ledgerWrites)
@@ -40,14 +41,13 @@ class ReviewProgressTest {
         assertEquals("汇总星系账本", p.stageLabels[2])
         val deferred = p.advanceDecision(0, true, deferred = true)
         assertTrue(deferred.done)
-        assertEquals("另行更新决策", deferred.stageLabels[2])
-        assertFalse(deferred.stageLabels[2].startsWith("✓"))
+        assertEquals("✓ 整理结束", deferred.stageLabels[2])
         val missing = deferred.copy(outputDeferredIds = setOf("a"))
-        assertEquals(listOf("原子待核", "账本待核", "另行更新决策"), missing.stageLabels)
+        assertEquals(listOf("原子待核", "账本待核", "整理待核"), missing.stageLabels)
         val pending = deferred.copy(notes = listOf(ReviewNote("a", 1L, rewrite = "隐喜欢阅读")))
         assertEquals("原子待确认", pending.stageLabels[0])
         val committedDecision = p.advanceDecision(0, true, deferred = false)
-        assertEquals("✓ 更新决策", committedDecision.stageLabels[2])
+        assertEquals("✓ 整理结束", committedDecision.stageLabels[2])
     }
 
     @Test fun arrivingMemberStartsAfterPartialBatchAndPauseCommitsFirst() {

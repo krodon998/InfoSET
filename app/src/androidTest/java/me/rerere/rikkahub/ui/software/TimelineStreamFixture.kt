@@ -5,13 +5,19 @@ import java.io.Closeable
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlinx.serialization.json.*
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
 
 /** Real streaming HTTP provider confined to loopback; no credential or outside request. */
-internal class TimelineStreamFixture : Closeable {
+internal class TimelineStreamFixture(private val gatedTurn: Int? = null, private val maxTurns: Int = 2) : Closeable {
+    private val firstDeltaGate = CountDownLatch(1)
+    private val terminalGate = CountDownLatch(1)
+    fun releaseFirstDelta() { firstDeltaGate.countDown() }
+    fun releaseTerminal() { terminalGate.countDown() }
     private val listener = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
     val model = Model(modelId = "timeline-stream-fixture")
     val provider = ProviderSetting.OpenAI(name = "Timeline loopback", models = listOf(model),
@@ -32,7 +38,7 @@ internal class TimelineStreamFixture : Closeable {
                 val body = Json.parseToJsonElement(bytes.decodeToString()).jsonObject
                 require(body["stream"]?.jsonPrimitive?.boolean == true)
                 val turn = requests.incrementAndGet()
-                require(turn <= 2)
+                require(turn <= maxTurns)
                 val out = socket.getOutputStream()
                 out.write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n".toByteArray())
                 fun emit(content: String, stop: Boolean = false) {
@@ -51,8 +57,10 @@ internal class TimelineStreamFixture : Closeable {
                     }
                     out.write("data: $json\n\n".toByteArray()); out.flush()
                 }
+                if (turn == gatedTurn) check(firstDeltaGate.await(40, TimeUnit.SECONDS))
                 repeat(8) { n ->
                     emit("第 $turn 轮，真实流片 $n。 " + "延展正文。".repeat(n % 3) + "\n")
+                    if (n == 0 && turn == gatedTurn) check(terminalGate.await(40, TimeUnit.SECONDS))
                     Thread.sleep(190)
                 }
                 emit("结束-$turn", stop = true)
@@ -70,5 +78,5 @@ internal class TimelineStreamFixture : Closeable {
             if (ch != 13) append(ch.toChar())
         }
     }
-    override fun close() { listener.close() }
+    override fun close() { firstDeltaGate.countDown(); terminalGate.countDown(); listener.close() }
 }

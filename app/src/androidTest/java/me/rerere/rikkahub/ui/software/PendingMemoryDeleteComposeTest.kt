@@ -141,7 +141,7 @@ class PendingMemoryDeleteComposeTest {
             // has finished rendering and re-enabled its card actions. Wait on
             // the actual new UI rather than clicking a stale disabled card.
             compose.waitUntil(10_000) {
-                compose.onAllNodesWithText("待审 3").fetchSemanticsNodes().isNotEmpty()
+                compose.onAllNodesWithText("待审 2").fetchSemanticsNodes().isNotEmpty()
             }
             val select = "memory.review.select." + ids[2]
             compose.onNodeWithTag("memory.review.pendingList").performScrollToNode(hasTestTag(select))

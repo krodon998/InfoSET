@@ -1280,7 +1280,25 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                     }
                 }
                 for ((id, from, to) in increments) revisions.afterCommit(id, from, to)
-                after
+                // Already queued proposals also refer to this run's own galaxy
+                // revisions. Rebase only the exact committed chain and notes
+                // whose own atoms remain unchanged, never an external CAS gap.
+                // Changed donor/anchor or relation versions remain stale.
+                if (increments.isEmpty()) after else after.copy(notes = after.notes.map { pending ->
+                    if (pending.allIds.any { it in note.allIds }) pending
+                    else {
+                        val exact = pending.allIds.all { id ->
+                            val version = when (id) {
+                                pending.id -> pending.version
+                                pending.merge -> pending.mergeVersion
+                                else -> pending.extraDonors[id]
+                            }
+                            val current = atoms.getAtom(library, id)
+                            current != null && current.updatedAt == version && current.state != MemoryAtomState.TOMBSTONED
+                        }
+                        if (exact) revisions.rebase(pending) else pending
+                    }
+                })
             } catch (e: CancellationException) { throw e }
             catch (_: IllegalStateException) { result.copy(notes = result.notes + note) }
             catch (_: IllegalArgumentException) { result.copy(notes = result.notes + note) }
