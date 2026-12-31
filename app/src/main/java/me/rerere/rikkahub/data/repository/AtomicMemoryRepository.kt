@@ -954,7 +954,14 @@ internal fun deriveLibraryDormancy(
     fun meaningfulTouch(atom: MemoryAtom): Long = maxOf(sourceTime(atom), lastUse(atom) ?: Long.MIN_VALUE,
         atom.updatedAt.takeUnless { atom.importedAt == it } ?: Long.MIN_VALUE)
     fun recentlyTouched(atom: MemoryAtom) = (now - meaningfulTouch(atom)).coerceAtLeast(0L) < DAY_MS
-    val limit = (eligible.size.toLong() * percent / 100L).toInt()
+    val limit = if (eligible.isEmpty() || percent == 0) {
+        0
+    } else {
+        // Floor the tail at one atom: with a small library the percentage math alone
+        // yields limit = 0, which demotes every genuinely 120-day-dormant atom to
+        // COOLING and permanently suppresses their COMET projection gate.
+        maxOf(1, (eligible.size.toLong() * percent / 100L).toInt())
+    }
     val tail = eligible.asSequence().filterNot(::recentlyTouched)
         .sortedWith(compareBy<MemoryAtom> { it.recallCount.toLong() + it.surfaceCount.toLong() }
             .thenBy { lastUse(it) ?: Long.MIN_VALUE }

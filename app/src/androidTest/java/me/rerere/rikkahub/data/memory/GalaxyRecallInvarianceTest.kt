@@ -149,13 +149,19 @@ class GalaxyRecallInvarianceTest {
                         ).changeId
                 }
                 4 -> galaxies.undo(MEMORY_ID, UniverseActor.User, requireNotNull(splitReceipt))
-                5 ->
+                // Since the last-active-home guard landed, a classified atom may only lose
+                // its final active membership via the explicit galaxy removal workflow.
+                // Express the stage-5 membership rewrite as a transfer to a fresh galaxy
+                // so setMemberships stays covered without tripping the guard.
+                5 -> {
+                    galaxies.create(MEMORY_ID, UniverseActor.User, "P0 stage5 relay", id = "g-stage5")
                     galaxies.setMemberships(
                         MEMORY_ID,
                         UniverseActor.User,
                         atomId(0),
-                        emptySet(),
+                        setOf("g-stage5"),
                     )
+                }
                 6 -> {
                     galaxies.create(MEMORY_ID, UniverseActor.User, "P0 disposable", id = "g-delete")
                     galaxies.assign(MEMORY_ID, UniverseActor.User, listOf(atomId(7)), "g-delete")
