@@ -1,17 +1,37 @@
-name: Verify mailbox migration and chat recovery
+name: Release InfoSET · ARM64 APK
 on:
   pull_request:
     branches: [feature/memory-sync-and-bubble-editor]
+  push:
+    branches: [fix/tool-efficiency-reliability, fix/1256-urgent-integration, fix/1257-memory-cache-integration, fix/1258-viewport-integration, fix/1259-memory-product-integration, fix/1260-memory-delete-integration]
 permissions:
   contents: read
+# Prefer the existing Central mirror for this build after the 1212 runner hit HTTP 429.
+env:
+  INFOSET_CENTRAL_MIRROR: google
+  # Source candidate is deliberately non-signing. The workflow-only gate commit
+  # must pin the published 1259 APK digest and verified source parent.
+  INFOSET_NEXT_VERSION_NAME: 0.1.0-preview.1260-rc.1
+  INFOSET_NEXT_VERSION_CODE: "899174463"
+  INFOSET_BASELINE_TAG: v0.1.0-preview.1259-rc.1
+  INFOSET_BASELINE_VERSION_CODE: "899174462"
+  INFOSET_BASELINE_SOURCE_HEAD: f1d6b761cd94821971d4c3844b5062d8e510da5e
+  INFOSET_BASELINE_ARM64_SHA256: "49d16a7344e7a9e36df6ea05b1217b885cc0ebb2e5f5a35a26c05770a26d8481"
 concurrency:
-  group: migration-recovery-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: migration-recovery-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   check:
-    if: github.head_ref == 'fix/monthly-letters-and-tool-recovery'
+    if: >-
+      (github.event_name == 'pull_request' && github.head_ref == 'fix/monthly-letters-and-tool-recovery') ||
+      (github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
+       (github.ref == 'refs/heads/fix/tool-efficiency-reliability' || github.ref == 'refs/heads/fix/1256-urgent-integration' || github.ref == 'refs/heads/fix/1257-memory-cache-integration' || github.ref == 'refs/heads/fix/1258-viewport-integration' || github.ref == 'refs/heads/fix/1259-memory-product-integration' || github.ref == 'refs/heads/fix/1260-memory-delete-integration'))
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -29,22 +49,74 @@ jobs:
       - working-directory: web-ui
         run: pnpm install --frozen-lockfile
       - uses: gradle/actions/setup-gradle@v4
+      - name: Verify review dispatch, claim and budget smoke
+        if: matrix.shard == 1
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          javac -d "$tmp" app/src/main/java/me/rerere/rikkahub/data/repository/ReviewDispatch.java scripts/ReviewDispatchSmoke.java
+          java -cp "$tmp" ReviewDispatchSmoke
       - name: Verify tool completion, delivery, routing and the two import paths
+        if: matrix.shard == 1
         run: |
           chmod +x gradlew
-          ./gradlew :ai:testDebugUnitTest \
-            --tests '*ToolLifecycleTest' --tests '*TurnControlTest' --tests '*AgentLoopTest' \
-            --tests '*StreamChunkHandlerTest' --tests '*ToolStreamCompletionTest' --tests '*UIMessageSerializationTest' \
+          bash scripts/verify-tool-recovery.sh :oauth:testDebugUnitTest --tests '*OAuthLoopbackCallbackServerTest' \
+            :ui:testDebugUnitTest --tests '*ToasterStateTest' \
+            :ai:testDebugUnitTest --tests '*InlineUiStreamTest' --tests '*CodexEventStreamTest' --tests '*VaultIntentToolLifecycleTest' \
+            --tests '*DelegatedDirectoryVaultBoundaryTest' --tests '*ToolTimingTest' --tests '*ToolLifecycleTest' --tests '*TurnControlTest' --tests '*AgentLoopTest' --tests '*InterruptibleProviderTest' \
+            --tests '*StreamChunkHandlerTest' --tests '*ToolStreamCompletionTest' --tests '*PassiveRecallUseTest' --tests '*UIMessageSerializationTest' --tests '*MessageBreakParserTest' --tests '*StreamTraceReplayTest' \
+            --tests '*AstraEffortTest' --tests '*ResponseApiRequestMessageTest' \
+            --tests '*ChatGPTProviderTest' --tests '*ChatCompletionsRequestMessageTest' \
+            --tests '*ChatCompletionsUsageParsingTest' --tests '*ExplicitResponseCacheTest' --tests '*OfficialOpenAIProcessingTest' --tests '*PromptCacheKeepAlivePolicyTest' --tests '*PromptCacheKeepAliveProjectionTest' --tests '*ResponseApiStreamDecoderTest' --tests '*UsageCostTest' \
+            --tests '*OfficialCacheKeepAliveSchedulerTest' \
             :app:testGithubDebugUnitTest \
+            --tests '*MessageFoldPolicyTest' --tests '*EventObjectReadTest' --tests '*HomeEventTest' --tests '*NowLifecycleTest' --tests '*DiaryGestureTest' --tests '*PartnerStateProjectionTest' \
+            --tests '*IntelligentUiTest' --tests '*ReadingShelfPolicyTest' --tests '*ReadingTextTest' --tests '*ReadingToolDirectoryTest' \
+            --tests '*ReadingShelfActionsTest' --tests '*ChapterProgressTest' --tests '*IntentTaskLifecycleTest' \
+            --tests '*SkillValidatorTest' --tests '*SkillPathsTest' --tests '*SkillsToolsTest' \
+            --tests '*BuiltinSkillsTest' --tests '*ConversationConfigTest' --tests '*MomentScrollAnchorTest' \
+            --tests '*DiskProjectionTest' --tests '*LedgerIndexTest' --tests '*MarkdownMemoryImporterTest' --tests '*MemoryRepositoryTest' \
+            --tests '*SkyPoolTest' --tests '*PoolCardsTest' --tests '*WindowDigestTest' --tests '*VaultFormTest' --tests '*BackupSettingsProjectionTest' \
+            --tests '*AdultPermissionTest' --tests '*ConversationForkTest' --tests '*SelectedMigrationTest' --tests '*LifeScanTest' \
+            --tests '*Release32Test' --tests '*Release32UiTest' --tests '*NowDiscussionTest' \
+            --tests '*JournalMoveTest' --tests '*LifeDatesTest' --tests '*TaskLifecycleTest' --tests '*ReaderAnchorTest' --tests '*BackupScopeTest' --tests '*LocalJournalTest' --tests '*VaultMessageBoundaryTest' --tests '*VaultEndpointTest' --tests '*VaultWriteEngineTest' --tests '*SettingsFieldsTest' \
+            --tests '*MemoryFeedbackTest' --tests '*GitLetterKeyTest' --tests '*Software63PolicyTest' \
+            --tests '*MemoryPromptTest' --tests '*LifeZipTest' --tests '*LifeClassificationTest' --tests '*SettingsStoreTest' \
+            --tests '*HistoryPressureTest' --tests '*RuntimeToolDispatchTest' --tests '*RuntimeWaitingGuidanceTest' --tests '*MemoryOrganizationTest' \
+            --tests '*MemoryConsolidationSchedulerTest' --tests '*MemoryConsolidationRetryTest' --tests '*SettingCatalogTest' \
+            --tests '*ContextTransportTest' --tests '*ContextProviderAdapterTest' --tests '*ContextSlotsTest' --tests '*ContextSlotOrderTest' --tests '*WindowPlacementTest' --tests '*WindowOrderTest' --tests '*ContextPresetMarkdownTest' --tests '*TimelinePagingTest' \
+            --tests '*ContextComposerV2Test' --tests '*ContextSnapshotsTest' --tests '*CompressionSummaryTest' --tests '*CompressionRecoveryTest' --tests '*BackgroundTextGenerationParamsTest' --tests '*TimeReminderTransformerTest' --tests '*StyleProfileTest' --tests '*SegmentEvidenceVersionsTest' --tests '*StarDepthOpacityTest' --tests '*SetAxisTest' --tests '*GlassLabTest' --tests '*GlassMotionTest' --tests '*ReasoningScaleTest' \
+            --tests '*BookLiftTest' --tests '*SkyMotionTest' --tests '*BubbleMotionTest' --tests '*BubbleVisibilityTest' --tests '*ChatExportContentTest' --tests '*MessageHitActionsTest' \
+            --tests '*GalaxyRecordTest' --tests '*GalaxyNamerTest' --tests '*GalaxyLedgerRecallTest' --tests '*RecallPolicyTest' --tests '*RecallSettingsToolTest' --tests '*RecallIntentTest' --tests '*ArchivePreviewBudgetTest' --tests '*AtomicMemoryRecallEngineTest' --tests '*AtomicMemoryRecallObservationTest' --tests '*ContextComposerTest' --tests '*DreamRulesTest' --tests '*AtomEvidenceTest' --tests '*MemoryDecisionPolicyTest' --tests '*WakeBudgetTest' --tests '*AtlasMemoryTest' --tests '*GalaxyEventsTest' --tests '*PrivateIntentReviewTest' \
+            --tests '*AffinityGraphTest' --tests '*ClusterDetectorTest' --tests '*ProposalPlannerTest' --tests '*UniverseAnalyzerTest' --tests '*MemoryGalaxySyncV2Test' --tests '*GalaxySyncV2CodecTest' \
+            --tests '*ProjectionLeaseTest' --tests '*AireNudgeRuntimeTest' --tests '*ReviewProgressTest' --tests '*IncrementalReviewTest' --tests '*MemorySpendingTest' --tests '*MemorySemanticRebindTest' --tests '*PromptBookTest' --tests '*TaskPromptTest' --tests '*ModelEffortSliderTest' --tests '*WakePinsTest' --tests '*SemanticVectorTest' --tests '*ReviewLedgerTest' --tests '*GalaxyReviewStatusTest' --tests '*WebLanTest' --tests '*IdleMemorySliceTest' --tests '*DreamSyncWindowTest' --tests '*WebApprovalTest' --tests '*ChatRecoveryTest' --tests '*ChatNotificationEventTest' --tests '*ToolPresentationTest' --tests '*ChatInputStateTest' \
+            --tests '*ScopedGrantTest' --tests '*ToolDirectoryCacheTest' --tests '*ToolDirectoryToolTest' --tests '*ToolArgumentValidationTest' \
+            --tests '*ToolResultProjectionTest' --tests '*MemoryStepsTest' --tests '*MemoryPromptCacheTest' --tests '*CacheUsageTest' --tests '*ToolDirectoryFlowCostTest' --tests '*GitHubSnapshotDiscoveryTest' --tests '*SourcePreflightTest' \
+            --tests '*SourceMigrationToolDirectoryTest' --tests '*SourceMigrationCoreTest' --tests '*ChatMessageDetailSnapshotTest' \
             --tests '*ApprovalBoundaryTest' --tests '*ApprovalContinuationTest' \
             --tests '*ConversationToolCallsTest' --tests '*ConversationMessagesTest' \
-            --tests '*DeliveryJournalTest' --tests '*ConversationInboxTest' --tests '*ConversationSessionTest' \
-            --tests '*MonthlyLifeLettersImporterTest' --tests '*MonthlyLetterGitHubTest' \
+            --tests '*DeliveryJournalTest' --tests '*ConversationInboxTest' --tests '*ChatReplyRowTest' --tests '*ConversationSessionTest' \
+            --tests '*FavoriteLettersTest' --tests '*MonthlyLifeLettersImporterTest' --tests '*MonthlyLetterGitHubTest' \
             --tests '*ReplyCheckpointsTest' --tests '*PendingRequestsTest' --tests '*FloatingChatUiStateTest' \
             --tests '*ChatInputHoldTargetTest' --tests '*ArmillaryMotionTest' --tests '*CompressionWindowTest' \
             --tests '*GravityBeatTest' --tests '*CompressionSignalTest' --tests '*MomentShareTest' \
             --tests '*TimelineCompassTest' --tests '*MessageQueuePanelTest' \
+            --tests '*AssistantTaskRoutingTest' --tests '*PromptBookActivePresetTest' --tests '*AtomicMemoryDormancyTest' --tests '*NightDreamScheduleTest' --tests '*NightOutcomeTest' --tests '*DiagnosticExportTest' --tests '*QuietInteractionHapticsTest' --tests '*ArchiveFiltersTest' --tests '*MomentSchedulePickerTest' \
+            --tests '*CanonicalLedgerSyncTest' --tests '*ChatActionBadgesTest' --tests '*CompressionLeaseTest' --tests '*ContextCachePolicyTest' --tests '*GeneratedSpeechReceiptTest' --tests '*RequestPrefixEvidenceTest' --tests '*StableRequestPrefixTest' --tests '*TaskModelProfileTest' --tests '*TaskProfileDispatchTest' --tests '*UsageRecorderTest' --tests '*WakeProjectionTest' \
+            --tests '*DelegatedActionBadgeTest' --tests '*MemoryWorkObserverTest' --tests '*NightWakeClaimTest' --tests '*ScheduledLocalActionTest' \
+            --tests '*CacheKeepAliveEvidenceTest' --tests '*HybridRecallTest' --tests '*CacheLimitTest' --tests '*SoftwareMotionTest' --tests '*SectionLensTest' --tests '*DecisionOpticsTest' --tests '*OverviewVolumeTest' \
+            --tests '*BoundedToolPageTest' \
+            --tests '*MemoryAutoTriggerTest' --tests '*SecretaryContextPresetTest' --tests '*McpDiagnosticTest' --tests '*UniverseCameraTest' --tests '*ReviewCandidatePlanTest' --tests '*GroupSynthesisTest' --tests '*ReviewSourceFingerprintsTest' --tests '*ReviewProgressTest' --tests '*IncrementalReviewTest' --tests '*ScopedLedgerCoverageTest' --tests '*ReviewLedgerTest' --tests '*GalaxyReviewStatusTest' --tests '*V85ReviewCheckpointTest' \
+            --tests '*DiscountWindowReviewTest' --tests '*MemoryAtomWorkHandoffTest' --tests '*NavigatorTest' \
             :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
+      - name: Assemble the same test APKs before booting the emulator
+        if: matrix.shard != 1
+        run: |
+          chmod +x gradlew
+          bash scripts/verify-tool-recovery.sh :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
+      - name: Stop Gradle before starting the emulator
+        run: ./gradlew --stop
       - name: Enable emulator acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -55,5 +127,187 @@ jobs:
           api-level: 35
           arch: x86_64
           profile: pixel_6
+          emulator-options: -no-window -gpu swangle -feature -Vulkan -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
           disable-animations: true
-          script: bash scripts/check-migration-recovery.sh
+          script: INFOSET_PREBUILT_TEST_APKS=1 bash scripts/check-migration-recovery.sh ${{ matrix.shard }}
+      - name: Collect synthetic cursor and archive previews
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: InfoSET-software74-preview-${{ github.run_attempt }}-shard-${{ matrix.shard }}
+          path: |
+            build/software74-preview/software74-*.png
+            build/software74-preview/InfoSET-cursor-74.mp4
+          if-no-files-found: warn
+          retention-days: 7
+
+
+  # 1260 source: signing cannot run until the verified parent/digest gate is set.
+  sign:
+    name: 1260 rc.1 APK · Build and sign ARM64 release
+    if: >-
+      github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
+      github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
+      github.event.before == 'be84e74419bf22acbc2183aa7e284fc01492bca1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check preview scope
+        run: |
+          set -euo pipefail
+          case "$(git rev-parse HEAD^)" in
+            be84e74419bf22acbc2183aa7e284fc01492bca1) ;;
+            *) exit 1 ;;
+          esac
+          git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/migration-recovery.yml'
+          [[ "$INFOSET_NEXT_VERSION_NAME" == 0.1.0-preview.1260-rc.1 ]]
+          [[ "$INFOSET_NEXT_VERSION_CODE" =~ ^[0-9]+$ && "$INFOSET_BASELINE_VERSION_CODE" =~ ^[0-9]+$ ]]
+          [[ "$INFOSET_NEXT_VERSION_CODE" -gt "$INFOSET_BASELINE_VERSION_CODE" && "$INFOSET_NEXT_VERSION_CODE" -le 2100000000 ]]
+          [[ "$INFOSET_BASELINE_ARM64_SHA256" =~ ^[[:xdigit:]]{64}$ && "$INFOSET_BASELINE_ARM64_SHA256" != '0000000000000000000000000000000000000000000000000000000000000000' ]]
+          echo "INFOSET_VERSION_NAME=$INFOSET_NEXT_VERSION_NAME" >> "$GITHUB_ENV"
+          echo "INFOSET_VERSION_CODE=$INFOSET_NEXT_VERSION_CODE" >> "$GITHUB_ENV"
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+
+      - name: Install web dependencies
+        working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Restore release keystore
+        env:
+          INFOSET_KEYSTORE_BASE64: ${{ secrets.INFOSET_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          test -n "$INFOSET_KEYSTORE_BASE64"
+          printf '%s' "$INFOSET_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/infoset-release.p12"
+          chmod 600 "$RUNNER_TEMP/infoset-release.p12"
+          echo "INFOSET_KEYSTORE_PATH=$RUNNER_TEMP/infoset-release.p12" >> "$GITHUB_ENV"
+
+      - name: Build signed release APKs
+        env:
+          INFOSET_KEY_ALIAS: ${{ secrets.INFOSET_KEY_ALIAS }}
+          INFOSET_KEY_PASSWORD: ${{ secrets.INFOSET_KEY_PASSWORD }}
+          INFOSET_STORE_PASSWORD: ${{ secrets.INFOSET_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          # The shared wrapper retries HTTP 429s. Only repair the NDK on an SDK failure.
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          for attempt in 1 2 3; do
+            if bash scripts/verify-tool-recovery.sh assembleGithubRelease 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if [[ "$attempt" -eq 3 ]] || ! grep -Eiq 'NDK at .+28[.]2[.]13676358.+(source[.]properties|corrupt)|Failed to install .*(ndk;28[.]2[.]13676358|NDK .*28[.]2[.]13676358)' "$log"; then
+              exit 1
+            fi
+            echo "::warning::Incomplete NDK 28.2.13676358. Retrying SDK installation."
+            rm -rf "${ANDROID_HOME:?}/ndk/28.2.13676358"
+            sleep $((attempt * 15))
+          done
+
+      - name: Check ARM64 signature, package and version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/github/release/app-github-arm64-v8a-release.apk
+          tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          cert() {
+            "$tools/apksigner" verify --print-certs "$1" |
+              sed -nE 's/^(Signer #[0-9]+|V[0-9.]+ Signer:) certificate SHA-256 digest: ([[:xdigit:]]{64})$/\2/p' | sort -u
+          }
+          signing=$(cert "$apk")
+          [[ "$signing" =~ ^[[:xdigit:]]{64}$ ]]
+          old="$INFOSET_BASELINE_TAG"
+          baseline_sha="$INFOSET_BASELINE_ARM64_SHA256"
+          [[ "$old" == v0.1.0-preview.1259-rc.1 ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$old" --jq .sha)" == "$INFOSET_BASELINE_SOURCE_HEAD" ]]
+          gh release download "$old" --repo "$GITHUB_REPOSITORY" --pattern "InfoSET-${old#v}-arm64-v8a.apk" --dir baseline
+          for prior in baseline/*.apk; do
+            [[ "$(sha256sum "$prior" | cut -d' ' -f1)" == "$baseline_sha" ]]
+            [[ "$(cert "$prior")" == "$signing" ]]
+            prior_code=$("$tools/aapt" dump badging "$prior" | sed -nE "s/^package: .*versionCode='([0-9]+)'.*/\\1/p")
+            [[ "$prior_code" =~ ^[0-9]+$ && "$prior_code" == "$INFOSET_BASELINE_VERSION_CODE" && "$INFOSET_VERSION_CODE" -gt "$prior_code" ]]
+          done
+          badge=$("$tools/aapt" dump badging "$apk")
+          grep -F "package: name='com.infoset.app' versionCode='$INFOSET_VERSION_CODE' versionName='$INFOSET_VERSION_NAME'" <<< "$badge"
+          grep -Fx "native-code: 'arm64-v8a'" <<< "$badge"
+          cat > release-verification.txt <<EOF
+          verification_state=signature_and_package_only
+          source_head=$GITHUB_SHA
+          workflow_run_id=$GITHUB_RUN_ID
+          version_name=$INFOSET_VERSION_NAME
+          version_code=$INFOSET_VERSION_CODE
+          arm64_sha256=$(sha256sum "$apk" | cut -d' ' -f1)
+          signing_certificate_sha256=$signing
+          certificate_baseline=$old
+          baseline_arm64_sha256=$baseline_sha
+          baseline_version_code=$INFOSET_BASELINE_VERSION_CODE
+          baseline_source_head=$INFOSET_BASELINE_SOURCE_HEAD
+          check_run=$GITHUB_RUN_ID
+          check_head=$GITHUB_SHA
+          check_result=independent_check_job
+          synthetic_emulator=independent_check_job
+          emulator_rerun_for_signing=not_run
+          live_astra_and_vault=not_run
+          emulator_upgrade=not_run
+          EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: InfoSET-arm64-release-candidate
+          path: |
+            app/build/outputs/apk/github/release/app-github-arm64-v8a-release.apk
+            release-verification.txt
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          overwrite: true
+
+  preview:
+    name: 1260 rc.1 APK · Publish GitHub Release
+    needs: [check, sign]
+    if: >-
+      github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
+      github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
+      needs.sign.result == 'success' && needs.check.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: InfoSET-arm64-release-candidate
+          path: candidate
+      - name: Publish the verified build and check all three downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/publish-tool-preview.sh

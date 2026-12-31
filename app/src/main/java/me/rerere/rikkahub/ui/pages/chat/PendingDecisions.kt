@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -17,6 +18,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -37,25 +39,17 @@ import androidx.compose.ui.unit.dp
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowDown01
 import me.rerere.hugeicons.stroke.ArrowUp01
-import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.ui.components.message.ChatMessageToolStep
 import me.rerere.rikkahub.ui.components.ui.ChainOfThought
 
 @Composable
-internal fun PendingDecisions(chat: Conversation, vm: ChatVM, locate: (RequestFocus) -> Unit) {
-    val replies = remember(chat.id, chat.messageNodes) { pendingReplies(chat) }
-    if (replies.isEmpty()) return
-    var open by remember(chat.id) { mutableStateOf(false) }
+internal fun PendingDecisions(reply: PendingReply, vm: ChatVM, locate: (RequestFocus) -> Unit) {
+    if (!reply.current || reply.calls.isEmpty()) return
+    var open by remember(reply.id) { mutableStateOf(false) }
     BackHandler(enabled = open) { open = false }
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
-    val count = replies.filter { it.current }.sumOf { it.calls.size }
-    val heading =
-        when {
-            count > 0 -> "等你确认 · ${count} 项"
-            replies.first().latest -> "已失效的请求"
-            else -> "较早的请求"
-        }
+    val heading = "等你确认 · ${reply.calls.size} 项"
     val onLocate: (RequestFocus) -> Unit = {
         open = false
         locate(it)
@@ -81,10 +75,10 @@ internal fun PendingDecisions(chat: Conversation, vm: ChatVM, locate: (RequestFo
                 Text(
                     heading,
                     style = type.labelLarge,
-                    color = if (count > 0) colors.primary else colors.onSurfaceVariant,
+                    color = colors.primary,
                 )
                 Text(
-                    replies.first().calls.first().name,
+                    reply.calls.first().name,
                     Modifier.weight(1f),
                     style = type.bodySmall,
                     maxLines = 1,
@@ -96,45 +90,33 @@ internal fun PendingDecisions(chat: Conversation, vm: ChatVM, locate: (RequestFo
                     Modifier.size(18.dp),
                 )
             }
-            if (open)
-                Column(
-                    Modifier.fillMaxWidth()
-                        .heightIn(max = 264.dp)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp)
-                        .padding(bottom = 6.dp)
+            if (open) {
+                androidx.compose.ui.window.Dialog(
+                    onDismissRequest = { open = false },
+                    properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
                 ) {
-                    replies.forEach { reply ->
-                        key(reply.id) {
-                            HorizontalDivider(color = colors.outlineVariant)
-                            if (reply.current) {
-                                ActiveRequests(reply, vm, onLocate)
-                            } else {
-                                Text(
-                                    if (reply.latest) "已失效的请求" else "较早的请求",
-                                    modifier = Modifier.padding(top = 10.dp),
-                                    style = type.labelMedium,
-                                    color = colors.onSurfaceVariant,
-                                )
-                                reply.calls.forEach { RequestLabel(it, onLocate) }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        "保留原回复和已完成的结果。",
-                                        Modifier.weight(1f),
-                                        style = type.bodySmall,
-                                        color = colors.onSurfaceVariant,
-                                    )
-                                    TextButton(
-                                        onClick = { vm.dismissPastApproval(reply.id) },
-                                        modifier = Modifier.testTag("chat.endPastRequests"),
-                                    ) {
-                                        Text("结束这 ${reply.calls.size} 项")
-                                    }
-                                }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(.93f).fillMaxHeight(.78f),
+                        shape = RoundedCornerShape(28.dp),
+                        color = colors.surfaceContainerHigh.copy(alpha = .96f),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp, androidx.compose.ui.graphics.Brush.linearGradient(
+                                listOf(androidx.compose.ui.graphics.Color.White.copy(alpha = .55f),
+                                    colors.outlineVariant.copy(alpha = .42f), colors.primary.copy(alpha = .18f))
+                            )
+                        ),
+                    ) {
+                        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(heading, Modifier.weight(1f), style = type.titleMedium)
+                                IconButton({ open = false }) { Icon(HugeIcons.ArrowDown01, "收起") }
                             }
+                            HorizontalDivider(color = colors.outlineVariant)
+                            key(reply.id) { ActiveRequests(reply, vm, onLocate) }
                         }
                     }
                 }
+            }
         }
     }
 }
@@ -152,7 +134,7 @@ private fun RequestLabel(call: PendingCall, locate: (RequestFocus) -> Unit) {
     }
     call.scope?.let {
         Text(
-            "${it.tool} · ${it.action}\n${it.scope}",
+            "${it.tool} · ${it.action}\n${it.label}",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -160,75 +142,55 @@ private fun RequestLabel(call: PendingCall, locate: (RequestFocus) -> Unit) {
 }
 
 @Composable
-private fun ActiveRequests(reply: PendingReply, vm: ChatVM, locate: (RequestFocus) -> Unit) {
+private fun androidx.compose.foundation.layout.ColumnScope.ActiveRequests(reply: PendingReply, vm: ChatVM, locate: (RequestFocus) -> Unit) {
     val eligible = reply.calls.mapNotNull { it.grantable }
     var selected by remember(eligible) { mutableStateOf(emptySet<String>()) }
     val chosen = eligible.filter { it.toolCallId in selected }
+    val single = reply.calls.singleOrNull()
     if (eligible.size > 1) {
-        TextButton(
-            onClick = {
-                selected =
-                    if (chosen.size == eligible.size) emptySet()
-                    else eligible.map { it.toolCallId }.toSet()
-            }
-        ) {
-            Text(if (chosen.size == eligible.size) "取消全选" else "全选可授权项")
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+            modifier = Modifier.fillMaxWidth()) {
+            TextButton(onClick = {
+                selected = if (chosen.size == eligible.size) emptySet()
+                else eligible.map { it.toolCallId }.toSet()
+            }) { Text(if (chosen.size == eligible.size) "取消全选" else "全选可授权项") }
+            if (chosen.isNotEmpty()) Text("已选 ${chosen.size} 项", style = MaterialTheme.typography.labelLarge)
         }
     }
-    reply.calls.forEachIndexed { index, call ->
-        key(call.target) {
-            if (index > 0) HorizontalDivider(Modifier.padding(vertical = 6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (call.grantable != null && eligible.size > 1) {
-                    Checkbox(
-                        call.id in selected,
-                        { checked ->
-                            selected = if (checked) selected + call.id else selected - call.id
-                        },
-                    )
-                }
-                Column(Modifier.weight(1f)) { RequestLabel(call, locate) }
-            }
-            if (call.question != null) {
-                ChainOfThought(steps = listOf(call.question)) { tool ->
-                    ChatMessageToolStep(
-                        tool,
-                        reply.id.toString(),
-                        onToolAnswer = { id, answer -> vm.handleToolAnswer(id, answer, reply.id) },
-                    )
-                }
-            }
-            if (call.grantable == null || chosen.isEmpty()) {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    TextButton(
-                        onClick = { vm.handleToolApproval(call.id, false, "", reply.id) },
-                        modifier = Modifier.testTag("chat.denyRequest"),
-                    ) {
-                        Text("拒绝", color = MaterialTheme.colorScheme.error)
+    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+        reply.calls.forEachIndexed { index, call ->
+            key(call.target) {
+                if (index > 0) HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (call.grantable != null && eligible.size > 1) {
+                        Checkbox(
+                            call.id in selected,
+                            { checked ->
+                                selected = if (checked) selected + call.id else selected - call.id
+                            },
+                        )
                     }
-                    when {
-                        call.grantable != null ->
-                            GrantActions {
-                                vm.approveSelection(listOf(call.grantable), it, reply.id)
-                            }
-                        call.question == null ->
-                            FilledTonalButton(
-                                onClick = { vm.handleToolApproval(call.id, true, "", reply.id) },
-                                modifier = Modifier.testTag("chat.allowOnce"),
-                            ) {
-                                Text("仅允许本次")
-                            }
+                    Column(Modifier.weight(1f)) { RequestLabel(call, locate) }
+                }
+                if (call.question != null) {
+                    ChainOfThought(steps = listOf(call.question)) { tool ->
+                        ChatMessageToolStep(
+                            tool,
+                            reply.id.toString(),
+                            onToolAnswer = { id, answer -> vm.handleToolAnswer(id, answer, reply.id) },
+                        )
                     }
+                }
+                if (single == null && (call.grantable == null || chosen.isEmpty())) {
+                    RequestActions(call, vm, reply)
                 }
             }
         }
     }
-    if (chosen.isNotEmpty()) {
-        Text("已选 ${chosen.size} 项", style = MaterialTheme.typography.labelLarge)
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+    if (single != null || chosen.isNotEmpty()) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        if (single != null) RequestActions(single, vm, reply)
+        else FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
             GrantActions { vm.approveSelection(chosen, it, reply.id) }
         }
     }
@@ -241,8 +203,33 @@ private fun ActiveRequests(reply: PendingReply, vm: ChatVM, locate: (RequestFocu
 }
 
 @Composable
+private fun RequestActions(call: PendingCall, vm: ChatVM, reply: PendingReply) {
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+        TextButton(
+            onClick = { vm.handleToolApproval(call.id, false, "", reply.id) },
+            modifier = Modifier.testTag("chat.denyRequest"),
+        ) {
+            Text("拒绝", color = MaterialTheme.colorScheme.error)
+        }
+        when {
+            call.grantable != null ->
+                GrantActions {
+                    vm.approveSelection(listOf(call.grantable), it, reply.id)
+                }
+            call.question == null ->
+                FilledTonalButton(
+                    onClick = { vm.handleToolApproval(call.id, true, "", reply.id) },
+                    modifier = Modifier.testTag("chat.allowOnce"),
+                ) {
+                    Text("仅允许本次")
+                }
+        }
+    }
+}
+
+@Composable
 private fun GrantActions(approve: (String) -> Unit) {
-    TextButton(onClick = { approve("") }) { Text("仅本次") }
+    FilledTonalButton(onClick = { approve("") }) { Text("仅本次") }
     TextButton(onClick = { approve("session") }) { Text("本会话") }
     TextButton(onClick = { approve("always") }) { Text("始终允许") }
 }

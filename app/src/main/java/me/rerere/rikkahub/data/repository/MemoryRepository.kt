@@ -42,8 +42,23 @@ class MemoryRepository(
     fun getFilesFlow(assistantId: String): Flow<List<MemoryFile>> =
         memoryDAO.getFilesOfAssistantFlow(assistantId).map { entities -> entities.map { it.toMemoryFile() } }
 
+    internal fun observeLedger(library: String): Flow<MemoryFile?> =
+        memoryDAO.observeFile(library, AIRE_LEDGER_LOCAL).map { it?.toMemoryFile() }
+
     suspend fun getFiles(assistantId: String): List<MemoryFile> =
         memoryDAO.getFilesOfAssistant(assistantId).map { it.toMemoryFile() }
+
+    /** Automatic context excludes segments whose source or recorded version is stale. Preserve valid legacy links. */
+    internal suspend fun getContextFiles(assistantId: String): List<MemoryFile> {
+        val cache = mutableMapOf<String, SegmentSourceVersion?>()
+        return getFiles(assistantId).filter { file ->
+            if (!file.isMemorySegment) return@filter true
+            val atoms = atomicMemoryRepository ?: return@filter false
+            segmentVersionsMatch(me.rerere.rikkahub.data.skills.SkillFrontmatterParser.parse(file.content), allowLegacy = true) { id ->
+                if (id in cache) cache[id] else atoms.segmentSourceVersion(assistantId, id).also { cache[id] = it }
+            }
+        }
+    }
 
     internal suspend fun segmentPage(library: String, after: String, limit: Int) =
         memoryDAO.segmentPage(library, after, limit).map { it.toMemoryFile() }
@@ -136,7 +151,12 @@ class MemoryRepository(
         ifVersion: String?,
         allowCreate: Boolean = false,
         edit: (current: String) -> Edit,
-    ): MemoryWriteResult = writeLock.withLock { updateLocked(assistantId, path, ifVersion, allowCreate, edit = edit) }
+    ): MemoryWriteResult = writeLock.withLock {
+        if (MemoryFile.normalizePath(path) == AIRE_LEDGER_LOCAL) {
+            return@withLock MemoryWriteResult.Rejected("长期记忆账本仅从已绑定的 GitHub 原件刷新")
+        }
+        updateLocked(assistantId, path, ifVersion, allowCreate, edit = edit)
+    }
 
     /** Keep the file mutation, Markdown projection and maintenance receipt in the same transaction.
      * Acquire the repository writer lock before Room so a competing UI edit cannot invert the lock order. */

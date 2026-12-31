@@ -116,19 +116,24 @@ internal class McpOAuthCoordinator(
                 persistOAuthState(config.id, updated)
                 config.clone(commonOptions = config.commonOptions.copy(oauth = updated))
             }.getOrElse {
+                if (it is CancellationException) throw it
                 Log.w(TAG, "Token refresh failed for ${config.id} (${it.javaClass.simpleName})")
                 config
             }
         }
     }
 
-    suspend fun needsAuthorization(config: McpServerConfig, error: Throwable): Boolean {
+    suspend fun needsAuthorization(config: McpServerConfig, error: Throwable, receipt: McpDiagnostic? = null): Boolean {
         if (config.commonOptions.headers.any { it.first.equals("Authorization", ignoreCase = true) }) {
             return false
         }
-        if (looksUnauthorized(error)) return true
+        // The presence of OAuth metadata alone does not explain an observed timeout,
+        // non-auth HTTP failure, or disconnected socket; don't replace that diagnosis.
+        val diagnostic = receipt ?: McpDiagnostic.capture(error, McpPhase.INITIALIZE, config.transportKind)
+        mcpAuthorizationEvidence(diagnostic, error)?.let { return it }
         return runCatching { discoveryClient.discoverProtectedResource(config.serverUrl) }
             .onFailure {
+                if (it is CancellationException) throw it
                 Log.i(TAG, "OAuth probe failed for ${config.id} (${it.javaClass.simpleName})")
             }
             .isSuccess
@@ -262,7 +267,11 @@ internal class McpOAuthCoordinator(
             old.copy(
                 mcpServers = old.mcpServers.map { server ->
                     if (server.id != configId) server
-                    else server.clone(commonOptions = server.commonOptions.copy(oauth = oauth))
+                    else server.clone(commonOptions = server.commonOptions.copy(oauth = oauth,
+                        // A refreshed/replaced credential invalidates old fixed-read opt-ins.
+                        tools = if (server.commonOptions.oauth != oauth)
+                            server.commonOptions.tools.map { it.copy(fixedReadOptIn = null) }
+                        else server.commonOptions.tools))
                 }
             )
         }
@@ -275,15 +284,20 @@ internal class McpOAuthCoordinator(
             0L
         }
 
-    private fun looksUnauthorized(error: Throwable): Boolean {
-        val message = generateSequence(error) { it.cause }
-            .mapNotNull { it.message }
-            .joinToString(" ")
-            .lowercase()
-        return message.contains("401") ||
-            message.contains("unauthorized") ||
-            message.contains("invalid_token") ||
-            message.contains("invalid access token") ||
-            message.contains("missing or invalid")
+}
+
+/** Recognized typed status or an explicit legacy challenge. Null leaves the existing discovery fallback available.
+ * Legacy gateways can send an explicit auth challenge as JSON-RPC text, but a numeric RPC
+ * code, a body mentioning another request's 401, or an unrelated invalid argument is not one.
+ */
+internal fun mcpAuthorizationEvidence(diagnostic: McpDiagnostic, error: Throwable): Boolean? {
+    diagnostic.httpStatus?.let { return it == 401 }
+    if (diagnostic.kind !in setOf(McpFailureKind.UNKNOWN, McpFailureKind.PROTOCOL)) return false
+    val authChallenge = generateSequence(error) { it.cause }.take(12).any {
+        val first = it.message?.take(96)?.substringBefore(':')?.trim()?.lowercase()
+        first in setOf("unauthorized", "authorization required", "invalid_token", "invalid access token",
+            "missing or invalid access token", "missing or invalid bearer token")
     }
+    if (authChallenge) return true
+    return if (diagnostic.rpcCode != null) false else null
 }

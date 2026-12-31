@@ -518,6 +518,16 @@ class StreamTraceReplayTest {
                         put("type", "moment_reference")
                         put("postId", annotation.postId)
                     })
+                    is UIMessageAnnotation.LetterReference -> add(buildJsonObject {
+                        put("type", "letter_reference")
+                        put("letterId", annotation.letterId)
+                    })
+                    is UIMessageAnnotation.ChatObjectReference -> add(buildJsonObject {
+                        put("type", "chat_object_reference")
+                        put("kind", annotation.kind)
+                        put("objectId", annotation.objectId)
+                        annotation.documentVersion?.let { put("documentVersion", it) }
+                    })
                     is UIMessageAnnotation.ReplyReference -> add(buildJsonObject {
                         put("type", "reply_reference")
                         put("targetMessageId", annotation.targetMessageId.toString())

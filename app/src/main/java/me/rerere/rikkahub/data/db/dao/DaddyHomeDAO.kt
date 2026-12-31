@@ -11,6 +11,74 @@ import me.rerere.rikkahub.data.db.entity.GitHubRepositoryBindingEntity
 
 @Dao
 interface DaddyHomeDAO {
+    @Query("""SELECT * FROM actor_audit_event WHERE source_ref = :library AND detail = :owner
+        AND actor_id = 'user:self' AND execution_source = 'MEMORY_UNIVERSE_UI'
+        AND action = 'memory_atom_delete' AND result = 'SUCCEEDED' ORDER BY occurred_at DESC, id DESC""")
+    fun removedAtomReceipts(library: String, owner: String): Flow<List<ActorAuditEventEntity>>
+
+    @Query("""SELECT * FROM actor_audit_event WHERE source_ref = :library AND detail = :owner AND id = :id
+        AND actor_id = 'user:self' AND execution_source = 'MEMORY_UNIVERSE_UI'
+        AND action = 'memory_atom_delete' AND result = 'SUCCEEDED'""")
+    suspend fun removedAtomReceipt(library: String, owner: String, id: String): ActorAuditEventEntity?
+
+    @Query("""SELECT * FROM actor_audit_event WHERE source_ref = :library
+        AND actor_id = 'user:self' AND execution_source = 'GALAXY_REMOVAL'
+        AND action = 'galaxy_remove' AND result = 'SUCCEEDED' ORDER BY occurred_at DESC, id DESC""")
+    fun removedGalaxyReceipts(library: String): Flow<List<ActorAuditEventEntity>>
+
+    @Query("""SELECT * FROM actor_audit_event WHERE source_ref = :library AND id = :id
+        AND actor_id = 'user:self' AND execution_source = 'GALAXY_REMOVAL'
+        AND action = 'galaxy_remove' AND result = 'SUCCEEDED'""")
+    suspend fun removedGalaxyReceipt(library: String, id: String): ActorAuditEventEntity?
+
+    @Query("""SELECT * FROM actor_audit_event WHERE actor_id = :actor AND source_ref = :library
+        AND execution_source = 'DREAM' ORDER BY occurred_at DESC, id DESC LIMIT 100""")
+    fun dreamReceipts(library: String, actor: String): Flow<List<ActorAuditEventEntity>>
+
+    @Query("""SELECT * FROM actor_audit_event WHERE source_ref = :library AND actor_id = :actor
+        AND id = :id AND execution_source = 'DREAM' LIMIT 1""")
+    suspend fun dreamReceiptById(library: String, actor: String, id: String): ActorAuditEventEntity?
+
+
+    @Query("""SELECT DISTINCT detail FROM actor_audit_event WHERE actor_id = :actor AND source_ref = :library
+        AND execution_source = 'CROSS_GALAXY_REVIEW_UI' AND action = 'cross_galaxy_retain'
+        AND result = 'SUCCEEDED' AND target_ref NOT LIKE 'pair-v2/%' AND detail IS NOT NULL""")
+    suspend fun crossGalaxyLegacyRetainedGroups(library: String, actor: String): List<String>
+
+    @Query("""SELECT target_ref FROM actor_audit_event WHERE actor_id = :actor AND source_ref = :library
+        AND execution_source = 'CROSS_GALAXY_REVIEW_UI' AND action = 'cross_galaxy_retain'
+        AND result = 'SUCCEEDED' AND target_ref IS NOT NULL""")
+    suspend fun crossGalaxyRetainedKeys(library: String, actor: String): List<String>
+
+    @Query("""SELECT target_ref FROM actor_audit_event WHERE actor_id = :actor AND source_ref = :library
+        AND execution_source = 'CROSS_GALAXY_REVIEW_UI' AND action = 'cross_galaxy_retain'
+        AND result = 'SUCCEEDED' AND target_ref IN (:keys)""")
+    suspend fun crossGalaxyRetainedKeysByIds(library: String, actor: String, keys: List<String>): List<String>
+
+    @Query("""SELECT * FROM actor_audit_event WHERE actor_id = :actor AND source_ref = :library
+        AND execution_source = 'CROSS_GALAXY_REVIEW_UI' AND action = 'cross_galaxy_merge'
+        ORDER BY occurred_at DESC, id DESC LIMIT 100""")
+    suspend fun crossGalaxyMergeHistory(library: String, actor: String): List<ActorAuditEventEntity>
+
+    @Query("""SELECT * FROM actor_audit_event WHERE actor_id = :actor AND source_ref = :library AND id = :id
+        AND execution_source = 'CROSS_GALAXY_REVIEW_UI' AND action = 'cross_galaxy_merge' LIMIT 1""")
+    suspend fun crossGalaxyMergeReceipt(library: String, actor: String, id: String): ActorAuditEventEntity?
+
+    @Query("""SELECT * FROM actor_audit_event WHERE id = :id AND actor_id = :actor
+        AND action = 'life_import_commit' AND result = 'SUCCEEDED'""")
+    suspend fun committedLifeImport(actor: String, id: String): ActorAuditEventEntity?
+
+    @Query("""SELECT a.* FROM actor_audit_event a
+        WHERE a.actor_id = :actor AND a.action = 'historical_import' AND a.result = 'SUCCEEDED'
+        AND NOT EXISTS(SELECT 1 FROM actor_audit_event u WHERE u.id = 'undo/' || a.id)
+        AND (a.occurred_at < :before OR (a.occurred_at = :before AND a.id > :afterId))
+        ORDER BY a.occurred_at DESC, a.id LIMIT 9""")
+    suspend fun recentLetterImports(actor: String, before: Long, afterId: String): List<ActorAuditEventEntity>
+
+    @Query("""SELECT * FROM actor_audit_event WHERE actor_id = :actor AND id = :id
+        AND result = 'SUCCEEDED' AND action IN ('letter_index','letter_undo','letter_restore','letter_lookup')""")
+    suspend fun letterOperation(actor: String, id: String): ActorAuditEventEntity?
+
     @Query(
         "SELECT * FROM actor_capability_grant WHERE actor_id = :actorId " +
             "ORDER BY capability, created_at DESC"
@@ -29,6 +97,19 @@ interface DaddyHomeDAO {
         scopeValue: String,
         now: Long,
     ): ActorCapabilityGrantEntity?
+
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM actor_capability_grant WHERE actor_id = :actorId " +
+            "AND capability = :capability AND scope_type = 'MEMORY_DREAM' AND scope_value = :library)"
+    )
+    suspend fun hasDreamChoice(actorId: String, capability: String, library: String): Boolean
+
+    // A deliberate per-capability choice (including revocation or expiry) takes precedence.
+    @Query("""SELECT EXISTS(SELECT 1 FROM actor_capability_grant
+        WHERE actor_id=:actorId AND capability=:capability AND
+        ((scope_type='GLOBAL' AND scope_value='*') OR
+        (:repository IS NOT NULL AND scope_type='REPOSITORY' AND scope_value=:repository)))""")
+    suspend fun hasToolChoice(actorId: String, capability: String, repository: String?): Boolean
 
     @Upsert
     suspend fun upsertGrant(grant: ActorCapabilityGrantEntity)
@@ -55,7 +136,8 @@ interface DaddyHomeDAO {
 
     @Query(
         "SELECT id FROM actor_audit_event WHERE source_ref = :owner AND actor_id = :actor AND detail = :reference " +
-            "AND action = :action AND result = 'SUCCEEDED' AND execution_source = 'CHAT_TOOL' LIMIT 1"
+            "AND action = :action AND result = 'SUCCEEDED' AND (execution_source = 'CHAT_TOOL' " +
+            "OR (action = 'window_restore' AND execution_source = 'ARCHIVE_UI')) LIMIT 1"
     )
     suspend fun purgeUndo(owner: String, actor: String, reference: String, action: String): String?
 
@@ -63,6 +145,21 @@ interface DaddyHomeDAO {
         "SELECT * FROM actor_audit_event WHERE source_ref = :owner AND actor_id = :actor AND action = 'window_selection' ORDER BY occurred_at DESC LIMIT 100"
     )
     suspend fun windowRemovalReceipts(owner: String, actor: String): List<ActorAuditEventEntity>
+
+    @Query("""SELECT r.* FROM actor_audit_event r
+        WHERE r.source_ref = :owner AND r.actor_id = :actor AND r.execution_source = 'ARCHIVE_UI'
+          AND r.action = 'window_remove' AND r.result = 'SUCCEEDED'
+          AND r.detail NOT IN (
+              SELECT detail FROM actor_audit_event
+              WHERE source_ref = :owner AND actor_id = :actor AND result = 'SUCCEEDED'
+                AND action = 'window_restore' AND detail IS NOT NULL
+              UNION ALL
+              SELECT target_ref FROM actor_audit_event
+              WHERE source_ref = :owner AND actor_id = :actor AND result = 'SUCCEEDED'
+                AND action = 'window_finalize' AND target_ref IS NOT NULL
+          )
+        ORDER BY r.occurred_at DESC""")
+    fun archivedRemovalReceipts(owner: String, actor: String): Flow<List<ActorAuditEventEntity>>
 
     @Query(
         "SELECT detail FROM actor_audit_event WHERE id = :id AND action = 'window_selection' AND source_ref = :owner"
@@ -77,9 +174,14 @@ interface DaddyHomeDAO {
 
     @Query(
         "SELECT * FROM actor_audit_event WHERE source_ref = :memoryId AND actor_id = :actor AND id = :id " +
-            "AND execution_source = 'CHAT_TOOL' AND action IN ('memory_recall', 'memory_atom_create', 'memory_atom_update', 'memory_atom_delete', 'memory_atom_purge', 'memory_atom_read', 'memory_atom_receipt', 'memory_atom_revision', 'memory_atom_restore', 'memory_atom_merge', 'memory_atom_undo_merge', 'memory_atom_split', 'memory_atom_undo_split', 'memory_atom_batch', 'memory_atom_undo_batch', 'memory_atom_import', 'memory_atom_undo_import', 'memory_atom_provenance', 'memory_atom_undo_provenance')"
+            "AND execution_source = 'CHAT_TOOL' AND action IN ('memory_recall', 'memory_atom_create', 'memory_atom_update', 'memory_atom_delete', 'memory_atom_purge', 'memory_atom_read', 'memory_atom_receipt', 'memory_atom_revision', 'memory_atom_restore', 'memory_atom_merge', 'memory_atom_undo_merge', 'memory_atom_split', 'memory_atom_undo_split', 'memory_atom_batch', 'memory_atom_undo_batch', 'memory_atom_import', 'memory_atom_undo_import', 'memory_atom_provenance', 'memory_atom_undo_provenance', 'memory_atom_galaxy_removal', 'memory_atom_undo_galaxy_removal')"
     )
     suspend fun atomOperationReceipt(memoryId: String, actor: String, id: String): ActorAuditEventEntity?
+
+    @Query("""SELECT EXISTS(SELECT 1 FROM actor_audit_event WHERE actor_id = 'user:self'
+        AND source_ref = :library AND target_ref = :atom AND detail = :owner
+        AND action = 'memory_atom_create' AND execution_source = 'MEMORY_UNIVERSE_UI' AND result = 'SUCCEEDED')""")
+    suspend fun hasManualAtomCreation(library: String, atom: String, owner: String): Boolean
 
     @Query(
         "SELECT * FROM actor_audit_event WHERE source_ref = :memoryId AND actor_id = :actor AND detail = :reference " +
@@ -150,6 +252,15 @@ interface DaddyHomeDAO {
 
     @Upsert
     suspend fun upsertAuditEvent(event: ActorAuditEventEntity)
+
+    @Query("SELECT * FROM actor_audit_event WHERE action = 'canonical_daydream' AND source_ref = :library " +
+        "AND actor_id = :owner ORDER BY occurred_at, id")
+    suspend fun daydreamReceipts(library: String, owner: String): List<ActorAuditEventEntity>
+
+    @Query("SELECT * FROM actor_audit_event WHERE action = 'canonical_daydream' AND source_ref = :library " +
+        "AND actor_id = :owner ORDER BY occurred_at DESC, id DESC LIMIT 1")
+    fun observeDaydreamReceipt(library: String, owner: String): Flow<ActorAuditEventEntity?>
+
 
     @Query(
         "SELECT * FROM actor_audit_event WHERE id = :id AND actor_id = :actorId " +

@@ -4,6 +4,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GitHubSnapshotDiscoveryTest {
+    @Test fun migrationPreviewAndNativeImportUseLargerPagesWithoutGaps() {
+        val paths = (0..1000).map { "file-" + it.toString().padStart(4, '0') }
+        for (limit in listOf(300, 500)) {
+            var after = ""
+            val seen = mutableListOf<String>()
+            do {
+                val page = githubScanPage(paths.reversed(), after, "", limit)
+                seen.addAll(page.paths)
+                after = page.next.orEmpty()
+            } while (after.isNotEmpty())
+            assertEquals(paths, seen)
+        }
+        assertTrue(runCatching { githubScanPage(paths, "", "", 501) }.isFailure)
+    }
+
     @Test fun scanCursorAdvancesOverNonMatchesAndPinsOrdering() {
         val first = githubScanPage(listOf("z.txt", "a.md", "b.md", "c.md"), "", ".md", 2)
         assertEquals(listOf("a.md", "b.md"), first.paths)

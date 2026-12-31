@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.software.visual
 
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -68,10 +69,8 @@ fun Modifier.paperGrain(alpha: Float = .05f, night: Boolean = false): Modifier =
     drawRect(grainBrush(), alpha = alpha, blendMode = if (night) BlendMode.Screen else BlendMode.Multiply)
 }
 
-/**
- * Light glass: high transparency, made by its edges. Top 1px highlight, bottom dark edge and a 1px
- * chromatic rim (warm top-left, cool bottom-right). Values are R1 `.glass` (§16.4), not blurred.
- */
+/** Single polished edge shared by the floating rail, composer and navigation.
+ * The caller owns backdrop sampling. Keep the aperture clear for the sampled page. */
 fun Modifier.hairlineGlass(
     shape: Shape = RoundedCornerShape(28.dp),
     palette: InfosetPalette,
@@ -81,48 +80,44 @@ fun Modifier.hairlineGlass(
     .shadow(
         elevation,
         shape,
+        clip = false,
         ambientColor = Color(0xFF12225A).copy(alpha = .22f),
         spotColor = Color(0xFF12225A).copy(alpha = .30f)
     )
+    .clip(shape)
     .background(
         Brush.verticalGradient(
             listOf(
-                (if (palette.night) Color(0xFF16203A) else Color.White).copy(alpha = tint + .08f),
+                (if (palette.night) Color(0xFF16203A) else Color.White).copy(alpha = (tint + .05f).coerceAtMost(1f)),
                 (if (palette.night) Color(0xFF0B1124) else Color(0xFFF2F5FC)).copy(alpha = tint),
             )
         ),
         shape,
     )
-    .border(
-        .75.dp,
-        Brush.linearGradient(
-            0f to Color(0xFFFF9C7A).copy(alpha = .45f),
-            .14f to Color.White.copy(alpha = if (palette.night) .30f else .9f),
-            .55f to palette.line,
-            .86f to palette.line2.copy(alpha = .35f),
-            1f to Color(0xFF6F8BFF).copy(alpha = .55f),
-        ),
-        shape,
-    )
     .drawWithCache {
         val silhouette = shape.createOutline(size, layoutDirection, this)
+        val ice = if (palette.night) Color(0xFFA7C3FF) else Color(0xFF5373AB)
         val reflection = Brush.linearGradient(
-            0f to Color(0xFFFFB98F),
-            .11f to Color.White,
-            .26f to Color(0xFF83DEFF),
-            .39f to Color.Transparent,
-            .64f to Color.Transparent,
-            .76f to Color(0xFF9C9AFF),
-            .90f to Color.White,
-            1f to Color(0xFF80ADFF),
+            0f to Color(0xFFFFDABB).copy(.78f),
+            .13f to Color.White,
+            .29f to ice.copy(.48f),
+            .48f to ice.copy(.06f),
+            .67f to ice.copy(.31f),
+            .87f to Color.White.copy(.92f),
+            1f to ice.copy(.88f),
         )
-        val glint = Stroke(2.3.dp.toPx())
-        val hair = Stroke(.64.dp.toPx())
+        val bevel = Brush.verticalGradient(
+            0f to Color.White.copy(if (palette.night) .21f else .64f),
+            .28f to Color.Transparent,
+            .76f to Color.Transparent,
+            1f to ice.copy(.22f),
+        )
+        val glint = Stroke(3.4.dp.toPx())
+        val hair = Stroke(1.25.dp.toPx())
         onDrawWithContent {
             drawContent()
-            // Clip to the real outline, including elliptical and non-circular surfaces.
-            drawOutline(silhouette, reflection, alpha = if (palette.night) .38f else .46f, style = glint)
-            drawOutline(silhouette, reflection, alpha = .81f, style = hair)
+            drawOutline(silhouette, bevel, style = glint)
+            drawOutline(silhouette, reflection, alpha = if (palette.night) .73f else .91f, style = hair)
         }
     }
 

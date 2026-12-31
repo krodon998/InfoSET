@@ -36,6 +36,7 @@ import kotlin.math.*
 import kotlinx.coroutines.*
 import me.rerere.rikkahub.data.db.entity.*
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
+import me.rerere.rikkahub.data.repository.shelfKey
 import me.rerere.rikkahub.ui.pages.software.visual.*
 
 /**
@@ -91,13 +92,18 @@ internal fun SpineShelf(
     selected: List<String>,
     rail: @Composable (Modifier) -> Unit,
     lift: BookLift,
+    hold: (String) -> Unit,
     tap: (ReadingItemEntity, Rect) -> Unit,
+    labels: Map<String, String> = emptyMap(),
+    tray: Boolean = false,
 ) {
     if (books.isEmpty()) return
     val p = Infoset.palette
     val quiet = lift.quiet
+    val longPress = rememberUpdatedState(hold)
+    val latestBooks = rememberUpdatedState(books)
     val last = books.lastIndex
-    val ids = remember(books) { books.map { it.readingItemId } }
+    val ids = remember(books, tray) { books.map { if (tray) it.readingItemId else it.shelfKey } }
     var chosen by rememberSaveable { mutableStateOf(ids.first()) }
     val scope = rememberCoroutineScope()
     val start = remember(ids) { ids.indexOf(chosen).coerceAtLeast(0) }
@@ -199,10 +205,10 @@ internal fun SpineShelf(
         val other = progress.find { it.actorId != INFOSET_USER_ACTOR_ID }
         Canvas(Modifier.fillMaxSize()) {
             val at = Offset(size.width * .5f, head.toPx() + unit * .46f)
-            val neutral = lerp(accent, if (p.night) Color(0xff9ca6b7) else Color.White, .39f)
+            val neutral = lerp(accent, if (p.night) Color(0xff9fa5af) else Color(0xfff3eee2), .76f)
             drawRect(
                 Brush.radialGradient(
-                    listOf(neutral.copy(if (p.night) .26f else .43f), Color.Transparent),
+                    listOf(neutral.copy(if (p.night) .15f else .62f), Color.Transparent),
                     at,
                     unit * .86f,
                 )
@@ -253,7 +259,9 @@ internal fun SpineShelf(
                     }
                     .pointerInput(ids, step, lift.id) {
                         if (lift.id != null) return@pointerInput
-                        detectTapGestures { at ->
+                        detectTapGestures(onLongPress = {
+                            longPress.value(latestBooks.value[slot(pos.roundToInt())].readingItemId)
+                        }) { at ->
                             val hit = (at.x - size.width * .5f) / unit
                             val current = pos.roundToInt()
                             val pick =
@@ -318,7 +326,7 @@ internal fun SpineShelf(
                                     item,
                                     0f,
                                     Modifier.fillMaxSize()
-                                        .graphicsLayer { alpha = 1f - .13f * window(z, 1f, 4.5f) }
+                                        .graphicsLayer { alpha = 1f - .34f * window(z, .7f, 3.8f) }
                                         .drawWithContent {
                                             if (!quiet && z < 2.7f) {
                                                 val floor = size.height * .968f
@@ -396,8 +404,8 @@ internal fun SpineShelf(
                     }
                     .clickable { choose(nearest) },
                 color = p.ink,
-                fontSize = 22.sp,
-                lineHeight = 29.sp,
+                fontSize = 25.sp,
+                lineHeight = 32.sp,
                 fontFamily = FontFamily.Serif,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
@@ -437,6 +445,9 @@ internal fun SpineShelf(
                         maxLines = 1,
                     )
                 }
+            }
+            book.seriesId?.let(labels::get)?.let { label ->
+                Text(label, Modifier.padding(top = 4.dp), color = p.ink2, fontSize = 13.sp)
             }
             Spacer(Modifier.height(24.dp))
             if (last > 0) {

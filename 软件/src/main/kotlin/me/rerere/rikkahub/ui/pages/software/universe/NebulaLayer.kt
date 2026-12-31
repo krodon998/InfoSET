@@ -249,19 +249,7 @@ internal object NebulaColorResolver {
         )
     }
 
-    private fun galaxyColor(
-        bucket: Int,
-        palette: UniverseRenderPalette,
-    ): Color =
-        when (bucket) {
-            0 -> Color(0xFF6F9CFF)
-            1 -> Color(0xFF75B6D7)
-            2 -> Color(0xFFA5B8E8)
-            3 -> Color(0xFFC8AE6A)
-            4 -> Color(0xFF586DE6)
-            5 -> Color(0xFFB0A7D5)
-            else -> palette.accent
-        }
+
 }
 
 private object NebulaFallbackBrushCache {

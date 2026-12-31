@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.repository
 
 import kotlinx.coroutines.flow.first
 import kotlin.uuid.Uuid
+import me.rerere.rikkahub.data.model.narrationWindow
 import me.rerere.rikkahub.data.datastore.SettingsStore
 
 internal class WindowTimelineVisibility(
@@ -10,7 +11,9 @@ internal class WindowTimelineVisibility(
 ) {
     suspend fun change(owner: Uuid, ids: Set<Uuid>, hidden: Boolean): Int {
         require(ids.isNotEmpty())
-        val owned = conversations.getConversationsOfAssistant(owner).first().mapTo(hashSetOf()) { it.id }
+        val windows = conversations.getConversationsOfAssistant(owner).first()
+        if (hidden) require(windows.narrationWindow(owner) !in ids) { "主时间线不能隐藏" }
+        val owned = windows.mapTo(hashSetOf()) { it.id }
         require(owned.containsAll(ids)) { "One or more selected windows are unavailable" }
         val selected = ids.mapTo(hashSetOf()) { it.toString() }
         var changed = 0

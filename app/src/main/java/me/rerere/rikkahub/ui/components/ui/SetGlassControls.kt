@@ -112,7 +112,8 @@ internal fun SetGlassSwitch(
         goal,
         when {
             still -> snap()
-            dragging -> InfosetMotion.press()
+            // The centre stays under the finger. Only the trailing highlight lags.
+            dragging -> snap()
             else -> returning
         },
         label = "Switch lens",
@@ -149,7 +150,7 @@ internal fun SetGlassSwitch(
                         onDragStart = {
                             velocity.resetTracking()
                             aborted = false
-                            drag = target
+                            drag = progress.coerceIn(0f, 1f)
                         },
                         onHorizontalDrag = { pointer, delta ->
                             velocity.addPosition(pointer.uptimeMillis, pointer.position)
@@ -169,7 +170,7 @@ internal fun SetGlassSwitch(
             })
     }
     Canvas(modifier.size(52.dp, 48.dp).then(gestures)) {
-        val value = progress.coerceIn(0f, 1f)
+        val value = (if (dragging) drag else progress).coerceIn(0f, 1f)
         val at = if (sign < 0f) 1f - value else value
         val pressedDepth = touch.coerceIn(0f, 1f)
         val liquid = if (still) 0f else maxOf(pressedDepth, 1f - abs(2f * value - 1f))
@@ -195,7 +196,7 @@ internal fun SetGlassSwitch(
         )
         val thumb = radius - 2.5.dp.toPx() + liquid * 2.dp.toPx()
         if (thumb <= 0f) return@Canvas
-        val lag = glassDrift(progress, trailing, sign * 4f)
+        val lag = glassDrift(value, trailing, sign * 4f)
         val extra = (2.5f * liquid + 1.35f * abs(lag)).dp.toPx().coerceAtMost((size.width * .5f - thumb).coerceAtLeast(0f))
         val axis = radius + (size.width - height) * at
         val x = axis + lensOverhang(axis, thumb, size.width, extra)

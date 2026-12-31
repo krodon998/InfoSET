@@ -408,16 +408,18 @@ class ConverterJourneyTest {
                     compose.onNode(axis).performClick()
                     val canvas = hasTestTag("memory.galaxy.canvas")
                     awaitNode(canvas)
-                    awaitNode(hasUniverseOverviewCounts(galaxies = 6, drifting = 1))
+                    compose.assertGalaxyOverview(6)
                     val chapter = runBlocking {
                         val owner = first.id.toString()
                         val atom = atoms.getAtoms(owner).single()
                         galaxies.ensurePrimaryGalaxies(owner)
                         val galaxy = galaxies.observe(owner).first().first { it.name == "关于隐" }
+                        check(galaxies.galaxyIdsForAtom(atom.id).isEmpty())
                         galaxies.addAtomToGalaxy(atom.id, galaxy.id, owner)
+                        check(galaxy.id in galaxies.galaxyIdsForAtom(atom.id))
                         galaxy.id
                     }
-                    awaitNode(hasUniverseOverviewCounts(galaxies = 6, drifting = 0))
+                    compose.assertGalaxyOverview(6)
                     openFile(first.id.toString(), "Body A", chapter)
                     runBlocking { store.selectAssistant(second.id) }
                     verifyReturnedToLibrary(first.id.toString(), "Body A")
@@ -683,9 +685,12 @@ class ConverterJourneyTest {
             awaitNode(hasText("收信"))
             back()
             awaitNode(androidx.compose.ui.test.hasStateDescription("同心圆"))
-            compose.onNode(hasText("栖所") and hasAnyAncestor(hasTestTag("software.armillary.instrument"))).performClick()
+            for (name in listOf("此间", "栖所", "叙说")) {
+                compose.onNode(hasText(name) and hasAnyAncestor(hasTestTag("software.armillary.instrument"))).assertDoesNotExist()
+            }
+            compose.onNode(axis("core")).performClick()
             awaitNode(hasText("Atelier"))
-            back()
+            compose.onNode(axis("armillary")).performClick()
             awaitNode(androidx.compose.ui.test.hasStateDescription("同心圆"))
             compose.onNode(hasTestTag("software.armillary.searchToggle")).performClick()
             val directorySearch = hasTestTag("software.armillary.search")
@@ -710,12 +715,12 @@ class ConverterJourneyTest {
             awaitNode(androidx.compose.ui.test.hasStateDescription("同心圆"))
             val momentLabel = compose.onNode(hasText("此刻"))
             val momentBounds = momentLabel.fetchSemanticsNode().boundsInRoot
-            val habitatBounds = compose.onNode(
-                hasText("栖所") and hasAnyAncestor(hasTestTag("software.armillary.instrument"))
+            val memoryBounds = compose.onNode(
+                hasText("记忆之宇") and hasAnyAncestor(hasTestTag("software.armillary.instrument"))
             ).fetchSemanticsNode().boundsInRoot
             org.junit.Assert.assertFalse(
-                "此刻 $momentBounds overlaps 栖所 $habitatBounds",
-                momentBounds.overlaps(habitatBounds),
+                "此刻 $momentBounds overlaps 记忆之宇 $memoryBounds",
+                momentBounds.overlaps(memoryBounds),
             )
             momentLabel.performTouchInput { click() }
             awaitNode(hasText("写一条"))

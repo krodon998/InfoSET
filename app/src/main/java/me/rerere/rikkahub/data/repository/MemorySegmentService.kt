@@ -19,7 +19,7 @@ internal data class SegmentGroupSnapshot(val library: String, val changes: List<
 
 internal data class SegmentOutputDraft(val path: String, val body: String, val sourceAtomIds: List<String> = emptyList())
 
-internal data class SegmentEvidence(val id: String, val statement: String, val occurredAt: Long?, val sources: Set<Pair<String, String>>)
+internal data class SegmentEvidence(val id: String, val statement: String, val occurredAt: Long?, val sources: Set<Pair<String, String>>, val version: String)
 
 internal class MemorySegmentService(
     private val files: MemoryRepository, private val atoms: AtomicMemoryRepository,
@@ -60,6 +60,17 @@ internal class MemorySegmentService(
         }.distinct().sorted()
 
 
+    private suspend fun versions(library: String, ids: List<String>): List<String> = ids.map { id ->
+        requireNotNull(atoms.segmentSourceVersion(library, id)) { "Missing source atom" }.version
+    }
+
+    /** Return only the identity/version of an existing target, even if its old evidence went stale. */
+    suspend fun versionForRewrite(library: String, path: String): String? {
+        val file = files.getFile(library, segmentPath(path)) ?: return null
+        check(file.isMemorySegment) { "This file has no segment metadata" }
+        return file.version
+    }
+
     suspend fun read(library: String, path: String): MemoryFile? {
         val file = files.getFile(library, segmentPath(path)) ?: return null
         check(file.isMemorySegment) { "This file has no segment metadata" }
@@ -89,6 +100,7 @@ internal class MemorySegmentService(
                     val allRefs = liveSourceRefs(library, ids) ?: continue
                     val storedAllRefs = meta.getList("sourceRefs")
                     if (storedAllRefs.isNotEmpty() && !allRefs.containsAll(storedAllRefs)) continue
+                    if (!segmentVersionsMatch(meta, allowLegacy = true) { atoms.segmentSourceVersion(library, it) }) continue
                     matches.add(file)
                     if (matches.size == limit + 1) return@withTransaction matches
                 }
@@ -122,6 +134,9 @@ internal class MemorySegmentService(
 
     private suspend fun validateSources(library: String, content: String) {
         val meta = SkillFrontmatterParser.parse(content)
+        check(segmentVersionsMatch(meta, allowLegacy = true) { atoms.segmentSourceVersion(library, it) }) {
+            "Segment evidence has changed; regenerate from current source atoms"
+        }
         val ids = meta.getList("sourceAtomIds")
         val liveArchive = archiveRefs(library, ids)
         check(liveArchive.containsAll(meta.getList("sourceArchiveRefs"))) { "A segment source has been removed" }
@@ -137,7 +152,8 @@ internal class MemorySegmentService(
         ids.map { id ->
             val atom = requireNotNull(atoms.getAtom(library, id)) { "Missing source atom" }
             check(atom.state != MemoryAtomState.TOMBSTONED) { "Removed source atom" }
-            SegmentEvidence(id, atom.statement, atom.occurredAt, atoms.sourcesOf(library, id).toSet())
+            SegmentEvidence(id, atom.statement, atom.occurredAt, atoms.sourcesOf(library, id).toSet(),
+                requireNotNull(atoms.segmentSourceVersion(library, id)).version)
         }
     }
 
@@ -155,6 +171,7 @@ internal class MemorySegmentService(
             meta["sourceAtomIds"] = sourceIds
             meta["sourceArchiveRefs"] = archiveRefs(library, sourceIds)
             meta["sourceRefs"] = sourceRefs(library, sourceIds)
+            meta["sourceEvidenceVersions"] = versions(library, sourceIds)
             meta["createdAt"] = meta["createdAt"] ?: System.currentTimeMillis()
             meta["scope"] = meta["scope"] ?: "library"
             meta["importance"] = importance ?: meta["importance"] ?: 0.5
@@ -166,9 +183,11 @@ internal class MemorySegmentService(
             } else {
                 check(generationEvidence(library, sourceIds) == generatedFrom) { "Source atoms changed during generation" }
                 meta["generatedByModel"] = requireNotNull(generatedBy)
-                meta["promptVersion"] = "segment-synthesis-1"
+                meta["promptVersion"] = "segment-synthesis-2"
             }
-            SkillFrontmatterParser.compose(meta, body)
+            val content = SkillFrontmatterParser.compose(meta, body)
+            validateSources(library, content)
+            content
         }) { old, next -> record(library, normalized, "memory_segment_write", old, next) }
     }
 
@@ -186,7 +205,9 @@ internal class MemorySegmentService(
             val meta = SkillFrontmatterParser.parse(file.content).toMap().toMutableMap()
             scope?.let { meta["scope"] = it }; dormant?.let { meta["dormant"] = it }
             eligible?.let { meta["eligible"] = it }; importance?.let { meta["importance"] = it }
-            SkillFrontmatterParser.compose(meta, file.body)
+            val content = SkillFrontmatterParser.compose(meta, file.body)
+            validateSources(library, content)
+            content
         }) { old, next -> record(library, normalized, "memory_segment_write", old, next) }
     }
 
@@ -208,7 +229,10 @@ internal class MemorySegmentService(
             values["sourceArchiveRefs"] = archiveRefs(library, ids)
             values["sourceRefs"] = sourceRefs(library, ids)
             values["sourceAtomIds"] = ids
-            SkillFrontmatterParser.compose(values, "") + "\n" + file.body
+            values["sourceEvidenceVersions"] = versions(library, ids)
+            val content = SkillFrontmatterParser.compose(values, "") + "\n" + file.body
+            validateSources(library, content)
+            content
         }) { old, next -> record(library, normalized, "memory_segment_write", old, next) }
     }
 
@@ -245,8 +269,11 @@ internal class MemorySegmentService(
                     "sourceAtomIds" to ids,
                     "sourceArchiveRefs" to archiveRefs(library, ids),
                     "sourceRefs" to sourceRefs(library, ids),
+                    "sourceEvidenceVersions" to versions(library, ids),
                 )
-                contents[targets[index]] = SkillFrontmatterParser.compose(values, draft.body)
+                val content = SkillFrontmatterParser.compose(values, draft.body)
+                validateSources(library, content)
+                contents[targets[index]] = content
             }
             contents
         }) { old, next ->

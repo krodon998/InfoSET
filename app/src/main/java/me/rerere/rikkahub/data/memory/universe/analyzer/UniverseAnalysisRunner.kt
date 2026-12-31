@@ -268,23 +268,29 @@ class RoomUniverseAnalysisSource(
         )
     }
 
-    override suspend fun recentChanges(memoryId: String): List<RecentStructureChange> =
-        database.memoryUniverseDao().changes(memoryId, limit = 500, offset = 0).mapNotNull { change ->
+    override suspend fun recentChanges(memoryId: String): List<RecentStructureChange> {
+        val dao = database.memoryUniverseDao()
+        // Reuse atom IDs across repeated snapshots without keeping the decoded rows.
+        val canonicalIds = mutableMapOf<String, String>()
+        return dao.recentStructureIds(memoryId, limit = 500).mapNotNull { id ->
+            val change = dao.change(id)?.takeIf { it.memoryId == memoryId } ?: return@mapNotNull null
             runCatching {
-                val before = codec.decode(change.beforeJson)
-                val after = codec.decode(change.afterJson)
+                val members = linkedSetOf<String>()
+                for (raw in listOf(change.beforeJson, change.afterJson)) {
+                    for (member in codec.decode(raw).memberships) {
+                        members += canonicalIds.getOrPut(member.atomId) { member.atomId }
+                    }
+                }
                 RecentStructureChange(
                     kind = change.kind,
                     actorKind = change.actorKind,
-                    galaxyIds =
-                    JsonInstant.decodeFromString<List<String>>(change.galaxyIdsJson).toSet(),
-                    memberIds =
-                    (before.memberships + after.memberships)
-                        .mapTo(linkedSetOf()) { it.atomId },
+                    galaxyIds = JsonInstant.decodeFromString<List<String>>(change.galaxyIdsJson).toSet(),
+                    memberIds = members,
                     occurredAt = change.createdAt,
                 )
             }.getOrNull()
         }
+    }
 
     override suspend fun proposals(memoryId: String): List<MemoryGalaxyProposalEntity> =
         database.memoryUniverseDao().proposalsForAnalysis(memoryId)
@@ -475,7 +481,7 @@ class RuntimeUniverseEmbeddingProvider(
                     require(vectors.size == batch.size)
                     batch.zip(vectors).forEach { (entry, vector) ->
                         require(vector.isNotEmpty() && vector.all(Float::isFinite))
-                        result[entry.key] = vector.map(Float::toDouble)
+                        result[entry.key] = AnalyzerVector(DoubleArray(vector.size) { vector[it].toDouble() })
                     }
                 }
                 result

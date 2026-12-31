@@ -5,6 +5,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SkyMotionTest {
+    @Test fun binariesRemainBoundAndExchangeDepthOnReplay() {
+        val a = binaryPosition(1f, .8f)
+        val b = binaryPosition(1f + kotlin.math.PI.toFloat() / .43f, .8f)
+        assertEquals(.43f * .43f, a.dot(a), .00001f)
+        assertEquals(0f, (a + b).dot(a + b), .00001f)
+        assertTrue(a.z > b.z && a.scale() > b.scale())
+        assertEquals(a, binaryPosition(1f, .8f))
+    }
+
     @Test
     fun seamDoesNotReverseDirection() {
         val edge = PI.toFloat() - .01f

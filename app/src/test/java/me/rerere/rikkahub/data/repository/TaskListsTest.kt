@@ -6,6 +6,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TaskListsTest {
+    @Test fun explicitLaterPlanDoesNotFillTheGapOrDuplicateUpcomingWork() {
+        val day = java.time.LocalDate.parse("2026-12-22")
+        val due = Instant.parse("2026-12-21T16:00:00Z").toEpochMilli()
+        val task = TaskEntity("late", "fixture", "late work", due, creationZone = "Asia/Shanghai",
+            scheduledFor = day.plusDays(4).toString(), dueAt = due)
+        val calendar = CalendarProjection(emptyList(), listOf(task))
+        assertEquals(task, calendar.plan(day).tasks.single())
+        assertTrue(calendar.plan(day.plusDays(1)).tasks.isEmpty())
+        assertEquals(task, calendar.plan(day.plusDays(4)).tasks.single())
+        assertEquals(day, calendar.upcoming(day).single().first)
+        assertEquals(day.plusDays(4), calendar.upcoming(day.plusDays(1)).single().first)
+        assertFalse(task.copy(completedAt = due).onCalendar(day.plusDays(4)))
+        assertFalse(task.copy(archivedAt = due).onCalendar(day.plusDays(4)))
+    }
+
     @Test fun datesUseOriginalZoneAndCompletionKeepsIdentity() {
         val now = Instant.parse("2026-12-01T16:10:00Z") // Dec 2 in Shanghai
         val due = Instant.parse("2026-12-01T16:00:00Z")

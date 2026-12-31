@@ -784,7 +784,7 @@ private fun DrawerActions(navController: Navigator) {
             onClick = { navController.navigate(Screen.History) },
             trailingIcon = HugeIcons.Search01,
             trailingDescription = stringResource(R.string.chat_page_search_chats),
-            onTrailingClick = { navController.navigate(Screen.MessageSearch) },
+            onTrailingClick = { navController.navigate(Screen.MessageSearch()) },
         )
 
         // 媒体创作入口

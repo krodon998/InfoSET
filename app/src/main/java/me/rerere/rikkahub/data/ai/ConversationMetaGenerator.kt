@@ -1,6 +1,10 @@
 package me.rerere.rikkahub.data.ai
 
+import me.rerere.rikkahub.data.ai.prompts.TaskPrompt
+
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.isHiddenFromTimeline
+import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.rikkahub.data.datastore.ModelCandidateRef
 import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.Settings
@@ -24,7 +28,7 @@ class ConversationMetaGenerator(
         conversation = conversation,
         operation = ModelOperation.TITLE,
         source = UsageSource.TITLE,
-        prompt = settings.titlePrompt,
+        prompt = TaskPrompt.TITLE.resolve(settings.assistants.singleOrNull { it.id == conversation.assistantId }, settings.titlePrompt),
         recentMessages = 4,
         parse = { it.trim() },
         commit = commit,
@@ -39,7 +43,7 @@ class ConversationMetaGenerator(
         conversation = conversation,
         operation = ModelOperation.SUGGESTION,
         source = UsageSource.SUGGESTION,
-        prompt = settings.suggestionPrompt,
+        prompt = TaskPrompt.SUGGEST.resolve(settings.assistants.singleOrNull { it.id == conversation.assistantId }, settings.suggestionPrompt),
         recentMessages = 8,
         parse = { raw ->
             raw.split("\n")
@@ -88,8 +92,10 @@ class ConversationMetaGenerator(
                         UIMessage.user(
                             prompt.applyPlaceholders(
                                 "locale" to Locale.getDefault().displayName,
-                                "content" to conversation.currentMessages
-                                    .takeLast(recentMessages)
+                                "content" to conversation.currentMessages.filterNot {
+                                    it.isSynthetic || it.developerInstruction || it.isPermanentlyDeleted ||
+                                        it.isHiddenFromTimeline || it.role == me.rerere.ai.core.MessageRole.SYSTEM
+                                }.takeLast(recentMessages)
                                     .joinToString("\n\n") { it.summaryAsText(maxLength = 500) },
                             )
                         ),

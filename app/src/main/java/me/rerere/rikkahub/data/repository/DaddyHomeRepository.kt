@@ -18,10 +18,10 @@ const val DADDY_ACTOR_ID = "daddy"
 const val HOME_GRANTOR_ID = "user:hidden"
 
 enum class DaddyCapability(val label: String, val description: String) {
-    PRIVATE_VAULT_READ("阅读私密记录", "允许在受保护阅读页使用独立 Vault 授权"),
+    PRIVATE_VAULT_READ("阅读私密记录", "允许私密模型读取已授权的本机记录"),
     PRIVATE_VAULT_ORGANIZE("整理私密记录", "独立授权 Aire 维护选中条目的私密标题与分类"),
     PRIVATE_VAULT_APPEND("追加私密记录", "允许 Aire 使用独立 Vault 授权新增加密记录"),
-    PRIVATE_VAULT_DELETE("删除私密记录", "仅在独立单条 OAuth 授权后永久删除当前选中的私密记录"),
+    PRIVATE_VAULT_DELETE("删除私密记录", "经确认仅删除当前本机授权的单条记录"),
     ARCHIVE_READ("读取聊天原文", "读取获准范围内的 Conversation Archive"),
     ARCHIVE_APPEND("追加聊天记录", "新增导入记录与工具事件"),
     ARCHIVE_EDIT_VERSIONED("版本化编辑原文", "创建可回溯的新 revision"),
@@ -46,7 +46,7 @@ enum class DaddyCapability(val label: String, val description: String) {
     BACKGROUND_WAKE("后台唤醒", "接收 heartbeat 并运行白名单活动"),
     ACTIVITY_JOURNAL_WRITE("写活动账本", "记录真实活动、结果与产出"),
     FAVORITES_WRITE("维护收藏", "添加、移除、导入与恢复当前助手的收藏"),
-    TASK_USER_MANAGE("管理隐的待办", "允许 Aire 通过同一待办服务读取和管理用户所有的任务；永久删除仍需逐项确认"),
+    TASK_USER_MANAGE("管理隐的日程与待办", "允许 Aire 通过同一待办服务读取和管理用户的日程与任务；永久删除仍需逐项确认"),
 }
 
 enum class ActivityCategory(val label: String) {
@@ -158,8 +158,13 @@ class DaddyHomeRepository(
         now: Long = System.currentTimeMillis(),
     ): Boolean {
         if (dao.findActiveGrant(DADDY_ACTOR_ID, capability.name, "GLOBAL", "*", now) != null) return true
-        return repositoryScope != null &&
+        if (repositoryScope != null &&
             dao.findActiveGrant(DADDY_ACTOR_ID, capability.name, "REPOSITORY", repositoryScope, now) != null
+        ) return true
+        val call = kotlinx.coroutines.currentCoroutineContext()[ConnectedToolCall] ?: return false
+        if (!call.includes(capability.name, repositoryScope)) return false
+        if (dao.hasToolChoice(DADDY_ACTOR_ID, capability.name, repositoryScope)) return false
+        return call.includes(capability.name, repositoryScope)
     }
 
     suspend fun requireCapability(capability: DaddyCapability, repositoryScope: String? = null) {

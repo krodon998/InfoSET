@@ -3,9 +3,11 @@ package me.rerere.rikkahub.ui.software
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import me.rerere.rikkahub.data.memory.universe.InspectorChangeItem
 import me.rerere.rikkahub.data.memory.universe.ProposalInboxItem
@@ -13,8 +15,11 @@ import me.rerere.rikkahub.data.memory.universe.ProposalInboxKind
 import me.rerere.rikkahub.data.memory.universe.SyncConflictItem
 import me.rerere.rikkahub.data.memory.universe.UndoPreviewUiModel
 import me.rerere.rikkahub.data.memory.universe.sync.GalaxySyncConflictChoice
-import me.rerere.rikkahub.ui.pages.software.universe.WhyHereFacts
-import me.rerere.rikkahub.ui.pages.software.universe.WhyHereSection
+import me.rerere.rikkahub.data.model.MemoryAtom
+import me.rerere.rikkahub.ui.pages.memory.universe.UniverseGalaxy
+import me.rerere.rikkahub.ui.pages.memory.universe.UniverseMembership
+import me.rerere.rikkahub.ui.pages.memory.universe.UniverseSnapshot
+import me.rerere.rikkahub.ui.pages.software.universe.AtomDetailScreen
 import me.rerere.rikkahub.ui.pages.software.universe.inspector.ProposalInbox
 import me.rerere.rikkahub.ui.pages.software.universe.inspector.SyncConflictScreen
 import me.rerere.rikkahub.ui.pages.software.universe.inspector.UndoPreview
@@ -97,17 +102,55 @@ class MemoryUniverseP11GovernanceComposeTest {
 
     @Test
     fun whyHereOffersInspectorEntry() {
-        var opened = false
+        val atom = MemoryAtom(
+            id = "why-here-atom",
+            memoryId = "test:why-here",
+            statement = "来自真实归属关系的记忆。",
+            createdAt = 1L,
+            updatedAt = 1L,
+        )
+        val galaxy = UniverseGalaxy(
+            id = "focus", memoryId = atom.memoryId, name = "当前关注",
+            description = null, colorKey = null, createdAt = 1L, updatedAt = 1L,
+            seedKey = null, origin = "USER", status = "ACTIVE",
+            redirectToId = null, formHint = null, revision = 1,
+        )
+        val snapshot = UniverseSnapshot.empty(atom.memoryId).copy(
+            atoms = listOf(atom),
+            activeGalaxies = listOf(galaxy),
+            membersByGalaxy = mapOf(galaxy.id to listOf(atom.id)),
+            activeMembershipsByAtom = mapOf(atom.id to listOf(
+                UniverseMembership(galaxy.id, atom.id, "ANCHOR", "USER", false, 1.0),
+            )),
+            anchorByAtom = mapOf(atom.id to galaxy.id),
+            version = 1L,
+        )
+        var openedAtom: String? = null
         compose.setContent {
             InfosetVisualTheme(night = true) {
-                WhyHereSection(
-                    facts = WhyHereFacts(listOf("主归属是「当前关注」")),
-                    onOpenInspector = { opened = true },
+                AtomDetailScreen(
+                    memoryId = atom.memoryId,
+                    atom = atom,
+                    snapshot = snapshot,
+                    focusedGalaxyId = galaxy.id,
+                    coreResult = null,
+                    onBack = {},
+                    onEdit = {},
+                    onDelete = {},
+                    onLocateInGalaxy = {},
+                    onOpenMarkdownSource = { _, _ -> },
+                    onOpenChatSource = { _, _ -> },
+                    onOpenInspectorForAtom = { openedAtom = it },
                 )
             }
         }
-        compose.onNodeWithTag("memory.atom.why-here.inspector").performClick()
-        compose.runOnIdle { assertTrue(opened) }
+        compose.onNodeWithText("主归属是「当前关注」").performScrollTo().assertIsDisplayed()
+        // A single, accessible clock icon now lives in the persistent top bar.
+        compose.onNodeWithTag("memory.atom.why-here.inspector").assertDoesNotExist()
+        compose.onNodeWithContentDescription("变化记录").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(null, openedAtom) }
+        compose.onNodeWithTag("memory.atom.history").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(atom.id, openedAtom) }
     }
 
     @Test

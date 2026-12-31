@@ -10,7 +10,7 @@ const val VAULT_APPEND = "infoset_vault_append"
 enum class VaultWriteError(val reason: String) {
     INVALID_ARGUMENT("请提供 kind（journal、handoff 或 intent），只传声明的控制参数。"),
     CAPABILITY_MISSING("在星核的权限页开启追加私密记录和写活动账本。"),
-    PRIVATE_MODEL_UNAVAILABLE("请选择支持独立私密生成的 HTTPS Chat Completions 模型，检查密钥与连接。"),
+    PRIVATE_MODEL_UNAVAILABLE("请在设置 → Aire 与智能 → 模型调度 → 私库专用模型中选择并测试连接。"),
     APPROVAL_REQUIRED("回到叙说批准本次写入，或在星核权限页管理日记授权。"),
     VAULT_LOCKED("保险箱尚未解锁或授权已过期，请在前台重新连接。"),
     SOURCE_NOT_AUTHORIZED("先单独授权阅读所选记录，或关闭引用记录。"),

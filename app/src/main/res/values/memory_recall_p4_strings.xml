@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="memory_access_simulation">Simulation</string>
-    <string name="memory_recall_simulation_notice">Simulation, excluded from statistics</string>
+    <string name="memory_recall_inspector_selection_desc">Check recall sources, scores, filtering and feedback, or simulate atom recall.</string>
+    <string name="memory_recall_simulate_atoms">Simulate atom recall</string>
+    <string name="memory_recall_simulation_notice">This simulation checks only memory atoms and does not affect statistics.</string>
+    <string name="memory_recall_recent_selections">Recent recall selections</string>
+    <string name="memory_recall_selection">Selection results</string>
+    <string name="memory_recall_selection_empty">No candidates were selected.</string>
+    <string name="memory_recall_shortlisted">Shortlisted</string>
+    <string name="memory_recall_selection_notice">Chat applies deduplication and token limits after selection. Check the latest request in Context Composer to see what was sent.</string>
     <string name="memory_recall_legacy_inspector_notice">Legacy test recall (counted in statistics at the time)</string>
 </resources>

@@ -5,7 +5,15 @@ import android.net.Uri
 import androidx.activity.compose.ManagedActivityResultLauncher
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
@@ -64,6 +73,7 @@ import me.rerere.hugeicons.stroke.ArrowDown01
 import me.rerere.hugeicons.stroke.ArrowUp01
 import me.rerere.hugeicons.stroke.Code
 import me.rerere.hugeicons.stroke.Copy01
+import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.hugeicons.stroke.Download04
 import me.rerere.hugeicons.stroke.Eye
 import me.rerere.hugeicons.stroke.View
@@ -83,7 +93,6 @@ import me.rerere.ui.webview.WebViewContentCache
 import me.rerere.ui.webview.rememberWebViewState
 import kotlin.time.Clock
 
-private const val COLLAPSE_LINES = 10
 private val PREVIEWABLE_LANGUAGES = setOf("html", "svg")
 
 @Composable
@@ -111,11 +120,24 @@ fun HighlightCodeBlock(
         mutableStateOf(false)
     }
 
-    var isExpanded by remember(settings.displaySetting.codeBlockAutoCollapse) {
-        mutableStateOf(!settings.displaySetting.codeBlockAutoCollapse)
+    val fullText = LocalFullText.current
+    val numbered = settings.displaySetting.showLineNumbers
+    val canFold = remember(code, normalizedLanguage, numbered, fullText) {
+        foldListing(code, normalizedLanguage, numbered, fullText)
+    }
+    val autoFold = settings.displaySetting.codeBlockAutoCollapse
+    var manual by rememberSaveable(autoFold, normalizedLanguage) { mutableStateOf<Boolean?>(null) }
+    val isExpanded = !canFold || (manual ?: !autoFold)
+    val heading = remember { BringIntoViewRequester() }
+    val toggle: () -> Unit = {
+        manual = !isExpanded
+        if (isExpanded) scope.launch {
+            androidx.compose.runtime.withFrameNanos { }
+            heading.bringIntoView()
+        }
     }
     val autoWrap = settings.displaySetting.codeBlockAutoWrap
-    val showLineNumbers = settings.displaySetting.showLineNumbers
+    val showLineNumbers = numbered
 
     val createDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("*/*")
@@ -141,12 +163,14 @@ fun HighlightCodeBlock(
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .fillMaxWidth().bringIntoViewRequester(heading)
+                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .035f))
+                .padding(horizontal = 4.dp, vertical = 1.dp)
         ) {
             HighlightCodeActions(
-                language = language,
+                language = language.ifBlank { "text" },
+                fold = if (!previewMode && canFold) toggle else null,
+                expanded = isExpanded,
                 scope = scope,
                 clipboardManager = clipboardManager,
                 code = code,
@@ -173,7 +197,7 @@ fun HighlightCodeBlock(
                             .height(200.dp),
                     )
                 }
-                completeCodeBlock && normalizedLanguage == "mermaid" -> {
+                completeCodeBlock && normalizedLanguage == "mermaid" && isExpanded -> {
                     Mermaid(
                         code = code,
                         modifier = Modifier.fillMaxWidth(),
@@ -181,67 +205,78 @@ fun HighlightCodeBlock(
                 }
                 else -> {
                     val textStyle = LocalTextStyle.current.merge(style)
-                    val codeLines = remember(code) { code.lines() }
-                    val collapsedCode = remember(codeLines) { codeLines.take(COLLAPSE_LINES).joinToString("\n") }
-                    val displayCode = if (isExpanded) code else collapsedCode
-                    val displayLines = remember(displayCode) { displayCode.lines() }
+                    // Keep the outgoing tail visible during collapse. Both renderers share one
+                    // clipped transition and the frame follows the animated inner height.
+                    AnimatedContent(targetState = isExpanded, label = "代码展开收尾",
+                        contentAlignment = Alignment.TopStart,
+                        transitionSpec = {
+                            (fadeIn(tween(155, delayMillis = 55)) togetherWith fadeOut(tween(180)))
+                                .using(SizeTransform(clip = true) { _, _ -> tween(270) })
+                        }) { expanded ->
+                        Column(Modifier.fillMaxWidth()) {
+                            if (expanded) {
+                                val displayCode = code
+                                val displayLines = remember(displayCode) { displayCode.lines() }
 
-                    // 如果显示行号且自动换行，需要逐行渲染以保持对齐
-                    when {
-                        showLineNumbers && autoWrap -> {
-                            CodeBlockWithLineNumbersWrapped(
-                                displayLines = displayLines,
-                                language = language,
-                                textStyle = textStyle,
-                                colorPalette = colorPalette,
-                            )
-                        }
-                        else -> {
-                            CodeBlockDefault(
-                                displayCode = displayCode,
-                                displayLines = displayLines,
-                                language = language,
-                                textStyle = textStyle,
-                                colorPalette = colorPalette,
-                                autoWrap = autoWrap,
-                                showLineNumbers = showLineNumbers,
-                                scrollState = scrollState,
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(4.dp))
-                    // 代码折叠按钮
-                    if (settings.displaySetting.codeBlockAutoCollapse && codeLines.size > COLLAPSE_LINES) {
-                        Box(
-                            modifier = Modifier
-                                .onClick {
-                                    isExpanded = !isExpanded
+                                // 如果显示行号且自动换行，需要逐行渲染以保持对齐
+                                when {
+                                    showLineNumbers && autoWrap -> {
+                                        CodeBlockWithLineNumbersWrapped(
+                                            displayLines = displayLines,
+                                            language = language,
+                                            textStyle = textStyle,
+                                            colorPalette = colorPalette,
+                                        )
+                                    }
+                                    else -> {
+                                        CodeBlockDefault(
+                                            displayCode = displayCode,
+                                            displayLines = displayLines,
+                                            language = language,
+                                            textStyle = textStyle,
+                                            colorPalette = colorPalette,
+                                            autoWrap = autoWrap,
+                                            showLineNumbers = showLineNumbers,
+                                            scrollState = scrollState,
+                                        )
+                                    }
                                 }
-                                .fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .padding(vertical = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = if (isExpanded) HugeIcons.ArrowUp01 else HugeIcons.ArrowDown01,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                    modifier = Modifier.size(textStyle.fontSize.toDp())
-                                )
-                                Text(
-                                    text = if (isExpanded) {
-                                        stringResource(id = R.string.code_block_collapse)
-                                    } else {
-                                        stringResource(id = R.string.code_block_expand)
-                                    },
-                                    fontSize = textStyle.fontSize,
-                                    lineHeight = textStyle.lineHeight,
-                                )
+
+                                Spacer(Modifier.height(4.dp))
+                            }
+                            // 代码折叠按钮
+                            if (canFold) {
+                                Box(
+                                    modifier = Modifier
+                                        .onClick {
+                                            toggle()
+                                        }
+                                        .fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .align(Alignment.Center)
+                                            .padding(vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = if (expanded) HugeIcons.ArrowUp01 else HugeIcons.ArrowDown01,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = if (expanded) {
+                                                stringResource(id = R.string.code_block_collapse)
+                                            } else {
+                                                stringResource(id = R.string.code_block_expand)
+                                            },
+                                            fontSize = 12.sp,
+                                            lineHeight = 16.sp,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -334,7 +369,7 @@ private fun CodeBlockDefault(
         SelectableContent {
             BetterText(
                 text = rememberHighlightedCode(displayCode, language, colorPalette),
-                modifier = Modifier.animateContentSize(),
+                modifier = Modifier,
                 style = codeTextStyle(textStyle),
             )
         }
@@ -354,6 +389,8 @@ private fun codeTextStyle(textStyle: TextStyle): TextStyle = textStyle.merge(
 @Composable
 private fun HighlightCodeActions(
     language: String,
+    fold: (() -> Unit)?,
+    expanded: Boolean,
     scope: CoroutineScope,
     clipboardManager: Clipboard,
     code: String,
@@ -369,20 +406,36 @@ private fun HighlightCodeActions(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (fold != null) {
+            val turn by androidx.compose.animation.core.animateFloatAsState(
+                if (expanded) 180f else 0f, tween(210), label = "折叠箭头"
+            )
+            Box(Modifier.size(40.dp).clip(RoundedCornerShape(14.dp)).onClick { fold() },
+                contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = HugeIcons.ArrowDown01,
+                    contentDescription = stringResource(if (expanded) R.string.code_block_collapse else R.string.code_block_expand),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .7f),
+                    modifier = Modifier.size(19.dp).rotate(turn)
+                )
+            }
+        } else Spacer(Modifier.size(8.dp))
         Text(
             text = language,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             fontSize = 12.sp,
-            lineHeight = 12.sp,
+            lineHeight = 16.sp,
             fontFamily = JetbrainsMono,
             color = MaterialTheme.colorScheme.onSurfaceVariant
                 .copy(alpha = 0.5f),
         )
-        Spacer(Modifier.weight(1f))
         Row(
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(0.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val iconSize = 16.dp
+            val iconSize = 18.dp
             val iconTint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
 
             Icon(
@@ -417,22 +470,30 @@ private fun HighlightCodeActions(
                             }.$extension"
                         )
                     }
-                    .padding(4.dp)
+                    .padding(11.dp)
                     .size(iconSize)
             )
 
+            var copied by remember(code) { mutableStateOf(0) }
+            androidx.compose.runtime.LaunchedEffect(copied) {
+                if (copied > 0) {
+                    kotlinx.coroutines.delay(1150)
+                    copied = 0
+                }
+            }
             Icon(
-                imageVector = HugeIcons.Copy01,
-                contentDescription = stringResource(id = R.string.code_block_copy),
-                tint = iconTint,
+                imageVector = if (copied > 0) HugeIcons.Tick01 else HugeIcons.Copy01,
+                contentDescription = if (copied > 0) "已复制" else stringResource(id = R.string.code_block_copy),
+                tint = if (copied > 0) MaterialTheme.colorScheme.primary else iconTint,
                 modifier = Modifier
                     .clip(RoundedCornerShape(4.dp))
                     .onClick {
                         scope.launch {
                             clipboardManager.setClipEntry(ClipEntry(ClipData.newPlainText("code", code)))
+                            copied++
                         }
                     }
-                    .padding(4.dp)
+                    .padding(11.dp)
                     .size(iconSize)
             )
 
@@ -447,7 +508,7 @@ private fun HighlightCodeActions(
                         .onClick {
                             onTogglePreviewMode()
                         }
-                        .padding(4.dp)
+                        .padding(11.dp)
                         .size(iconSize)
                 )
             }
@@ -464,7 +525,7 @@ private fun HighlightCodeActions(
                             val contentId = WebViewContentCache.store(context.cacheDir, content)
                             navController.navigate(Screen.WebView(contentId = contentId))
                         }
-                        .padding(4.dp)
+                        .padding(11.dp)
                         .size(iconSize)
                 )
             }

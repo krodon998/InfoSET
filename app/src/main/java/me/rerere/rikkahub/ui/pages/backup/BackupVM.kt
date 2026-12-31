@@ -67,11 +67,6 @@ class BackupVM(
     val localBackupCategories = MutableStateFlow(BackupCategory.entries.toList())
     val localBackupApps = MutableStateFlow(InfoSetBackupApp.entries.toList())
 
-    init {
-        loadBackupFileItems()
-        loadS3BackupFileItems()
-    }
-
     fun updateSettings(fn: (Settings) -> Settings) {
         viewModelScope.launch {
             runCatching { settingsStore.update(fn) }
@@ -106,7 +101,7 @@ class BackupVM(
                 webDavBackupItems.emit(
                     value = UiState.Success(
                         data = webDavSync.listBackupFiles(
-                            config = settings.value.webDavConfig
+                            config = settingsStore.awaitLoaded().webDavConfig
                         ).sortedByDescending { it.lastModified }
                     )
                 )
@@ -135,15 +130,57 @@ class BackupVM(
         webDavSync.deleteBackupFile(settings.value.webDavConfig, item)
     }
 
+    val ordinaryBackupProgress = MutableStateFlow("")
+
     suspend fun exportToFile(): File = diagnose("本地备份导出失败") {
         val file = webDavSync.prepareBackupFile(
             BackupSelection(
                 categories = localBackupCategories.value,
                 appIds = localBackupApps.value.map(InfoSetBackupApp::appId),
             )
-        )
-        recordBackupTime()
+        ) { ordinaryBackupProgress.value = it }
         file
+    }
+
+    /** Commit the reminder only after the selected external document is verified. */
+    suspend fun exportToDocument(resolver: android.content.ContentResolver, destination: Uri) =
+        diagnose("本地备份保存校验失败") {
+            var file: File? = null
+            try {
+                val exported = exportToFile()
+                file = exported
+                me.rerere.rikkahub.data.sync.BackupDocumentWriter.writeVerified(exported, resolver, destination) {
+                    phase, bytes, total ->
+                    ordinaryBackupProgress.value = "$phase · ${bytes / 1024}/${total / 1024} KiB"
+                }
+                recordBackupTime()
+            } finally {
+                file?.delete()
+                ordinaryBackupProgress.value = ""
+            }
+        }
+
+    val migrationPreparationProgress = MutableStateFlow("")
+
+    internal suspend fun exportMigrationPreparation(
+        resolver: android.content.ContentResolver, destination: Uri,
+    ): Int {
+        try {
+            val result = webDavSync.prepareMigration { migrationPreparationProgress.value = it }
+            try {
+                migrationPreparationProgress.value = "校验保存位置"
+                me.rerere.rikkahub.data.sync.BackupDocumentWriter.writeVerified(result.archive, resolver, destination) {
+                    phase, bytes, total ->
+                    migrationPreparationProgress.value = "$phase · ${bytes / (1024 * 1024)}/${total / (1024 * 1024)} MiB"
+                }
+                // Never advance the ordinary backup success reminder for a preparation package.
+                return result.blockers
+            } finally {
+                result.archive.delete()
+            }
+        } finally {
+            migrationPreparationProgress.value = ""
+        }
     }
 
     suspend fun restoreFromLocalFile(file: File) = diagnose("本地备份恢复失败") {

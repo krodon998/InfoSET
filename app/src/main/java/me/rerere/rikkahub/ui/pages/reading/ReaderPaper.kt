@@ -35,6 +35,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontWeight
@@ -42,6 +43,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import kotlin.math.*
 import kotlinx.coroutines.*
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Share03
 import me.rerere.rikkahub.data.db.entity.*
 import me.rerere.rikkahub.data.repository.*
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
@@ -168,10 +171,19 @@ internal fun ReaderPaper(
     rememberMark: (String, ReaderMark) -> Unit,
     copy: (String) -> Unit,
     share: (String) -> Unit,
+    landing: ChapterLanding = ChapterLanding.Entry,
+    openChapter: (String, ChapterLanding) -> Unit = { _, _ -> },
+    shareBook: (() -> Unit)? = null,
 ) {
     val c = style.ink
     val p = style.prefs
     val id = doc.item.readingItemId
+    val chapters by remember(repository, doc.item.seriesId) {
+        repository.observeBookChapters(doc.item.seriesId)
+    }.collectAsState(emptyList())
+    val beforeChapter = remember(chapters, id) { chapters.neighborOf(id, -1) }
+    val afterChapter = remember(chapters, id) { chapters.neighborOf(id, 1) }
+    val serial = !doc.item.seriesId.isNullOrBlank()
     val version = doc.documentVersion
     if (doc.sections.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -183,8 +195,14 @@ internal fun ReaderPaper(
         remember(id, version) { repository.observeAnnotations(id, version) }
             .collectAsState(initial = emptyList())
     val notes =
-        remember(allNotes, partner) {
-            allNotes.filter { it.actorId == INFOSET_USER_ACTOR_ID || it.actorId == partner }
+        remember(allNotes, partner, doc.sections) {
+            val visible = allNotes.filter { it.actorId == INFOSET_USER_ACTOR_ID || it.actorId == partner }
+            if (visible.isEmpty() || doc.item.sourceKind != "markdown") visible else {
+                val sections = doc.sections.associateBy { it.id }
+                visible.map { note ->
+                    sections[note.sectionId]?.let { note.onOriginalText(it.text) } ?: note
+                }
+            }
         }
     val marks by
         remember(id, version, partner) { repository.observeMarks(id, version, partner) }
@@ -193,6 +211,12 @@ internal fun ReaderPaper(
     var rawOffset by rememberSaveable(id, version) { mutableIntStateOf(0) }
     LaunchedEffect(id, version) {
         if (section >= 0) return@LaunchedEffect
+        if (landing != ChapterLanding.Entry) {
+            val atEnd = landing == ChapterLanding.End
+            section = if (atEnd) doc.sections.lastIndex else 0
+            rawOffset = if (atEnd) doc.sections.last().text.length else 0
+            return@LaunchedEffect
+        }
         val saved = repository.progress(INFOSET_USER_ACTOR_ID, id, version)
         val target = doc.sections.indexOfFirst { it.id == initialSectionId }
         section =
@@ -205,10 +229,14 @@ internal fun ReaderPaper(
             )
     }
     if (section < 0) return
+    var editingBook by remember(id) { mutableStateOf(false) }
+    if (editingBook) BookEditor(doc.item, repository) { editingBook = false }
     var panel by remember(id, version, partner) { mutableStateOf(ReaderPanel.Idle) }
     var selection by remember(id, version, partner) { mutableStateOf<ReaderChoice?>(null) }
     var preview by remember(id, version, partner) { mutableStateOf<ReaderMark?>(null) }
     var thread by remember(id, version, partner) { mutableStateOf<ReadingAnnotationEntity?>(null) }
+    val localMarkEdits = remember(id, version, partner) { mutableStateMapOf<String, ReaderMark>() }
+    fun currentMark(annotationId: String): ReaderMark = localMarkEdits[annotationId] ?: markOf(annotationId)
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -241,10 +269,23 @@ internal fun ReaderPaper(
         else clear()
     }
     BackHandler(enabled = panel != ReaderPanel.Idle || selection != null) { cancel() }
-    fun selectedText(): String? =
-        selection?.range?.let { r -> doc.sections[r.section].text.substring(r.start, r.end) }
+    fun selectedText(): String? = thread?.quote
+        ?: selection?.range?.let { r -> doc.sections[r.section].text.substring(r.start, r.end) }
+    fun editExistingMark(mark: ReaderMark) {
+        val target = thread ?: return
+        val live = notes.find { it.annotationId == target.annotationId } ?: return
+        if (live.actorId != INFOSET_USER_ACTOR_ID || live.documentVersion != version || live.readingItemId != id) return
+        // This is display-only state, keyed by the original annotation; never create a duplicate.
+        rememberMark(live.annotationId, mark)
+        localMarkEdits[live.annotationId] = mark
+        preview = mark
+    }
     fun save(note: String?, mark: ReaderMark?) {
         if (saving) return
+        if (thread != null && mark != null) {
+            editExistingMark(mark)
+            return
+        }
         val r = selection?.range
         val target = thread
         val quote = selectedText()
@@ -265,7 +306,10 @@ internal fun ReaderPaper(
                             quote,
                             note,
                         )
-                    if (mark != null) rememberMark(saved.annotationId, mark)
+                    if (mark != null) {
+                        rememberMark(saved.annotationId, mark)
+                        localMarkEdits[saved.annotationId] = mark
+                    }
                 }
                 clear()
             } catch (cancelled: CancellationException) {
@@ -294,7 +338,10 @@ internal fun ReaderPaper(
             with(density) {
                 (min(maxWidth.value, 810f).dp - margin * 2).roundToPx().coerceAtLeast(1)
             }
-        val height = with(density) { (maxHeight - 92.dp).roundToPx().coerceAtLeast(1) }
+        val footer = if (serial) 50.dp else 34.dp
+        // Use the safe-drawing top inset, not an extra permanently reserved toolbar row.
+        val topInset = 20.dp
+        val height = with(density) { (maxHeight - topInset - 6.dp - footer).roundToPx().coerceAtLeast(1) }
         val heading = with(density) { titleHeight.roundToPx() }
         val pages by
             produceState<List<ReaderLeaf>?>(
@@ -310,7 +357,6 @@ internal fun ReaderPaper(
                 density,
                 paperPdf,
             ) {
-                value = null
                 value =
                     measureLeaves(
                         doc.sections,
@@ -331,6 +377,11 @@ internal fun ReaderPaper(
             return@BoxWithConstraints
         }
         if (leaves.isEmpty()) return@BoxWithConstraints
+        var origin by remember { mutableStateOf(Offset.Zero) }
+        val layer = rememberGraphicsLayer()
+        val capture = (panel != ReaderPanel.Idle || selection != null) &&
+            !env.lowGpu && !env.thermalSevere && !env.reducedMotion
+        val sample = if (capture) layer else null
         key(leaves, scroll) {
             val start = remember { leaves.locate(section, rawOffset) }
             val pager = rememberPagerState(initialPage = start) { leaves.size }
@@ -347,15 +398,7 @@ internal fun ReaderPaper(
                     else list.firstVisibleItemIndex.coerceIn(leaves.indices)
                 } else pager.settledPage.coerceIn(leaves.indices)
             val moving = if (scroll) list.isScrollInProgress else pager.isScrollInProgress
-            var origin by remember { mutableStateOf(Offset.Zero) }
             val originY = origin.y
-            val capture =
-                (panel != ReaderPanel.Idle || selection != null) &&
-                    !env.lowGpu &&
-                    !env.thermalSevere &&
-                    !env.reducedMotion
-            val layer = rememberGraphicsLayer()
-            val sample = if (capture) layer else null
             val leaf = leaves[current]
             val currentSection = doc.sections[leaf.section]
             val fraction =
@@ -389,6 +432,10 @@ internal fun ReaderPaper(
             fun tap(f: Float) {
                 when {
                     selection != null || panel != ReaderPanel.Idle -> clear()
+                    f < .23f && current == 0 && beforeChapter != null ->
+                        openChapter(beforeChapter.readingItemId, ChapterLanding.End)
+                    f > .77f && current == leaves.lastIndex && afterChapter != null ->
+                        openChapter(afterChapter.readingItemId, ChapterLanding.Start)
                     f < .23f && current > 0 -> jump(current - 1)
                     f > .77f && current < leaves.lastIndex -> jump(current + 1)
                     else -> panel = ReaderPanel.Tools
@@ -396,7 +443,7 @@ internal fun ReaderPaper(
             }
             LaunchedEffect(current, moving, rawOffset) {
                 if (moving) {
-                    if (selection != null) clear()
+                    if (selection != null && panel==ReaderPanel.Idle) clear()
                     return@LaunchedEffect
                 }
                 if (
@@ -481,21 +528,25 @@ internal fun ReaderPaper(
                             styled,
                             bodyStyle,
                             notes,
-                            markOf,
+                            ::currentMark,
                             selection,
                             preview,
                             c,
                             select = {
                                 panel = ReaderPanel.Idle
                                 selection = it
+                                thread = null
                                 preview = null
                             },
-                            show = {
-                                thread = it
-                                panel = ReaderPanel.Comment
+                            show = { annotation, choice ->
+                                thread = annotation
+                                selection = choice
+                                preview = if (annotation.actorId == INFOSET_USER_ACTOR_ID) currentMark(annotation.annotationId) else null
+                                panel = ReaderPanel.Idle
                             },
                             tap = ::tap,
                             modifier = Modifier.fillMaxWidth(),
+                            existingSelection = thread != null,
                         )
                     }
                 }
@@ -524,8 +575,20 @@ internal fun ReaderPaper(
                     }
             if (scroll) {
                 LazyColumn(
-                    viewport.padding(top = 52.dp, bottom = 34.dp),
+                    viewport.padding(top = topInset, bottom = footer)
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            val topEdge = (12.dp.toPx() / size.height.coerceAtLeast(1f)).coerceAtMost(.4f)
+                            val bottomEdge = (26.dp.toPx() / size.height.coerceAtLeast(1f)).coerceAtMost(.4f)
+                            drawRect(Brush.verticalGradient(
+                                0f to if (list.canScrollBackward) Color.Transparent else Color.Black,
+                                topEdge to Color.Black, (1f - bottomEdge) to Color.Black,
+                                1f to if (list.canScrollForward) Color.Transparent else Color.Black
+                            ), blendMode = BlendMode.DstIn)
+                        },
                     state = list,
+                    userScrollEnabled = selection==null && panel==ReaderPanel.Idle,
                     verticalArrangement = Arrangement.spacedBy((14 * p.paragraphSpacing).dp),
                 ) {
                     itemsIndexed(leaves) { i, _ ->
@@ -539,7 +602,7 @@ internal fun ReaderPaper(
                 HorizontalPager(
                     state = pager,
                     modifier = viewport,
-                    userScrollEnabled = selection == null,
+                    userScrollEnabled = selection == null && panel == ReaderPanel.Idle,
                 ) { i ->
                     val depth =
                         if (quiet || style.turn.value != "仿真") Modifier
@@ -555,7 +618,7 @@ internal fun ReaderPaper(
                             }
                     sheet(
                         i,
-                        Modifier.fillMaxSize().then(depth).padding(top = 52.dp, bottom = 34.dp),
+                        Modifier.fillMaxSize().then(depth).padding(top = topInset, bottom = footer),
                     )
                 }
             }
@@ -567,6 +630,29 @@ internal fun ReaderPaper(
                     fontSize = 12.sp,
                     color = c.quiet,
                 )
+            if (serial && current == leaves.lastIndex && !moving && panel == ReaderPanel.Idle &&
+                selection == null && (!scroll || !list.canScrollForward) &&
+                chapters.any { it.readingItemId == id }
+            ) {
+                TextButton(
+                    onClick = {
+                        if (afterChapter != null) openChapter(afterChapter.readingItemId, ChapterLanding.Start)
+                        else panel = ReaderPanel.Contents
+                    },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp)
+                        .widthIn(max = maxWidth * .68f).height(48.dp).testTag("reading.chapter.continue"),
+                ) {
+                    Text(
+                        if (afterChapter != null) "下一章 · ${afterChapter.title}" else "本书目录",
+                        Modifier.weight(1f, fill = false),
+                        color = c.accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    LeafIcon(if (afterChapter != null) LeafGlyph.Forward else LeafGlyph.Chapters, c.accent, 17.dp)
+                }
+            }
             val shown = panel != ReaderPanel.Idle && panel != ReaderPanel.Comment
             val duration = if (quiet) 0 else InfosetMotion.MICRO
             AnimatedVisibility(
@@ -583,7 +669,7 @@ internal fun ReaderPaper(
                 ) {
                     LeafAction(
                         LeafGlyph.Back,
-                        if (panel == ReaderPanel.Tools) "返回书架" else "返回阅读工具",
+                        if (panel == ReaderPanel.Tools) "返回上一页" else "返回阅读工具",
                         c.ink,
                     ) {
                         if (panel == ReaderPanel.Tools) back() else cancel()
@@ -602,7 +688,7 @@ internal fun ReaderPaper(
             }
             val toolbarMax = maxHeight * .62f
             AnimatedVisibility(
-                panel != ReaderPanel.Idle,
+                panel != ReaderPanel.Idle && panel != ReaderPanel.Settings && panel != ReaderPanel.Comment,
                 Modifier.align(Alignment.BottomCenter).imePadding().padding(8.dp),
                 enter = slideInVertically(tween(duration)) { it } + fadeIn(tween(duration)),
                 exit = slideOutVertically(tween(duration)) { it } + fadeOut(tween(duration)),
@@ -617,7 +703,7 @@ internal fun ReaderPaper(
                     contentColor = c.ink,
                 ) {
                     when (panel) {
-                        ReaderPanel.Settings -> ReaderEditor(style, full = openSettings)
+                        ReaderPanel.Settings -> Unit
                         ReaderPanel.Contents,
                         ReaderPanel.Search ->
                             ReaderContents(
@@ -626,6 +712,8 @@ internal fun ReaderPaper(
                                 marks,
                                 partner,
                                 notes,
+                                chapters = chapters,
+                                openChapter = { if (it == id) clear() else openChapter(it, ChapterLanding.Start) },
                                 search = panel == ReaderPanel.Search,
                                 visit = ::visit,
                                 openNote = {
@@ -649,15 +737,15 @@ internal fun ReaderPaper(
                                     if (fixed) if (textLayer) "原版式" else "文字层" else "排版预览",
                             )
                         ReaderPanel.Styled -> StyledSection(currentSection, bodyStyle)
-                        ReaderPanel.Comment ->
-                            MarginNote(c, thread, repository, saving, partner) { save(it, null) }
+                        ReaderPanel.Comment -> Unit
                         ReaderPanel.Tools ->
                             Column(Modifier.verticalScroll(rememberScrollState()).padding(7.dp)) {
                                 Row(
                                     Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    LeafAction(LeafGlyph.Before, "上一章", c.ink, leaf.section > 0) {
+                                    LeafAction(LeafGlyph.Before, "上一章", c.ink, beforeChapter != null || leaf.section > 0) {
+                                        if (beforeChapter != null) openChapter(beforeChapter.readingItemId, ChapterLanding.Start) else
                                         visit(doc.sections[leaf.section - 1].id)
                                     }
                                     var value by
@@ -676,9 +764,9 @@ internal fun ReaderPaper(
                                         LeafGlyph.After,
                                         "下一章",
                                         c.ink,
-                                        leaf.section < doc.sections.lastIndex,
+                                        afterChapter != null || leaf.section < doc.sections.lastIndex,
                                     ) {
-                                        visit(doc.sections[leaf.section + 1].id)
+                                        if (afterChapter != null) openChapter(afterChapter.readingItemId, ChapterLanding.Start) else visit(doc.sections[leaf.section + 1].id)
                                     }
                                 }
                                 Row(
@@ -704,6 +792,11 @@ internal fun ReaderPaper(
                                     LeafAction(LeafGlyph.Tune, "阅读设置", c.ink) {
                                         panel = ReaderPanel.Settings
                                     }
+                                    if (shareBook != null) {
+                                        IconButton(onClick = { clear(); shareBook() }) {
+                                            Icon(HugeIcons.Share03, "分享书籍到叙说", tint = c.ink)
+                                        }
+                                    }
                                 }
                             }
                         ReaderPanel.Idle -> Unit
@@ -722,7 +815,14 @@ internal fun ReaderPaper(
                 ChoiceBar(
                     c,
                     preview,
-                    { preview = it },
+                    { value ->
+                        val existing = thread
+                        when {
+                            existing == null || value == null -> preview = value
+                            preview == null -> preview = currentMark(existing.annotationId)
+                            else -> editExistingMark(value)
+                        }
+                    },
                     copy = {
                         selectedText()?.let(copy)
                         clear()
@@ -756,6 +856,7 @@ internal fun ReaderPaper(
                             }
                             .onGloballyPositioned { barHeight = it.size.height }
                             .readingGlass(c, sample, origin, 19.dp),
+                    canStyle = thread?.actorId?.let { it == INFOSET_USER_ACTOR_ID } ?: true,
                 )
             }
             error?.let {
@@ -764,6 +865,17 @@ internal fun ReaderPaper(
                     Modifier.align(Alignment.TopCenter).background(c.panel).padding(12.dp),
                     color = c.ink,
                 )
+            }
+        }
+        // Keep scroll state, active touch and animations outside the pagination key.
+        if (panel == ReaderPanel.Settings || panel == ReaderPanel.Comment) {
+            Surface(Modifier.align(Alignment.BottomCenter).imePadding().padding(8.dp)
+                .widthIn(max = 750.dp).fillMaxWidth().heightIn(max = maxHeight * .62f)
+                .readingGlass(c, sample, origin, 24.dp), shape = RoundedCornerShape(24.dp),
+                color = Color.Transparent, contentColor = c.ink) {
+                if (panel==ReaderPanel.Comment)
+                    MarginNote(c,thread,repository,saving,partner) { save(it,null) }
+                else ReaderEditor(style, full = openSettings, book = { editingBook = true })
             }
         }
     }
@@ -776,6 +888,8 @@ private fun ReaderContents(
     marks: List<ReadingProgressEntity>,
     partner: String,
     notes: List<ReadingAnnotationEntity>,
+    chapters: List<ReadingItemEntity>,
+    openChapter: (String) -> Unit,
     search: Boolean,
     visit: (String, Int) -> Unit,
     openNote: (ReadingAnnotationEntity) -> Unit,
@@ -793,8 +907,9 @@ private fun ReaderContents(
                 }
         }
     val hits =
-        remember(doc, query) {
-            if (query.isBlank()) doc.sections
+        remember(doc, query, search) {
+            if (query.isBlank() && !search && !doc.item.seriesId.isNullOrBlank() && doc.sections.size == 1) emptyList()
+            else if (query.isBlank()) doc.sections
             else
                 doc.sections.filter {
                     it.title?.contains(query, true) == true || it.text.contains(query, true)
@@ -843,11 +958,18 @@ private fun ReaderContents(
                         TextButton(onClick = alternate) { Text(alternateLabel, color = c.accent) }
                 }
         }
-        if (hits.isEmpty() && annotations.isEmpty())
+        if (!search && query.isBlank() && chapters.isNotEmpty()) {
+            itemsIndexed(chapters, key = { _, chapter -> chapter.readingItemId }) { index, chapter ->
+                Text("第 ${index + 1} 章    ${chapter.title}", color = if (chapter.readingItemId == doc.item.readingItemId) c.accent else c.ink,
+                    modifier = Modifier.fillMaxWidth().clickable { openChapter(chapter.readingItemId) }.padding(vertical = 14.dp))
+            }
+            item { HorizontalDivider(color = c.ink.copy(.16f)) }
+        }
+        if (hits.isEmpty() && annotations.isEmpty() && (search || query.isNotBlank() || chapters.isEmpty()))
             item { Text("没有匹配的段落", color = c.quiet, modifier = Modifier.padding(vertical = 16.dp)) }
         itemsIndexed(hits) { _, s ->
             Text(
-                s.title ?: "第 ${s.index+1} 章",
+                s.title ?: if (doc.item.seriesId.isNullOrBlank()) "第 ${s.index+1} 章" else "本章第 ${s.index+1} 节",
                 color = c.ink,
                 modifier =
                     Modifier.fillMaxWidth()

@@ -9,6 +9,14 @@ package me.rerere.rikkahub.data.skills
 object SkillValidator {
     const val MAX_NAME_LENGTH = 64
 
+    fun composeDraft(name: String, description: String, body: String): String {
+        require(name.length in 1..MAX_NAME_LENGTH && name.matches(Regex("[a-z0-9]+(-[a-z0-9]+)*")))
+        require(description.isNotBlank() && description.length <= 1024 && body.isNotBlank())
+        return SkillFrontmatterParser.compose(
+            linkedMapOf("name" to name, "description" to description.trim()), body,
+        ).also { require(validate(it).getOrNull() == name) }
+    }
+
     /** 通过时返回技能名，失败时为 [SkillValidationException] */
     fun validate(content: String): Result<String> = runCatching {
         val frontmatter = SkillFrontmatterParser.parse(content)

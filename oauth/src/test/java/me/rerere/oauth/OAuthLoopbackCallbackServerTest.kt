@@ -52,6 +52,27 @@ class OAuthLoopbackCallbackServerTest {
         }
     }
 
+    @Test
+    fun vaultReturnPageNeverEchoesTheGrantAndRejectsReplay() = runBlocking {
+        val server = OAuthLoopbackCallbackServer(redirectHost = "127.0.0.1", showVaultReturn = true)
+        val session = server.openSession("fixture-state")
+        val url = session.redirectUri + "?code=fixture-code&state=fixture-state"
+        try {
+            execute(url).use {
+                assertEquals(200, it.code)
+                val html = it.body.string()
+                assertTrue(html.contains("已收到授权回应"))
+                assertFalse(html.contains("fixture-code"))
+                assertFalse(html.contains("fixture-state"))
+                assertEquals("no-referrer", it.header("Referrer-Policy"))
+            }
+            execute(url).use { assertEquals(409, it.code) }
+            assertEquals("fixture-code", session.awaitCallback(2.seconds)?.code)
+        } finally {
+            session.close()
+        }
+    }
+
     private fun execute(url: String) = httpClient.newCall(
         Request.Builder()
             .url(url)

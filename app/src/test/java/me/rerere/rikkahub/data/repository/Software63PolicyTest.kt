@@ -69,6 +69,11 @@ class Software63PolicyTest {
         val add = grantTarget("memory_atom_write", buildJsonObject { put("action", "create") })
         assertNotEquals(add, grantTarget("memory_atom_write", buildJsonObject { put("action", "update") }))
         assertNotNull(grantTarget("memory_atom_commit", buildJsonObject { put("action", "commit") }))
+        val ledger = grantTarget("memory_ledger", buildJsonObject { put("action", "refresh") })
+        assertNotNull(ledger)
+        assertNotEquals(ledger, grantTarget("memory_ledger", buildJsonObject { put("action", "status") }))
+        assertNull(grantTarget("memory_ledger", buildJsonObject { put("action", "write") }))
+        assertNull(grantTarget("memory_ledger", buildJsonObject { put("action", "refresh"); put("path", "other") }))
     }
 
     @Test fun irreversibleActionsCannotReuseGrants() {

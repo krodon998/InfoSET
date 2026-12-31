@@ -156,6 +156,11 @@ object SceneBuilder {
             galaxyNames[index] = galaxy.name
         }
 
+        if (p8Overview) {
+            arrangeOverview(viewport.widthPx, viewport.heightPx, galaxyWorldX, galaxyWorldY, galaxyWorldZ,
+                galaxyExtent, galaxyDepthBias)
+        }
+
         val stars = mutableListOf<StarBuild>()
         val ownerByAtom =
             if (mode == UniverseSceneMode.OVERVIEW) {
@@ -1010,21 +1015,6 @@ private fun legacyStarAlpha(atom: MemoryAtom): Float {
         .coerceIn(.20f, .94f)
 }
 
-private fun galaxyColorBucket(
-    colorKey: String?,
-    fallbackKey: String,
-): Byte {
-    return when (colorKey?.trim()?.lowercase()) {
-        "gold", "amber", "金" -> 3
-        "ice", "cyan", "冰" -> 1
-        "violet", "purple", "紫" -> 5
-        "silver", "银" -> 2
-        "blue", "蓝" -> 0
-        "cobalt", "钴蓝" -> 4
-        else -> ((colorKey ?: fallbackKey).hashCode().ushr(1) % COLOR_BUCKET_COUNT).toByte()
-    }
-}
-
 private fun spiralRadius(progress: Float): Float =
     exp(.22f * ARM_TURN * (progress - 1f))
 
@@ -1047,7 +1037,6 @@ private fun hash01(
 }
 
 private const val ARM_TURN = 10.053096f
-private const val COLOR_BUCKET_COUNT = 6
 private const val COLOR_BUCKET_ACCENT: Byte = -1
 
 private const val MAX_DRIFTING_STARS = 300

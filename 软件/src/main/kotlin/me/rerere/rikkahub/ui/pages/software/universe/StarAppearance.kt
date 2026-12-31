@@ -145,3 +145,28 @@ private fun log2(value: Double): Double = ln(value) / LN_2
 
 private val LN_2 = ln(2.0)
 private const val DAY_MILLIS = 24L * 60L * 60L * 1000L
+
+/** Keep the near hemisphere clear. Most overview discs have a radius below 0.58,
+ * so ease out early while keeping distant memories legible even at the horizon. */
+internal fun starDepthOpacity(depth: Float): Float {
+    if (!depth.isFinite() || depth >= 0f) return 1f
+    val t = (1f + depth / .9f).coerceAtLeast(0f)
+    return .61f + .39f * t * t * t
+}
+
+// Half the old step, retaining the same peak and a floor for dim memories.
+internal const val STAR_ALPHA_BUCKETS = 12
+internal fun starAlphaBucket(alpha: Float): Int =
+    ((alpha - .15f) / .07f + .5f).toInt().coerceIn(0, STAR_ALPHA_BUCKETS - 1)
+
+internal fun starBucketOpacity(bucket: Int): Float = .15f + bucket * .07f
+
+// Approximate the softer squared halo fade with three batches for decorative dust.
+internal const val DUST_DEPTH_BANDS = 3
+internal fun dustDepthBand(depth: Float): Int = when {
+    depth < -.25f -> 0
+    depth < -.055f -> 1
+    else -> 2
+}
+
+internal fun dustOpacity(band: Int): Float = .38f + .31f * band

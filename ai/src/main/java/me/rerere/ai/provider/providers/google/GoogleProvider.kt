@@ -72,6 +72,7 @@ import me.rerere.common.http.sse.newEventSource
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
+import me.rerere.ai.provider.MemorySingleDispatch
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -84,8 +85,13 @@ import kotlin.uuid.Uuid
 
 private const val TAG = "GoogleProvider"
 
+// Share the transport choice with the context inspector, including Vertex's fallback.
+fun ProviderSetting.Google.usesInteractionsApi(): Boolean = useInteractionsApi &&
+    (!vertexAI || (useServiceAccount && location in VERTEX_INTERACTIONS_LOCATIONS))
+
 class GoogleProvider(private val client: OkHttpClient, context: Context? = null) : Provider<ProviderSetting.Google> {
     private val keyRoulette = if (context != null) KeyRoulette.lru(context) else KeyRoulette.default()
+    private val memoryTransport by lazy { MemorySingleDispatch.create(client) }
     private val serviceAccountTokenProvider by lazy {
         ServiceAccountTokenProvider(client)
     }
@@ -95,10 +101,6 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
         client.runQuotaQuery(providerSetting) {
             keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString())
         }
-
-    // Vertex AI 只有服务账号走 Interactions，且区域须为 global/us/eu，否则仍走 generateContent
-    private fun ProviderSetting.Google.usesInteractionsApi() = useInteractionsApi &&
-        (!vertexAI || (useServiceAccount && location in VERTEX_INTERACTIONS_LOCATIONS))
 
     private fun buildUrl(providerSetting: ProviderSetting.Google, path: String): HttpUrl {
         return if (!providerSetting.vertexAI) {
@@ -212,7 +214,7 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                 .build()
         )
 
-        val response = client.newCall(request).await()
+        val response = (if (params.singleDispatch) memoryTransport else client).newCall(request).await()
         if (!response.isSuccessful) {
             throw Exception("Failed to get response: ${response.code} ${response.body?.string()}")
         }
@@ -343,7 +345,7 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
             }
         }
 
-        val eventSource = client.newEventSource(request, listener)
+        val eventSource = (if (params.singleDispatch) memoryTransport else client).newEventSource(request, listener)
 
         awaitClose {
             println("[awaitClose] 关闭eventSource")
@@ -935,7 +937,8 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
         }
         val promptTokens = jsonObject["promptTokenCount"]?.jsonPrimitiveOrNull?.intOrNull ?: 0
         val thoughtTokens = jsonObject["thoughtsTokenCount"]?.jsonPrimitiveOrNull?.intOrNull ?: 0
-        val cachedTokens = jsonObject["cachedContentTokenCount"]?.jsonPrimitiveOrNull?.intOrNull ?: 0
+        val cachedReceipt = jsonObject["cachedContentTokenCount"]?.jsonPrimitiveOrNull?.intOrNull?.takeIf { it >= 0 }
+        val cachedTokens = cachedReceipt ?: 0
         val candidatesTokens = jsonObject["candidatesTokenCount"]?.jsonPrimitiveOrNull?.intOrNull ?: 0
         val totalTokens = jsonObject["totalTokenCount"]?.jsonPrimitiveOrNull?.intOrNull ?: 0
         return TokenUsage(
@@ -943,6 +946,8 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
             completionTokens = candidatesTokens + thoughtTokens,
             totalTokens = totalTokens,
             cachedTokens = cachedTokens,
+            cacheReadReported = cachedReceipt != null,
+            cacheWriteReported = false,
             reasoningTokens = thoughtTokens,
         )
     }

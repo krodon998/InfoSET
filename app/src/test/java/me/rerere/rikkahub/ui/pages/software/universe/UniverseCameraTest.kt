@@ -55,16 +55,38 @@ class UniverseCameraTest {
     }
 
     @Test
-    fun cameraKeepsLegacyDragDirections() {
+    fun overviewDragsTheViewAndFocusedOrbitDragsTheRecord() {
         val overview = UniverseCamera(initialYaw = 0f, initialPitch = 0f)
         overview.orbit(dragX = 180f, dragY = 210f, focused = false)
-        assertTrue(overview.yaw < 0f)
+        org.junit.Assert.assertEquals(-.5f, overview.yaw, .00001f)
         assertTrue(overview.pitch > 0f)
 
         val focused = UniverseCamera(initialYaw = 0f, initialPitch = 0f)
         focused.orbit(dragX = 180f, dragY = 210f, focused = true)
         assertTrue(focused.yaw > 0f)
         assertTrue(focused.pitch < 0f)
+    }
+
+    @Test
+    fun straightOverviewSwipeTurnsThroughDepthWithoutDiagonalSlipAndIsReversible() {
+        val camera = UniverseCamera()
+        val home = camera.pose()
+        fun near(): ProjectionScratch = ProjectionScratch().also {
+            UniverseProjection.projectPoint(-kotlin.math.sin(SKY_YAW), 0f, kotlin.math.cos(SKY_YAW),
+                390f, 844f, camera.yaw, camera.pitch, camera.zoom, it)
+        }
+        val start = near()
+        camera.orbit(132f, 0f, false)
+        val after = near()
+        assertTrue(after.x < start.x - 25f && after.depth < start.depth)
+        org.junit.Assert.assertEquals(start.y, after.y, .001f)
+        org.junit.Assert.assertEquals(home.pitch, camera.pitch, 0f)
+        camera.orbit(-132f, 0f, false)
+        org.junit.Assert.assertEquals(start.x, near().x, .001f)
+        val yaw = camera.yaw
+        camera.orbit(0f, 90f, false)
+        org.junit.Assert.assertEquals(yaw, camera.yaw, 0f)
+        assertTrue(camera.pitch > home.pitch)
     }
 
     @Test

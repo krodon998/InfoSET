@@ -12,7 +12,7 @@ import me.rerere.ai.ui.UIMessagePart
  */
 internal fun discoverHistorySources(registered: List<Tool>) = Tool(
     name = "discover_history_sources",
-    description = "找以前的聊天、旧动态、未来信、待寄出草稿或来源文件。导入十二封生活信时用 domain=mailbox，选 manifest.json 交给 historical_import_github 整批处理。Discover bound repositories, current chat attachments, workspace and WebDAV sources. Compare candidates, follow the supplied read call, inspect the original author, window and times, then import that same fingerprint. Paths are provenance, not object identity. GitHub contentQuery searches text even when names change. Pass returned revision and next for subsequent pages. domain=files browses arbitrary authorized GitHub documents. For mailbox_draft, inspection returns metadata/fingerprint without exposing the private body.",
+    description = "找迁入前的聊天、旧动态、未来信、待寄出草稿或来源文件。已引用的信件直接用 mailbox_open_letter 传完整 object，无需检索迁入来源。导入十二封生活信时用 domain=mailbox，选 manifest.json 交给 historical_import_github 整批处理。Discover bound repositories, current chat attachments, workspace and WebDAV sources. Compare candidates, follow the supplied read call, inspect the original author, window and times, then import that same fingerprint. Paths are provenance, not object identity. GitHub contentQuery searches text even when names change. Pass returned revision and next for subsequent pages. domain=files browses arbitrary authorized GitHub documents. For mailbox_draft, inspection returns metadata/fingerprint without exposing the private body.",
     needsApproval = { args ->
         val selected = args.jsonObject["source"]?.jsonPrimitive?.content
         (selected == null || selected == "workspace") && registered.any {
@@ -216,6 +216,12 @@ internal fun discoverHistorySources(registered: List<Tool>) = Tool(
                         put("source", source)
                         put("status", "unavailable")
                         put("reason", failure.javaClass.simpleName)
+                        put("tool", toolName)
+                        put("action", input.getValue("action"))
+                        if (source == "github" && binding == null) {
+                            put("next_step", "请检查当前 GitHub 账号连接和仓库读取授权")
+                        }
+                        if (domain == "mailbox") put("reference_tool", "mailbox_open_letter")
                     })
                 }
             }

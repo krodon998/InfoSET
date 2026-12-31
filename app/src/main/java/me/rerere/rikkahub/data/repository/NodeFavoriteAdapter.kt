@@ -6,6 +6,7 @@ import me.rerere.rikkahub.data.model.FavoriteType
 import me.rerere.rikkahub.data.model.NodeFavoriteRef
 import me.rerere.rikkahub.data.model.NodeFavoriteTarget
 import me.rerere.rikkahub.data.model.buildFavoritePreview
+import me.rerere.rikkahub.data.model.favoriteMessage
 import me.rerere.rikkahub.utils.JsonInstant
 
 object NodeFavoriteAdapter : FavoriteAdapter<NodeFavoriteTarget> {
@@ -25,11 +26,13 @@ object NodeFavoriteAdapter : FavoriteAdapter<NodeFavoriteTarget> {
         val ref = NodeFavoriteRef(
             conversationId = target.conversationId,
             nodeId = target.nodeId,
+            messageId = target.messageId,
         )
+        val message = requireNotNull(target.node.messages.favoriteMessage(target.node.selectIndex, target.messageId))
         val meta = FavoriteMeta(
             title = target.conversationTitle.ifBlank { null },
             subtitle = target.nodeId.toString(),
-            previewText = target.node.buildFavoritePreview(),
+            previewText = message.buildFavoritePreview(),
         )
 
         return FavoriteEntity(
@@ -46,10 +49,11 @@ object NodeFavoriteAdapter : FavoriteAdapter<NodeFavoriteTarget> {
 
     fun decodeRef(entity: FavoriteEntity): NodeFavoriteRef? {
         if (entity.type != type.value) return null
-        return runCatching {
-            JsonInstant.decodeFromString<NodeFavoriteRef>(entity.refJson)
-        }.getOrNull()
+        return decodeRef(entity.refJson)
     }
+
+    internal fun decodeRef(json: String): NodeFavoriteRef? =
+        runCatching { JsonInstant.decodeFromString<NodeFavoriteRef>(json) }.getOrNull()
 
     fun decodeMeta(entity: FavoriteEntity): FavoriteMeta? {
         if (entity.type != type.value) return null

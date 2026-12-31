@@ -99,6 +99,9 @@ internal fun setAxisMotion(from: SetAxis, to: SetAxis, reducedMotion: Boolean): 
     else -> SetAxisMotion.SWITCH
 }
 
+internal fun setAxisTravelBack(from: SetAxis, to: SetAxis): Boolean =
+    to.ordinal < from.ordinal
+
 @Composable
 internal fun SetAxisFrame(
     selected: SetAxis,
@@ -187,7 +190,7 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
         ).union(WindowInsets.ime)
         var shakeOpen by remember(tab) { mutableStateOf(false) }
         if (shakeOpen) {
-            Box(Modifier.fillMaxSize().background(observatoryPaper).windowInsetsPadding(clearance)) {
+            Box(Modifier.fillMaxSize().background(if (palette.night) palette.base else observatoryPaper).windowInsetsPadding(clearance)) {
                 ShakeLifeSurface(
                     onDismiss = { shakeOpen = false },
                     onImport = {
@@ -338,23 +341,17 @@ private data class OrbitNode(
 )
 
 private data class ArmillaryProjection(
-    val chat: String? = null,
     val memory: String? = null,
     val runtime: String? = null,
-    val home: String? = null,
     val moment: String? = null,
     val mailbox: String? = null,
-    val habitat: String? = null,
     val core: String? = null,
 ) {
     fun statusFor(key: String): String? = when (key) {
-        "chat" -> chat
         "memory" -> memory
         "runtime" -> runtime
-        "home" -> home
         "moment" -> moment
         "mailbox" -> mailbox
-        "habitat" -> habitat
         "core" -> core
         "armillary" -> "当前"
         else -> null
@@ -375,9 +372,7 @@ private fun rememberArmillaryProjection(): ArmillaryProjection {
     val recalls by remember(memory, memoryId) { memory.observeRecentTraces(memoryId) }
         .collectAsStateWithLifecycle(initialValue = emptyList())
 
-    val recentChat = home.conversations.maxByOrNull { it.updateAt }
     val recentPost = published.maxByOrNull { it.post.publishedAt ?: it.post.createdAt }
-    val latestActivity = home.activities.maxByOrNull { it.startedAt }
     val activeTasks = home.runtime.tasks.filterNot {
         it.status in setOf(
             RuntimeExecutionStatus.COMPLETED,
@@ -392,20 +387,17 @@ private fun rememberArmillaryProjection(): ArmillaryProjection {
         ?.modelName
 
     return ArmillaryProjection(
-        chat = recentChat?.title?.ifBlank { "未命名对话" }?.take(24) ?: "暂无会话",
         memory = "Atom " + atoms.size + " · Recall " + recalls.size,
         runtime = when {
             activeTasks.isNotEmpty() && currentModel != null -> currentModel + " · " + activeTasks.size + " task"
             activeTasks.isNotEmpty() -> activeTasks.size.toString() + " task"
             else -> settings.providers.size.toString() + " Provider · 空闲"
         },
-        home = "生活首页 · 今日活动 " + home.todayActivityCount,
         moment = recentPost?.let {
             val body = it.post.body?.trim()?.takeIf(String::isNotEmpty)?.take(20)
             body ?: (it.post.authorLabel + " 的动态")
         } ?: "暂无动态",
         mailbox = if (home.readyLetters > 0) "可拆 " + home.readyLetters else "暂无可拆信",
-        habitat = latestActivity?.let { it.title.take(24) } ?: "暂无活动",
         core = buildString {
             append(if (activeTasks.isEmpty()) "Runtime 空闲" else "Runtime " + activeTasks.size)
             if (home.pendingHuman > 0) append(" · 待确认 ").append(home.pendingHuman)
@@ -432,20 +424,19 @@ private fun armillaryDestinations(
     current: () -> Unit,
     shake: () -> Unit,
 ): List<ArmillaryDestination> = listOf(
-    ArmillaryDestination("chat", "叙说", listOf("聊天", "chat")) { switch(SetAxis.CHAT) },
     ArmillaryDestination("memory", "记忆之宇 / 忆脉", listOf("记忆", "忆脉", "memory")) { switch(SetAxis.MEMORY) },
     ArmillaryDestination(
         "runtime",
         "设置 / Provider / Runtime",
         listOf("设置", "provider", "模型", "runtime")
     ) { open(Screen.Setting) },
-    ArmillaryDestination("home", "此间", listOf("首页", "home")) { switch(SetAxis.HOME) },
     ArmillaryDestination("moment", "此刻", listOf("动态", "moment", "now")) { open(Screen.SetMoments) },
     ArmillaryDestination("mailbox", "信箱", listOf("未来信", "mailbox")) { open(Screen.Mailbox) },
+    ArmillaryDestination("daybook", "日记", listOf("daybook", "普通日记")) { open(Screen.Diary) },
+    ArmillaryDestination("agenda", "日历", listOf("agenda", "待办")) { open(Screen.Agenda) },
     ArmillaryDestination("reading", "书架", listOf("共读", "阅读", "作品", "reading")) { open(Screen.Reading) },
-    ArmillaryDestination("shake", "摇一摇", listOf("纸条", "随机池", "小奖励", "抽奖", "shake"), shake),
+    ArmillaryDestination("shake", "天象台", listOf("摇一摇", "纸条", "随机池", "小奖励", "抽奖", "shake"), shake),
     ArmillaryDestination("nudge", "自主活动 / 街机", listOf("后台", "唤醒", "nudge")) { open(Screen.AutonomousActivity) },
-    ArmillaryDestination("habitat", "栖所", listOf("房间", "收藏室", "栖所收藏", "activity", "habitat")) { switch(SetAxis.CORE) },
     ArmillaryDestination("core", "星核 / Daddy Home", listOf("星核", "daddy", "core")) { open(Screen.DaddyHome) },
     ArmillaryDestination("armillary", "万象", listOf("总导航", "directory", "万象")) { current() },
 )
@@ -538,16 +529,15 @@ private fun ArmillaryInstrument(
             OrbitNode("星核", 0, -118) { open(Screen.DaddyHome) },
             OrbitNode("设置", 0, 60) { open(Screen.Setting) },
             OrbitNode("记忆之宇", 1, -75) { switch(SetAxis.MEMORY) },
-            OrbitNode("叙说", 1, 138) { switch(SetAxis.CHAT) },
             OrbitNode("此刻", 2, -28) { open(Screen.SetMoments) },
             OrbitNode("信箱", 2, 12) { open(Screen.Mailbox) },
-            OrbitNode("此间", 2, 96) { switch(SetAxis.HOME) },
+            OrbitNode("日记", 2, -103) { open(Screen.Diary) },
             OrbitNode("书架", 3, -48) { open(Screen.Reading) },
-            OrbitNode("摇一摇", 3, 40) { shake() },
-            OrbitNode("栖所", 3, -161) { switch(SetAxis.CORE) },
+            OrbitNode("天象台", 3, 40) { shake() },
+            OrbitNode("日历", 3, 151) { open(Screen.Agenda) },
         )
         val groups = nodes.groupBy { it.ring }
-        val groupNames = listOf("运行", "对话与记忆", "共同生活", "空间")
+        val groupNames = listOf("运行", "记忆", "共同生活", "时空")
         val compactRadii = remember { List(4, ArmillaryMotion::planRadius) }
         val ringTime = ArmillaryMotion.trackTime(progress)
         val phase = remember(ringTime) { FloatArray(4) { ArmillaryMotion.ringProgress(ringTime, it) } }
@@ -598,39 +588,29 @@ private fun ArmillaryInstrument(
                     2 -> palette.accent
                     else -> palette.gold
                 }
-                drawOval(
-                    palette.lineFaint.copy(alpha = .78f),
-                    topLeft,
-                    ovalSize,
-                    style = Stroke(.75.dp.toPx()),
-                )
-                drawArc(
-                    ringTint.copy(alpha = .18f),
-                    180f,
-                    180f,
-                    false,
-                    topLeft,
-                    ovalSize,
-                    style = Stroke(1.45.dp.toPx()),
-                )
-                drawArc(
-                    ringTint.copy(alpha = .62f),
-                    0f,
-                    180f,
-                    false,
-                    topLeft,
-                    ovalSize,
-                    style = Stroke(1.05.dp.toPx()),
-                )
-                drawArc(
-                    Color.White.copy(alpha = if (palette.night) .22f else .34f),
-                    24f + i * 17f + phase[i] * (if (i % 2 == 0) 96f else -96f),
-                    42f + 22f * phase[i] * (1f - phase[i]),
-                    false,
-                    topLeft,
-                    ovalSize,
-                    style = Stroke(.65.dp.toPx()),
-                )
+                // The far half recedes as each ring opens. Keep its major axis
+                // fixed to the label anchors so a direction change is continuous.
+                val tilt = phase[i].coerceIn(0f, 1f)
+                val depth = .18f + .82f * tilt
+                drawArc(ringTint, 180f, 180f, false, topLeft, ovalSize,
+                    alpha = .46f - .28f * depth, style = Stroke((.9f - .32f * depth).dp.toPx()))
+                if (rich) {
+                    drawArc(ringTint, 0f, 180f, false, topLeft + Offset(0f, density), ovalSize,
+                        alpha = .085f + depth * .048f, style = Stroke((2f + depth).dp.toPx()))
+                    val reflection = Brush.horizontalGradient(
+                        0f to ringTint.copy(.46f),
+                        .22f to ringTint,
+                        .35f to if (palette.night) palette.ink else palette.ice,
+                        .54f to ringTint,
+                        1f to ringTint.copy(.47f),
+                        startX = topLeft.x, endX = topLeft.x + ovalSize.width,
+                    )
+                    drawArc(reflection, 0f, 180f, false, topLeft, ovalSize,
+                        alpha = .72f + depth * .18f, style = Stroke((.94f + .51f * depth).dp.toPx()))
+                } else {
+                    drawArc(ringTint, 0f, 180f, false, topLeft, ovalSize, alpha = .68f,
+                        style = Stroke(1.dp.toPx()))
+                }
                 if (rich && rx > 0f && ry > 0f) {
                     // A staggered train of refracted lights shares the exact changing ellipse.
                     val sign = if (i % 2 == 0) 1f else -1f
@@ -666,9 +646,11 @@ private fun ArmillaryInstrument(
                     val major = k % 6 == 0
                     val tick = if (major) 3.dp.toPx() else 1.15.dp.toPx()
                     val at = Offset(center.x + rx * cos(a), y + ry * sin(a))
-                    val normal = Offset(cos(a), sin(a))
+                    val gradient = Offset(ry * cos(a), rx * sin(a))
+                    val normal = gradient / gradient.getDistance().coerceAtLeast(1f)
                     drawLine(
-                        (if (major) ringTint else ink).copy(alpha = if (major) .52f else ink.alpha * .38f),
+                        (if (major) ringTint else ink).copy(alpha =
+                            (if (major) .60f else ink.alpha * .41f) * (.79f + .21f * sin(a) * depth)),
                         at - normal * tick * .35f,
                         at + normal * tick,
                         if (major) .75.dp.toPx() else .55.dp.toPx(),
@@ -781,21 +763,13 @@ private fun ArmillaryInstrument(
                     drawCircle(body.copy(alpha = .68f), r + .85.dp.toPx(), at, style = Stroke(.7.dp.toPx()))
 
                     when (node.name) {
-                        "记忆之宇", "叙说" -> {
+                        "记忆之宇" -> {
                             drawOval(
                                 palette.line2.copy(alpha = .72f),
                                 Offset(at.x - r * 1.72f, at.y - r * .55f),
                                 Size(r * 3.44f, r * 1.10f),
                                 style = Stroke(.65.dp.toPx()),
                             )
-                        }
-                        "栖所" -> {
-                            repeat(4) { tickIndex ->
-                                val ta = tickIndex * 1.5707964f
-                                val start = at + Offset(cos(ta), sin(ta)) * (r * 1.18f)
-                                val finish = at + Offset(cos(ta), sin(ta)) * (r * 1.46f)
-                                drawLine(palette.gold.copy(alpha = .82f), start, finish, .72.dp.toPx())
-                            }
                         }
                         "星核" -> drawCircle(
                             palette.accent.copy(alpha = .46f),
@@ -814,7 +788,7 @@ private fun ArmillaryInstrument(
                         )
                     }.size(40.dp).then(when (node.name) {
                         "书架" -> Modifier.testTag("software.armillary.reading")
-                        "摇一摇" -> Modifier.testTag("software.armillary.shake")
+                        "天象台" -> Modifier.testTag("software.armillary.shake")
                         else -> Modifier
                     }).clickable(role = Role.Button, onClick = node.activate)
                         .semantics { contentDescription = node.name + "节点" }

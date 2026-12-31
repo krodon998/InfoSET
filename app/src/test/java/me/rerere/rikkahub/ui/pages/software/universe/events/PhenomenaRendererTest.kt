@@ -7,6 +7,9 @@ import me.rerere.rikkahub.ui.pages.software.universe.ProjectionBuffer
 import me.rerere.rikkahub.ui.pages.software.universe.Scene
 import me.rerere.rikkahub.ui.pages.software.universe.UniverseSceneMode
 import me.rerere.rikkahub.ui.pages.software.universe.UniverseViewport
+import me.rerere.rikkahub.ui.pages.software.universe.UniverseProjection
+import me.rerere.rikkahub.ui.pages.software.universe.SceneStarFlags
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -99,6 +102,93 @@ class PhenomenaRendererTest {
                 .copy(relatedIdsJson = "not-json")
 
         assertNull(PhenomenaRenderer.staticMarker(broken, scene, projection))
+    }
+
+    @Test
+    fun actualAnimationRequiresTheSameAnchorsAsItsPainterForEveryKind() {
+        val (scene, projection) = fixture()
+        val events = listOf(
+            event("ignite", UniverseEventKind.IGNITE, "ATOM", "a"),
+            event("burst", UniverseEventKind.STARBURST, "SOURCE", "source", listOf("a", "b")),
+            event("born", UniverseEventKind.GALAXY_BORN, "GALAXY", "g"),
+            event("capture", UniverseEventKind.CAPTURE, "GALAXY", "g", listOf("d")),
+            event("comet", UniverseEventKind.COMET, "ATOM", "a"),
+            event("flare", UniverseEventKind.FLARE, "ATOM", "b"),
+            event("lens", UniverseEventKind.LENS, "ATOM", "a", listOf("b")),
+            event("merge", UniverseEventKind.GALAXY_MERGE, "GALAXY", "g"),
+            event("unmerge", UniverseEventKind.GALAXY_UNMERGE, "GALAXY", "g"),
+            event("split", UniverseEventKind.GALAXY_SPLIT, "GALAXY", "g"),
+            event("unsplit", UniverseEventKind.GALAXY_UNSPLIT, "GALAXY", "g"),
+            event("atom-split", UniverseEventKind.ATOM_SPLIT, "ATOM", "a", listOf("b")),
+            event("atom-merge", UniverseEventKind.ATOM_MERGE, "ATOM", "a", listOf("b")),
+            event("anniversary", UniverseEventKind.ANNIVERSARY, "ATOM", "a"),
+        )
+        assertEquals(UniverseEventKind.entries.size, events.size)
+        events.forEach { assertTrue(it.kind, PhenomenaRenderer.animationReady(it, scene, projection)) }
+        val lens = events.single { it.id == "lens" }
+        val capture = events.single { it.id == "capture" }
+        projection.starVisible[1] = 0
+        projection.starVisible[3] = 0
+        // Static ring is real, but there is no lens pair / moving star.
+        assertNotNull(PhenomenaRenderer.staticMarker(lens, scene, projection))
+        assertNotNull(PhenomenaRenderer.staticMarker(capture, scene, projection))
+        assertFalse(PhenomenaRenderer.animationReady(lens, scene, projection))
+        assertFalse(PhenomenaRenderer.animationReady(capture, scene, projection))
+        projection.starVisible.fill(0)
+        projection.galaxyVisible.fill(0)
+        events.forEach { assertFalse(it.kind, PhenomenaRenderer.animationReady(it, scene, projection)) }
+    }
+
+    @Test
+    fun catalogueProjectsOnlyReferencedEventStarsAndClearsThemOnNextFrame() {
+        val (base, projection) = fixture()
+        val scene = base.copy(
+            mode = UniverseSceneMode.OVERVIEW,
+            focusedGalaxyId = null,
+            starFlags = intArrayOf(0, SceneStarFlags.DRIFTING, 0, SceneStarFlags.DRIFTING or SceneStarFlags.REVIEW_ONLY),
+        )
+        val burst = event("burst", UniverseEventKind.STARBURST, "SOURCE", "source", listOf("a", "b", "d"))
+        val indices = PhenomenaRenderer.referencedStarIndices(listOf(burst), scene)
+        assertTrue(indices.contentEquals(intArrayOf(0, 1, 3)))
+        fun project(selected: IntArray) = UniverseProjection.project(
+            scene = scene, width = 400f, height = 800f, yaw = 0f, pitch = 0f,
+            zoom = 1f, targetX = 0f, targetY = 0f, targetZ = 0f,
+            out = projection, galaxiesOnly = true, phenomenaStarIndices = selected,
+        )
+        project(indices)
+        assertTrue(PhenomenaRenderer.animationReady(burst, scene, projection))
+        assertEquals(1.toByte(), projection.starVisible[0])
+        assertEquals(1.toByte(), projection.starVisible[1])
+        assertEquals(0.toByte(), projection.starVisible[2])
+        assertEquals(0.toByte(), projection.starVisible[3])
+        project(intArrayOf())
+        assertFalse(PhenomenaRenderer.animationReady(burst, scene, projection))
+        assertTrue(projection.starVisible.all { it == 0.toByte() })
+    }
+
+    @Test
+    fun captureDoesNotInventATrajectoryForAnAtomMovedElsewhere() {
+        val (scene, projection) = fixture()
+        val capture = event("capture", UniverseEventKind.CAPTURE, "GALAXY", "g", listOf("d"))
+        assertTrue(PhenomenaRenderer.animationReady(capture, scene, projection))
+        val moved = scene.copy(starGalaxyIndex = intArrayOf(0, 0, 0, -1))
+        assertFalse(PhenomenaRenderer.animationReady(capture, moved, projection))
+    }
+
+    @Test
+    fun visiblePickerRadiusOutsideActualApertureIsNotAPlaybackAnchor() {
+        val (scene, projection) = fixture()
+        UniverseProjection.project(scene, 400f, 800f, 0f, 0f, 1f, 0f, 0f, 0f, projection)
+        val ignite = event("ignite", UniverseEventKind.IGNITE, "ATOM", "a")
+        projection.starVisible[0] = 1
+        projection.starX[0] = -2f
+        assertFalse(PhenomenaRenderer.animationReady(ignite, scene, projection))
+        projection.starX[0] = 200f
+        projection.starY[0] = 790f
+        projection.clipPhenomenaTo(60f, 730f)
+        assertFalse(PhenomenaRenderer.animationReady(ignite, scene, projection))
+        projection.starY[0] = 400f
+        assertTrue(PhenomenaRenderer.animationReady(ignite, scene, projection))
     }
 
     private fun fixture(): Pair<Scene, ProjectionBuffer> {

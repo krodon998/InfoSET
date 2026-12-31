@@ -106,23 +106,12 @@ internal fun ArchiveSelectionBar(
             )
             if (containsMarkdown) {
                 IText(
-                    "置顶",
-                    t.label,
-                    color = p.ink2,
-                    modifier = Modifier.testTag("memory.archive.selection.pin.disabled"),
-                )
-                IText(
                     "删除",
                     t.label,
                     color = p.ink2,
                     modifier = Modifier.testTag("memory.archive.selection.delete.disabled"),
                 )
             } else {
-                QuietAction(
-                    "置顶",
-                    onPin,
-                    modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).testTag("memory.archive.selection.pin"),
-                )
                 QuietAction(
                     "删除",
                     onDelete,
@@ -133,7 +122,7 @@ internal fun ArchiveSelectionBar(
         }
         if (containsMarkdown) {
             IText(
-                "所选内容含 Markdown 投影，置顶与删除需在来源文档处理。",
+                "所选内容含 Markdown 投影，删除需在来源文档处理。",
                 t.micro,
                 color = p.ink2,
                 modifier = Modifier.testTag("memory.archive.selection.markdown.notice"),

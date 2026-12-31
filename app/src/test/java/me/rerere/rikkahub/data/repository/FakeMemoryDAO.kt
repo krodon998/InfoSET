@@ -15,8 +15,14 @@ internal class FakeMemoryDAO : MemoryDAO {
     override suspend fun getFilesOfAssistant(assistantId: String): List<MemoryFileEntity> =
         files.value.filter { it.assistantId == assistantId }.sortedBy { it.path }
 
+    override suspend fun syncFilePaths(assistantId: String): List<String> =
+        getFilesOfAssistant(assistantId).map { it.path }
+
     override suspend fun segmentPage(assistantId: String, after: String, limit: Int) =
         getFilesOfAssistant(assistantId).filter { it.path.startsWith("/segments/") && it.path > after }.take(limit)
+
+    override fun observeFile(assistantId: String, path: String): Flow<MemoryFileEntity?> =
+        files.map { all -> all.find { it.assistantId == assistantId && it.path == path } }
 
     override suspend fun getFile(assistantId: String, path: String): MemoryFileEntity? =
         files.value.find { it.assistantId == assistantId && it.path == path }

@@ -16,7 +16,7 @@ class StarSprites private constructor(
         sizeBucket: Int,
     ): ImageBitmap {
         val colorIndex =
-            if (colorBucket < 0) ACCENT_INDEX else colorBucket.coerceIn(0, GALAXY_COLOR_COUNT - 1)
+            if (colorBucket < 0) ACCENT_INDEX else colorBucket.coerceIn(0, GALAXY_COLOR_BUCKETS - 1)
         return sprites[colorIndex][sizeBucket.coerceIn(0, SIZE_BUCKET_COUNT - 1)]
     }
 
@@ -25,16 +25,7 @@ class StarSprites private constructor(
             accent: Color,
             ink: Color,
         ): StarSprites {
-            val colors =
-                arrayOf(
-                    Color(0xFF6F9CFF),
-                    Color(0xFF75B6D7),
-                    Color(0xFFA5B8E8),
-                    Color(0xFFC8AE6A),
-                    Color(0xFF586DE6),
-                    Color(0xFFB0A7D5),
-                    accent,
-                )
+            val colors = Array(GALAXY_COLOR_BUCKETS + 1) { galaxyColor(it, accent) }
             val sprites =
                 Array(colors.size) { colorIndex ->
                     Array(SIZE_BUCKET_COUNT) { sizeIndex ->
@@ -79,8 +70,7 @@ class StarSprites private constructor(
                 (blue * 255f + 0.5f).toInt().coerceIn(0, 255)
 
         private const val SPRITE_SIZE = 64
-        private const val GALAXY_COLOR_COUNT = 6
-        private const val ACCENT_INDEX = 6
+        private const val ACCENT_INDEX = GALAXY_COLOR_BUCKETS
         private const val SIZE_BUCKET_COUNT = 3
     }
 }

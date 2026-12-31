@@ -1,14 +1,16 @@
 package me.rerere.rikkahub.ui.pages.chat
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -20,7 +22,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -52,6 +56,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -80,27 +86,29 @@ import me.rerere.common.android.appTempFolder
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Book02
 import me.rerere.hugeicons.stroke.Book04
+import me.rerere.hugeicons.stroke.Copy01
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.Download04
 import me.rerere.hugeicons.stroke.Earth
 import me.rerere.hugeicons.stroke.File02
 import me.rerere.hugeicons.stroke.Image02
 import me.rerere.hugeicons.stroke.Search01
-import me.rerere.hugeicons.stroke.Share04
 import me.rerere.hugeicons.stroke.Wrench01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.tools.MemoryToolNames
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.model.Conversation
-import me.rerere.rikkahub.data.vault.forOrdinaryExport
 import me.rerere.rikkahub.ui.components.message.ChatMessageServerToolStep
 import me.rerere.rikkahub.ui.components.message.MessagePartBlock
 import me.rerere.rikkahub.ui.components.message.ThinkingStep
 import me.rerere.rikkahub.ui.components.message.groupMessageParts
 import me.rerere.rikkahub.ui.components.message.tools.memoryToolTitle
+import me.rerere.rikkahub.ui.components.richtext.LocalFullText
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
+import me.rerere.rikkahub.ui.components.ui.drawAppLogo
+import me.rerere.rikkahub.ui.components.ui.rememberAppLogoLayers
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.ChainOfThought
 import me.rerere.rikkahub.ui.components.ui.ChainOfThoughtScope
@@ -113,7 +121,6 @@ import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.context.Navigator
 import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import me.rerere.rikkahub.ui.theme.RikkahubTheme
-import me.rerere.rikkahub.utils.JsonInstantPretty
 import me.rerere.rikkahub.utils.getActivity
 import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
 import me.rerere.rikkahub.utils.toLocalString
@@ -137,12 +144,18 @@ private enum class ChatExportFormat(
     Image("png", "image/png"),
 }
 
-private enum class ChatExportAction { Save, Share }
+private enum class ChatExportAction { Save, Copy }
 
-/**
- * 先选格式和选项，再决定「保存」（系统另存为，用户挑位置）还是「分享」（系统分享面板）。
- * 两种都是先在临时目录生成文件；保存时等用户选完位置再把文件拷过去。
- */
+internal fun Context.chatExportImageClip(file: File): ClipData {
+    val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", file)
+    return ClipData.newUri(contentResolver, file.name, uri)
+}
+
+internal fun Context.copyChatExport(clip: ClipData) {
+    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    clipboard.setPrimaryClip(clip)
+}
+
 @Composable
 fun ChatExportSheet(
     visible: Boolean,
@@ -158,7 +171,9 @@ fun ChatExportSheet(
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val settings = LocalSettings.current
-    var exportOptions by remember { mutableStateOf(ExportOptions()) }
+    var includeReasoning by rememberSaveable { mutableStateOf(false) }
+    var includeToolCalls by rememberSaveable { mutableStateOf(false) }
+    var expandReasoning by rememberSaveable { mutableStateOf(false) }
     var format by rememberSaveable { mutableStateOf(ChatExportFormat.Markdown) }
     var exporting by remember { mutableStateOf<ChatExportAction?>(null) }
     // 另存为面板打开期间界面可能重建（比如旋转屏幕），待写入的临时文件路径要存下来
@@ -199,56 +214,72 @@ fun ChatExportSheet(
     ) { onSaveDocumentResult(it) }
 
     fun export(action: ChatExportAction) {
-        if (exporting != null) return
-        // 面板关掉后多选会被清空，这里先把要导出的内容取出来
-        val messages = selectedMessages.toList()
-        val options = exportOptions
+        if (exporting != null || selectedMessages.isEmpty()) return
+        val selected = selectedMessages.toList()
+        val options = ExportOptions(
+            includeReasoning = includeReasoning,
+            includeToolCalls = includeToolCalls,
+            expandReasoning = expandReasoning,
+            breakMode = settings.displaySetting.assistantMessageBreakMode,
+            maxSegments = settings.displaySetting.messageBreakMaxSegments,
+        )
         val exportFormat = format
         exporting = action
         scope.launch {
-            runCatching {
-                when (exportFormat) {
-                    ChatExportFormat.Markdown -> writeMarkdownExport(context, conversation, messages, options)
-                    ChatExportFormat.Image -> writeImageExport(
-                        context = context,
-                        scope = scope,
-                        density = density,
-                        conversation = conversation,
-                        messages = messages,
-                        settings = settings,
-                        options = options,
-                    )
-                }
-            }.onSuccess { file ->
-                onDismissRequest()
+            try {
                 when (action) {
+                    ChatExportAction.Copy -> {
+                        val clip = when (exportFormat) {
+                            ChatExportFormat.Markdown -> {
+                                val text = withContext(Dispatchers.Default) {
+                                    selected.visibleForExport(options).clipboardMarkdown()
+                                }
+                                if (text.isBlank()) {
+                                    toaster.show(resources.getString(R.string.no_text_content_to_copy), type = ToastType.Error)
+                                    return@launch
+                                }
+                                ClipData.newPlainText("Markdown", text)
+                            }
+                            ChatExportFormat.Image -> {
+                                val file = writeImageExport(context, scope, density, conversation, selected, settings, options)
+                                context.chatExportImageClip(file)
+                            }
+                        }
+                        context.copyChatExport(clip)
+                        toaster.show(resources.getString(R.string.copied), type = ToastType.Success)
+                    }
                     ChatExportAction.Save -> {
+                        val file = when (exportFormat) {
+                            ChatExportFormat.Markdown -> writeMarkdownExport(context, conversation, selected, options)
+                            ChatExportFormat.Image -> writeImageExport(context, scope, density, conversation, selected, settings, options)
+                        }
                         pendingSavePath = file.path
                         when (exportFormat) {
                             ChatExportFormat.Markdown -> saveMarkdownLauncher.launch(file.name)
                             ChatExportFormat.Image -> saveImageLauncher.launch(file.name)
                         }
                     }
-
-                    ChatExportAction.Share -> {
-                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-                        shareFile(context, uri, exportFormat.mimeType)
-                    }
                 }
-            }.onFailure {
-                if (it is CancellationException) throw it
+                onDismissRequest()
+            } catch (_: EmptyChatExport) {
+                toaster.show(resources.getString(R.string.chat_export_empty), type = ToastType.Error)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                pendingSavePath = null
                 toaster.show(
-                    resources.getString(R.string.chat_page_export_failed, it.javaClass.simpleName),
-                    type = ToastType.Error
+                    resources.getString(R.string.chat_page_export_failed, failure.javaClass.simpleName),
+                    type = ToastType.Error,
                 )
+            } finally {
+                exporting = null
             }
-            exporting = null
         }
     }
 
     if (visible) {
         ModalBottomSheet(
-            onDismissRequest = onDismissRequest,
+            onDismissRequest = { if (exporting == null) onDismissRequest() },
             sheetState = rememberBottomSheetState(
                 initialValue = SheetValue.Hidden,
                 enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
@@ -257,6 +288,7 @@ fun ChatExportSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -271,7 +303,7 @@ fun ChatExportSheet(
                     ConnectedChoiceButtons(
                         options = ChatExportFormat.entries,
                         selected = format,
-                        onSelect = { format = it },
+                        onSelect = { if (exporting == null) format = it },
                     ) { option, selected ->
                         ConnectedChoiceLabel(
                             text = when (option) {
@@ -298,16 +330,24 @@ fun ChatExportSheet(
 
                 CardGroup {
                     switchItem(
-                        checked = exportOptions.includeReasoning,
-                        onCheckedChange = { exportOptions = exportOptions.copy(includeReasoning = it) },
+                        checked = includeReasoning,
+                        enabled = exporting == null,
+                        onCheckedChange = { includeReasoning = it },
                     ) {
                         Text(stringResource(R.string.chat_page_export_include_reasoning))
                     }
+                    switchItem(
+                        checked = includeToolCalls,
+                        enabled = exporting == null,
+                        onCheckedChange = { includeToolCalls = it },
+                    ) {
+                        Text(stringResource(R.string.chat_export_include_tools))
+                    }
                     if (format == ChatExportFormat.Image) {
                         switchItem(
-                            checked = exportOptions.expandReasoning,
-                            enabled = exportOptions.includeReasoning,
-                            onCheckedChange = { exportOptions = exportOptions.copy(expandReasoning = it) },
+                            checked = expandReasoning,
+                            enabled = includeReasoning && exporting == null,
+                            onCheckedChange = { expandReasoning = it },
                         ) {
                             Text(stringResource(R.string.chat_page_export_image_expand_reasoning))
                         }
@@ -319,18 +359,18 @@ fun ChatExportSheet(
                         text = stringResource(R.string.common_save),
                         icon = HugeIcons.Download04,
                         loading = exporting == ChatExportAction.Save,
-                        enabled = exporting == null,
+                        enabled = exporting == null && selectedMessages.isNotEmpty(),
                         tonal = true,
                         onClick = { export(ChatExportAction.Save) },
                         modifier = Modifier.weight(1f),
                     )
                     ChatExportButton(
-                        text = stringResource(R.string.export_share),
-                        icon = HugeIcons.Share04,
-                        loading = exporting == ChatExportAction.Share,
-                        enabled = exporting == null,
+                        text = stringResource(R.string.copy),
+                        icon = HugeIcons.Copy01,
+                        loading = exporting == ChatExportAction.Copy,
+                        enabled = exporting == null && selectedMessages.isNotEmpty(),
                         tonal = false,
-                        onClick = { export(ChatExportAction.Share) },
+                        onClick = { export(ChatExportAction.Copy) },
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -415,7 +455,7 @@ private fun ChatExportButton(
 }
 
 private fun exportFileName(format: ChatExportFormat): String {
-    val time = LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss"))
+    val time = LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss-SSS"))
     return "chat-export-$time.${format.extension}"
 }
 
@@ -425,133 +465,32 @@ private fun Uri.displayName(context: Context): String? = runCatching {
     }
 }.getOrNull()
 
+private class EmptyChatExport : Exception()
+
+// Each output accepts the raw selection and applies the same privacy and visibility rules once.
+private fun List<UIMessage>.visibleForExport(options: ExportOptions) =
+    forChatExport(options).ifEmpty { throw EmptyChatExport() }
+
 internal suspend fun writeMarkdownExport(
     context: Context,
     conversation: Conversation,
     messages: List<UIMessage>,
     options: ExportOptions,
 ): File = withContext(Dispatchers.IO) {
-    val markdown = buildMarkdownExport(conversation, messages, options)
+    val visible = messages.visibleForExport(options)
     val file = context.appTempFolder.resolve(exportFileName(ChatExportFormat.Markdown))
-    file.writeText(markdown)
-    file
-}
-
-private fun buildMarkdownExport(
-    conversation: Conversation,
-    messages: List<UIMessage>,
-    options: ExportOptions,
-): String = buildString {
-    append("# ${conversation.title}\n\n")
-    append("*Exported on ${LocalDateTime.now().toLocalString()}*\n\n")
-
-    messages.map { it.forOrdinaryExport() }.filterNot { it.isNoticeOnly }.forEach { message ->
-        val role = if (message.role == MessageRole.USER) "**User**" else "**Assistant**"
-        append("$role · *${message.createdAt.toJavaLocalDateTime().toLocalString()}*:\n\n")
-        message.parts.forEach { part ->
-            when (part) {
-                is UIMessagePart.Text -> {
-                    append(part.text)
-                    appendLine()
-                }
-
-                is UIMessagePart.Image -> {
-                    append("![Image](${part.encodeBase64().getOrNull()?.base64})")
-                    appendLine()
-                }
-
-                is UIMessagePart.Reasoning -> {
-                    if (!options.includeReasoning) return@forEach
-                    part.reasoning.lines()
-                        .filter { it.isNotBlank() }
-                        .forEach {
-                            append("> $it")
-                            appendLine()
-                        }
-                    appendLine()
-                }
-
-                is UIMessagePart.Tool -> {
-                    append("**Tool**: `${part.toolName}`")
-                    appendLine()
-                    if (part.toolCallId.isNotBlank()) {
-                        append("- Call ID: `${part.toolCallId}`")
-                        appendLine()
-                    }
-
-                    val arguments = part.inputAsJson()
-                    val sealedMailboxLetter = part.toolName == "mailbox_write_letter"
-                    if (sealedMailboxLetter) {
-                        append("Input: `[sealed until delivery]`")
-                        appendLine()
-                    } else {
-                        append("Input:")
-                        appendLine()
-                        append("```json")
-                        appendLine()
-                        append(JsonInstantPretty.encodeToString(arguments))
-                        appendLine()
-                        append("```")
-                        appendLine()
-                    }
-
-                    if (part.output.isNotEmpty() && !sealedMailboxLetter) {
-                        append("Output:")
-                        appendLine()
-                        part.output.forEach { outputPart ->
-                            when (outputPart) {
-                                is UIMessagePart.Text -> {
-                                    append("```text")
-                                    appendLine()
-                                    append(outputPart.text)
-                                    appendLine()
-                                    append("```")
-                                    appendLine()
-                                }
-
-                                is UIMessagePart.Reasoning -> {
-                                    outputPart.reasoning.lines()
-                                        .filter { it.isNotBlank() }
-                                        .forEach {
-                                            append("> $it")
-                                            appendLine()
-                                        }
-                                }
-
-                                is UIMessagePart.Image -> {
-                                    append("![Tool Image](${outputPart.encodeBase64().getOrNull()?.base64})")
-                                    appendLine()
-                                }
-
-                                is UIMessagePart.Document -> {
-                                    append("[Document: ${outputPart.fileName}](${outputPart.url})")
-                                    appendLine()
-                                }
-
-                                is UIMessagePart.Video -> {
-                                    append("[Video](${outputPart.url})")
-                                    appendLine()
-                                }
-
-                                is UIMessagePart.Audio -> {
-                                    append("[Audio](${outputPart.url})")
-                                    appendLine()
-                                }
-
-                                else -> {}
-                            }
-                        }
-                    }
-                    appendLine()
-                }
-
-                else -> {}
-            }
+    file.bufferedWriter().use { writer ->
+        writer.appendLine("# ${conversation.title}").appendLine()
+        writer.appendLine("*Exported on ${LocalDateTime.now().toLocalString()}*").appendLine()
+        visible.forEach { message ->
+            val body = message.exportMarkdownBody { it.encodeBase64().getOrNull()?.base64 }
+            if (body.isBlank()) return@forEach
+            val role = if (message.role == MessageRole.USER) "**User**" else "**Assistant**"
+            writer.appendLine("$role · *${message.createdAt.toJavaLocalDateTime().toLocalString()}*:").appendLine()
+            writer.appendLine(body).appendLine().appendLine("---")
         }
-        appendLine()
-        append("---")
-        appendLine()
     }
+    file
 }
 
 private suspend fun writeImageExport(
@@ -561,8 +500,9 @@ private suspend fun writeImageExport(
     conversation: Conversation,
     messages: List<UIMessage>,
     settings: Settings,
-    options: ExportOptions = ExportOptions()
+    options: ExportOptions,
 ): File {
+    val visible = withContext(Dispatchers.Default) { messages.visibleForExport(options) }
     val composer = BitmapComposer(scope)
     val activity = context.getActivity() ?: error("Failed to get activity")
 
@@ -574,7 +514,7 @@ private suspend fun writeImageExport(
             CompositionLocalProvider(LocalSettings provides settings) {
                 ExportedChatImage(
                     conversation = conversation,
-                    messages = messages.map { it.forOrdinaryExport() },
+                    messages = visible,
                     options = options
                 )
             }
@@ -594,11 +534,6 @@ private suspend fun writeImageExport(
     }
 }
 
-data class ExportOptions(
-    val includeReasoning: Boolean = true,
-    val expandReasoning: Boolean = false,
-)
-
 @Composable
 private fun ExportedChatImage(
     conversation: Conversation,
@@ -610,6 +545,7 @@ private fun ExportedChatImage(
     val toasterState = rememberToasterState()
     RikkahubTheme {
         CompositionLocalProvider(
+            LocalFullText provides true,
             LocalNavController provides navigator,
             LocalToaster provides toasterState
         ) {
@@ -640,12 +576,13 @@ private fun ExportedChatImage(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        // Use painterResource for the logo
-                        val painter = painterResource(id = R.mipmap.ic_launcher_foreground)
-                        Image(
-                            painter = painter,
-                            contentDescription = "Logo",
+                        // Retain both the starfield and the gold ring of the current launcher.
+                        val logoLayers = rememberAppLogoLayers()
+                        Box(
                             modifier = Modifier.size(60.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .drawAppLogo(logoLayers)
+                                .semantics { contentDescription = "InfoSET" },
                         )
                     }
 
@@ -679,12 +616,7 @@ private fun ExportedChatMessage(
     prevMessage: UIMessage? = null,
     options: ExportOptions = ExportOptions()
 ) {
-    // 通知是发给模型的运行时事件，不导出
-    val parts = remember(message.parts, options.includeReasoning) {
-        message.parts.filterNot {
-            it is UIMessagePart.Notice || (!options.includeReasoning && it is UIMessagePart.Reasoning)
-        }
-    }
+    val parts = message.parts
     if (parts.isEmptyUIMessage()) return
     val context = LocalContext.current
     val settings = LocalSettings.current
@@ -920,19 +852,5 @@ private fun ChainOfThoughtScope.ExportedToolStep(
         },
         contentVisible = false,
         content = null,
-    )
-}
-
-private fun shareFile(context: Context, uri: Uri, mimeType: String) {
-    val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-        type = mimeType
-        putExtra(android.content.Intent.EXTRA_STREAM, uri)
-        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    context.startActivity(
-        android.content.Intent.createChooser(
-            intent,
-            context.getString(R.string.chat_page_export_share_via)
-        )
     )
 }

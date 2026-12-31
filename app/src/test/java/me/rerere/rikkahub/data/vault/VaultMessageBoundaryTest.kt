@@ -12,6 +12,8 @@ import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.ui.components.message.MessageBubbleTarget
+import me.rerere.rikkahub.ui.components.message.ToolPhase
+import me.rerere.rikkahub.ui.components.message.toolLine
 import me.rerere.rikkahub.ui.components.message.textForBubbleTarget
 import me.rerere.rikkahub.web.dto.toDto
 import org.junit.Assert.assertEquals
@@ -134,6 +136,19 @@ class VaultMessageBoundaryTest {
         assertSame(ordinary, ordinary.sealPrivateVaultParts())
     }
 
+    @Test fun privateIntentAndItsAssociationDoNotEnterHistoryOrExport() {
+        val ref = "ebb0da76-5b52-4eef-802f-7f181ad4b03c"
+        val args = """{"action":"link","ref":"$ref","version":1,"taskId":"public-task-456"}"""
+        val result = listOf(UIMessagePart.Text("""{"ref":"$ref","state":"DONE","body":"synthetic-private"}"""))
+        val direct = UIMessagePart.Tool("intent-a", "infoset_vault_intent", args, result)
+        val wrapped = UIMessagePart.Tool("intent-b", "infoset_tool_directory",
+            """{"action":"execute","tool_name":"infoset_vault_intent","arguments":$args}""", result)
+        val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(direct, wrapped))
+        val text = Json.encodeToString(message.forOrdinaryExport()) + Json.encodeToString(message.toDto())
+        for (value in listOf(ref, "public-task-456", "synthetic-private")) assertFalse(value in text)
+        assertTrue(message.forOrdinaryExport().parts.all { it is UIMessagePart.Text })
+    }
+
     @Test fun directoryVaultSearchAndMalformedEnvelopesAreSealedForExports() {
         val marker = "synthetic-private-ref"
         val search = UIMessagePart.Tool(
@@ -199,6 +214,65 @@ class VaultMessageBoundaryTest {
         ).forOrdinaryChat()
         assertFalse(Json.encodeToString(visible).contains(marker))
         assertTrue(visible.parts.all { it is UIMessagePart.Text })
+    }
+
+
+    @Test fun ordinarySecretaryReceiptKeepsOnlyVerifiedActionMetadata() {
+        val marker = "synthetic-receipt-private-fields"
+        val id = Uuid.random()
+        val read = UIMessagePart.Tool("read", "infoset_tool_directory",
+            """{"action":"delegate_read","question":"$marker","calls":[{"tool_name":"infoset_reading","arguments":{"action":"list_sections","item_id":"$marker"}}]}""",
+            listOf(UIMessagePart.Text("""{"actor":"secretary","secretary_id":"$marker","summary":"$marker","summary_status":"returned","results":[{"tool_name":"infoset_reading","status":"returned","preview":"$marker"}]}""")),
+            partId = id)
+        val execute = UIMessagePart.Tool("execute", "infoset_tool_directory",
+            """{"action":"delegate_execute","tool_name":"infoset_reading","arguments":{"action":"read_section","item_id":"$marker","document_version":1}}""",
+            listOf(UIMessagePart.Text("""{"actor":"secretary","tool_name":"infoset_reading","status":"returned","preview":"$marker"}""")))
+        val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(read, execute))
+        for (view in listOf(message.forOrdinaryChat(), message.forOrdinaryExport(), message.forOrdinaryChat().forOrdinaryChat())) {
+            assertFalse(Json.encodeToString(view).contains(marker))
+            val receipts = view.parts.filterIsInstance<UIMessagePart.Tool>()
+            assertEquals(2, receipts.size)
+            assertEquals(id, receipts.first().partId)
+            assertTrue(receipts.all { it.toolLine(false).phase == ToolPhase.Returned })
+        }
+        assertFalse(Json.encodeToString(message.toDto()).contains(marker))
+        assertEquals(read, message.parts.first()) // presentation only
+        // A nested receipt does not get the top-level UI projection exception.
+        val nested = message.copy(parts = listOf(UIMessagePart.Tool("outer", "ordinary_wrapper", "{}", listOf(read))))
+        assertFalse(Json.encodeToString(nested.forOrdinaryChat()).contains(marker))
+        assertTrue(nested.forOrdinaryChat().parts.single() is UIMessagePart.Text)
+    }
+
+    @Test fun unknownMailboxPrivateAndNestedDelegatedTargetsKeepSealed() {
+        val marker = "synthetic-private-delegate"
+        val controls = listOf(
+            """{"action":"delegate_read","calls":[{"tool_name":"mailbox_draft","arguments":{"action":"read","body":"$marker"}}]}""",
+            """{"action":"delegate_execute","tool_name":"infoset_vault_read","arguments":{"body":"$marker"}}""",
+            """{"action":"delegate_execute","tool_name":"mcp__unknown__read","arguments":{"query":"$marker"}}""",
+            """{"action":"delegate_read","calls":[{"tool_name":"infoset_tool_directory","arguments":{"action":"execute","tool_name":"mailbox_draft","body":"$marker"}}]}""",
+            """{"action":"delegate_read","calls":[{"tool_name":"infoset_tasks","arguments":{"action":"list","scope":"user","query":"$marker"}}]}""",
+            """{"action":"delegate_read","question":"$marker"}"""
+        )
+        val message = UIMessage(role = MessageRole.ASSISTANT, parts = controls.mapIndexed { i, input ->
+            UIMessagePart.Tool("private-$i","infoset_tool_directory", input, listOf(UIMessagePart.Text(marker)))
+        })
+        assertTrue(message.forOrdinaryChat().parts.all { it is UIMessagePart.Text })
+        assertFalse(Json.encodeToString(message.forOrdinaryExport()).contains(marker))
+        assertFalse(Json.encodeToString(message.toDto()).contains(marker))
+    }
+
+    @Test fun malformedSecretaryResultCannotBecomeReturnedAndPendingApprovalIsNotRewritten() {
+        val marker = "synthetic-exact-document-id"
+        val input = """{"action":"delegate_execute","tool_name":"infoset_reading","arguments":{"action":"read_section","item_id":"$marker","document_version":7}}"""
+        val pending = UIMessagePart.Tool("pending", "infoset_tool_directory", input, approvalState = ToolApprovalState.Pending)
+        val pendingMessage = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(pending))
+        assertEquals(input, (pendingMessage.forOrdinaryChat(keepPendingApproval = true).parts.single() as UIMessagePart.Tool).input)
+        assertFalse(Json.encodeToString(pendingMessage.forOrdinaryExport()).contains(marker))
+        val mismatched = pending.copy(approvalState = ToolApprovalState.Auto,
+            output = listOf(UIMessagePart.Text("""{"actor":"secretary","tool_name":"unknown","status":"returned","preview":"$marker"}""")))
+        val result = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(mismatched)).forOrdinaryChat()
+        assertEquals(ToolPhase.NeedsReview, (result.parts.single() as UIMessagePart.Tool).toolLine(false).phase)
+        assertFalse(Json.encodeToString(result).contains(marker))
     }
 
     @Test fun ordinaryToolAndTextRemainIntact() {

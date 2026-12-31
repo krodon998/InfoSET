@@ -1,0 +1,58 @@
+name: InfoSET · natural conversation evidence
+on:
+  push:
+    branches: [preview/v1252-natural-memory-journey, fix/tool-efficiency-reliability, fix/1256-urgent-integration, fix/1257-memory-cache-integration, fix/1258-viewport-integration, fix/1259-memory-product-integration, fix/1260-memory-delete-integration]
+    paths-ignore: ['.github/workflows/migration-recovery.yml']
+permissions:
+  contents: read
+concurrency:
+  group: natural-memory-journey-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  INFOSET_CENTRAL_MIRROR: google
+jobs:
+  journey:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+      - working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build disposable debug app and Android tests only
+        run: bash scripts/verify-tool-recovery.sh :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          cores: 2
+          ram-size: 4096
+          profile: pixel_6
+          script: bash scripts/test-natural-journey.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: print-shop-journey-evidence
+          path: build/print-shop-journey
+          if-no-files-found: warn
+          retention-days: 7

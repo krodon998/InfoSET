@@ -65,7 +65,7 @@ class ModelRoutingEngineAcceptanceTest {
     private lateinit var fallbackChat: Model
 
     @Before
-    fun setUp() = runBlocking {
+    fun setUp() = runBlocking<Unit> {
         directory = Files.createTempDirectory(context.cacheDir.toPath(), "runtime-routing-acceptance-").toFile()
         File(context.noBackupFilesDir, "runtime").deleteRecursively()
         scope = AppScope()
@@ -162,7 +162,7 @@ class ModelRoutingEngineAcceptanceTest {
     }
 
     @Test
-    fun allTwelveOperationsRouteThroughActualEngineAndPersistEvidence() = runBlocking {
+    fun allTwelveOperationsRouteThroughActualEngineAndPersistEvidence() = runBlocking<Unit> {
         assertEquals(12, ModelOperation.entries.size)
         for (operation in ModelOperation.entries) {
             val taskId = "routing-" + operation.name.lowercase()
@@ -280,7 +280,30 @@ class ModelRoutingEngineAcceptanceTest {
     }
 
     @Test
-    fun requestProfileBudgetsReasoningModelOverrideAndTerminalCleanupStayBounded() = runBlocking {
+    fun compressionWaitingNoCandidateRefreshesCurrentExplicitPoolWithoutFallback() = runBlocking<Unit> {
+        val operation = ModelOperation.COMPRESSION
+        val taskId = "compression-empty-pool-retry"
+        val boundary = "compression:fixture-empty"
+        setPool(operation, emptyList())
+        engine.startTask(taskId, operation, "model:0", boundary)
+        val waiting = engine.selectNext(taskId)
+        assertEquals(RuntimeExecutionStatus.WAITING_MODEL, waiting.task.status)
+        assertEquals("no_available_candidate", waiting.task.waitingReason)
+        assertNull(waiting.attempt)
+
+        val replacement = ref(fallbackProvider, fallbackChat)
+        setPool(operation, listOf(replacement))
+        val refreshed = engine.startTask(taskId, operation, "model:0", boundary)
+        assertEquals(waiting.task.attemptEpoch + 1, refreshed.attemptEpoch)
+        assertEquals(listOf(replacement), refreshed.routingSnapshot.candidates)
+        val selected = engine.selectNext(taskId)
+        assertEquals(fallbackChat.id, selected.model?.id)
+        engine.finishAttempt(requireNotNull(selected.attempt).id, succeeded = true)
+        engine.finishTask(taskId)
+    }
+
+    @Test
+    fun requestProfileBudgetsReasoningModelOverrideAndTerminalCleanupStayBounded() = runBlocking<Unit> {
         val primary = ref(primaryProvider, chat)
         val requested = ref(fallbackProvider, fallbackChat)
         setPool(ModelOperation.CHAT, listOf(primary, requested))
@@ -338,7 +361,31 @@ class ModelRoutingEngineAcceptanceTest {
     }
 
     @Test
-    fun toolUnavailableRecoveryAutoResumesOnlySafeRetryableWork() = runBlocking {
+    fun toolUnavailableRecoveryAutoResumesOnlySafeRetryableWork() = runBlocking<Unit> {
+        // A tool at the start of an approved continuation can precede the first
+        // model request. A late process-start observer must not seize that live turn.
+        val chatId = Uuid.random()
+        val id = "approval-before-model"
+        val missing = runCatching {
+            engine.markToolStarted(id, "infoset_tool_directory", "mcp:fixture:read", true, chatId)
+        }.exceptionOrNull()
+        assertTrue(missing is kotlinx.coroutines.CancellationException)
+        engine.startTask(id, ModelOperation.CHAT, "model:0", conversationId = chatId)
+        val started = engine.markToolStarted(id, "infoset_tool_directory", "mcp:fixture:read", true, chatId)
+        val first = checkNotNull(started.activeToolLease)
+        engine.reconcile(RuntimeReconcileTrigger.PROCESS_START)
+        assertEquals(started, engine.state.value.tasks.single { it.taskId == id })
+        engine.markToolFinished(id, "mcp:fixture:read", first)
+        val repeated = engine.markToolStarted(id, "infoset_tool_directory", "mcp:fixture:read", true, chatId)
+        val late = runCatching { engine.markToolFinished(id, "mcp:fixture:read", first) }.exceptionOrNull()
+        assertTrue(late is kotlinx.coroutines.CancellationException)
+        assertEquals(repeated, engine.state.value.tasks.single { it.taskId == id })
+        engine.markToolFinished(id, "mcp:fixture:read", checkNotNull(repeated.activeToolLease))
+        engine.finishTask(id)
+        val staleWait = runCatching { engine.waitForTool(id, "mcp:fixture:read", "offline", true) }
+        assertTrue(staleWait.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+        assertEquals(RuntimeExecutionStatus.COMPLETED, engine.state.value.tasks.single { it.taskId == id }.status)
+
         val safeTaskId = "tool-safe"
         engine.startTask(safeTaskId, ModelOperation.TOOL_REASONING, "tool:0")
         val safeWaiting = engine.waitForTool(

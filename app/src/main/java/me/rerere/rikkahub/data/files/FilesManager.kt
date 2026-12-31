@@ -42,51 +42,53 @@ class FilesManager(
         displayName: String? = null,
         mimeType: String? = null,
     ): ManagedFileEntity = withContext(Dispatchers.IO) {
-        val video = folder == FileFolders.MOMENT_VIDEOS
-        if (video) {
-            require(uri.scheme == "content" && !uri.authority.isNullOrBlank())
-            require(getFileMimeType(uri) == "video/mp4")
-        }
-        val resolvedName = if (video) "此刻视频.mp4" else displayName ?: getFileNameFromUri(uri) ?: "file"
-        val resolvedMime = if (video) "video/mp4" else mimeType ?: getFileMimeType(uri) ?: "application/octet-stream"
-        val target = createTargetFile(folder, resolvedName, resolvedMime)
-        if (video) check(MomentVideoStorage.owns(context.filesDir, buildRelativePath(folder, target)))
-        val temporary = File.createTempFile("managed-import-", ".part", context.cacheDir)
-        try {
-            val stream = requireNotNull(context.contentResolver.openInputStream(uri)) { "Source cannot be opened" }
-            stream.use { input ->
-                if (video) {
-                    MomentVideoStorage.stage(input, temporary)
-                    val extractor = android.media.MediaExtractor()
-                    try {
-                        extractor.setDataSource(temporary.absolutePath)
-                        require((0 until extractor.trackCount).any { track ->
-                            val format = extractor.getTrackFormat(track)
-                            val transfer = android.media.MediaFormat.KEY_COLOR_TRANSFER
-                            format.getString(android.media.MediaFormat.KEY_MIME) == "video/avc" &&
-                                (!format.containsKey(transfer) || format.getInteger(transfer) !in setOf(
-                                    android.media.MediaFormat.COLOR_TRANSFER_ST2084, android.media.MediaFormat.COLOR_TRANSFER_HLG,
-                                ))
-                        }) { "Expected an SDR H.264 video track" }
-                    } finally {
-                        extractor.release()
-                    }
-                } else temporary.outputStream().use { output -> input.copyTo(output) }
+        me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
+            val video = folder == FileFolders.MOMENT_VIDEOS
+            if (video) {
+                require(uri.scheme == "content" && !uri.authority.isNullOrBlank())
+                require(getFileMimeType(uri) == "video/mp4")
             }
-            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            withContext(kotlinx.coroutines.NonCancellable) {
-                check(temporary.renameTo(target)) { "Could not store managed file" }
-                try {
-                    createManagedFileEntity(
-                        folder = folder, file = target, displayName = resolvedName, mimeType = resolvedMime,
-                    )
-                } catch (error: Exception) {
-                    target.delete()
-                    throw error
+            val resolvedName = if (video) "此刻视频.mp4" else displayName ?: getFileNameFromUri(uri) ?: "file"
+            val resolvedMime = if (video) "video/mp4" else mimeType ?: getFileMimeType(uri) ?: "application/octet-stream"
+            val target = createTargetFile(folder, resolvedName, resolvedMime)
+            if (video) check(MomentVideoStorage.owns(context.filesDir, buildRelativePath(folder, target)))
+            val temporary = File.createTempFile("managed-import-", ".part", context.cacheDir)
+            try {
+                val stream = requireNotNull(context.contentResolver.openInputStream(uri)) { "Source cannot be opened" }
+                stream.use { input ->
+                    if (video) {
+                        MomentVideoStorage.stage(input, temporary)
+                        val extractor = android.media.MediaExtractor()
+                        try {
+                            extractor.setDataSource(temporary.absolutePath)
+                            require((0 until extractor.trackCount).any { track ->
+                                val format = extractor.getTrackFormat(track)
+                                val transfer = android.media.MediaFormat.KEY_COLOR_TRANSFER
+                                format.getString(android.media.MediaFormat.KEY_MIME) == "video/avc" &&
+                                    (!format.containsKey(transfer) || format.getInteger(transfer) !in setOf(
+                                        android.media.MediaFormat.COLOR_TRANSFER_ST2084, android.media.MediaFormat.COLOR_TRANSFER_HLG,
+                                    ))
+                            }) { "Expected an SDR H.264 video track" }
+                        } finally {
+                            extractor.release()
+                        }
+                    } else temporary.outputStream().use { output -> input.copyTo(output) }
                 }
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                withContext(kotlinx.coroutines.NonCancellable) {
+                    check(temporary.renameTo(target)) { "Could not store managed file" }
+                    try {
+                        createManagedFileEntity(
+                            folder = folder, file = target, displayName = resolvedName, mimeType = resolvedMime,
+                        )
+                    } catch (error: Exception) {
+                        target.delete()
+                        throw error
+                    }
+                }
+            } finally {
+                temporary.delete()
             }
-        } finally {
-            temporary.delete()
         }
     }
 
@@ -96,14 +98,16 @@ class FilesManager(
         displayName: String,
         mimeType: String = "application/octet-stream",
     ): ManagedFileEntity = withContext(Dispatchers.IO) {
-        val target = createTargetFile(folder, displayName, mimeType)
-        target.writeBytes(bytes)
-        createManagedFileEntity(
-            folder = folder,
-            file = target,
-            displayName = displayName,
-            mimeType = mimeType,
-        )
+        me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
+            val target = createTargetFile(folder, displayName, mimeType)
+            target.writeBytes(bytes)
+            createManagedFileEntity(
+                folder = folder,
+                file = target,
+                displayName = displayName,
+                mimeType = mimeType,
+            )
+        }
     }
 
     suspend fun saveManagedText(
@@ -112,14 +116,16 @@ class FilesManager(
         displayName: String = "pasted_text.txt",
         mimeType: String = "text/plain",
     ): ManagedFileEntity = withContext(Dispatchers.IO) {
-        val target = createTargetFile(folder, displayName, mimeType)
-        target.writeText(text)
-        createManagedFileEntity(
-            folder = folder,
-            file = target,
-            displayName = displayName,
-            mimeType = mimeType,
-        )
+        me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
+            val target = createTargetFile(folder, displayName, mimeType)
+            target.writeText(text)
+            createManagedFileEntity(
+                folder = folder,
+                file = target,
+                displayName = displayName,
+                mimeType = mimeType,
+            )
+        }
     }
 
     fun observe(folder: String = FileFolders.UPLOAD): Flow<List<ManagedFileEntity>> =
@@ -145,60 +151,65 @@ class FilesManager(
         source: ManagedFileEntity,
         targetFolder: String,
     ): ManagedFileEntity = withContext(Dispatchers.IO) {
-        val sourceFile = getFile(source)
-        require(sourceFile.isFile) { "Managed source file is missing: ${source.relativePath}" }
-        val target = createTargetFile(targetFolder, source.displayName, source.mimeType)
-        sourceFile.inputStream().use { input ->
-            target.outputStream().use { output -> input.copyTo(output) }
+        me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
+            val sourceFile = getFile(source)
+            require(sourceFile.isFile) { "Managed source file is missing: ${source.relativePath}" }
+            val target = createTargetFile(targetFolder, source.displayName, source.mimeType)
+            sourceFile.inputStream().use { input ->
+                target.outputStream().use { output -> input.copyTo(output) }
+            }
+            createManagedFileEntity(
+                folder = targetFolder,
+                file = target,
+                displayName = source.displayName,
+                mimeType = source.mimeType,
+            )
         }
-        createManagedFileEntity(
-            folder = targetFolder,
-            file = target,
-            displayName = source.displayName,
-            mimeType = source.mimeType,
-        )
     }
 
     fun createManagedFilesByContents(folder: String, uris: List<Uri>): List<Uri> {
-        val newUris = mutableListOf<Uri>()
-        val dir = context.filesDir.resolve(folder)
-        if (!dir.exists()) {
-            dir.mkdirs()
-        }
-        uris.forEach { uri ->
-            runCatching {
-                val sourceName = getFileNameFromUri(uri) ?: uri.lastPathSegment ?: "file"
-                val sourceMime = getFileMimeType(uri)
-                val fileName = buildUuidFileName(displayName = sourceName, mimeType = sourceMime)
-                val file = dir.resolve(fileName)
-                if (!file.exists()) {
-                    file.createNewFile()
-                }
-                val inputStream = context.contentResolver.openInputStream(uri)
-                    ?: error("Failed to open input stream for $uri")
-                inputStream.use { input ->
-                    file.outputStream().use { output ->
-                        input.copyTo(output)
-                    }
-                }
-                val guessedMime = sourceMime ?: guessMimeType(file, sourceName)
-                trackManagedFile(
-                    folder = folder,
-                    file = file,
-                    displayName = sourceName,
-                    mimeType = guessedMime
-                )
-                newUris.add(file.toUri())
-            }.onFailure {
-                it.printStackTrace()
-                Log.e(TAG, "createManagedFilesByContents: Failed to save file from $uri", it)
-                Logging.log(
-                    TAG,
-                    "createManagedFilesByContents: Failed to save file from $uri ${it.message} | ${it.stackTraceToString()}"
-                )
+        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.beginLocalMutation()
+        try {
+            val newUris = mutableListOf<Uri>()
+            val dir = context.filesDir.resolve(folder)
+            if (!dir.exists()) {
+                dir.mkdirs()
             }
-        }
-        return newUris
+            uris.forEach { uri ->
+                runCatching {
+                    val sourceName = getFileNameFromUri(uri) ?: uri.lastPathSegment ?: "file"
+                    val sourceMime = getFileMimeType(uri)
+                    val fileName = buildUuidFileName(displayName = sourceName, mimeType = sourceMime)
+                    val file = dir.resolve(fileName)
+                    if (!file.exists()) {
+                        file.createNewFile()
+                    }
+                    val inputStream = context.contentResolver.openInputStream(uri)
+                        ?: error("Failed to open input stream for $uri")
+                    inputStream.use { input ->
+                        file.outputStream().use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                    val guessedMime = sourceMime ?: guessMimeType(file, sourceName)
+                    trackManagedFile(
+                        folder = folder,
+                        file = file,
+                        displayName = sourceName,
+                        mimeType = guessedMime
+                    )
+                    newUris.add(file.toUri())
+                }.onFailure {
+                    it.printStackTrace()
+                    Log.e(TAG, "createManagedFilesByContents: Failed to save file from $uri", it)
+                    Logging.log(
+                        TAG,
+                        "createManagedFilesByContents: Failed to save file from $uri ${it.message} | ${it.stackTraceToString()}"
+                    )
+                }
+            }
+            return newUris
+        } finally { migrationLease.close() }
     }
 
     fun createChatFilesByContents(uris: List<Uri>): List<Uri> =
@@ -208,21 +219,37 @@ class FilesManager(
         createManagedFilesByContents(FileFolders.AVATARS, uris)
 
     suspend fun reclassifyLegacyAvatars(activeAvatarUrl: String?) = withContext(Dispatchers.IO) {
-        val activePath = activeAvatarUrl
-            ?.takeIf { it.startsWith("file:") }
-            ?.let { runCatching { Uri.parse(it).toFile() }.getOrNull() }
-            ?.let { FileUtils.getRelativePathInFilesDir(context.filesDir, it) }
-        repository.listByFolder(FileFolders.UPLOAD).first()
-            .filter { entity ->
-                entity.mimeType.startsWith("image/") &&
-                    (entity.displayName.startsWith("crop_output_") || entity.relativePath == activePath)
-            }
-            .forEach { entity -> repository.update(entity.copy(folder = FileFolders.AVATARS)) }
+        me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
+            val activePath = activeAvatarUrl
+                ?.takeIf { it.startsWith("file:") }
+                ?.let { runCatching { Uri.parse(it).toFile() }.getOrNull() }
+                ?.let { FileUtils.getRelativePathInFilesDir(context.filesDir, it) }
+            // A chat crop, wallpaper and historical avatar can all have the same filename prefix.
+            // Undo the old inference without deleting or moving the user's chat files.
+            repository.listByFolder(FileFolders.AVATARS).first()
+                .filter { it.relativePath.startsWith(FileFolders.UPLOAD + "/") && it.relativePath != activePath }
+                .forEach { repository.update(it.copy(folder = FileFolders.UPLOAD)) }
+            repository.listByFolder(FileFolders.UPLOAD).first()
+                .filter { entity -> entity.mimeType.startsWith("image/") && entity.relativePath == activePath }
+                .forEach { entity -> repository.update(entity.copy(folder = FileFolders.AVATARS)) }
+        }
+    }
+
+    suspend fun forgetProfileImage(id: Long) = withContext(Dispatchers.IO) {
+        me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
+            val row = repository.getById(id) ?: return@withContext
+            if (row.folder != FileFolders.AVATARS) return@withContext
+            val root = File(context.filesDir,FileFolders.AVATARS).canonicalFile
+            if (getFile(row).canonicalFile.parentFile == root) delete(id)
+            else repository.update(row.copy(folder = FileFolders.UPLOAD))
+        }
     }
 
     suspend fun markAvatarUsed(id: Long) = withContext(Dispatchers.IO) {
-        val avatar = repository.getById(id) ?: return@withContext
-        repository.update(avatar.copy(updatedAt = System.currentTimeMillis()))
+        me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
+            val avatar = repository.getById(id) ?: return@withContext
+            repository.update(avatar.copy(updatedAt = System.currentTimeMillis()))
+        }
     }
 
     fun createChatFilesByByteArrays(
@@ -230,30 +257,33 @@ class FilesManager(
         displayName: String = "image.png",
         mimeType: String = "image/png",
     ): List<Uri> {
-        val newUris = mutableListOf<Uri>()
-        val dir = context.filesDir.resolve(FileFolders.UPLOAD)
-        if (!dir.exists()) {
-            dir.mkdirs()
-        }
-        byteArrays.forEach { byteArray ->
-            val fileName = buildUuidFileName(displayName = displayName, mimeType = mimeType)
-            val file = dir.resolve(fileName)
-            if (!file.exists()) {
-                file.createNewFile()
+        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.beginLocalMutation()
+        try {
+            val newUris = mutableListOf<Uri>()
+            val dir = context.filesDir.resolve(FileFolders.UPLOAD)
+            if (!dir.exists()) {
+                dir.mkdirs()
             }
-            val newUri = file.toUri()
-            file.outputStream().use { outputStream ->
-                outputStream.write(byteArray)
+            byteArrays.forEach { byteArray ->
+                val fileName = buildUuidFileName(displayName = displayName, mimeType = mimeType)
+                val file = dir.resolve(fileName)
+                if (!file.exists()) {
+                    file.createNewFile()
+                }
+                val newUri = file.toUri()
+                file.outputStream().use { outputStream ->
+                    outputStream.write(byteArray)
+                }
+                trackManagedFile(
+                    folder = FileFolders.UPLOAD,
+                    file = file,
+                    displayName = displayName,
+                    mimeType = mimeType
+                )
+                newUris.add(newUri)
             }
-            trackManagedFile(
-                folder = FileFolders.UPLOAD,
-                file = file,
-                displayName = displayName,
-                mimeType = mimeType
-            )
-            newUris.add(newUri)
-        }
-        return newUris
+            return newUris
+        } finally { migrationLease.close() }
     }
 
     @OptIn(ExperimentalEncodingApi::class)
@@ -287,25 +317,29 @@ class FilesManager(
         }
 
     fun deleteChatFiles(uris: List<Uri>): Int {
-        val relativePaths = mutableSetOf<String>()
-        val uploadPrefix = FileFolders.UPLOAD.trimEnd('/') + "/"
-        uris.filter { it.toString().startsWith("file:") }.forEach { uri ->
-            val file = runCatching { uri.toFile() }.getOrNull() ?: return@forEach
-            val relative = getRelativePathInFilesDir(file) ?: return@forEach
-            // Chat attachments are owned only inside the managed upload folder.
-            // Never unlink an arbitrary external file:// URI supplied by imported history.
-            if (!relative.startsWith(uploadPrefix)) return@forEach
-            if (!file.isFile || !file.delete()) return@forEach
-            relativePaths.add(relative)
-        }
-        if (relativePaths.isNotEmpty()) {
-            appScope.launch(Dispatchers.IO) {
-                relativePaths.forEach { path ->
-                    repository.deleteByPath(path)
-                }
+        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.beginLocalMutation()
+        try {
+            val relativePaths = mutableSetOf<String>()
+            val uploadPrefix = FileFolders.UPLOAD.trimEnd('/') + "/"
+            uris.filter { it.toString().startsWith("file:") }.forEach { uri ->
+                val file = runCatching { uri.toFile() }.getOrNull() ?: return@forEach
+                val relative = getRelativePathInFilesDir(file) ?: return@forEach
+                // Chat attachments are owned only inside the managed upload folder.
+                // Never unlink an arbitrary external file:// URI supplied by imported history.
+                if (!relative.startsWith(uploadPrefix)) return@forEach
+                if (!file.isFile || !file.delete()) return@forEach
+                relativePaths.add(relative)
             }
-        }
-        return relativePaths.size
+            if (relativePaths.isNotEmpty()) {
+                val pendingRegistration = me.rerere.rikkahub.data.sync.MigrationActivityGate.beginLocalMutation()
+                appScope.launch(Dispatchers.IO) {
+                    relativePaths.forEach { path ->
+                        repository.deleteByPath(path)
+                    }
+                }.invokeOnCompletion { pendingRegistration.close() }
+            }
+            return relativePaths.size
+        } finally { migrationLease.close() }
     }
 
     suspend fun countChatFiles(): Pair<Int, Long> = withContext(Dispatchers.IO) {
@@ -320,24 +354,27 @@ class FilesManager(
     }
 
     fun createChatTextFile(text: String): UIMessagePart.Document {
-        val dir = context.filesDir.resolve(FileFolders.UPLOAD)
-        if (!dir.exists()) {
-            dir.mkdirs()
-        }
-        val fileName = buildUuidFileName(displayName = "pasted_text.txt", mimeType = "text/plain")
-        val file = dir.resolve(fileName)
-        file.writeText(text)
-        trackManagedFile(
-            folder = FileFolders.UPLOAD,
-            file = file,
-            displayName = "pasted_text.txt",
-            mimeType = "text/plain"
-        )
-        return UIMessagePart.Document(
-            url = file.toUri().toString(),
-            fileName = "pasted_text.txt",
-            mime = "text/plain"
-        )
+        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.beginLocalMutation()
+        try {
+            val dir = context.filesDir.resolve(FileFolders.UPLOAD)
+            if (!dir.exists()) {
+                dir.mkdirs()
+            }
+            val fileName = buildUuidFileName(displayName = "pasted_text.txt", mimeType = "text/plain")
+            val file = dir.resolve(fileName)
+            file.writeText(text)
+            trackManagedFile(
+                folder = FileFolders.UPLOAD,
+                file = file,
+                displayName = "pasted_text.txt",
+                mimeType = "text/plain"
+            )
+            return UIMessagePart.Document(
+                url = file.toUri().toString(),
+                fileName = "pasted_text.txt",
+                mime = "text/plain"
+            )
+        } finally { migrationLease.close() }
     }
 
     fun getImagesDir(): File {
@@ -350,17 +387,20 @@ class FilesManager(
 
     @OptIn(ExperimentalEncodingApi::class)
     fun createImageFileFromBase64(base64Data: String, filePath: String): File {
-        val data = if (base64Data.startsWith("data:image")) {
-            base64Data.substringAfter("base64,")
-        } else {
-            base64Data
-        }
+        val migrationLease = me.rerere.rikkahub.data.sync.MigrationActivityGate.beginLocalMutation()
+        try {
+            val data = if (base64Data.startsWith("data:image")) {
+                base64Data.substringAfter("base64,")
+            } else {
+                base64Data
+            }
 
-        val byteArray = Base64.decode(data.toByteArray())
-        val file = File(filePath)
-        file.parentFile?.mkdirs()
-        file.writeBytes(byteArray)
-        return file
+            val byteArray = Base64.decode(data.toByteArray())
+            val file = File(filePath)
+            file.parentFile?.mkdirs()
+            file.writeBytes(byteArray)
+            return file
+        } finally { migrationLease.close() }
     }
 
     fun listImageFiles(): List<File> {
@@ -373,42 +413,44 @@ class FilesManager(
 
     @OptIn(ExperimentalEncodingApi::class)
     suspend fun saveMessageImage(activityContext: Context, image: String) = withContext(Dispatchers.IO) {
-        val activity = requireNotNull(activityContext.getActivity()) { "Activity not found" }
-        when {
-            image.startsWith("data:image") -> {
-                val byteArray = Base64.decode(image.substringAfter("base64,").toByteArray())
-                val bitmap = BitmapFactory.decodeByteArray(byteArray, 0, byteArray.size)
-                activityContext.exportImage(activity, bitmap)
+        me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
+            val activity = requireNotNull(activityContext.getActivity()) { "Activity not found" }
+            when {
+                image.startsWith("data:image") -> {
+                    val byteArray = Base64.decode(image.substringAfter("base64,").toByteArray())
+                    val bitmap = BitmapFactory.decodeByteArray(byteArray, 0, byteArray.size)
+                    activityContext.exportImage(activity, bitmap)
+                }
+
+                image.startsWith("file:") -> {
+                    val file = image.toUri().toFile()
+                    activityContext.exportImageFile(activity, file)
+                }
+
+                image.startsWith("/") -> {
+                    activityContext.exportImageFile(activity, File(image))
+                }
+
+                image.startsWith("http") -> {
+                    runCatching {
+                        val url = URL(image)
+                        val connection = url.openConnection() as HttpURLConnection
+                        connection.connect()
+
+                        if (connection.responseCode == HttpURLConnection.HTTP_OK) {
+                            val bitmap = BitmapFactory.decodeStream(connection.inputStream)
+                            activityContext.exportImage(activity, bitmap)
+                        } else {
+                            Log.e(
+                                TAG,
+                                "saveMessageImage: Failed to download image from $image, response code: ${connection.responseCode}"
+                            )
+                        }
+                    }.getOrNull()
+                }
+
+                else -> error("Invalid image format")
             }
-
-            image.startsWith("file:") -> {
-                val file = image.toUri().toFile()
-                activityContext.exportImageFile(activity, file)
-            }
-
-            image.startsWith("/") -> {
-                activityContext.exportImageFile(activity, File(image))
-            }
-
-            image.startsWith("http") -> {
-                runCatching {
-                    val url = URL(image)
-                    val connection = url.openConnection() as HttpURLConnection
-                    connection.connect()
-
-                    if (connection.responseCode == HttpURLConnection.HTTP_OK) {
-                        val bitmap = BitmapFactory.decodeStream(connection.inputStream)
-                        activityContext.exportImage(activity, bitmap)
-                    } else {
-                        Log.e(
-                            TAG,
-                            "saveMessageImage: Failed to download image from $image, response code: ${connection.responseCode}"
-                        )
-                    }
-                }.getOrNull()
-            }
-
-            else -> error("Invalid image format")
         }
     }
 
@@ -416,51 +458,53 @@ class FilesManager(
         folder: String = FileFolders.UPLOAD,
         recursive: Boolean = false,
     ): SyncResult = withContext(Dispatchers.IO) {
-        val dir = File(context.filesDir, folder)
-        val diskFiles = if (dir.exists()) {
-            (if (recursive) dir.walkTopDown().toList() else dir.listFiles()?.toList())
-                ?.filter { it.isFile }
-                ?: return@withContext SyncResult(inserted = 0, removed = 0)
-        } else {
-            emptyList()
-        }
+        me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
+            val dir = File(context.filesDir, folder)
+            val diskFiles = if (dir.exists()) {
+                (if (recursive) dir.walkTopDown().toList() else dir.listFiles()?.toList())
+                    ?.filter { it.isFile }
+                    ?: return@withContext SyncResult(inserted = 0, removed = 0)
+            } else {
+                emptyList()
+            }
 
-        // 磁盘 -> 数据库：补录尚未登记的文件
-        var inserted = 0
-        val diskRelativePaths = HashSet<String>()
-        diskFiles.forEach { file ->
-            val relativePath = FileUtils.getRelativePathInFilesDir(context.filesDir, file)
-                ?: return@forEach
-            diskRelativePaths.add(relativePath)
-            val existing = repository.getByPath(relativePath)
-            if (existing == null) {
-                val now = System.currentTimeMillis()
-                val displayName = file.name
-                val mimeType = guessMimeType(file, displayName)
-                repository.insert(
-                    ManagedFileEntity(
-                        folder = folder,
-                        relativePath = relativePath,
-                        displayName = displayName,
-                        mimeType = mimeType,
-                        sizeBytes = file.length(),
-                        createdAt = file.lastModified().takeIf { it > 0 } ?: now,
-                        updatedAt = now,
+            // 磁盘 -> 数据库：补录尚未登记的文件
+            var inserted = 0
+            val diskRelativePaths = HashSet<String>()
+            diskFiles.forEach { file ->
+                val relativePath = FileUtils.getRelativePathInFilesDir(context.filesDir, file)
+                    ?: return@forEach
+                diskRelativePaths.add(relativePath)
+                val existing = repository.getByPath(relativePath)
+                if (existing == null) {
+                    val now = System.currentTimeMillis()
+                    val displayName = file.name
+                    val mimeType = guessMimeType(file, displayName)
+                    repository.insert(
+                        ManagedFileEntity(
+                            folder = folder,
+                            relativePath = relativePath,
+                            displayName = displayName,
+                            mimeType = mimeType,
+                            sizeBytes = file.length(),
+                            createdAt = file.lastModified().takeIf { it > 0 } ?: now,
+                            updatedAt = now,
+                        )
                     )
-                )
-                inserted += 1
+                    inserted += 1
+                }
             }
-        }
 
-        // 数据库 -> 磁盘：清理文件已不存在的孤儿记录
-        var removed = 0
-        repository.listByFolder(folder).first().forEach { entity ->
-            if (entity.relativePath !in diskRelativePaths && !getFile(entity).isFile) {
-                removed += repository.deleteByPath(entity.relativePath)
+            // 数据库 -> 磁盘：清理文件已不存在的孤儿记录
+            var removed = 0
+            repository.listByFolder(folder).first().forEach { entity ->
+                if (entity.relativePath !in diskRelativePaths && !getFile(entity).isFile) {
+                    removed += repository.deleteByPath(entity.relativePath)
+                }
             }
-        }
 
-        SyncResult(inserted = inserted, removed = removed)
+            SyncResult(inserted = inserted, removed = removed)
+        }
     }
 
     /** Collection lookup only. A post reader must separately authorize the parent post and membership. */
@@ -491,26 +535,30 @@ class FilesManager(
 
     /** A SET gallery removal unlinks the source and leaves existing post memberships intact. */
     suspend fun removeMomentImage(image: ManagedFileEntity): Boolean = withContext(Dispatchers.IO) {
-        val current = repository.getById(image.id) ?: return@withContext true
-        if (current.folder != FileFolders.MOMENT_IMAGES || current.relativePath != image.relativePath) {
-            return@withContext false
+        me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
+            val current = repository.getById(image.id) ?: return@withContext true
+            if (current.folder != FileFolders.MOMENT_IMAGES || current.relativePath != image.relativePath) {
+                return@withContext false
+            }
+            val directory = File(context.filesDir.canonicalFile, FileFolders.MOMENT_IMAGES)
+            val file = getFile(current).canonicalFile
+            if (file.parentFile != directory || current.relativePath != "${FileFolders.MOMENT_IMAGES}/${file.name}") {
+                return@withContext false
+            }
+            if (file.exists() && (!file.isFile || !file.delete())) return@withContext false
+            repository.deleteById(current.id)
+            true
         }
-        val directory = File(context.filesDir.canonicalFile, FileFolders.MOMENT_IMAGES)
-        val file = getFile(current).canonicalFile
-        if (file.parentFile != directory || current.relativePath != "${FileFolders.MOMENT_IMAGES}/${file.name}") {
-            return@withContext false
-        }
-        if (file.exists() && (!file.isFile || !file.delete())) return@withContext false
-        repository.deleteById(current.id)
-        true
     }
 
     suspend fun delete(id: Long, deleteFromDisk: Boolean = true): Boolean = withContext(Dispatchers.IO) {
-        val entity = repository.getById(id) ?: return@withContext false
-        if (deleteFromDisk) {
-            runCatching { getFile(entity).delete() }
+        me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
+            val entity = repository.getById(id) ?: return@withContext false
+            if (deleteFromDisk) {
+                runCatching { getFile(entity).delete() }
+            }
+            repository.deleteById(id) > 0
         }
-        repository.deleteById(id) > 0
     }
 
     /**
@@ -519,69 +567,75 @@ class FilesManager(
      * ordering key keeps old databases and backups fully compatible.
      */
     suspend fun reorderStickers(orderedIds: List<Long>) = withContext(Dispatchers.IO) {
-        val stickers = repository.listByFolder(FileFolders.STICKERS).first().associateBy { it.id }
-        val base = System.currentTimeMillis() + orderedIds.size
-        orderedIds.forEachIndexed { index, id ->
-            stickers[id]?.let { sticker ->
-                repository.update(
-                    sticker.copy(
-                        createdAt = base - index,
-                        updatedAt = System.currentTimeMillis(),
+        me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
+            val stickers = repository.listByFolder(FileFolders.STICKERS).first().associateBy { it.id }
+            val base = System.currentTimeMillis() + orderedIds.size
+            orderedIds.forEachIndexed { index, id ->
+                stickers[id]?.let { sticker ->
+                    repository.update(
+                        sticker.copy(
+                            createdAt = base - index,
+                            updatedAt = System.currentTimeMillis(),
+                        )
                     )
-                )
+                }
             }
         }
     }
 
     suspend fun deleteAll(folder: String = FileFolders.UPLOAD): Boolean = withContext(Dispatchers.IO) {
-        val dir = File(context.filesDir, folder)
-        val entries = dir.listFiles()
-        if (dir.exists() && entries == null) {
-            return@withContext false
-        }
-
-        var allDeletedFromDisk = true
-        entries.orEmpty().forEach { entry ->
-            if (!runCatching { entry.deleteRecursively() }.getOrDefault(false)) {
-                allDeletedFromDisk = false
+        me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
+            val dir = File(context.filesDir, folder)
+            val entries = dir.listFiles()
+            if (dir.exists() && entries == null) {
+                return@withContext false
             }
-        }
 
-        if (allDeletedFromDisk) {
-            repository.deleteByFolder(folder)
-            return@withContext true
-        }
-
-        repository.listByFolder(folder).first().forEach { entity ->
-            if (!getFile(entity).exists()) {
-                repository.deleteById(entity.id)
+            var allDeletedFromDisk = true
+            entries.orEmpty().forEach { entry ->
+                if (!runCatching { entry.deleteRecursively() }.getOrDefault(false)) {
+                    allDeletedFromDisk = false
+                }
             }
+
+            if (allDeletedFromDisk) {
+                repository.deleteByFolder(folder)
+                return@withContext true
+            }
+
+            repository.listByFolder(folder).first().forEach { entity ->
+                if (!getFile(entity).exists()) {
+                    repository.deleteById(entity.id)
+                }
+            }
+            false
         }
-        false
     }
 
     suspend fun deleteOlderThan(
         folder: String = FileFolders.UPLOAD,
         cutoffMillis: Long,
     ): Boolean = withContext(Dispatchers.IO) {
-        var allDeleted = true
-        repository.listByFolder(folder).first()
-            .filter { it.createdAt < cutoffMillis }
-            .forEach { entity ->
-                val file = getFile(entity)
-                val deletedFromDisk = !file.exists() || runCatching {
-                    file.deleteRecursively()
-                }.getOrDefault(false)
+        me.rerere.rikkahub.data.sync.MigrationActivityGate.withActivity {
+            var allDeleted = true
+            repository.listByFolder(folder).first()
+                .filter { it.createdAt < cutoffMillis }
+                .forEach { entity ->
+                    val file = getFile(entity)
+                    val deletedFromDisk = !file.exists() || runCatching {
+                        file.deleteRecursively()
+                    }.getOrDefault(false)
 
-                if (deletedFromDisk) {
-                    if (repository.deleteById(entity.id) == 0) {
+                    if (deletedFromDisk) {
+                        if (repository.deleteById(entity.id) == 0) {
+                            allDeleted = false
+                        }
+                    } else {
                         allDeleted = false
                     }
-                } else {
-                    allDeleted = false
                 }
-            }
-        allDeleted
+            allDeleted
+        }
     }
 
     private fun createTargetFile(folder: String, displayName: String, mimeType: String?): File {
@@ -617,6 +671,7 @@ class FilesManager(
 
     private fun trackManagedFile(folder: String, file: File, displayName: String, mimeType: String) {
         val relativePath = buildRelativePath(folder, file)
+        val pendingRegistration = me.rerere.rikkahub.data.sync.MigrationActivityGate.beginLocalMutation()
         appScope.launch(Dispatchers.IO) {
             runCatching {
                 val existing = repository.getByPath(relativePath)
@@ -642,7 +697,7 @@ class FilesManager(
                     "trackManagedFile: Failed to track file ${file.absolutePath} ${it.message} | ${it.stackTraceToString()}"
                 )
             }
-        }
+        }.invokeOnCompletion { pendingRegistration.close() }
     }
 
     private fun buildRelativePath(folder: String, file: File): String =

@@ -253,6 +253,26 @@ class SettingsStoreTest {
     }
 
     @Test
+    fun retiredTemplatesKeepCustomizationsAndDeletedDefaultsStayDeleted() = runBlocking {
+        val store = open().store
+        val fresh = store.awaitLoaded()
+        assertEquals(DEFAULT_PROVIDERS.map { it.id }, fresh.providers.map { it.id })
+        val legacy = me.rerere.ai.provider.ProviderSetting.OpenAI(
+            id = Uuid.parse("1b1395ed-b702-4aeb-8bc1-b681c4456953"),
+            name = "AiHubMix", baseUrl = "https://aihubmix.com/v1",
+        )
+        assertTrue(legacy.isUnusedRetiredTemplate())
+        assertFalse(legacy.copy(name = "自定义").isUnusedRetiredTemplate())
+        assertFalse(legacy.copy(useResponseApi = true).isUnusedRetiredTemplate())
+        store.update { it.copy(providers = listOf(legacy, DEFAULT_PROVIDERS.first())) }
+        assertEquals(listOf(DEFAULT_PROVIDERS.first().id), store.settingsFlow.value.providers.map { it.id })
+        store.update { it.copy(providers = listOf(legacy.copy(apiKey = "fixture"))) }
+        val kept = reopened().providers.single() as me.rerere.ai.provider.ProviderSetting.OpenAI
+        assertEquals("fixture", kept.apiKey)
+        assertFalse(kept.builtIn)
+    }
+
+    @Test
     fun `settings are normalized as soon as they are updated`() = runBlocking {
         val store = open().store
 
@@ -261,7 +281,8 @@ class SettingsStoreTest {
         }
 
         val settings = store.settingsFlow.value
-        assertEquals(DEFAULT_PROVIDERS.map { it.id }, settings.providers.map { it.id })
+        assertTrue(settings.providers.isEmpty())
+        assertTrue(reopened().providers.isEmpty())
         assertEquals(emptyList<Uuid>(), settings.favoriteModels)
         assertEquals(0, settings.searchServiceSelected)
     }

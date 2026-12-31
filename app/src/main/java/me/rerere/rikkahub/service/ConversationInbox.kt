@@ -79,16 +79,25 @@ class ConversationInbox {
     // A recovered item or an unselected item in a paused queue needs an explicit send.
     private val manual = mutableSetOf<Uuid>()
 
-    /** 进程重启只恢复草稿，不重放请求、打断或语音回调。 */
+    /** 回收的消息只作草稿，不重放请求、打断或语音回调。 */
     @Synchronized
-    internal fun restore(messages: List<QueuedMessage>) {
-        val seen = state.value.messages.mapTo(mutableSetOf()) { it.id }
+    internal fun restore(messages: List<QueuedMessage>, afterInterrupt: Boolean = false) {
+        val current = state.value
+        val seen = current.messages.mapTo(mutableSetOf()) { it.id }
         val added = messages.filter { seen.add(it.id) }.map {
             it.copy(immediate = false, isEditing = false, reply = null)
         }
         if (added.isEmpty()) return
         manual.addAll(added.map { it.id })
-        mutableState.value = state.value.copy(items = added + state.value.items, paused = true)
+        // 插话可能赶在旧输入写入历史之前。回收旧输入时保留已经确认的插话顺序，
+        // 最后一条插话出队后由 takeNext 停在草稿上。重启或主动暂停时仍需手动发送。
+        val at = if (afterInterrupt && !current.paused) {
+            current.items.takeWhile { it is QueuedMessage && it.immediate && it.id !in manual }.size
+        } else 0
+        mutableState.value = current.copy(
+            items = current.items.take(at) + added + current.items.drop(at),
+            paused = at == 0,
+        )
     }
 
     @Synchronized
@@ -116,6 +125,20 @@ class ConversationInbox {
             val at = items.indexOfLast { it is QueuedMessage && it.immediate } + 1
             items.take(at) + item + items.drop(at)
         } else items + item)
+    }
+
+    /** An explicit new send may pass drafts held by a failed turn or process recovery.
+     * It never releases those drafts and never interrupts an active generation. */
+    @Synchronized
+    internal fun submit(item: QueuedMessage) {
+        if (state.value.paused && state.value.messages.isEmpty()) resume()
+        if (state.value.paused) {
+            enqueue(item)
+            promote(item.id)
+            resume()
+        } else {
+            enqueue(if (manual.isNotEmpty()) item.copy(immediate = true) else item)
+        }
     }
 
     @Synchronized

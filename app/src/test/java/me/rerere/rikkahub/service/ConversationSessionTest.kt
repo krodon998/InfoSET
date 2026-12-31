@@ -32,6 +32,32 @@ import kotlin.uuid.Uuid
 
 class ConversationSessionTest {
     @Test
+    fun `proactive compression leaves generation slot free and can be cancelled`() = runTest {
+        val original = Conversation.ofId(Uuid.random())
+        val session = ConversationSession(original.id, original, this, FakeConversationStore(original), {})
+        session.initialize(load = { original })
+        val compression = launch(start = CoroutineStart.LAZY) { awaitCancellation() }
+        session.setBackgroundCompression(compression)
+        runCurrent()
+        assertTrue(compression.isActive)
+        assertTrue(session.canStartNextTurn)
+        assertNull(session.getJob())
+        assertTrue(session.isInUse)
+        val live = launch(start = CoroutineStart.LAZY) { awaitCancellation() }
+        session.setJob(live)
+        runCurrent()
+        assertTrue(live.isActive)
+        assertTrue(compression.isActive)
+        session.cancelBackgroundCompression()
+        compression.join()
+        assertFalse(session.hasBackgroundCompression())
+        assertSame(live, session.getJob())
+        assertTrue(live.isActive)
+        live.cancel()
+        live.join()
+    }
+
+    @Test
     fun `first send after browsing a page persists the entire history`() = runBlocking {
         val original = Conversation.ofId(Uuid.random()).updateCurrentMessages(
             (0 until 131).map { UIMessage.user("history $it") }

@@ -1,0 +1,61 @@
+name: InfoSET · 1253 drift and factory strict checks (no release)
+on:
+  push:
+    branches: [fix/v1253-drift-classification, fix/tool-efficiency-reliability, fix/1256-urgent-integration, fix/1257-drift-capacity, fix/1257-memory-cache-integration, fix/1258-viewport-integration, fix/1259-memory-product-integration, fix/1260-memory-delete-integration]
+    paths-ignore: ['.github/workflows/migration-recovery.yml']
+permissions:
+  contents: read
+concurrency:
+  group: infoset-v1253-drift-factory
+  cancel-in-progress: false
+env:
+  INFOSET_CENTRAL_MIRROR: google
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+      - working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compile production and run drift/budget/review JVM tests
+        run: |
+          chmod +x gradlew
+          bash scripts/verify-tool-recovery.sh :app:testGithubDebugUnitTest --tests '*DriftBatchPlanningTest' --tests '*DriftDisclosureTest' --tests '*MemoryConsolidationSchedulerTest' --tests '*MemorySpendingTest' --tests '*AtomSemanticValidationTest' --tests '*ReviewCandidatePlanTest' :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
+          ./gradlew --stop
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: ReactiveCircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swangle -feature -Vulkan -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
+          disable-animations: true
+          script: bash scripts/test-v1253-drift-factory.sh
+      - name: Preserve strict evidence (synthetic only)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: drift-factory-evidence
+          path: |
+            app/build/test-results/testGithubDebugUnitTest/TEST-*.xml
+            build/v1253-drift-factory/

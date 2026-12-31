@@ -3,8 +3,11 @@ package me.rerere.rikkahub.ui.software
 import android.content.Intent
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelected
@@ -13,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -238,35 +242,83 @@ class MemoryUniverseP10JourneyTest {
                 }
                 screenshot("Memory-P10-archive-multi-membership")
                 val list = compose.onNodeWithTag("memory.archive.list")
-                fun position() = list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+                // The eighteen scroll fixtures are intentionally unassigned.
+                // The daily archive now folds drifting stars by design: reveal
+                // that real chapter before asserting physical lazy-list scrolling.
+                val drift = hasTestTag("memory.archive.drift.toggle")
+                list.performScrollToNode(drift)
+                awaitNode(drift and hasStateDescription("已收起"))
+                compose.onNode(drift).assertIsDisplayed().performClick()
+                awaitNode(drift and hasStateDescription("已展开"))
+                list.performScrollToIndex(0)
+                compose.waitForIdle()
+                fun axis() = list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+                fun position() = axis().value()
                 val initial = position()
-                list.performTouchInput { swipeUp() }
+                assertTrue("Expanded drifting chapter must provide actual scroll range", axis().maxValue() > initial)
+                // Start and end inside the reading surface, not the floating Dock.
+                list.performTouchInput { swipeUp(startY = height * .72f, endY = height * .30f) }
                 compose.waitForIdle()
                 assertTrue("A drag in the daily archive must move the list", position() > initial)
                 compose.onNodeWithTag("memory.archive.search.open").assertIsDisplayed()
                 list.performScrollToIndex(0)
 
-                compose.onNodeWithTag("memory.archive.more").performClick()
-                compose
-                    .onNodeWithTag("memory.archive.filter/dormant")
-                    .performSemanticsAction(SemanticsActions.OnClick)
-                awaitNode(hasTestTag("memory.archive.atom/" + dormantId))
+                // The daily player index is intentionally compact. Open the
+                // existing archive search surface to reveal its filter strip.
+                compose.onNodeWithTag("memory.archive.more").assertDoesNotExist()
+                compose.onNodeWithTag("memory.archive.search.open").performClick()
+                awaitNode(hasTestTag("memory.archive.search"))
+                val more = hasTestTag("memory.archive.more")
+                val dormant = hasTestTag("memory.archive.filter/dormant")
+                awaitNode(more and hasStateDescription("已收起"))
+                // Search and keyboard can move the top inset. Let their
+                // layout settle before touching the actual More button.
+                compose.waitForIdle()
+                list.performScrollToIndex(0)
+                compose.waitForIdle()
+                compose.onNode(more and hasStateDescription("已收起")).assertIsDisplayed()
+                    .performTouchInput { click() }
+                try {
+                    awaitNode(more and hasStateDescription("已展开"))
+                    awaitNode(dormant)
+                } catch (failure: Exception) {
+                    // Log only stable control tags/states, never archive text.
+                    val controls = compose.onAllNodes(SemanticsMatcher("archive filter controls") { node ->
+                        node.config.getOrNull(SemanticsProperties.TestTag)?.let {
+                            it == "memory.archive.more" || it.startsWith("memory.archive.filter/")
+                        } == true
+                    }, useUnmergedTree = true).fetchSemanticsNodes().take(12).map {
+                        it.config.getOrNull(SemanticsProperties.TestTag) to
+                            it.config.getOrNull(SemanticsProperties.StateDescription)
+                    }
+                    android.util.Log.e("P10ArchiveFilter", controls.toString())
+                    throw failure
+                }
+                fun selectFilter(name: String) {
+                    list.performScrollToIndex(0)
+                    val selector = hasTestTag("memory.archive.filter/" + name)
+                    awaitNode(selector)
+                    compose.onNode(selector).performSemanticsAction(SemanticsActions.OnClick)
+                    awaitNode(selector and isSelected())
+                }
+                selectFilter("dormant")
+                val dormantRow = hasTestTag("memory.archive.atom/" + dormantId)
+                list.performScrollToNode(dormantRow)
+                awaitNode(dormantRow)
+                compose.onNode(dormantRow).assertIsDisplayed()
 
-                compose
-                    .onNodeWithTag("memory.archive.filter/has_proposal")
-                    .performSemanticsAction(SemanticsActions.OnClick)
-                awaitNode(hasTestTag("memory.archive.review/" + reviewGalaxyId))
-
-                compose
-                    .onNodeWithTag("memory.archive.filter/review_galaxies")
-                    .performSemanticsAction(SemanticsActions.OnClick)
-                awaitNode(hasTestTag("memory.archive.review/" + reviewGalaxyId))
+                selectFilter("review_galaxies")
+                val reviewRow = hasTestTag("memory.archive.review/" + reviewGalaxyId)
+                list.performScrollToNode(reviewRow)
+                awaitNode(reviewRow)
+                compose.onNode(reviewRow).assertIsDisplayed()
                 screenshot("Memory-P10-review-read-only")
 
-                compose
-                    .onNodeWithTag("memory.archive.filter/archived_galaxies")
-                    .performSemanticsAction(SemanticsActions.OnClick)
-                awaitNode(hasTestTag("memory.archive.archived/" + archivedSeedId))
+                selectFilter("archived_galaxies")
+                val archivedRow = hasTestTag("memory.archive.archived/" + archivedSeedId)
+                list.performScrollToNode(archivedRow)
+                awaitNode(archivedRow)
+                compose.onNode(archivedRow).assertIsDisplayed()
                 awaitNode(hasText("默认 Galaxy"))
                 compose
                     .onNodeWithTag("memory.archive.archived.restore/" + archivedSeedId)
@@ -287,10 +339,9 @@ class MemoryUniverseP10JourneyTest {
                     },
                 )
 
-                compose
-                    .onNodeWithTag("memory.archive.filter/all")
-                    .performSemanticsAction(SemanticsActions.OnClick)
-                compose.onNodeWithTag("memory.archive.search.open").performClick()
+                selectFilter("all")
+                // Search is already open: continue typing into the same field.
+                awaitNode(hasTestTag("memory.archive.search"))
                 compose
                     .onNodeWithTag("memory.archive.search")
                     .performTextInput("P10 SEARCHABLE MULTI")
@@ -307,8 +358,13 @@ class MemoryUniverseP10JourneyTest {
                 screenshot("Memory-P10-detail")
 
                 captureLocatedStar(multiId)
-                awaitNode(hasTestTag("memory.galaxy.canvas"))
+                // The helper has already checked the real sky and then
+                // pressed its Back control. The expected destination is the
+                // same archive detail, not a second sky canvas.
                 awaitNode(hasTestTag("memory.atom.details/" + multiId))
+                compose.onNodeWithTag("memory.atom.details/" + multiId).assertIsDisplayed()
+                compose.onNode(hasTestTag("memory.universe.semantic.atom/" + multiId) and isSelected())
+                    .assertDoesNotExist()
 
                 assertTrue(
                     compose
@@ -340,7 +396,15 @@ class MemoryUniverseP10JourneyTest {
             }
             compose.onNodeWithTag("memory.atom.details/" + atomId).assertDoesNotExist()
             val star = compose.onNode(target).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-            val sky = compose.onNodeWithTag("memory.galaxy.canvas").fetchSemanticsNode().boundsInRoot
+            val sky = compose.onNodeWithTag("memory.galaxy.canvas").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            // Atom semantics exist only inside a focused galaxy. The total map
+            // exposes galaxies, never atom entry points.
+            val overviewGalaxies = SemanticsMatcher("total map galaxy nodes") { node ->
+                node.config.getOrNull(SemanticsProperties.TestTag)
+                    ?.startsWith("memory.universe.semantic.galaxy/") == true
+            }
+            assertTrue("Locate must target a single galaxy, not the total map",
+                compose.onAllNodes(overviewGalaxies).fetchSemanticsNodes().isEmpty())
             assertTrue("Located star is off centre: $star in $sky", (star.center - sky.center).getDistance() <= 2f)
             screenshot("Memory-P10-locate")
         } finally {

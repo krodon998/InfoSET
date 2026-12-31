@@ -27,7 +27,11 @@ import java.io.File
 
 /** Shared schema, migrations and extensions for the app and staged backup validation. */
 internal object AppDatabaseFactory {
-    fun create(context: Context, name: String = SQLiteConfiguration.DATABASE_NAME): AppDatabase {
+    fun create(
+        context: Context,
+        name: String = SQLiteConfiguration.DATABASE_NAME,
+        inboxRecipient: (() -> String)? = null,
+    ): AppDatabase {
         if (name == SQLiteConfiguration.DATABASE_NAME) {
             PreMigrationBackup.protectIfNeeded(context)
         }
@@ -52,6 +56,13 @@ internal object AppDatabaseFactory {
                 Migration_54_55,
                 Migration_55_56,
                 Migration_56_57,
+                me.rerere.rikkahub.data.db.migrations.Migration_57_58,
+                me.rerere.rikkahub.data.db.migrations.Migration_58_59,
+                me.rerere.rikkahub.data.db.migrations.Migration_59_60,
+                me.rerere.rikkahub.data.db.migrations.Migration_60_61,
+                me.rerere.rikkahub.data.db.migrations.Migration_61_62,
+                me.rerere.rikkahub.data.db.migrations.Migration_62_63,
+                me.rerere.rikkahub.data.db.migrations.Migration_63_64,
             )
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onOpen(db: SupportSQLiteDatabase) {
@@ -59,6 +70,13 @@ internal object AppDatabaseFactory {
                     File(context.filesDir, "simple_dict").takeIf { it.exists() }?.deleteRecursively()
                     createMessageFtsTables(db)
                     installMemoryRecallPrivacy(db)
+                    installAireEvents(db)
+                    inboxRecipient?.let { current ->
+                        db.execSQL(
+                            "INSERT OR REPLACE INTO aire_event_rule(recipient,scope,mode) VALUES ('','bound',?)",
+                            arrayOf<Any>(current()),
+                        )
+                    }
                 }
             })
             .openHelperFactory(SQLiteConfiguration.openHelperFactory(context))

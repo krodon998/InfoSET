@@ -30,7 +30,11 @@ import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.db.entity.LifeRandomPoolIds
 import me.rerere.rikkahub.data.repository.LifeRandomDrawResult
 import me.rerere.rikkahub.data.repository.LifeRandomRepository
+import me.rerere.rikkahub.data.repository.SKY_DAY_MICROS
+import me.rerere.rikkahub.data.repository.skyMicros
+import me.rerere.rikkahub.data.repository.skyStamp
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
 import me.rerere.rikkahub.ui.pages.software.visual.fourStar
 import me.rerere.rikkahub.ui.pages.software.visual.rememberAmbientSeconds
 import org.koin.compose.koinInject
@@ -67,7 +71,7 @@ internal fun ShakeLifeSurface(
     val pools by
         remember(repository) { repository.observePools() }.collectAsState(initial = emptyList())
     val history by
-        remember(repository) { repository.observeHistory(12) }.collectAsState(initial = emptyList())
+        remember(repository) { repository.observeHistory() }.collectAsState(initial = emptyList())
     var choices by remember { mutableStateOf<Set<String>?>(null) }
     val selected =
         remember(pools, choices) {
@@ -88,6 +92,7 @@ internal fun ShakeLifeSurface(
     val hour = remember { mutableFloatStateOf(LocalTime.now().toSecondOfDay() / 3600f) }
     val elapsed = remember { mutableFloatStateOf(0f) }
     val frame = remember { derivedStateOf { SkyCues.at(elapsed.floatValue) } }
+    var landingTick by remember { mutableLongStateOf(0L) }
     var landing by remember { mutableFloatStateOf(hour.floatValue) }
     val displayHour = remember {
         derivedStateOf {
@@ -105,6 +110,7 @@ internal fun ShakeLifeSurface(
     LaunchedEffect(repository) {
         try {
             repository.ensureBuiltinPools()
+            repository.trimHistory()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -167,14 +173,20 @@ internal fun ShakeLifeSurface(
                     }
                     destination = pool
                     result = old
-                    landing = directedTarget(hour.floatValue, skyFor(pool).hour, order.forward)
+                    // Replay the original virtual instant. Legacy observations used the event's fixed hour.
+                landingTick = if (old == null) kotlin.random.Random.nextLong(SKY_DAY_MICROS)
+                    else skyMicros(old.draw.drawId) ?: (skyFor(pool).hour * 3_600_000_000L)
+                val dial = (landingTick / 3_600_000_000.0).toFloat()
+                val start = hour.floatValue
+                landing = if (order.forward) start + 24f + dayHour(dial - start)
+                    else start - 24f - dayHour(start - dial)
                     phase = SkyPhase.Approach
                 }
                 SkyPhase.Writing -> {
                     val pool = requireNotNull(destination)
                     check(order.historyId == null && pool in order.eligible)
                     val saved =
-                        repository.draw(setOf(pool), previousSourceObjectId = order.previous)
+                        repository.draw(setOf(pool), previousSourceObjectId = order.previous, observationMicros = landingTick)
                     result = saved
                     if (returnAfterWrite) {
                         request = null
@@ -261,18 +273,19 @@ internal fun ShakeLifeSurface(
             phase == SkyPhase.Reveal || phase == SkyPhase.Open || phase == SkyPhase.Return
         }
     val ended = phase == SkyPhase.Open
-    val ink = observatoryInk
-    val soft = observatorySteel
+    val night = Infoset.palette.night
+    val observatoryPaper = if (night) Infoset.palette.base else Color(0xfff2f3f6)
+    val ink = if (night) Infoset.palette.ink else observatoryInk
+    val soft = if (night) Color(0xffb6c5de) else observatorySteel
     Surface(Modifier.fillMaxSize(), color = observatoryPaper, contentColor = ink) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                SkyAction(
-                    SkyGlyph.Back,
-                    if (phase == SkyPhase.Idle && tray == Tray.None) "万象" else "返回",
-                    action = ::back,
+                RoundBack(
+                    onBack = ::back,
+                    label = if (phase == SkyPhase.Idle && tray == Tray.None) "万象" else "返回",
                 )
                 Text(
                     when (tray) {
@@ -367,7 +380,7 @@ internal fun ShakeLifeSurface(
                                 val caption =
                                     listOfNotNull(
                                             sky?.title,
-                                            skyTime(displayHour.value),
+                                            skyStamp(landingTick),
                                             meta.takeIf { it.isNotBlank() },
                                         )
                                         .joinToString("   ·   ")
@@ -439,7 +452,7 @@ internal fun ShakeLifeSurface(
                                     SkyAction(
                                         if (reward.draw.favorite) SkyGlyph.Saved else SkyGlyph.Save,
                                         if (reward.draw.favorite) "取消收藏" else "收藏",
-                                        enabled = enabled,
+                                        enabled = enabled && (reward.draw.favorite || history.any { it.drawId == reward.draw.drawId }),
                                     ) {
                                         if (enabled) {
                                             saving = true
@@ -602,12 +615,24 @@ internal fun ShakeLifeSurface(
                                 }
                             }
                         } else {
-                            if (history.isEmpty()) Text("观测后，原文会保留在这里。", color = soft)
-                            history.forEach { draw ->
+                            var saved by remember { mutableStateOf(false) }
+                            var page by remember { mutableIntStateOf(0) }
+                            val rows = if (saved) key(page) {
+                                val favorites by remember(repository, page) {
+                                    repository.observeSavedDraws(page)
+                                }.collectAsState(initial = emptyList())
+                                favorites
+                            } else history
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                FilterChip(!saved, onClick = { saved = false }, label = { Text("最近 10 次") })
+                                FilterChip(saved, onClick = { saved = true }, label = { Text("收藏") })
+                            }
+                            if (rows.isEmpty()) Text(if (saved) "这里还没有收藏。" else "观测后可以在这里回看。", color = soft)
+                            rows.take(10).forEach { draw ->
                                 val stamp =
                                     java.text
                                         .SimpleDateFormat(
-                                            "MM.dd  HH:mm",
+                                            "MM.dd  HH:mm:ss",
                                             java.util.Locale.getDefault(),
                                         )
                                         .format(java.util.Date(draw.drawnAt))
@@ -619,7 +644,13 @@ internal fun ShakeLifeSurface(
                                         .padding(vertical = 13.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text(stamp, Modifier.weight(1f), color = ink)
+                                    Column(Modifier.weight(1f)) {
+                                        Text(stamp, color = ink)
+                                        skyMicros(draw.drawId)?.let { tick ->
+                                            Text("星盘 · " + skyStamp(tick), fontSize = 12.sp,
+                                                fontFamily = FontFamily.Monospace, color = soft)
+                                        }
+                                    }
                                     if (draw.favorite)
                                         SkyMark(
                                             SkyGlyph.Saved,
@@ -631,6 +662,12 @@ internal fun ShakeLifeSurface(
                                         SkyGlyph.Replay,
                                         Modifier.padding(start = 18.dp).size(23.dp),
                                     )
+                                }
+                            }
+                            if (saved && (page > 0 || rows.size > 10)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    TextButton({ page-- }, enabled = page > 0) { Text("上一页", color = soft) }
+                                    TextButton({ page++ }, enabled = rows.size > 10) { Text("下一页", color = soft) }
                                 }
                             }
                         }
@@ -680,10 +717,12 @@ private fun SkyAction(
 
 @Composable
 private fun SkyMark(glyph: SkyGlyph, modifier: Modifier) {
+    val night = Infoset.palette.night
+    val markInk = if (night) Infoset.palette.ink else observatoryInk
     Canvas(modifier) {
         val r = size.minDimension * .5f
         val c = center
-        val ink = observatoryInk
+        val ink = markInk
         val w = 1.48.dp.toPx()
         fun p(x: Float, y: Float) = c + Offset(x, y) * r
         fun line(x: Float, y: Float, u: Float, v: Float) =
@@ -716,13 +755,15 @@ private fun SkyMark(glyph: SkyGlyph, modifier: Modifier) {
             SkyGlyph.Observe -> {
                 drawCircle(
                     Brush.linearGradient(
-                        listOf(Color.White, Color(0xffb9c4d5), Color(0xffe6e9f1), Color.White)
+                        if (night) listOf(Color(0xffa5bce6), Color(0xff273654), Color(0xff63779a))
+                        else listOf(Color.White, Color(0xffb9c4d5), Color(0xffe6e9f1), Color.White)
                     ),
                     r * .96f,
                 )
                 drawCircle(
                     Brush.radialGradient(
-                        listOf(Color.White, Color(0xffd8dfe9)),
+                        if (night) listOf(Color(0xff344762), Color(0xff11192e))
+                        else listOf(Color.White, Color(0xffd8dfe9)),
                         p(-.31f, -.34f),
                         r * 1.32f,
                     ),

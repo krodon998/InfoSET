@@ -103,6 +103,52 @@ class AffinityGraphTest {
         )
     }
 
+    @Test
+    fun boundedNeighborsMatchRankingAllEdgesIndependentlyAtBothEnds() {
+        val atoms = List(65) { i ->
+            atom(
+                "n$i",
+                relations = listOf("n${(i * 37) % 65}"),
+                tags = listOf("tag${i % 7}", "Tag${i % 4}"),
+                people = listOf(" p${i % 6} ", "p${i % 6}"),
+            ).copy(topic = "T${i % 5}")
+        }
+        val input = AffinityGraphInput(
+            atoms = atoms.reversed(),
+            sources = atoms.flatMap {
+                listOf(
+                    SourceAffinityRef(it.id, SourceAffinityKind.CONVERSATION, "same"),
+                    SourceAffinityRef(it.id, SourceAffinityKind.MESSAGE, it.topic!!),
+                )
+            },
+            coRecall = listOf(RecallCoOccurrence("n7", "n1", 1), RecallCoOccurrence("n1", "n7", 2)),
+            embeddings = atoms.mapIndexed { i, a -> a.id to listOf(1.0, (i % 7).toDouble()) }.toMap(),
+        )
+        val all = AffinityGraphBuilder.build(input, UniverseAnalyzerParams(maxNeighborsPerAtom = 65))
+        val packed = input.copy(embeddings = input.embeddings.mapValues { AnalyzerVector(it.value.toDoubleArray()) })
+        for (k in listOf(1, 3, 12, 64)) {
+            val graph = AffinityGraphBuilder.build(packed, UniverseAnalyzerParams(maxNeighborsPerAtom = k))
+            for (id in all.atomIds) {
+                assertEquals(all.neighborsOf(id).take(k), graph.neighborsOf(id))
+                graph.neighborsOf(id).forEach { assertEquals(it.signals.total, it.weight, 0.0) }
+            }
+        }
+    }
+
+    @Test
+    fun denseSingleWindowKeepsTiesDeterministicWithoutDiscardingAtoms() {
+        val atoms = List(3100) { atom(it.toString().padStart(5, '0')) }
+        val graph = AffinityGraphBuilder.build(AffinityGraphInput(
+            atoms = atoms.reversed(),
+            sources = atoms.map { SourceAffinityRef(it.id, SourceAffinityKind.CONVERSATION, "one") },
+        ))
+        assertEquals(atoms.map { it.id }, graph.atomIds)
+        for (a in atoms) {
+            val expected = atoms.take(13).filterNot { it.id == a.id }.take(12).map { it.id }
+            assertEquals(expected, graph.neighborsOf(a.id).map { it.atomId })
+        }
+    }
+
     private fun atom(
         id: String,
         relations: List<String> = emptyList(),

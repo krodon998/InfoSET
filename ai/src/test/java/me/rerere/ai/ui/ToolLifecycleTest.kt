@@ -69,4 +69,55 @@ class ToolLifecycleTest {
         assertEquals(first,m.parts[1])
         assertTrue(m.activeApprovalTools().isEmpty())
     }
+
+    @Test fun staleOrClosedSiblingsCannotBeReapprovedByATaskWideFlag() {
+        val active = reply(pending,pending.copy(toolCallId="b")).withToolLifecycle(chat, TurnPhase.AWAITING_APPROVAL)
+        val state = active.toolLifecycle!!
+        val split = active.copy(toolLifecycle=state.copy(calls=state.calls+("b" to TurnPhase.CANCELLED)))
+        val result = split.reconcileTools(chat, true, true, true)
+        assertEquals(listOf("call"), result.activeApprovalTools(chat).map { it.toolCallId })
+        assertTrue(result.getTools().last().isExecuted)
+        for (orphan in listOf(active.copy(runtimeTaskId="different"),active.copy(toolLifecycle=state.copy(conversationId="other")))){
+            val checked = orphan.reconcileTools(chat,true,true,true)
+            assertTrue(checked.activeApprovalTools(chat).isEmpty())
+            assertEquals(TurnPhase.INTERRUPTED,checked.toolLifecycle?.phase)
+            assertTrue(checked.getTools().all { it.isExecuted })
+        }
+        val ended = active.reconcileTools(chat,true,true,true,terminalTask=true)
+        assertTrue(ended.activeApprovalTools(chat).isEmpty())
+        assertTrue(ended.getTools().all { it.isExecuted })
+    }
+
+    @Test fun confirmationCannotReplayAStartedWriteAfterProcessDeath() {
+        val started = pending.copy(approvalState=ToolApprovalState.Approved,startedAt=Clock.System.now())
+        val active = reply(started).withToolLifecycle(chat,TurnPhase.TOOL_IN_FLIGHT)
+        val result = active.reconcileTools(chat,true,true,true)
+        assertEquals(TurnPhase.INTERRUPTED,result.toolLifecycle?.phase)
+        assertTrue(result.activeApprovalTools(chat).isEmpty())
+        assertTrue(result.getTools().single().output.toString().contains("verify_before_retry"))
+        assertEquals(result,result.reconcileTools(chat,true,true,true))
+    }
+
+    @Test fun directoryEnvelopeCannotBecomeAnApprovalWithNullArguments() {
+        val malformed = pending.copy(toolName="infoset_tool_directory",
+            input="""{"action":"execute","tool_name":"historical_import_github","arguments":null}""")
+        val active=reply(malformed).withToolLifecycle(chat, TurnPhase.AWAITING_APPROVAL)
+        assertTrue(active.activeApprovalTools(chat).isEmpty())
+        val result=active.reconcileTools(chat,true,true,true)
+        assertEquals("interrupted_before_dispatch",result.interruption)
+        assertTrue(result.parts.isEmpty())
+    }
+
+    @Test fun onlyTheSingleUnstartedRuntimeReadMayResumeAutomatically() {
+        val read = pending.copy(toolName="lookup", approvalState=ToolApprovalState.Auto)
+        fun UIMessage.restore(target:String="lookup") =
+            withToolLifecycle(chat, TurnPhase.APPLYING_RESULT)
+                .reconcileTools(chat, true, false, true, retryableTool = target)
+        val result = reply(read).restore()
+        assertEquals(read, result.getTools().single())
+        assertTrue(result.activeApprovalTools(chat).isEmpty())
+        assertTrue(reply(read).restore("different").getTools().single().isExecuted)
+        assertTrue(reply(read.copy(startedAt=Clock.System.now())).restore().getTools().single().isExecuted)
+        assertTrue(reply(read, read.copy(toolCallId="second")).restore().getTools().all { it.isExecuted })
+    }
 }

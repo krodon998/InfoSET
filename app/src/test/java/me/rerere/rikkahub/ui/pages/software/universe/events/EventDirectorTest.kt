@@ -210,6 +210,31 @@ class EventDirectorTest {
         assertEquals(1, scheduled.count { it.kind == UniverseEventKind.ATOM_SPLIT.name })
     }
 
+    @Test
+    fun exactPaintFrameSkipsUnrenderablePriorityWithoutSpendingHistoryOrQuota() {
+        val bad = event("bad-lens", UniverseEventKind.LENS, 10L)
+        val valid = event("visible-flare", UniverseEventKind.FLARE, 11L)
+        val input = EventDirectorInput(
+            events = listOf(bad, valid),
+            visibleAtomIds = setOf(bad.subjectId, valid.subjectId),
+            visibleGalaxyIds = emptySet(),
+            now = 20L,
+            reducedMotion = false,
+            eventsEnabled = true,
+            playedEventIds = emptySet(),
+            renderedMarkerIds = setOf(bad.id, valid.id),
+            renderableEventIds = setOf(valid.id),
+        )
+        val plan = EventDirector.plan(input)
+        assertEquals(valid.id, plan.playing?.id)
+        assertEquals(listOf(bad.id), plan.staticMarkers.map { it.id })
+        assertTrue(plan.markSeenNow.isEmpty())
+        assertEquals(2, plan.recent.size)
+        assertNull(EventDirector.plan(input.copy(renderableEventIds = emptySet())).playing)
+        assertNull(EventDirector.plan(input.copy(reducedMotion = true)).playing)
+        assertNull(EventDirector.plan(input.copy(playedEventIds = setOf(valid.id))).playing)
+    }
+
     private fun plan(
         events: List<UniverseEvent>,
         now: Long = 6L * DAY_MS,

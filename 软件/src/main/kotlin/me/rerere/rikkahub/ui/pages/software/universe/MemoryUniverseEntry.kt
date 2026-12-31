@@ -15,11 +15,16 @@ fun MemoryUniverseEntry(
     initialArchive: Boolean = false,
     reviewEntry: Boolean = false,
     axisRoot: Boolean = false,
+    playerActor: kotlin.uuid.Uuid? = null,
+    sourceActor: kotlin.uuid.Uuid? = null,
+    onReviewGalaxy: (String) -> Unit = {},
     initialGovernanceEntry: GovernanceEntry? = null,
     onOpenMarkdownSource: (memoryId: String, path: String) -> Unit = { _, _ -> },
     onOpenChatSource: (conversationId: String, messageId: String?) -> Unit = { _, _ -> },
     onUpdateAtom: (MemoryAtom) -> Unit = {},
     onDeleteAtom: (MemoryAtom) -> Unit = {},
+    initialAtomId: String? = null,
+    onCloseInitialAtom: (() -> Unit)? = null,
     overviewChrome: @Composable BoxScope.() -> Unit = {},
 ) {
     if (useV2) {
@@ -29,11 +34,16 @@ fun MemoryUniverseEntry(
             initialArchive = initialArchive,
             reviewEntry = reviewEntry,
             axisRoot = axisRoot,
+            playerActor = playerActor,
+            sourceActor = sourceActor,
+            onReviewGalaxy = onReviewGalaxy,
             initialGovernanceEntry = initialGovernanceEntry,
             onOpenMarkdownSource = onOpenMarkdownSource,
             onOpenChatSource = onOpenChatSource,
             onUpdateAtom = onUpdateAtom,
             onDeleteAtom = onDeleteAtom,
+            initialAtomId = initialAtomId,
+            onCloseInitialAtom = onCloseInitialAtom,
             overviewChrome = overviewChrome,
         )
     } else {

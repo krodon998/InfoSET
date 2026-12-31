@@ -8,6 +8,10 @@ internal fun glassPull(delta: Float, extent: Float): Float {
     return delta / (abs(delta) + 2f * extent) * extent
 }
 
+/** Navigation should read as elastic deformation rather than the hit target following the finger. */
+internal fun navigationGlassPull(delta: Float, extent: Float): Float =
+    glassPull(delta, extent) * .48f
+
 /** Lens coordinates are continuous. Navigation only uses the nearest stop on release. */
 internal fun axisLensIndex(position: Float, width: Float, count: Int, rtl: Boolean): Float {
     if (!position.isFinite() || width <= 0f || count < 2) return 0f
@@ -62,4 +66,13 @@ internal fun lensOverhang(center: Float, radius: Float, length: Float, stretch: 
     val expansion = stretch.coerceAtLeast(0f)
     val half = (radius + expansion).coerceAtMost(length * .5f)
     return center.coerceIn(half, length - half) - center
+}
+
+/** A fling may reveal buttons, but never fires a command. Keep an intentional
+ * travel threshold even for a fast brush across the edge of a scrolling list. */
+internal fun exposeActions(distance: Float, width: Float, speed: Float): Boolean {
+    if (!distance.isFinite() || !width.isFinite() || width <= 0f) return false
+    val f = (distance / width).coerceIn(0f, 1f)
+    val impulse = if (speed.isFinite()) (speed * .068f / width).coerceIn(-.26f, .2f) else 0f
+    return f + impulse > .36f
 }

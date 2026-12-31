@@ -63,6 +63,9 @@ enum class ServerToolStatus {
     FAILED,
 }
 
+/** Request-only cache hint. Never persists in chat archives, import/export, or provider-neutral messages. */
+enum class PromptCacheDirective { TTL_30M, TTL_12H, NO_BREAKPOINT, INHERIT_REQUEST_TTL }
+
 /** The kind of text carried by a reasoning part. */
 @Serializable
 enum class ReasoningType {
@@ -84,6 +87,7 @@ sealed class UIMessagePart {
         val text: String,
         override var metadata: JsonObject? = null,
         override val partId: Uuid? = null,
+        @kotlinx.serialization.Transient val promptCacheDirective: PromptCacheDirective? = null,
     ) : UIMessagePart()
 
     @Serializable
@@ -208,6 +212,11 @@ sealed class UIMessagePart {
         val startedAt: Instant? = null,
         val finishedAt: Instant? = null,
         override val partId: Uuid? = null,
+        // Local-only provider response boundary. Null retains legacy history behaviour.
+        val dispatchBatchId: String? = null,
+        // Request-only history/current projection; never persisted or inferred from an output alone.
+        @kotlinx.serialization.Transient val promptCacheDirective: PromptCacheDirective? = null,
+        @kotlinx.serialization.Transient val promptCacheToolOutput: Boolean = false,
     ) : UIMessagePart() {
         /** Whether the tool has been executed (has output) */
         val isExecuted: Boolean get() = output.isNotEmpty()
@@ -234,6 +243,7 @@ sealed class UIMessagePart {
                 startedAt = startedAt,
                 finishedAt = finishedAt,
                 partId = partId,
+                dispatchBatchId = dispatchBatchId ?: other.dispatchBatchId,
             )
         }
     }

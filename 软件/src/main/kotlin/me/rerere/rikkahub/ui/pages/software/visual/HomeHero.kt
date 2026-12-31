@@ -119,7 +119,8 @@ fun HomeHero(
     val focused by coreTouch.collectIsFocusedAsState()
     val pressure by animateFloatAsState(
         if (pressed) 1f else 0f,
-        tween(if (env.reducedMotion) 0 else InfosetMotion.MICRO, easing = InfosetMotion.Std),
+        if (env.reducedMotion || env.thermalSevere || env.lowGpu) tween(0)
+        else if (pressed) InfosetMotion.press() else InfosetMotion.release(),
     )
     var touching by remember { mutableStateOf(false) }
     var hasFocus by remember { mutableStateOf(false) }

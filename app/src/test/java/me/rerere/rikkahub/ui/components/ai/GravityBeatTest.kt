@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.components.ai
 
+import androidx.compose.ui.geometry.Offset
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -80,5 +81,17 @@ class GravityBeatTest {
         val reveal = gravityBeat(.95f, true, .95f)
         assertTrue(peak.flash > .99f && peak.emerge < .015f && peak.core < .08f)
         assertTrue(reveal.flash == 0f && reveal.emerge >= 1f && reveal.core == 0f)
+    }
+
+    @Test
+    fun checkpointFlightKeepsBothEndpointsAndReversesAlongTheSameArc() {
+        val from = Offset(310f, 996f)
+        val to = Offset(390f, 212f)
+        assertEquals(from, orbitPoint(from, to, -1f))
+        assertEquals(to, orbitPoint(from, to, 2f))
+        val path = (0..100).map { orbitPoint(from, to, it / 100f) }
+        assertTrue(path.zipWithNext().all { (a, b) -> a.y > b.y })
+        assertTrue(path[50].x < (from.x + to.x) / 2)
+        assertEquals(path.asReversed(), (100 downTo 0).map { orbitPoint(from, to, it / 100f) })
     }
 }

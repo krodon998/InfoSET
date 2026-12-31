@@ -1,0 +1,80 @@
+name: InfoSET · 5448 Android journey (isolated, no release)
+on:
+  push:
+    branches: [test/v1252-fullscale-5448-journey, fix/tool-efficiency-reliability, fix/1256-urgent-integration, fix/1257-memory-cache-integration, fix/1258-viewport-integration, fix/1259-memory-product-integration, fix/1260-memory-delete-integration]
+    paths-ignore: ['.github/workflows/migration-recovery.yml']
+permissions:
+  contents: read
+concurrency:
+  group: infoset-v1252-fullscale-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  INFOSET_CENTRAL_MIRROR: google
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+      - working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build disposable debug test APKs
+        run: |
+          chmod +x gradlew
+          bash scripts/verify-tool-recovery.sh :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
+      - name: Enable emulator acceleration
+        id: acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          cores: 2
+          ram-size: 4096
+          profile: pixel_6
+          script: bash scripts/test-v1252-fullscale-5448.sh
+      - name: Summarize observed device evidence
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import os,json,pathlib
+          p=pathlib.Path("build/fullscale-5448/checkpoint.json")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              print("## Synthetic 5448-membership on-device journey", file=f)
+              if not p.exists():
+                  print("No completed device checkpoint. No pass may be inferred.",file=f)
+              else:
+                  r=json.loads(p.read_text())
+                  print("Last checkpoint: **%s**; elapsed %.1f minutes; %d observed localhost POSTs." % (r["status"],r["elapsedMillis"]/60000,r["totalPosts"]),file=f)
+                  print("Input membership shape only; no user content, inference bill or release.",file=f)
+                  if "galaxies" in r:
+                      print("|Galaxy|Before|After|Merges|Review POSTs|Local reused items|\n|---|---:|---:|---:|---:|---:|",file=f)
+                      for g in r["galaxies"]:
+                          print("|{name}|{before}|{after}|{mergedOperations}|{actualReviewPosts}|{reusedItemsLocal}|".format(**g),file=f)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: InfoSET-V1252-Fullscale-5448-Device-Evidence
+          path: build/fullscale-5448/
+          retention-days: 7
+          if-no-files-found: warn

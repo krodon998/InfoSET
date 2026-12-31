@@ -4,12 +4,15 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.ComposeTestRule
 
-internal fun hasUniverseOverviewCounts(galaxies: Int, drifting: Int): SemanticsMatcher {
-    // The V2 readout can also report hidden labels once the camera settles.
-    val pattern = Regex("""$galaxies\s*个星系\s*·\s*漂流\s*$drifting(?:\s*·\s*\d+\s*个名称已收起)?""")
-    val counts = SemanticsMatcher("Overview with $galaxies galaxies and $drifting drifting atoms") { node ->
-        node.config.getOrNull(SemanticsProperties.Text)?.any { pattern.matches(it.text) } == true
+internal fun ComposeTestRule.assertGalaxyOverview(galaxies: Int) {
+    fun target(kind: String) = SemanticsMatcher("Sky target $kind") { node ->
+        node.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("memory.universe.semantic.$kind/") == true
     }
-    return hasTestTag("memory.universe.footer") and counts
+    waitUntil(25_000) { onAllNodes(target("galaxy")).fetchSemanticsNodes().size == galaxies }
+    onNode(target("atom")).assertDoesNotExist()
+    onNode(hasTestTag("memory.universe.footer")).assertDoesNotExist()
+    onNode(hasText("漂流", substring = true)).assertDoesNotExist()
 }

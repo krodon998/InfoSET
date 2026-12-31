@@ -111,7 +111,7 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
                     if (selectedIds == null) {
                         IconButton(
                             onClick = {
-                                navController.navigate(Screen.MessageSearch)
+                                navController.navigate(Screen.MessageSearch())
                             }
                         ) {
                             Icon(

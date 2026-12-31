@@ -1,6 +1,10 @@
 package me.rerere.rikkahub.ui.components.message
 
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -101,14 +105,32 @@ private fun ToolSpinner() {
     } else DotLoading(size = 10.dp)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ToolCaption(
     line: ToolLine,
     tool: UIMessagePart.Tool? = null,
     title: String = line.name,
     group: ToolGroup? = null,
+    compactReceipt: Boolean = false,
 ) {
     val ink = line.phase.color()
+    if (compactReceipt) {
+        // Keep status and measured duration readable when a larger font needs a second line.
+        FlowRow(Modifier.testTag("chat.tool." + line.phase.name),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(title, Modifier.alignByBaseline(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
+            Text(line.status, Modifier.alignByBaseline(), style = MaterialTheme.typography.labelSmall, color = ink)
+            if (tool != null) {
+                val elapsed = rememberToolDuration(tool, line.phase == ToolPhase.Running)
+                if (elapsed != null && elapsed >= Duration.ZERO) Text(
+                    elapsed.toString(DurationUnit.SECONDS, 1), Modifier.alignByBaseline(), style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        return
+    }
     val compact = LocalDensity.current.fontScale > 1.25f
     val suffix =
         if (group != null) {
@@ -183,11 +205,13 @@ internal fun ToolGroupHeader(calls: List<ThinkingStep>, live: Boolean) {
 fun ChainOfThoughtScope.ChatMessageServerToolStep(
     tool: UIMessagePart.ServerTool,
     live: Boolean = false,
+    compactReceipt: Boolean = false,
 ) {
     val line = tool.toolLine(live)
     ChainOfThoughtStep(
         icon = {
-            if (line.phase.active) ToolSpinner()
+            if (compactReceipt) OpenActionGlyph(ThinkingStep.ServerToolStep(tool), live)
+            else if (line.phase.active) ToolSpinner()
             else
                 Icon(
                     if (line.phase == ToolPhase.Failed) HugeIcons.Cancel01 else HugeIcons.Tools,
@@ -196,7 +220,7 @@ fun ChainOfThoughtScope.ChatMessageServerToolStep(
                     tint = line.phase.color(),
                 )
         },
-        label = { ToolCaption(line) },
+        label = { ToolCaption(line, compactReceipt = compactReceipt) },
         content =
             if (tool.input != null || tool.output != null) {
                 {
@@ -254,6 +278,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
     onQuestionnaireLongPress: (() -> Unit)? = null,
+    compactReceipt: Boolean = false,
 ) {
     if (tool.isProtectedVaultInvocation()) {
         val safe = me.rerere.ai.core.safeVaultStatus(tool)
@@ -350,8 +375,11 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     var showResult by remember { mutableStateOf(false) }
     var showDenyDialog by remember(tool.toolCallId, tool.isPending) { mutableStateOf(false) }
     var grantDialog by remember(tool.toolCallId, tool.isPending) { mutableStateOf(false) }
+    val delegated = remember(tool.toolName, tool.input) { tool.delegatedExecution() }
     val grant =
-        remember(tool.toolName, tool.input) { grantTarget(tool.toolName, tool.inputAsJson()) }
+        remember(tool.toolName, tool.input) {
+            if (delegated != null) null else grantTarget(tool.toolName, tool.inputAsJson())
+        }
     if (grantDialog && tool.isPending && grant != null && onToolApproval != null) {
         SoftwareAlertDialog(
             onDismissRequest = { grantDialog = false },
@@ -359,7 +387,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
             text = {
                 Column {
                     Text(grant.tool + " · " + grant.action)
-                    Text("仅当前助手和项目 · " + grant.scope)
+                    Text("仅当前助手和项目 · " + grant.label)
                     listOf("仅本次" to "", "本会话" to "session", "始终允许" to "always").forEach {
                         (label, duration) ->
                         TextButton(
@@ -396,7 +424,8 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
         expanded = expanded,
         onExpandedChange = { expanded = it },
         icon = {
-            if (effectiveLoading) ToolSpinner()
+            if (compactReceipt) OpenActionGlyph(ThinkingStep.ToolStep(tool), loading)
+            else if (effectiveLoading) ToolSpinner()
             else
                 Icon(
                     when (line.phase) {
@@ -414,7 +443,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
             // Full paths, search text, typed text and commands belong to the opened detail only.
             val title =
                 if (
-                    renderer.toolName.isBlank() ||
+                    compactReceipt || renderer.toolName.isBlank() ||
                         display.toolName in
                             setOf(
                                 "workspace_shell",
@@ -432,14 +461,26 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                 )
                     line.name
                 else renderer.title(context)
-            ToolCaption(line, tool, title)
+            ToolCaption(line, tool, title, compactReceipt = compactReceipt)
         },
         extra =
             if (isPending && onToolApproval != null) {
                 {
-                    ToolRequestButtons({ showDenyDialog = true }) {
-                        if (grant != null) grantDialog = true
-                        else onToolApproval(tool.toolCallId, true, "")
+                    Column {
+                        delegated?.let { (target, arguments) ->
+                            Text("秘书 · 仅本次授权", style = MaterialTheme.typography.labelMedium)
+                            Text(target, style = MaterialTheme.typography.bodySmall)
+                            SelectionContainer {
+                                Column(Modifier.fillMaxWidth().heightIn(max = 160.dp).verticalScroll(rememberScrollState())) {
+                                    Text(arguments.toString(), style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.testTag("chat.delegateExactArguments"))
+                                }
+                            }
+                        }
+                        ToolRequestButtons({ showDenyDialog = true }) {
+                            if (grant != null) grantDialog = true
+                            else onToolApproval(tool.toolCallId, true, "")
+                        }
                     }
                 }
             } else null,

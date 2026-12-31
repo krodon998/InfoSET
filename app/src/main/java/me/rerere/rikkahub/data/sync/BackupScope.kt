@@ -20,6 +20,8 @@ enum class InfoSetBackupApp(
         "聊天",
         listOf("conversation_folder", "ConversationEntity", "message_node", "usage_record"),
     ),
+    DIARY("infoset.diary", "日记", listOf("diary_segment")),
+    CALENDAR("infoset.calendar", "日历与待办", listOf("calendar_event", "todo_task", "todo_transition")),
     MAILBOX("infoset.mailbox", "信箱", listOf("mailbox_letters")),
     NOW(
         "infoset.now",
@@ -171,18 +173,21 @@ data class InfoSetBackupManifest(
     internal fun restoresWholeDatabase(requested: BackupSelection): Boolean {
         if (!requested.isAllApps) return false
         if (selection.isAllApps) return true
-        val currentIds = InfoSetBackupApp.allIds.toSet()
+        val life = setOf(InfoSetBackupApp.DIARY.appId, InfoSetBackupApp.CALENDAR.appId)
+        val currentIds = InfoSetBackupApp.allIds.toSet() - life
+        val prior = selection.appIds.toSet() - life
+        if (databaseSchemaVersion != null && databaseSchemaVersion in 56..57 && prior == currentIds) return true
         val preRandomIds = currentIds - InfoSetBackupApp.RANDOM.appId
         if (databaseSchemaVersion != null && databaseSchemaVersion in 1..55 &&
-            selection.appIds.toSet() == preRandomIds
+            prior == preRandomIds
         ) return true
         val preReadingIds = preRandomIds - InfoSetBackupApp.READING.appId
         if (databaseSchemaVersion != null && databaseSchemaVersion in 52..54 &&
-            selection.appIds.toSet() == preReadingIds
+            prior == preReadingIds
         ) return true
         val preHabitatIds = preReadingIds - InfoSetBackupApp.HABITAT.appId
         return databaseSchemaVersion != null && databaseSchemaVersion in 1..51 &&
-            selection.appIds.toSet() == preHabitatIds
+            prior == preHabitatIds
     }
 
     init {

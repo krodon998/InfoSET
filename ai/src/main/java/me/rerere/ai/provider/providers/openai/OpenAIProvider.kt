@@ -3,6 +3,7 @@ package me.rerere.ai.provider.providers.openai
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
@@ -39,6 +40,7 @@ import me.rerere.common.http.await
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
+import me.rerere.ai.provider.MemorySingleDispatch
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
@@ -49,6 +51,16 @@ import kotlin.io.encoding.ExperimentalEncodingApi
 
 private const val TAG = "OpenAIProvider"
 
+private fun flexFailureMessage(error: Throwable): String {
+    val detail = when (error) {
+        is OfficialTextHttpFailure, is OfficialResponsesFailure -> error.message.orEmpty()
+        is java.net.SocketTimeoutException -> "网络或响应超时，请稍后手动重试。"
+        is java.io.IOException -> "网络或协议异常，请检查连接后手动重试。"
+        else -> "请求未完成，请检查模型设置后手动重试。"
+    }
+    return "Flex：$detail 如需标准价格，请自行切换；不会自动转档。"
+}
+
 class OpenAIProvider(
     private val client: OkHttpClient,
     context: Context? = null
@@ -57,6 +69,7 @@ class OpenAIProvider(
 
     private val chatCompletionsAPI = ChatCompletionsAPI(client = client, keyRoulette = keyRoulette)
     private val responseAPI = ResponseAPI(client = client, keyRoulette = keyRoulette)
+    private val memoryTransport by lazy { MemorySingleDispatch.create(client) }
 
     override suspend fun listModels(providerSetting: ProviderSetting.OpenAI): List<Model> =
         withContext(Dispatchers.IO) {
@@ -93,40 +106,62 @@ class OpenAIProvider(
             keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString())
         }
 
+    // Separate client only for explicit official Flex; do not change normal or compatible providers.
+    private val flexClient by lazy {
+        client.newBuilder()
+            .retryOnConnectionFailure(false)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .readTimeout(15, java.util.concurrent.TimeUnit.MINUTES)
+            .callTimeout(15, java.util.concurrent.TimeUnit.MINUTES)
+            .addInterceptor(OfficialFlexRetryInterceptor())
+            .build()
+    }
+
+    private fun implementation(providerSetting: ProviderSetting.OpenAI, flex: Boolean): OpenAIImpl =
+        if (providerSetting.useResponseApi) {
+            if (flex) ResponseAPI(flexClient, keyRoulette) else responseAPI
+        } else {
+            if (flex) ChatCompletionsAPI(flexClient, keyRoulette) else chatCompletionsAPI
+        }
+
     override suspend fun streamText(
         providerSetting: ProviderSetting.OpenAI,
         messages: List<UIMessage>,
         params: TextGenerationParams
-    ): Flow<StreamChunk> = if (providerSetting.useResponseApi) {
-        responseAPI.streamText(
-            providerSetting = providerSetting,
-            messages = messages,
-            params = params
-        )
-    } else {
-        chatCompletionsAPI.streamText(
-            providerSetting = providerSetting,
-            messages = messages,
-            params = params
-        )
+    ): Flow<StreamChunk> {
+        val effective = params.forOfficialProcessing(providerSetting)
+        val flex = providerSetting.isOfficialOpenAI() && effective.isFlexRequest()
+        val impl = implementation(providerSetting, flex)
+        return flow {
+            try {
+                impl.streamText(providerSetting, messages, effective).collect { emit(it) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (e is OfficialTextPrivacyException) throw e
+                if (flex) throw DiscountedProcessingException(flexFailureMessage(e), e)
+                throw e
+            }
+        }
     }
 
     override suspend fun generateText(
         providerSetting: ProviderSetting.OpenAI,
         messages: List<UIMessage>,
         params: TextGenerationParams
-    ): TextGenerationResult = if (providerSetting.useResponseApi) {
-        responseAPI.generateText(
-            providerSetting = providerSetting,
-            messages = messages,
-            params = params
-        )
-    } else {
-        chatCompletionsAPI.generateText(
-            providerSetting = providerSetting,
-            messages = messages,
-            params = params
-        )
+    ): TextGenerationResult {
+        val effective = params.forOfficialProcessing(providerSetting)
+        val flex = providerSetting.isOfficialOpenAI() && effective.isFlexRequest()
+        try {
+            return implementation(providerSetting, flex).generateText(providerSetting, messages, effective)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            if (e is OfficialTextPrivacyException) throw e
+            if (flex) throw DiscountedProcessingException(flexFailureMessage(e), e)
+            throw e
+        }
     }
 
     override suspend fun generateEmbedding(
@@ -158,7 +193,7 @@ class OpenAIProvider(
             .post(requestBody.toRequestBody("application/json".toMediaType()))
             .build()
 
-        val response = client.newCall(request).await()
+        val response = (if (params.singleDispatch) memoryTransport else client).newCall(request).await()
         if (!response.isSuccessful) {
             error("Failed to generate embedding: ${response.code} ${response.body?.string()}")
         }

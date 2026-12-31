@@ -27,22 +27,23 @@ private val lake =
     )
 
 internal class VolumeStock(id: String, series: String?) {
-    private val index = (((series ?: id).hashCode() - 1) and Int.MAX_VALUE) % mist.size
+    private val bindingId = series?.takeIf { it.isNotBlank() } ?: id
+    private val index = ((bindingId.hashCode() - 1) and Int.MAX_VALUE) % mist.size
     val paper = mist[index]
     val dye = lake[index]
-    val phase = (id.hashCode() * 0x45d9f3b).ushr(8) % 263 * .024f
-    val scene = ((id.hashCode() - 1) and Int.MAX_VALUE) % 8
+    val phase = (bindingId.hashCode() * 0x45d9f3b).ushr(8) % 263 * .024f
+    val scene = ((bindingId.hashCode() - 1) and Int.MAX_VALUE) % 8
 
     val night = scene == 2 || scene == 5 || scene == 7
     val binding =
         when (scene) {
-            0 -> Color(0xff2f5074)
+            0 -> Color(0xff465b6a)
             1 -> Color(0xffe3d4c0)
-            2 -> Color(0xff4c2b38)
-            3 -> Color(0xff286362)
+            2 -> Color(0xff53434b)
+            3 -> Color(0xff47615a)
             4 -> Color(0xffd2d3c2)
-            5 -> Color(0xff1e3b51)
-            6 -> Color(0xff975431)
+            5 -> Color(0xff34434e)
+            6 -> Color(0xff896b54)
             else -> Color(0xff242633)
         }
     val foil =

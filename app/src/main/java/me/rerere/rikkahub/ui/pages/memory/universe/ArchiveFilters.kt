@@ -19,6 +19,7 @@ enum class ArchiveFilter {
     HISTORY,
     REVIEW_GALAXIES,
     ARCHIVED_GALAXIES,
+    IMPORTANT,
 }
 
 data class ArchiveControls(
@@ -183,6 +184,7 @@ internal fun buildArchiveUiState(
             ArchiveFilter.DRIFTING ->
                 snapshot.activeMembershipsByAtom[atom.id].isNullOrEmpty()
             ArchiveFilter.DORMANT -> atom.state == MemoryAtomState.DORMANT
+            ArchiveFilter.IMPORTANT -> (atom.importance ?: 0.0) >= .7
             ArchiveFilter.RECENT -> recentActivity(atom) >= recentFloor
             ArchiveFilter.HAS_PROPOSAL -> hasProposal(atom.id)
             ArchiveFilter.HISTORY -> recentActivity(atom) < recentFloor

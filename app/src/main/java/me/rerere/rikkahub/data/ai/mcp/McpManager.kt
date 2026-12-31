@@ -1,10 +1,13 @@
 package me.rerere.rikkahub.data.ai.mcp
 
+import me.rerere.rikkahub.data.sync.withMigrationGuard
 import me.rerere.ai.core.ToolUnavailableException
 import me.rerere.ai.core.isPrivateVaultTool
 import android.content.Context
 import androidx.core.net.toUri
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpResponseValidator
+import me.rerere.rikkahub.service.AppDiagnosticCenter
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.sse.SSE
@@ -51,9 +54,10 @@ class McpManager(
     private val filesManager: FilesManager,
     private val githubAccountManager: GitHubAccountManager,
     daddyHomeRepository: DaddyHomeRepository,
+    private val diagnosticCenter: AppDiagnosticCenter,
 ) {
     private val githubCallGuard = GitHubMcpCallGuard(githubAccountManager, daddyHomeRepository)
-    private val okHttpClient = OkHttpClient.Builder()
+    private val okHttpClient = OkHttpClient.Builder().withMigrationGuard()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.MINUTES)
         .writeTimeout(120, TimeUnit.SECONDS)
@@ -71,6 +75,7 @@ class McpManager(
                 isLenient = true
             })
         }
+        HttpResponseValidator { validateResponse { McpSetupTrace.observe(it) } }
         install(SSE)
     }
 
@@ -207,11 +212,45 @@ class McpManager(
         }
     }
 
+    internal fun fixedReadCandidates(assistant: Assistant): List<Pair<McpServerConfig, McpTool>> {
+        val all = getAllAvailableTools(assistant)
+        return settingsStore.settingsFlow.value.mcpServers.flatMap { cfg ->
+            all.filter { it.first == cfg.id }.mapNotNull { (_, _, tool) ->
+                (cfg to tool).takeIf { fixedMcpReadEligible(cfg, tool) &&
+                    cfg.commonOptions.tools.count { stored -> stored.name == tool.name } == 1 }
+            }
+        }
+    }
+
+    internal suspend fun callFixedRead(grant: FixedMcpReadGrant, occurrenceId: String, occurrence: Long,
+        authorized: suspend () -> Boolean): FixedMcpReadReceipt? {
+        val result = sessionRegistry.callFixedRead(grant, authorized) ?: return null
+        if (!authorized()) return null
+        val text = result.content.filterIsInstance<TextContent>().map { it.text }.let { blocks ->
+            if (blocks.any(String::isNotBlank)) blocks else result.structuredContent?.let { listOf(it.toString()) } ?: blocks
+        }
+        return fixedMcpResult(occurrenceId, occurrence, System.currentTimeMillis(),
+            result.isError == true, text, result.content.any { it !is TextContent })
+    }
+
     suspend fun addClient(config: McpServerConfig) = sessionRegistry.addClient(config)
 
     suspend fun removeClient(config: McpServerConfig) = sessionRegistry.removeClient(config)
 
-    suspend fun syncAll() = sessionRegistry.syncAll()
+    // Only explicit pull-to-refresh surfaces global cards. Background failures stay in the
+    // corresponding MCP row and safe logs instead of interrupting unrelated conversations.
+    suspend fun syncAll() {
+        sessionRegistry.syncAll()
+        statusStore.lastDiagnostics.value.forEach { (id, receipt) ->
+            val current = statusStore.status.value[id]
+            if (current is McpStatus.Error || current == McpStatus.NeedsAuthorization) {
+                diagnosticCenter.report(SafeMcpDiagnosticException(receipt), title = "MCP · ${receipt.summary}")
+            }
+        }
+    }
+
+    internal fun diagnostic(config: McpServerConfig): Flow<String?> =
+        statusStore.lastDiagnostics.map { it[config.id]?.safeText() }.distinctUntilChanged()
 
     fun startAuthorization(config: McpServerConfig, context: Context) {
         oauthCoordinator.startAuthorization(config, context)

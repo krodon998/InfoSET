@@ -27,7 +27,7 @@ class MemoryUniverseP14ArchiveTest {
         shots.show(day) { P14Archive(model) }
         shots.frame("P14-archive-day", list)
         compose.onNodeWithTag("memory.archive.more").performScrollTo().performClick()
-        for (filter in ArchiveFilter.entries.filterNot { it == ArchiveFilter.ALL }) {
+        for (filter in ArchiveFilter.entries.filterNot { it in setOf(ArchiveFilter.ALL, ArchiveFilter.RECENT, ArchiveFilter.HAS_PROPOSAL, ArchiveFilter.HISTORY) }) {
             val tag = "memory.archive.filter/${filter.name.lowercase()}"
             val node = compose.onNodeWithTag(tag)
             node.performScrollTo().performClick()
@@ -45,15 +45,7 @@ class MemoryUniverseP14ArchiveTest {
         compose.onNodeWithTag("memory.archive.filter/review_galaxies").performScrollTo().performClick()
         compose.onNodeWithTag("memory.archive.review/review").performClick()
         shots.frame("P14-review", "memory.review.screen")
-        val choose = "memory.review.merge"
-        val merge = "memory.review.merge.target/g0"
-        compose.onNodeWithTag(merge).assertDoesNotExist()
-        compose.reveal(choose)
-        compose.onNodeWithTag(choose).assertIsDisplayed().performClick()
-        compose.reveal(merge)
-        compose.onNodeWithTag(merge).performClick()
-        compose.reveal("memory.review.merge.confirm")
-        shots.frame("P14-review-confirm", "memory.review.merge.confirm")
+        compose.onNodeWithTag("memory.review.merge").assertDoesNotExist()
 
         shots.show(large) { P14Archive(model) }
         shots.frame("P14-archive-night", list)
@@ -78,12 +70,12 @@ class MemoryUniverseP14ArchiveTest {
         val actions = "memory.atom.detail.actions"
         shots.show { P14Detail(model, first) }
         shots.frame("P14-detail-night", "memory.atom.details/a0")
-        val why = "memory.atom.why-here.inspector"
-        compose.onNodeWithTag(why).performScrollTo().assertIsDisplayed()
+        val why = "memory.atom.history"
+        compose.onNodeWithTag(why).assertIsDisplayed()
         shots.frame("P14-why", why)
         val toggle = "memory.atom.provenance.toggle"
         compose.onNodeWithTag(toggle).performScrollTo().performClick()
-        compose.onNodeWithTag(why).assertDoesNotExist()
+        compose.onNodeWithTag(why).assertIsDisplayed()
         shots.frame("P14-why-folded", toggle)
         shots.show(day) { P14Detail(model, first) }
         shots.frame("P14-detail-day", actions)

@@ -1,8 +1,10 @@
 package me.rerere.rikkahub.ui.pages.search
 
 import android.app.DatePickerDialog
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,20 +13,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -32,7 +33,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,19 +42,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import kotlinx.datetime.LocalDate
 import me.rerere.hugeicons.HugeIcons
-import me.rerere.hugeicons.stroke.Refresh01
 import me.rerere.hugeicons.stroke.Sorting01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
@@ -62,85 +61,118 @@ import me.rerere.rikkahub.data.search.ArchiveBrowseResult
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
+import me.rerere.rikkahub.ui.pages.chat.HitAction
+import me.rerere.rikkahub.ui.pages.chat.MessageHit
+import me.rerere.rikkahub.ui.pages.chat.rememberMessageHitAction
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
-import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.NightPalette
 import me.rerere.rikkahub.ui.pages.software.visual.SearchCapsule
+import me.rerere.rikkahub.ui.pages.software.visual.SearchHeader
+import me.rerere.rikkahub.ui.pages.software.visual.SearchTopBar
+import me.rerere.rikkahub.ui.pages.software.visual.RoundSearch
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
 import org.koin.androidx.compose.koinViewModel
+import org.koin.core.parameter.parametersOf
+
+internal class SearchSelection {
+    // Menu presses must not also open the row underneath the popup.
+    var menuOwner by mutableStateOf<Any?>(null)
+
+    var hits by mutableStateOf(emptySet<MessageHit>())
+        private set
+
+    fun toggle(hit: MessageHit) {
+        hits = if (hit in hits) hits - hit else hits + hit
+    }
+
+    fun clear() { hits = emptySet() }
+}
 
 @Composable
-fun SearchPage(vm: SearchVM = koinViewModel()) {
+fun SearchPage(
+    initialQuery: String? = null,
+    vm: SearchVM = koinViewModel(parameters = { parametersOf(MessageSearchSeed(initialQuery)) }),
+) {
     val navController = LocalNavController.current
     val context = LocalContext.current
     val software = LocalSoftwareSurface.current
     val palette = if (software && LocalDarkMode.current) NightPalette else Infoset.palette
-    var showRebuildDialog by remember { mutableStateOf(false) }
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    var searching by rememberSaveable { mutableStateOf(!initialQuery.isNullOrBlank()) }
 
-    if (showRebuildDialog) {
-        SoftwareAlertDialog(
-            onDismissRequest = { showRebuildDialog = false },
-            title = { Text(stringResource(R.string.search_page_rebuild_index)) },
-            text = { Text(stringResource(R.string.search_page_rebuild_index_desc)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showRebuildDialog = false
-                        vm.rebuildIndex()
-                    }
-                ) {
-                    Text(stringResource(R.string.confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showRebuildDialog = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            }
-        )
+    val selection = remember(
+        vm.searchMode, vm.searchQuery, vm.searchScope, vm.selectedDate, LocalSettings.current.assistantId,
+        vm.results, vm.archiveResults,
+    ) { SearchSelection() }
+    val perform = rememberMessageHitAction()
+    val selecting = selection.hits.isNotEmpty()
+    BackHandler(enabled = selecting || searching) {
+        if (selecting) selection.clear() else searching = false
+    }
+
+    fun applySelection(action: HitAction) {
+        val order = if (vm.searchMode == ArchiveSearchMode.TEXT) {
+            vm.results.map { MessageHit(it.conversationId, it.nodeId, it.messageId) }
+        } else {
+            vm.archiveResults.map { MessageHit(it.conversationId, it.nodeId, it.messageId) }
+        }
+        val requested = selection.hits
+        perform(order.filter { it in requested }.distinct(), action) {
+            if (selection.hits == requested) selection.clear()
+        }
     }
 
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
-                navigationIcon = { BackButton() },
-                title = { Text(stringResource(R.string.search_page_title)) },
-                actions = {
-                    if (vm.searchMode == ArchiveSearchMode.TEXT) {
-                        SortMenuButton(
-                            current = vm.sortOrder,
-                            onSortChange = { vm.onSortChange(it) },
+            SearchHeader(searching && !selecting && vm.searchMode == ArchiveSearchMode.TEXT) { open ->
+                if (open) {
+                    SearchTopBar {
+                        SearchCapsule(
+                            vm.searchQuery, vm::onQueryChange,
+                            stringResource(R.string.search_page_placeholder),
+                            { searching = false },
+                            active = searching && !selecting,
+                            clearLabel = stringResource(R.string.skills_page_clear_search),
+                            closeLabel = "收起搜索",
+                            showClose = false,
+                            collapseOnEmpty = true,
+                            submit = vm::search,
                         )
-                        IconButton(
-                            onClick = { showRebuildDialog = true },
-                            enabled = !vm.isRebuilding,
-                        ) {
-                            Icon(
-                                HugeIcons.Refresh01,
-                                contentDescription = stringResource(R.string.search_page_rebuild_button)
-                            )
-                        }
                     }
-                },
-                scrollBehavior = scrollBehavior,
-                colors = if (software) {
-                    TopAppBarDefaults.topAppBarColors(
-                        containerColor = palette.base,
-                        scrolledContainerColor = palette.base,
-                        titleContentColor = palette.ink,
-                        navigationIconContentColor = palette.ink,
-                        actionIconContentColor = palette.ink,
-                    )
                 } else {
-                    CustomColors.topBarColors
-                },
-            )
+                    TopAppBar(
+                        navigationIcon = {
+                            if (selecting) TextButton(onClick = selection::clear) { Text("取消") } else BackButton()
+                        },
+                        title = {
+                            Text(if (selecting) "已选 " + selection.hits.size + " 条" else stringResource(R.string.search_page_title))
+                        },
+                        actions = {
+                            if (selecting) {
+                                TextButton(onClick = { applySelection(HitAction.Copy) }) { Text("复制") }
+                                TextButton(onClick = { applySelection(HitAction.Favorite) }) { Text("收藏") }
+                            } else {
+                                SoftwareVisualHost {
+                                    RoundSearch(stringResource(R.string.search_page_title)) {
+                                        vm.onModeChange(ArchiveSearchMode.TEXT)
+                                        searching = true
+                                    }
+                                }
+                            }
+                        },
+                        colors = if (software) TopAppBarDefaults.topAppBarColors(
+                            containerColor = palette.base,
+                            scrolledContainerColor = palette.base,
+                            titleContentColor = palette.ink,
+                            navigationIconContentColor = palette.ink,
+                            actionIconContentColor = palette.ink,
+                        ) else CustomColors.topBarColors,
+                    )
+                }
+            }
         },
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = if (software) palette.base else CustomColors.topBarColors.containerColor,
     ) { contentPadding ->
         Column(
@@ -148,63 +180,62 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
                 .fillMaxSize()
                 .padding(contentPadding)
         ) {
-            LazyRow(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(if (software) 4.dp else 8.dp),
+            Row(
+                Modifier.fillMaxWidth().padding(end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                items(ArchiveSearchMode.entries) { mode ->
-                    val selected = vm.searchMode == mode
-                    Surface(
-                        onClick = { vm.onModeChange(mode) },
-                        shape = if (software) MaterialTheme.shapes.small else MaterialTheme.shapes.large,
-                        color = if (software) {
-                            if (selected) palette.lineFaint else palette.paper
-                        } else if (selected) {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerLow
-                        },
-                        contentColor = if (software) {
-                            if (selected) palette.ink else palette.ink2
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                        border = BorderStroke(
-                            1.dp,
-                            if (software) {
-                                if (selected) palette.accent else palette.line2
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant
+                LazyRow(
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(start = 12.dp, end = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    items(ArchiveSearchMode.entries) { mode ->
+                        val selected = vm.searchMode == mode
+                        Surface(
+                            onClick = {
+                                vm.onModeChange(mode)
+                                if (mode != ArchiveSearchMode.TEXT) searching = false
                             },
-                        ),
-                    ) {
-                        Text(
-                            stringResource(mode.labelRes()),
-                            modifier = if (software) {
-                                Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            shape = if (software) MaterialTheme.shapes.small else MaterialTheme.shapes.large,
+                            color = if (software) {
+                                if (selected) palette.lineFaint else palette.paper
+                            } else if (selected) {
+                                MaterialTheme.colorScheme.secondaryContainer
                             } else {
-                                Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                                MaterialTheme.colorScheme.surfaceContainerLow
                             },
-                            style = if (software) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodyLarge,
-                        )
+                            contentColor = if (software) {
+                                if (selected) palette.ink else palette.ink2
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (software) {
+                                    if (selected) palette.accent else palette.line2
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                },
+                            ),
+                        ) {
+                            Text(
+                                stringResource(mode.labelRes()),
+                                modifier = if (software) {
+                                    Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                } else {
+                                    Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
                     }
+                }
+                if (vm.searchMode == ArchiveSearchMode.TEXT) {
+                    SortMenuButton(current = vm.sortOrder, onSortChange = vm::onSortChange)
                 }
             }
 
-            if (vm.searchMode == ArchiveSearchMode.TEXT) {
-                SoftwareVisualHost {
-                    SearchCapsule(
-                        vm.searchQuery,
-                        { vm.onQueryChange(it) },
-                        stringResource(R.string.search_page_placeholder),
-                        { navController.popBackStack() },
-                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        active = vm.searchQuery.isBlank(),
-                        submit = { vm.search() },
-                    )
-                }
-            } else if (vm.searchMode == ArchiveSearchMode.DATE) {
+            if (vm.searchMode == ArchiveSearchMode.DATE) {
                 TextButton(
                     onClick = {
                         DatePickerDialog(
@@ -226,9 +257,11 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
             val scopeShape = if (software) MaterialTheme.shapes.small else MaterialTheme.shapes.large
             Row(
                 modifier = Modifier
+                    .widthIn(max = 280.dp)
+                    .align(Alignment.CenterHorizontally)
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
-                    .padding(bottom = 8.dp)
+                    .padding(bottom = 6.dp)
                     .clip(scopeShape)
                     .border(
                         1.dp,
@@ -250,7 +283,7 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
                         },
                     ) {
                         Box(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
@@ -260,6 +293,7 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
                                         MessageSearchScope.ALL_ASSISTANTS -> R.string.search_page_scope_all_assistants
                                     }
                                 ),
+                                style = MaterialTheme.typography.labelMedium,
                                 color = if (software) {
                                     if (selected) palette.ink else palette.ink2
                                 } else {
@@ -272,33 +306,11 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
             }
 
             Box(modifier = Modifier.weight(1f)) {
-                if (vm.isLoading || vm.isRebuilding) {
+                if (vm.isLoading) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
 
                 when {
-                    vm.isRebuilding -> {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            val (current, total) = vm.rebuildProgress
-                            Text(
-                                text = if (total > 0) {
-                                    stringResource(
-                                        R.string.search_page_rebuilding,
-                                        current,
-                                        total
-                                    )
-                                } else {
-                                    stringResource(R.string.search_page_rebuilding_simple)
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
                     vm.searchMode == ArchiveSearchMode.TEXT && vm.searchQuery.isBlank() -> {
                         EmptySearchText(stringResource(R.string.search_page_hint))
                     }
@@ -320,6 +332,8 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
                             items(vm.results, key = { "${it.conversationId}:${it.messageId}" }) { result ->
                                 SearchResultItem(
                                     result = result,
+                                    selection = selection,
+                                    perform = perform,
                                     onClick = {
                                         navController.navigate(Screen.HistoryReader(
                                             result.conversationId,
@@ -346,6 +360,8 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
                             ) { result ->
                                 ArchiveResultItem(
                                     result = result,
+                                    selection = selection,
+                                    perform = perform,
                                     onClick = {
                                         navController.navigate(Screen.HistoryReader(
                                             result.conversationId,
@@ -437,6 +453,8 @@ private fun SortMenuButton(
 @Composable
 private fun SearchResultItem(
     result: MessageSearchResult,
+    selection: SearchSelection,
+    perform: (List<MessageHit>, HitAction, () -> Unit) -> Unit,
     onClick: () -> Unit,
 ) {
     val highlightColor = MaterialTheme.colorScheme.tertiaryContainer
@@ -463,6 +481,9 @@ private fun SearchResultItem(
     }
 
     SearchCard(
+        hit = MessageHit(result.conversationId, result.nodeId, result.messageId),
+        selection = selection,
+        perform = perform,
         title = searchWindowTitle(result.title, result.assistantId),
         preview = snippetText.toString(),
         time = result.displayTime,
@@ -474,9 +495,14 @@ private fun SearchResultItem(
 @Composable
 private fun ArchiveResultItem(
     result: ArchiveBrowseResult,
+    selection: SearchSelection,
+    perform: (List<MessageHit>, HitAction, () -> Unit) -> Unit,
     onClick: () -> Unit,
 ) {
     SearchCard(
+        hit = MessageHit(result.conversationId, result.nodeId, result.messageId),
+        selection = selection,
+        perform = perform,
         title = searchWindowTitle(result.title, result.assistantId),
         preview = result.preview,
         time = result.displayTime,
@@ -493,7 +519,10 @@ private fun searchWindowTitle(title: String, assistantId: String?): String {
 }
 
 @Composable
-private fun SearchCard(
+internal fun SearchCard(
+    hit: MessageHit,
+    selection: SearchSelection,
+    perform: (List<MessageHit>, HitAction, () -> Unit) -> Unit,
     title: String,
     preview: String,
     time: String,
@@ -503,42 +532,80 @@ private fun SearchCard(
     val software = LocalSoftwareSurface.current
     val palette = if (software && LocalDarkMode.current) NightPalette else Infoset.palette
     val cardShape = if (software) RoundedCornerShape(14.dp) else MaterialTheme.shapes.large
-    Surface(
-        onClick = onClick,
-        modifier = Modifier.clip(cardShape),
-        color = if (software) palette.paper else CustomColors.listItemColors.containerColor,
-        shape = cardShape,
-        border = if (software) BorderStroke(1.dp, palette.line2) else null,
-    ) {
-        Column(
-            modifier = Modifier
-                .padding(16.dp)
-                .fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+    val owner = remember(hit) { Any() }
+    val menu = selection.menuOwner === owner
+    if (menu) {
+        DisposableEffect(selection, owner) {
+            onDispose { if (selection.menuOwner === owner) selection.menuOwner = null }
+        }
+    }
+    val selecting = selection.hits.isNotEmpty()
+    val checked = hit in selection.hits
+    Box {
+        Surface(
+            modifier = Modifier.clip(cardShape)
+                .semantics { if (selecting) selected = checked }
+                .combinedClickable(
+                    enabled = selection.menuOwner == null,
+                    onClick = { if (selecting) selection.toggle(hit) else onClick() },
+                    onLongClickLabel = "消息操作",
+                    onLongClick = { if (selecting) selection.toggle(hit) else selection.menuOwner = owner },
+                ),
+            color = if (software) palette.paper else CustomColors.listItemColors.containerColor,
+            shape = cardShape,
+            border = when {
+                checked -> BorderStroke(1.dp, if (software) palette.accent else MaterialTheme.colorScheme.primary)
+                software -> BorderStroke(1.dp, palette.line2)
+                else -> null
+            },
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            version?.let {
-                Text(
-                    text = it,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (selecting) Checkbox(checked, onCheckedChange = null, modifier = Modifier.padding(start = 12.dp))
+                Column(
+                    modifier = Modifier
+                        .padding(16.dp)
+                        .fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    version?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    Text(
+                        text = preview,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 3,
+                    )
+                    Text(
+                        text = time,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
-            Text(
-                text = preview,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 3,
-            )
-            Text(
-                text = time,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { selection.menuOwner = null }) {
+            DropdownMenuItem(text = { Text("复制") }, onClick = {
+                selection.menuOwner = null
+                perform(listOf(hit), HitAction.Copy) {}
+            })
+            DropdownMenuItem(text = { Text("收藏") }, onClick = {
+                selection.menuOwner = null
+                perform(listOf(hit), HitAction.Favorite) {}
+            })
+            DropdownMenuItem(text = { Text("多选") }, onClick = {
+                selection.menuOwner = null
+                selection.toggle(hit)
+            })
         }
     }
 }

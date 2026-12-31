@@ -39,8 +39,42 @@ class ProjectionBuffer(
         private set
     var dustY = FloatArray(dustCapacity)
         private set
+    var dustBand = ByteArray(dustCapacity)
+        private set
     var dustVisible = ByteArray(dustCapacity)
         private set
+
+    // Point evidence must lie in the actual visible aperture. The general
+    // picker visibility flags intentionally include large edge hit radii.
+    private var apertureWidth = Float.POSITIVE_INFINITY
+    private var apertureTop = Float.NEGATIVE_INFINITY
+    private var apertureBottom = Float.POSITIVE_INFINITY
+    private var opticalShiftX = 0f
+    private var opticalShiftY = 0f
+
+    internal fun projectionAperture(width: Float, height: Float, shiftX: Float, shiftY: Float) {
+        apertureWidth = width
+        apertureTop = 0f
+        apertureBottom = height
+        opticalShiftX = shiftX
+        opticalShiftY = shiftY
+    }
+
+    internal fun clipPhenomenaTo(top: Float, bottom: Float) {
+        apertureTop = top.coerceAtLeast(apertureTop)
+        apertureBottom = bottom.coerceAtMost(apertureBottom)
+    }
+
+    private fun pointInAperture(x: Float, y: Float): Boolean =
+        x.isFinite() && y.isFinite() && x + opticalShiftX >= 0f &&
+            x + opticalShiftX <= apertureWidth && y + opticalShiftY >= apertureTop &&
+            y + opticalShiftY <= apertureBottom
+
+    fun phenomenonStarVisible(index: Int): Boolean =
+        starVisible.getOrNull(index) == 1.toByte() && pointInAperture(starX[index], starY[index])
+
+    fun phenomenonGalaxyVisible(index: Int): Boolean =
+        galaxyVisible.getOrNull(index) == 1.toByte() && pointInAperture(galaxyX[index], galaxyY[index])
 
     internal val scratch = ProjectionScratch()
 
@@ -64,8 +98,34 @@ class ProjectionBuffer(
         if (dustX.size != scene.dustWorldX.size) {
             dustX = FloatArray(scene.dustWorldX.size)
             dustY = FloatArray(scene.dustWorldX.size)
+            dustBand = ByteArray(scene.dustWorldX.size)
             dustVisible = ByteArray(scene.dustWorldX.size)
         }
+    }
+}
+
+internal fun ProjectionBuffer.starOpacity(index: Int, selected: Int): Float =
+    if (index == selected) 1f else starDepthOpacity(starDepth[index])
+
+/** The painter's order is back to front. Allocate limited point batches in reverse
+ * so a dense background cannot exhaust the budget before reaching the foreground. */
+internal inline fun ProjectionBuffer.forEachNearestStar(
+    limit: Int,
+    selected: Int,
+    carried: Int,
+    emit: (Int) -> Unit,
+) {
+    var remaining = limit
+    if (selected in starVisible.indices && selected != carried && starVisible[selected].toInt() != 0) {
+        emit(selected)
+        remaining--
+    }
+    for (i in starOrder.lastIndex downTo 0) {
+        if (remaining <= 0) break
+        val index = starOrder[i]
+        if (index == selected || index == carried || starVisible[index].toInt() == 0) continue
+        emit(index)
+        remaining--
     }
 }
 
@@ -75,6 +135,9 @@ internal class ProjectionScratch {
     var depth: Float = 0f
     var depthScale: Float = 1f
 }
+
+// An empty event anchor set cannot be mutated; never recreate it per frame.
+internal val NO_PHENOMENON_STAR_INDICES = IntArray(0)
 
 object UniverseProjection {
     fun project(
@@ -88,8 +151,13 @@ object UniverseProjection {
         targetY: Float,
         targetZ: Float,
         out: ProjectionBuffer,
+        galaxiesOnly: Boolean = false,
+        shiftX: Float = 0f,
+        shiftY: Float = 0f,
+        phenomenaStarIndices: IntArray = NO_PHENOMENON_STAR_INDICES,
     ) {
         out.ensure(scene)
+        out.projectionAperture(width, height, shiftX, shiftY)
         val minDimension = min(width, height)
         val scratch = out.scratch
 
@@ -120,10 +188,22 @@ object UniverseProjection {
                         0.72f
                     ).coerceAtLeast(34f)
             out.galaxyVisible[index] =
-                visible(scratch.x, scratch.y, out.galaxyHitRadius[index], width, height)
+                visible(scratch.x + shiftX, scratch.y + shiftY, out.galaxyHitRadius[index], width, height)
         }
 
-        for (index in 0 until scene.starWorldX.size) {
+        // The stationary catalogue has its own optical samples. Avoid projecting and
+        // sorting every archived atom while the camera or the lighting is in motion.
+        // Only transient event evidence needs an atom projection in the catalogue.
+        // Clear stale slots even when this frame has no events; never sort the
+        // catalogue's whole archive or add these points to its navigation index.
+        if (galaxiesOnly) out.starVisible.fill(0)
+        if (galaxiesOnly && phenomenaStarIndices.isEmpty()) return
+        // Primitive indexing on both paths. asIterable() boxes event indices and
+        // constructs an iterator on every rendered frame, even after warm-up.
+        val starCount = if (galaxiesOnly) phenomenaStarIndices.size else scene.starWorldX.size
+        for (slot in 0 until starCount) {
+            val index = if (galaxiesOnly) phenomenaStarIndices[slot] else slot
+            if (index < 0 || index >= scene.starWorldX.size) continue
             projectPoint(
                 x = scene.starWorldX[index] - targetX,
                 y = scene.starWorldY[index] - targetY,
@@ -146,9 +226,13 @@ object UniverseProjection {
             out.starY[index] = scratch.y
             out.starDepth[index] = scratch.depth
             out.starRadius[index] = radius
-            out.starVisible[index] = visible(scratch.x, scratch.y, radius * 5f, width, height)
+            out.starVisible[index] = if (scene.mode == UniverseSceneMode.OVERVIEW &&
+                (scene.starFlags[index] and SceneStarFlags.REVIEW_ONLY != 0 ||
+                    !galaxiesOnly && scene.starFlags[index] and SceneStarFlags.DRIFTING != 0)
+            ) 0 else visible(scratch.x + shiftX, scratch.y + shiftY, radius * 5f, width, height)
             out.starOrder[index] = index
         }
+        if (galaxiesOnly) return
         sortByDepth(out.starOrder, out.starDepth)
 
         for (index in 0 until scene.dustWorldX.size) {
@@ -166,7 +250,8 @@ object UniverseProjection {
             )
             out.dustX[index] = scratch.x
             out.dustY[index] = scratch.y
-            out.dustVisible[index] = visible(scratch.x, scratch.y, 4f, width, height)
+            out.dustBand[index] = dustDepthBand(scratch.depth).toByte()
+            out.dustVisible[index] = visible(scratch.x + shiftX, scratch.y + shiftY, 4f, width, height)
         }
     }
 

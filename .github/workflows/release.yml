@@ -1,6 +1,23 @@
 name: Release InfoSET
 
 on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      upgrade_from:
+        required: true
+        type: string
+    secrets:
+      INFOSET_KEYSTORE_BASE64:
+        required: true
+      INFOSET_KEY_ALIAS:
+        required: true
+      INFOSET_KEY_PASSWORD:
+        required: true
+      INFOSET_STORE_PASSWORD:
+        required: true
   workflow_dispatch:
     inputs:
       tag:
@@ -25,6 +42,11 @@ concurrency:
 
 jobs:
   build-release-inputs:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
+       github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
+       inputs.tag == 'v0.1.0-preview.1203-rc.1' && inputs.upgrade_from == 'v0.1.0-preview.1202-rc.1')
     name: Build and preserve signed release inputs
     runs-on: ubuntu-latest
     timeout-minutes: 50
@@ -114,7 +136,11 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew assembleGithubRelease
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            bash scripts/verify-tool-recovery.sh assembleGithubRelease
+          else
+            ./gradlew assembleGithubRelease
+          fi
 
       - name: Verify APK signatures
         run: |

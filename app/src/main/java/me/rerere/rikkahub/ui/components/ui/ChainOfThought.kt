@@ -81,12 +81,13 @@ fun <T> ChainOfThought(
 ) {
     var expanded by remember { mutableStateOf(false) }
     val canCollapse = steps.size > collapsedVisibleCount
+    val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val env = Infoset.env
     val still = env.reducedMotion || env.lowGpu || env.thermalSevere
     val shouldFillCollapseControlWidth = expanded || !collapsedAdaptiveWidth
 
     Card(
-        modifier = modifier,
+        modifier = if (canCollapse && !expanded) modifier.setPressFeedback(press) else modifier,
         colors = cardColors,
         shape = RoundedCornerShape(20.dp),
     ) {
@@ -115,7 +116,10 @@ fun <T> ChainOfThought(
                             }
                         )
                         .clip(MaterialTheme.shapes.small)
-                        .clickable { expanded = !expanded }
+                        .clickable(
+                            interactionSource = press,
+                            indication = null,
+                        ) { expanded = !expanded }
                         .semantics { stateDescription = if(expanded) "已展开" else "已收起" }
                         .heightIn(min=44.dp)
                         .padding(vertical = 4.dp),

@@ -1,5 +1,10 @@
 package me.rerere.rikkahub.ui.pages.home
 
+import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
+import me.rerere.hugeicons.stroke.Notification01
+import me.rerere.hugeicons.stroke.Database02
+import me.rerere.hugeicons.stroke.Settings02
+import me.rerere.hugeicons.stroke.Book01
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,9 +38,15 @@ import org.koin.androidx.compose.koinViewModel
  * repositories; this page stores presentation preferences only.
  */
 @Composable
-fun HabitatSettingsPage(vm: SettingVM = koinViewModel()) {
+fun HabitatSettingsPage(folder: String? = null, vm: SettingVM = koinViewModel()) {
     val nav = LocalNavController.current
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val folders = listOf(
+        Triple("notification", "通知", HugeIcons.Notification01),
+        Triple("data", "数据管理", HugeIcons.Database02),
+        Triple("room", "房间显示偏好", HugeIcons.Settings02),
+        Triple("journal", "活动记录", HugeIcons.Book01),
+    )
     val habitat = settings.habitatSetting
     val notification = settings.infoOsSettings.notifications["habitat"] ?: InfoOsNotificationPreference()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -54,7 +65,7 @@ fun HabitatSettingsPage(vm: SettingVM = koinViewModel()) {
     Scaffold(
         topBar = {
             LargeFlexibleTopAppBar(
-                title = { Text("栖所设置") },
+                title = { Text(folders.firstOrNull { it.first == folder }?.second ?: "栖所设置") },
                 navigationIcon = { BackButton() },
                 scrollBehavior = scrollBehavior,
                 colors = CustomColors.topBarColors,
@@ -68,13 +79,22 @@ fun HabitatSettingsPage(vm: SettingVM = koinViewModel()) {
             contentPadding = contentPadding + PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            item("notification") {
-                CardGroup(title = { Text("通知") }) {
+            if (folder == null) item("folders") {
+                CardGroup {
+                    folders.forEach { (id, title, icon) ->
+                        item(onClick = { nav.navigate(Screen.HabitatSettingsFolder(id)) },
+                            leadingContent = { CardGroupIcon(icon) },
+                            headlineContent = { Text(title) },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) })
+                    }
+                }
+            }
+            if (folder == "notification") item("notification") {
+                CardGroup {
                     switchItem(
                         checked = notification.enabled,
                         onCheckedChange = { enabled -> updateNotification { it.copy(enabled = enabled) } },
                         headlineContent = { Text("允许栖所内部提醒") },
-                        supportingContent = { Text("只控制 InfoSET 内部提醒与角标，不修改 Android 系统 Channel。") },
                     )
                     switchItem(
                         checked = notification.categoryEnabled("activity"),
@@ -101,28 +121,27 @@ fun HabitatSettingsPage(vm: SettingVM = koinViewModel()) {
                 }
             }
 
-            item("data") {
-                CardGroup(title = { Text("数据管理") }) {
+            if (folder == "data") item("data") {
+                CardGroup {
                     item(
                         onClick = { nav.navigate(Screen.Backup) },
                         headlineContent = { Text("导出 / 恢复栖所") },
                         supportingContent = {
-                            Text("使用现有选择性备份恢复 RoomLayout / Object / Placement / Link；Activity 与维修记录仍使用各自正本。")
+                            Text("可选房间布局、物件、摆放与关联。")
                         },
                         trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                     )
                 }
             }
 
-            item("room") {
-                CardGroup(title = { Text("房间显示偏好") }) {
+            if (folder == "room") item("room") {
+                CardGroup {
                     switchItem(
                         checked = habitat.compactObjectLabels,
                         onCheckedChange = { value ->
                             vm.updateSettings { it.copy(habitatSetting = it.habitatSetting.copy(compactObjectLabels = value)) }
                         },
                         headlineContent = { Text("紧凑物件标签") },
-                        supportingContent = { Text("只改变房间呈现，不修改物件或摆放正本。") },
                     )
                     switchItem(
                         checked = habitat.showObjectSourceStatus,
@@ -135,8 +154,8 @@ fun HabitatSettingsPage(vm: SettingVM = koinViewModel()) {
                 }
             }
 
-            item("journal") {
-                CardGroup(title = { Text("Activity Journal 显示偏好") }) {
+            if (folder == "journal") item("journal") {
+                CardGroup {
                     switchItem(
                         checked = habitat.journalShowSummaries,
                         onCheckedChange = { value ->
@@ -154,8 +173,7 @@ fun HabitatSettingsPage(vm: SettingVM = koinViewModel()) {
                     )
                     item(
                         onClick = { nav.navigate(Screen.ActivityJournal) },
-                        headlineContent = { Text("打开 Activity Journal") },
-                        supportingContent = { Text("查看同一份真实活动记录与 Task Cost 关联。") },
+                        headlineContent = { Text("打开活动记录") },
                         trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                     )
                 }

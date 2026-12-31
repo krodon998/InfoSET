@@ -1,6 +1,10 @@
 package me.rerere.rikkahub.ui.pages.memory
 
 import androidx.compose.foundation.layout.Arrangement
+import me.rerere.rikkahub.data.model.recallVotes
+import me.rerere.rikkahub.data.ai.recallAuthority
+import me.rerere.rikkahub.data.ai.authorityWeight
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -76,11 +80,11 @@ fun MemoryRecallInspectorPage(memoryId: String) {
                 enabled = query.isNotBlank() && !running,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(stringResource(if (running) R.string.memory_recall_running else R.string.memory_recall_run))
+                Text(stringResource(if (running) R.string.memory_recall_running else R.string.memory_recall_simulate_atoms))
             }
 
             inspection?.let { selected ->
-                RecallInspectionResult(selected = selected, onFeedback = vm::feedback)
+                RecallInspectionResult(selected = selected, onFeedback = vm::feedback, onMark = vm::markOffTopic)
             }
             RecallRecentTraces(recent = recent, onInspect = vm::inspect)
         }
@@ -91,8 +95,9 @@ fun MemoryRecallInspectorPage(memoryId: String) {
 internal fun RecallInspectionResult(
     selected: RecallInspection,
     onFeedback: (MemoryRecallFeedback) -> Unit,
+    onMark: (String, String) -> Unit = { _, _ -> },
 ) {
-    CardGroup(title = { Text(stringResource(R.string.memory_recall_injected)) }) {
+    CardGroup(title = { Text(stringResource(R.string.memory_recall_selection)) }) {
         item(
             overlineContent = {
                 Text(
@@ -103,21 +108,24 @@ internal fun RecallInspectionResult(
             headlineContent = {
                 Text(
                     selected.injectedContent.ifBlank {
-                        stringResource(R.string.memory_recall_nothing_injected)
+                        stringResource(R.string.memory_recall_selection_empty)
                     }
                 )
             },
-            supportingContent = if (selected.mode == MemoryAccessMode.SIMULATION) {
-                { Text(stringResource(R.string.memory_recall_simulation_notice)) }
-            } else {
-                null
+            supportingContent = {
+                val notice = if (selected.mode == MemoryAccessMode.SIMULATION) {
+                    R.string.memory_recall_simulation_notice
+                } else {
+                    R.string.memory_recall_selection_notice
+                }
+                Text(stringResource(notice))
             },
         )
         if (selected.canFeedback) {
             item(
                 headlineContent = { Text(stringResource(R.string.memory_recall_feedback)) },
                 supportingContent = {
-                    Text(selected.feedback ?: stringResource(R.string.memory_recall_no_feedback))
+                    Text(selected.feedback.label() ?: stringResource(R.string.memory_recall_no_feedback))
                 },
                 trailingContent = {
                     Column {
@@ -132,7 +140,10 @@ internal fun RecallInspectionResult(
             )
         }
     }
-    selected.candidates.forEach { candidate -> CandidateCard(candidate) }
+    val votes = selected.feedback.recallVotes(selected.candidates.map { it.atomId })
+    selected.candidates.forEach { candidate ->
+        CandidateCard(candidate, votes[candidate.atomId], selected.mode, onMark)
+    }
 }
 
 @Composable
@@ -141,7 +152,7 @@ internal fun RecallRecentTraces(
     onInspect: (MemoryRecallTraceEntity) -> Unit,
 ) {
     if (recent.isEmpty()) return
-    CardGroup(title = { Text(stringResource(R.string.memory_recall_recent)) }) {
+    CardGroup(title = { Text(stringResource(R.string.memory_recall_recent_selections)) }) {
         recent.forEach { trace ->
             item(
                 onClick = { onInspect(trace) },
@@ -157,7 +168,7 @@ internal fun RecallRecentTraces(
                         if (trace.destination == "RECALL_INSPECTOR") {
                             Text(stringResource(R.string.memory_recall_legacy_inspector_notice))
                         }
-                        Text(trace.feedback ?: stringResource(R.string.memory_recall_no_feedback))
+                        Text(trace.feedback.label() ?: stringResource(R.string.memory_recall_no_feedback))
                     }
                 },
             )
@@ -166,13 +177,21 @@ internal fun RecallRecentTraces(
 }
 
 @Composable
-private fun CandidateCard(candidate: RecallInspectionCandidate) {
-    CardGroup(title = { Text("#" + candidate.rank + " · " + candidate.totalScore.score()) }) {
+private fun CandidateCard(
+    candidate: RecallInspectionCandidate, vote: String?, mode: MemoryAccessMode, onMark: (String, String) -> Unit,
+) {
+    val reason = when {
+        !candidate.injected -> candidate.filteredReason ?: "已过滤"
+        candidate.lexicalScore <= 0 -> "显式查找或关联"
+        mode == MemoryAccessMode.PASSIVE_SURFACE -> "当前意图匹配 " + candidate.lexicalScore.score()
+        else -> "查询匹配 " + candidate.lexicalScore.score()
+    }
+    CardGroup(title = { Text("#" + candidate.rank + " · 评分 " + candidate.totalScore.score()) }) {
         item(
             overlineContent = {
                 Text(
                     if (candidate.injected) {
-                        stringResource(R.string.memory_recall_selected)
+                        stringResource(R.string.memory_recall_shortlisted)
                     } else {
                         candidate.filteredReason ?: stringResource(R.string.memory_recall_filtered)
                     }
@@ -182,18 +201,35 @@ private fun CandidateCard(candidate: RecallInspectionCandidate) {
             supportingContent = {
                 Text(
                     listOfNotNull(
-                        candidate.sourceSummary,
-                        "lexical " + candidate.lexicalScore.score(),
-                        "activation " + candidate.activationScore.score(),
-                        "importance " + candidate.importanceScore.score(),
-                        "relation " + candidate.relationScore.score(),
+                        "原因 $reason",
+                        "来源 " + (candidate.sourceSummary ?: "未标注"),
+                        "依据 " + recallAuthority(candidate.sourceSummary) +
+                            if (mode == MemoryAccessMode.PASSIVE_SURFACE) " · 来源权重 " + authorityWeight(candidate.sourceSummary).score() else "",
+                        if (candidate.relationScore > 0) "关联 " + candidate.relationScore.score() else null,
                         candidate.stateAtSelection?.name,
                         candidate.tokenCost.toString() + " tokens",
                     ).joinToString(" · ")
                 )
             },
         )
+        if (candidate.injected && mode != MemoryAccessMode.SIMULATION && candidate.atomId.isNotBlank()) {
+            item(headlineContent = {
+                Row {
+                    listOf("无关", "过度召回").forEach { label ->
+                        TextButton(onClick = { onMark(candidate.atomId, label) }) {
+                            Text(if (vote == label) "撤销$label" else label)
+                        }
+                    }
+                }
+            })
+        }
     }
+}
+
+private fun String?.label() = when {
+    this == null || this == "{}" -> null
+    startsWith("{") -> "已逐条反馈"
+    else -> this
 }
 
 private fun Double.score() = String.format(Locale.ROOT, "%.3f", this)
@@ -204,4 +240,16 @@ private fun memoryAccessModeLabel(mode: String): String = when (mode) {
     MemoryAccessMode.ACTIVE_RECALL.name -> stringResource(R.string.memory_access_active_recall)
     MemoryAccessMode.SIMULATION.name -> stringResource(R.string.memory_access_simulation)
     else -> stringResource(R.string.memory_access_legacy_recall)
+}
+
+/** Latest real recall traces; the old simulation playground stays out of the workbench. */
+@Composable
+internal fun RecallHistoryPanel(memoryId: String) {
+    val vm: MemoryRecallInspectorVM = koinViewModel { parametersOf(memoryId) }
+    val recent by vm.recentTraces.collectAsStateWithLifecycle(emptyList())
+    val inspection by vm.inspection.collectAsStateWithLifecycle()
+    val real = recent.filter { it.mode != MemoryAccessMode.SIMULATION.name && it.destination != "RECALL_INSPECTOR" }
+    inspection?.let { selected -> RecallInspectionResult(selected, vm::feedback, vm::markOffTopic) }
+    if (real.isEmpty()) Text("还没有实际召回记录")
+    else RecallRecentTraces(real, vm::inspect)
 }

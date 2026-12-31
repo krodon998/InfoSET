@@ -55,6 +55,12 @@ internal fun githubFilesTool(actor: String, github: GitHubHomeGateway, home: Dad
             )) {
                 put(key, buildJsonObject { put("type", "integer") })
             }
+            put("limit", buildJsonObject {
+                put("type", "integer")
+                put("minimum", 1)
+                put("maximum", 100)
+                put("description", "list, duplicates and compare page size. Default 12. Continue with revision and next as after.")
+            })
             put("changes", buildJsonObject {
                 put("type", "array")
                 put("items", buildJsonObject {
@@ -95,6 +101,7 @@ internal fun githubFilesTool(actor: String, github: GitHubHomeGateway, home: Dad
                 put("branch", branch)
                 rev?.let { put("revision", it) }
                 fun revision() = requireNotNull(rev)
+                val limit = args["limit"]?.jsonPrimitive?.intOrNull?.coerceIn(1, 100) ?: 12
                 fun page() = (args["page"]?.jsonPrimitive?.int ?: 1).also { require(it >= 1) }
                 when (action) {
                     "branches" -> {
@@ -173,10 +180,10 @@ internal fun githubFilesTool(actor: String, github: GitHubHomeGateway, home: Dad
                             it.path > arg("after").orEmpty() &&
                                 (it.path.contains(arg("query").orEmpty(), true) ||
                                     it.previousPath?.contains(arg("query").orEmpty(), true) == true)
-                        }.take(101)
+                        }.take(limit + 1)
                         put("baseRevision", before)
                         put("changes", buildJsonArray {
-                            rows.take(100).forEach { row ->
+                            rows.take(limit).forEach { row ->
                                 add(buildJsonObject {
                                     put("kind", row.kind)
                                     put("path", row.path)
@@ -186,7 +193,7 @@ internal fun githubFilesTool(actor: String, github: GitHubHomeGateway, home: Dad
                                 })
                             }
                         })
-                        if (rows.size > 100) put("next", rows[99].path)
+                        if (rows.size > limit) put("next", rows[limit - 1].path)
                     }
                     "list", "duplicates" -> {
                         val entries = github.listSyncFiles(binding.id, "", revision())
@@ -196,21 +203,24 @@ internal fun githubFilesTool(actor: String, github: GitHubHomeGateway, home: Dad
                         } else {
                             null
                         }
-                        val page = entries.entries.filter { (path, sha) ->
-                            path > arg("after").orEmpty() &&
-                                path.contains(arg("query").orEmpty(), true) &&
-                                (arg("blob") == null || sha == arg("blob")) &&
-                                (duplicates == null || sha in duplicates)
-                        }.sortedBy { it.key }.take(101)
+                        val blob = arg("blob")
+                        val candidates = if (blob == null && duplicates == null) {
+                            entries.keys
+                        } else {
+                            entries.entries.filter { (_, sha) ->
+                                (blob == null || sha == blob) && (duplicates == null || sha in duplicates)
+                            }.map { it.key }
+                        }
+                        val page = githubScanPage(candidates, arg("after").orEmpty(), arg("query").orEmpty(), limit)
                         put("files", buildJsonArray {
-                            page.take(100).forEach { (path, sha) ->
+                            page.paths.forEach { path ->
                                 add(buildJsonObject {
                                     put("path", path)
-                                    put("blob", sha)
+                                    put("blob", entries.getValue(path))
                                 })
                             }
                         })
-                        if (page.size > 100) put("next", page[99].key)
+                        page.next?.let { put("next", it) }
                     }
                     "read" -> {
                         val file = github.readTextFile(binding.id, requireNotNull(arg("path")), revision())

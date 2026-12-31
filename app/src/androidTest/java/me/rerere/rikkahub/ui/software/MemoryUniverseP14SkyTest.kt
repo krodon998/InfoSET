@@ -48,14 +48,14 @@ class MemoryUniverseP14SkyTest {
             val camera = UniverseCamera(initialZoom = .8f)
             val note = "atoms=$count galaxies=${scene.galaxyIds.size} bridges=${scene.bridgeFromGalaxy.size}"
             shots.show(w) { P14Field(model, scene, camera) }
-            shots.frame("P14-sky-$count", "memory.universe.footer", note)
+            shots.frame("P14-sky-$count", "p14.field", note)
             if (count == 1000) {
                 compose.runOnIdle {
                     camera.orbit(110f, -32f, focused = false)
                     camera.zoomBy(1.3f)
                 }
                 compose.mainClock.advanceTimeBy(180L)
-                shots.frame("P14-sky-orbit", "memory.universe.footer", note)
+                shots.frame("P14-sky-orbit", "p14.field", note)
             }
         }
         val model = P14Fixture.snapshot(24, focused = true)

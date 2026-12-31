@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.datastore
 
 import kotlin.uuid.Uuid
+import me.rerere.rikkahub.data.runtime.routingPreference
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelType
 import me.rerere.rikkahub.data.ai.tools.cosine
@@ -12,6 +13,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MemoryStepsTest {
+    @Test fun memoryStagesIgnoreConversationPreferencesEvenInsideAnAuthorizedPool() {
+        val preferred = ModelCandidateRef(Uuid.random(), Uuid.random())
+        for (op in listOf(ModelOperation.MEMORY_EXTRACT, ModelOperation.MEMORY_ORGANIZE)) {
+            assertNull(op.routingPreference(preferred))
+        }
+        assertEquals(preferred, ModelOperation.CHAT.routingPreference(preferred))
+        assertEquals(preferred, ModelOperation.MEMORY_EMBED.routingPreference(preferred))
+    }
+
     @Test fun scopeAndRankingAreIndependent() {
         val p = Uuid.random()
         val a = ModelCandidateRef(p, Uuid.random())

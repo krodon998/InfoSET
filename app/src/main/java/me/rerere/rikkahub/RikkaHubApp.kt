@@ -27,7 +27,6 @@ import kotlinx.coroutines.runBlocking
 import me.rerere.common.android.appTempFolder
 import me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler
 import me.rerere.rikkahub.data.datastore.SettingsStore
-import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.remote.ModelsDevUpdater
 import me.rerere.rikkahub.data.repository.CrossAppOperationRepository
@@ -40,6 +39,7 @@ import me.rerere.rikkahub.data.runtime.RuntimeReconcileTrigger
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.sync.BackupManager
 import me.rerere.rikkahub.data.sync.RestoreFailedException
+import me.rerere.rikkahub.data.sync.ToolOutputStartupRetention
 import me.rerere.rikkahub.di.appModule
 import me.rerere.rikkahub.di.dataSourceModule
 import me.rerere.rikkahub.di.repositoryModule
@@ -86,6 +86,13 @@ class RikkaHubApp : Application() {
             Log.e(TAG, "Backup restore rolled back", e)
             Toast.makeText(this, "备份恢复失败，已保留原数据。请重新导入备份。", Toast.LENGTH_LONG).show()
         }
+        // Withdraw stale globally mounted output access before any tools/workers
+        // can read it. Retain only in private, unmounted migration quarantine.
+        val toolOutputStartup = ToolOutputStartupRetention.initialize(filesDir, noBackupFilesDir)
+        if (toolOutputStartup.withdrawalFailed) {
+            Log.w(TAG, "TOOL_OUTPUT_RETENTION_FAILED: isolated new tool output mount selected")
+            Toast.makeText(this, "旧工具结果未能归档，原件已保留。本次使用独立工具目录，请检查存储。", Toast.LENGTH_LONG).show()
+        }
         startKoin {
             androidLogger()
             androidContext(this@RikkaHubApp)
@@ -102,9 +109,6 @@ class RikkaHubApp : Application() {
 
         // delete temp files
         deleteTempFiles()
-
-        // cleanup stale tool output files
-        cleanupToolOutputs()
 
         // cleanup workspace temp dirs (proot + rootfs /tmp)
         cleanupWorkspaceTempDirs()
@@ -174,6 +178,17 @@ class RikkaHubApp : Application() {
     }
 
     private fun resumeRecoveryScheduler(restored: Boolean) {
+        get<AppScope>().launch(Dispatchers.IO) {
+            try { me.rerere.rikkahub.data.repository.DiscountReviewQueue.recover(applicationContext, restored) }
+            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { Log.w(TAG, "Official review recovery unavailable; not resubmitting") }
+        }
+        get<AppScope>().launch(Dispatchers.IO) {
+            try {
+                me.rerere.rikkahub.data.repository.ScheduledLocalActions.loadAndRecover(applicationContext, restored)
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { Log.w(TAG, "Fixed local actions recovery unavailable; no action dispatched") }
+        }
         ProcessLifecycleOwner.get().lifecycle.addObserver(
             LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_START) {
@@ -293,20 +308,10 @@ class RikkaHubApp : Application() {
         }
     }
 
-    private fun cleanupToolOutputs() {
-        get<AppScope>().launch(Dispatchers.IO) {
-            runCatching {
-                val dir = File(filesDir, FileFolders.TOOL_OUTPUTS)
-                if (dir.exists()) {
-                    dir.deleteRecursively()
-                }
-            }
-        }
-    }
-
     private fun extractBuiltinSkills() {
         get<AppScope>().launch(Dispatchers.IO) {
-            get<SkillManager>().ensureBuiltinSkillsExtracted()
+            get<SettingsStore>().awaitLoaded()
+            get<SkillManager>().pruneOrphanedEnabledSkills()
         }
     }
 

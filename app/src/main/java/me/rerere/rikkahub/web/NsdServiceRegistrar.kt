@@ -47,7 +47,8 @@ class NsdServiceRegistrar(
 
             val address = getLocalIpAddress()
             if (address == null) {
-                Log.e(TAG, "Failed to get local IP address")
+                cleanup()
+                Log.i(TAG, "No Wi-Fi station address for multicast DNS")
                 return@withContext
             }
 

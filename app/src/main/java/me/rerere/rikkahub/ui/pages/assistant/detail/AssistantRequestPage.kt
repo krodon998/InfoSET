@@ -10,6 +10,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
@@ -126,6 +130,19 @@ internal fun AssistantRequestContent(
                         )
                     },
                 )
+            }
+        }
+
+        CardGroup(title = { Text("最大输出额度") }) {
+            formItem {
+                var amount by remember(assistant.maxTokens) { mutableStateOf(assistant.maxTokens?.toString().orEmpty()) }
+                val parsed = amount.toIntOrNull()
+                OutlinedTextField(value = amount, onValueChange = { amount = it.filter(Char::isDigit).take(9) },
+                    label = { Text("Tokens（空白为自动）") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    isError = amount.isNotEmpty() && (parsed == null || parsed !in 1..16_000_000))
+                TextButton(onClick = { onUpdate(assistant.copy(maxTokens = parsed)) },
+                    enabled = amount.isEmpty() || parsed != null && parsed in 1..16_000_000) { Text("保存") }
             }
         }
 

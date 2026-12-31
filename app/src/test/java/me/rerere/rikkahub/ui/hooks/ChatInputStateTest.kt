@@ -2,8 +2,12 @@ package me.rerere.rikkahub.ui.hooks
 
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.ui.text.TextRange
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -12,6 +16,79 @@ import org.junit.Test
 import kotlin.uuid.Uuid
 
 class ChatInputStateTest {
+    @Test fun letterShareWaitsForNewTurnAndPreservesDraft() {
+        val state = ChatInputState()
+        state.setMessageText("draft")
+        state.editingMessage = Uuid.random()
+        state.attachLetter("id", "letter")
+        assertEquals(listOf(UIMessagePart.Text("draft")), state.getContents())
+        state.clearInput()
+        state.attachLetter("id", "letter")
+        state.appendText("after")
+        assertEquals(listOf(UIMessagePart.Text("after")), state.getContents())
+        assertEquals(listOf(UIMessageAnnotation.LetterReference("id")), state.outgoingAnnotations())
+        state.removeLetter("id")
+        assertEquals(listOf(UIMessagePart.Text("after")), state.getContents())
+        state.attachLetter("id", "letter")
+        state.clearInput()
+        assertEquals(true, state.isEmpty())
+    }
+
+    @Test fun referenceOnlyLetterHasCaptionAndNeverExposesDraftBody() {
+        val state = ChatInputState()
+        state.attachLetter("letter-123", "private draft body")
+        assertEquals(false, state.isEmpty())
+        assertEquals(listOf(UIMessagePart.Text("分享信件")), state.getContents())
+        assertEquals(listOf(UIMessageAnnotation.LetterReference("letter-123")), state.outgoingAnnotations())
+    }
+
+    @Test
+    fun rapidSendsCoalesceOnlyTheSameUnsavedDraft() = runBlocking {
+        val state = ChatInputState()
+        val pending = mutableListOf<CompletableDeferred<Boolean>>()
+        fun send() = state.submitInput(this) { CompletableDeferred<Boolean>().also { pending.add(it) } }
+        state.setMessageText("first")
+        send()
+        send()
+        state.setMessageText("second")
+        send()
+        assertEquals(2, pending.size)
+        pending[0].complete(true)
+        yield()
+        assertEquals("second", state.textContent.text.toString())
+        pending[1].complete(false)
+        yield()
+        assertEquals("second", state.textContent.text.toString())
+        send()
+        assertEquals(3, pending.size)
+        pending[2].complete(true)
+        yield()
+        assertEquals("", state.textContent.text.toString())
+    }
+
+    @Test
+    fun anOldSendNeverClearsANewReferenceOrAnotherWindowsInput() = runBlocking {
+        val first = ChatInputState()
+        val second = ChatInputState()
+        first.setMessageText("same")
+        second.setMessageText("same")
+        val saving = CompletableDeferred<Boolean>()
+        first.submitInput(this) { saving }
+        first.attachMoment("later")
+        saving.complete(true)
+        yield()
+        assertEquals(listOf("later"), first.momentIds)
+        assertEquals("same", first.textContent.text.toString())
+        assertEquals("same", second.textContent.text.toString())
+        val interrupted = CompletableDeferred<Boolean>()
+        first.submitInput(this) { interrupted }
+        interrupted.cancel()
+        yield()
+        first.submitInput(this) { CompletableDeferred(true) }
+        assertEquals("", first.textContent.text.toString())
+        assertEquals("same", second.textContent.text.toString())
+    }
+
     private fun editing(parts: List<UIMessagePart>) = ChatInputState().apply {
         editingMessage = Uuid.random()
         setContents(parts)

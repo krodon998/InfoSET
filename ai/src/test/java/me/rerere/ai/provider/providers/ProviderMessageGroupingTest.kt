@@ -10,6 +10,17 @@ import kotlin.time.Clock
 
 class ProviderMessageGroupingTest {
 
+    @Test fun adjacentParallelAndSequentialCallsKeepCausalOrder() {
+        val a = createExecutedTool("a", "fixture").copy(dispatchBatchId = "a")
+        val b = createExecutedTool("b", "fixture").copy(dispatchBatchId = "a")
+        val c = createExecutedTool("c", "fixture").copy(dispatchBatchId = "c")
+        assertEquals(listOf(PartGroup.Tools(listOf(a, b)), PartGroup.Tools(listOf(c))),
+            groupPartsByToolBoundary(listOf(a, b, c)))
+        val legacy = createExecutedTool("legacy", "fixture")
+        assertEquals(listOf(PartGroup.Tools(listOf(legacy)), PartGroup.Tools(listOf(a, b))),
+            groupPartsByToolBoundary(listOf(legacy, a, b)))
+    }
+
     // ==================== groupPartsByToolBoundary Tests ====================
 
     @Test

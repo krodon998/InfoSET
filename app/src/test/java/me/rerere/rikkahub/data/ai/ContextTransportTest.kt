@@ -119,4 +119,56 @@ class ContextTransportTest {
         val reload = consumed.copy(reloadGeneration = 1)
         assertSame(reload, start.forRequest(reload))
     }
+
+    @Test fun liveMoodChangesOnlyRuntimeEvidenceAndNeverTheDeveloperPrefix() {
+        val slot = defaultContextSlots().first { it.id == "core_bond" }
+        val stable = row("relationship", layer = ContextLayerKind.CORE_BOND)
+        val project = row("rule", layer = ContextLayerKind.PROJECT_CONTEXT, source = "project_instructions")
+        fun render(mood: String): ProviderContextProjection {
+            val live = requireNotNull(liveSharedStateItem(slot, mood, "segment"))
+            val compiled = compile(stable, project, live)
+            val projection = ContextProviderAdapter.project(compiled, responses)
+            val snapshot = compiled.toSnapshots(projection.mappings).flatMap { it.items }.single { it.id == live.id }
+            assertEquals("USER", snapshot.mappedRole)
+            assertEquals("input · user", snapshot.providerTarget)
+            assertEquals("NO_CACHE", snapshot.cachePolicy)
+            assertTrue(snapshot.content.isEmpty())
+            return projection
+        }
+        val a = render("reading")
+        val b = render("sleeping")
+        assertEquals(listOf("relationship", "rule", "reading"), a.messages.map { it.toText() })
+        assertEquals(listOf("relationship", "rule", "sleeping"), b.messages.map { it.toText() })
+        assertEquals(listOf(true, true, false), a.messages.map { it.developerInstruction })
+        assertNull(liveSharedStateItem(null, "hidden", "s"))
+        assertNull(liveSharedStateItem(slot.copy(enabled = false), "hidden", "s"))
+        assertNull(liveSharedStateItem(slot.copy(content = "explicit"), "hidden", "s"))
+    }
+
+    @Test fun legacySystemRowsInTheTranscriptCannotBecomeProviderInstructions() {
+        val historical = UIMessage.system("archived system text").copy(developerInstruction = true, isSynthetic = true)
+        val raw = ContextComposer.historyLayers(listOf(historical, UIMessage.user("request")), 2)
+        val compiled = ContextComposer.compile(listOf(raw.recentRaw, raw.currentUserMessage), 4000)
+        val result = ContextProviderAdapter.project(compiled, responses)
+        assertEquals(listOf("archived system text", "request"), result.messages.map { it.toText() })
+        assertTrue(result.messages.all { it.role == MessageRole.USER && !it.developerInstruction })
+        assertTrue(result.mappings.getValue(raw.recentRaw.items.single().id).contains("degraded"))
+        assertEquals(MessageRole.SYSTEM, historical.role)
+    }
+
+    @Test fun inspectorFollowsEachTransportIncludingVertexFallback() {
+        val developer = row("developer")
+        val answer = row("reply", ContextSlotRole.ASSISTANT)
+        val compiled = compile(developer, answer)
+        fun assertTargets(provider: ProviderSetting, system: String, model: String) {
+            val result = ContextProviderAdapter.project(compiled, provider)
+            assertEquals("$system (degraded developer equivalent)", result.mappings["developer"])
+            assertEquals(model, result.mappings["reply"])
+            assertEquals(ContextSlotRole.DEVELOPER, developer.authority())
+        }
+        assertTargets(ProviderSetting.Grok(), "input · system", "input · assistant")
+        assertTargets(ProviderSetting.Google(useInteractionsApi = true), "system_instruction", "input · model_output")
+        assertTargets(ProviderSetting.Google(useInteractionsApi = true, vertexAI = true, useServiceAccount = false),
+            "systemInstruction", "contents · model")
+    }
 }

@@ -18,6 +18,8 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isOff
+import androidx.compose.ui.test.isOn
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onRoot
@@ -86,6 +88,10 @@ class SoftwareVisualSettingsTest {
                 if (turn == 0) compose.onNode(title).performTouchInput { tapCenter() }
                 else compose.onNode(title).performSemanticsAction(SemanticsActions.OnClick)
                 waitFor(if (initiallyCompact == (turn == 0)) separated else compact)
+                if (InstrumentationRegistry.getArguments().getString("captureAtlas") == "true") {
+                    android.os.SystemClock.sleep(1650)
+                    captureJourneyWindow("atlas-rings-$turn.png")
+                }
             }
             click(hasTestTag("software.armillary.searchToggle"))
             waitFor(hasTestTag("software.armillary.search"))
@@ -177,8 +183,64 @@ class SoftwareVisualSettingsTest {
             compose.waitForIdle()
             compose.onNode(matched).assertIsDisplayed()
             activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-            waitFor(hasTestTag("memory.settings.recall"))
-            compose.onNode(hasTestTag("memory.settings.recall")).assertIsDisplayed()
+            val recallFolder = hasTestTag("memory.settings.recall-settings")
+            val peerFolder = hasTestTag("memory.settings.atom-settings")
+            waitFor(recallFolder)
+            compose.onNode(recallFolder).assertIsDisplayed()
+            compose.onNode(peerFolder).assertIsDisplayed()
+            compose.onNode(recallFolder).performClick()
+            waitFor(matched)
+            compose.onNode(matched).assertIsDisplayed()
+            // A visible toolbar Back must follow the same real folder parent,
+            // not jump out to the original global settings search.
+            compose.onNode(hasTestTag("memory.management.back")).performClick()
+            waitFor(recallFolder)
+            compose.onNode(recallFolder).assertIsDisplayed()
+            compose.onNode(peerFolder).assertIsDisplayed()
+        }
+    }
+
+    @Test fun ledgerRecallSearchRevealsIndependentSwitch() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val store = GlobalContext.get().get<SettingsStore>()
+        val before = runBlocking { store.awaitLoaded() }.assistants.associate { it.id to it.recallPolicy }
+        val intent = Intent(context, RouteActivity::class.java).setAction(Intent.ACTION_VIEW)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            ActivityScenario.launch<RouteActivity>(intent).use {
+                openSoftwareSetting("召回星系账本条目", "memory.recall.ledgers")
+                val row = hasTestTag("memory.recall.ledgers")
+                waitFor(row)
+                compose.waitForIdle()
+                val wasOn = compose.onAllNodes(row and isOn()).fetchSemanticsNodes().isNotEmpty()
+                // A normal settings row is deliberately not pointer-toggleable;
+                // its labeled accessibility action is retained, but touch must
+                // land on the real switch control.
+                compose.onNode(row).assertIsDisplayed().assertIsEnabled()
+                    .performTouchInput { tapCenter() }
+                compose.waitForIdle()
+                compose.onNode(row and (if (wasOn) isOn() else isOff())).assertIsDisplayed()
+                val control = hasTestTag("memory.recall.ledgers.control")
+                compose.waitUntil(25_000) {
+                    compose.onAllNodes(control, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNode(control, useUnmergedTree = true).assertIsDisplayed()
+                    .performTouchInput { tapCenter() }
+                waitFor(row and (if (wasOn) isOff() else isOn()))
+                val changed = runBlocking { store.awaitLoaded() }.assistants.single {
+                    it.id in before && it.recallPolicy != before[it.id]
+                }
+                val previous = before.getValue(changed.id).current
+                org.junit.Assert.assertEquals(previous.copy(includeGalaxyLedgers = !wasOn), changed.recallPolicy.current)
+            }
+        } finally {
+            runBlocking {
+                store.update { settings ->
+                    settings.copy(assistants = settings.assistants.map { assistant ->
+                        assistant.copy(recallPolicy = before[assistant.id] ?: assistant.recallPolicy)
+                    })
+                }
+            }
         }
     }
 
@@ -209,11 +271,11 @@ class SoftwareVisualSettingsTest {
                     compose.onNode(matcher).performClick()
                 }
                 openSoftwareSetting(context.getString(R.string.setting_model_routing_title), "models.routing")
-                open(hasText("Chat"))
+                open(hasText("叙说") and hasClickAction())
                 val save = hasText(context.getString(R.string.setting_model_routing_save))
                 waitFor(save)
                 compose.onNode(save).assertIsDisplayed()
-                val list = hasTestTag("routing.candidates")
+                val list = hasScrollToIndexAction() and hasAnyAncestor(hasTestTag("routing.candidates"))
                 compose.onNode(list).performScrollToKey("candidate:${provider.id}:${models.last().id}")
                 open(hasText(models.last().displayName))
                 compose.onNode(save).assertIsDisplayed().performClick()
@@ -226,10 +288,11 @@ class SoftwareVisualSettingsTest {
                             }
                     }
                 }
-                open(hasText("Chat"))
-                waitFor(list)
-                compose.onNode(list).performScrollToKey("candidate:${provider.id}:${models.last().id}")
-                compose.onNode(hasText(models.last().displayName)).assertIsOn()
+                open(hasText("叙说") and hasClickAction())
+                waitFor(hasTestTag("routing.picker"))
+                val chosen = hasTestTag("selected:${provider.id}:${models.last().id}")
+                waitFor(chosen)
+                compose.onNode(chosen).assertIsOn()
                 compose.onNode(save).assertIsDisplayed()
             }
         } finally {
@@ -237,6 +300,7 @@ class SoftwareVisualSettingsTest {
                 store.update {
                     it.copy(
                         providers = initial.providers,
+                        chatModelId = initial.chatModelId,
                         modelRoutingPolicy = initial.modelRoutingPolicy
                     )
                 }
@@ -282,6 +346,83 @@ class SoftwareVisualSettingsTest {
             }
         } finally {
             runBlocking { store.update { before } }
+        }
+    }
+
+    /** Real SDK over loopback → real settings card → sanitized clipboard. No remote accounts. */
+    @Test fun mcpFailureHasRedactedConnectionReceipt() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val store = GlobalContext.get().get<SettingsStore>()
+        val previous = runBlocking { store.awaitLoaded() }.mcpServers
+        java.net.ServerSocket(0, 4, java.net.InetAddress.getByName("127.0.0.1")).use { server ->
+            val stopping = java.util.concurrent.atomic.AtomicBoolean(false)
+            val served = java.util.concurrent.atomic.AtomicInteger(0)
+            val worker = kotlin.concurrent.thread(isDaemon = true, name = "v83-loopback") {
+                while (!stopping.get()) {
+                    val peer = try { server.accept() } catch (_: java.net.SocketException) { break }
+                    peer.use {
+                        it.soTimeout = 4000
+                        runCatching {
+                            val input = it.getInputStream().bufferedReader(Charsets.US_ASCII)
+                            var bodySize = 0
+                            while (true) {
+                                val line = input.readLine() ?: break
+                                if (line.isEmpty()) break
+                                if (line.startsWith("Content-Length:", true))
+                                    bodySize = line.substringAfter(':').trim().toIntOrNull() ?: 0
+                            }
+                            repeat(bodySize.coerceIn(0, 64_000)) { input.read() }
+                            val body = "private-body-sentinel"
+                            val wire = "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain\r\n" +
+                                "Content-Length: ${body.length}\r\nConnection: close\r\n\r\n$body"
+                            served.incrementAndGet()
+                            it.getOutputStream().write(wire.toByteArray(Charsets.US_ASCII))
+                            it.getOutputStream().flush()
+                        }
+                    }
+                }
+            }
+            val testConfig = me.rerere.rikkahub.data.ai.mcp.McpServerConfig.StreamableHTTPServer(
+                commonOptions = me.rerere.rikkahub.data.ai.mcp.McpCommonOptions(
+                    name = "MCP 本地验收", enable = true,
+                    headers = listOf("Authorization" to "Bearer private-header-sentinel"),
+                ),
+                url = "http://127.0.0.1:${server.localPort}/private-path-sentinel?token=private-query-sentinel",
+            )
+            try {
+                runBlocking { store.update { it.copy(mcpServers = listOf(testConfig)) } }
+                val intent = Intent(context, RouteActivity::class.java).setAction(Intent.ACTION_VIEW)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                ActivityScenario.launch<RouteActivity>(intent).use {
+                    openSoftwareSetting(context.getString(R.string.setting_page_mcp), "mcp.page")
+                    val open = hasTestTag("mcp.failure.open")
+                    waitFor(open)
+                    val capture = InstrumentationRegistry.getArguments().getString("captureAtlas") == "true"
+                    compose.onNode(open).assertIsDisplayed()
+                    if (capture) captureJourneyWindow("atlas-v83-mcp-row.png")
+                    compose.onNode(open).performClick()
+                    val detail = hasTestTag("mcp.failure.detail")
+                    waitFor(detail)
+                    compose.onNode(detail).assertIsDisplayed()
+                    val receipt = compose.onNode(detail).fetchSemanticsNode().config[SemanticsProperties.Text]
+                        .joinToString("") { text -> text.text }
+                    org.junit.Assert.assertTrue(served.get() > 0)
+                    org.junit.Assert.assertTrue(receipt.contains("连接与握手") && receipt.contains("HTTP：503"))
+                    org.junit.Assert.assertFalse(receipt.contains("sentinel") || receipt.contains("Bearer") || receipt.contains("127.0.0.1"))
+                    if (capture) captureJourneyWindow("atlas-v83-mcp-receipt.png")
+                    compose.onNode(hasTestTag("mcp.failure.copy")).performClick()
+                    waitFor(detail, false)
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    compose.runOnIdle {
+                        org.junit.Assert.assertEquals(receipt, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+                    }
+                }
+            } finally {
+                stopping.set(true)
+                server.close()
+                worker.join(4500)
+                runBlocking { store.update { it.copy(mcpServers = previous) } }
+            }
         }
     }
 
@@ -341,9 +482,9 @@ class SoftwareVisualSettingsTest {
             open(hasText("打开 Infoset 软件"))
             open(hasTestTag("software.axis.chat"))
             open(hasContentDescription("聊天设置"))
-            waitFor(hasText("所有窗口"))
+            waitFor(hasText("窗口与档案"))
             captureJourneyWindow("chat-settings.png")
-            visit("所有窗口", "chat-settings-search")
+            visit("窗口与档案", "chat-settings-search")
             visit("收藏的消息", "chat-settings-favorites")
             visit("仪表盘", "chat-settings-stats")
             open(hasText("Aire 与智能"))

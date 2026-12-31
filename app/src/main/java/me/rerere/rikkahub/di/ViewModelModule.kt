@@ -24,8 +24,8 @@ import me.rerere.rikkahub.ui.pages.mediacreation.MediaCreationVM
 import me.rerere.rikkahub.ui.pages.memory.MemoryFileVM
 import me.rerere.rikkahub.ui.pages.memory.MemoryRecallInspectorVM
 import me.rerere.rikkahub.ui.pages.memory.universe.MemoryUniverseViewModel
-import me.rerere.rikkahub.ui.pages.quickstart.QuickStartVM
 import me.rerere.rikkahub.ui.pages.search.SearchVM
+import me.rerere.rikkahub.ui.pages.search.SearchIndexMaintenanceVM
 import me.rerere.rikkahub.ui.pages.setting.CrossAppOperationVM
 import me.rerere.rikkahub.ui.pages.setting.ObjectReferenceVM
 import me.rerere.rikkahub.ui.pages.setting.AutonomousActivityVM
@@ -54,6 +54,7 @@ val viewModelModule = module {
             filesManager = get(),
             favoriteRepository = get(),
             backgroundShellManager = get(),
+            nudgeRuntime = get(),
         )
     }
     viewModelOf(::ChatDrawerVM)
@@ -117,7 +118,6 @@ val viewModelModule = module {
         )
     }
     viewModelOf(::BackupVM)
-    viewModelOf(::QuickStartVM)
     viewModelOf(::ImgGenVM)
     viewModelOf(::MediaCreationSessionsVM)
     viewModel<MediaCreationVM> {
@@ -152,5 +152,6 @@ val viewModelModule = module {
     }
     viewModelOf(::FavoriteVM)
     viewModelOf(::SearchVM)
+    viewModelOf(::SearchIndexMaintenanceVM)
     viewModelOf(::StatsVM)
 }

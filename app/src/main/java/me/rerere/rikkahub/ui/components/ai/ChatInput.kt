@@ -4,9 +4,13 @@ import me.rerere.rikkahub.ui.components.message.LocalBubbleMotion
 import me.rerere.rikkahub.ui.components.message.captureOrigin
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -19,9 +23,12 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -97,10 +104,16 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -110,6 +123,7 @@ import androidx.compose.ui.window.PopupProperties
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.Model
@@ -129,11 +143,10 @@ import me.rerere.hugeicons.stroke.ComputerTerminal01
 import me.rerere.hugeicons.stroke.Smile
 import me.rerere.hugeicons.stroke.Zap
 import me.rerere.rikkahub.R
-import me.rerere.rikkahub.data.datastore.ModelCandidateRef
-import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.chatPickerCandidates
+import me.rerere.rikkahub.data.datastore.chatPickerRef
 import me.rerere.rikkahub.data.datastore.getQuickMessagesOfAssistant
-import me.rerere.rikkahub.data.datastore.resolveModelCandidates
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.QuickMessage
@@ -215,11 +228,10 @@ fun ChatInput(
             bottomStart = corners.bottomStart,
         )
     }
-    val chatCandidates = settings.resolveModelCandidates(ModelOperation.CHAT).mapTo(linkedSetOf()) { it.ref }
-    val currentChatRef = chatModel?.let { model ->
-        settings.providers.firstOrNull { provider -> provider.models.any { it.id == model.id } }
-            ?.let { provider -> ModelCandidateRef(provider.id, model.id) }
+    val chatCandidates = remember(settings, assistant.id) {
+        settings.chatPickerCandidates(assistant.id)
     }
+    val currentChatRef = chatModel?.let { settings.chatPickerRef(it) }
     val chatModelInPool = chatModel == null || (currentChatRef != null && currentChatRef in chatCandidates)
     val modelListState = rememberModelListState(
         modelId = chatModel?.id,
@@ -301,13 +313,28 @@ fun ChatInput(
             if (interrupt && !state.isEmpty()) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                     listOf("立即插话", "排队发送").forEachIndexed { index, label ->
-                        androidx.compose.material3.FilterChip(
-                            selected=(index==1)==queueNext,
-                            onClick={queueNext=index==1},
-                            label={ Text(label) },
-                            shape=CircleShape,
-                            modifier=Modifier.padding(horizontal=3.dp).testTag("chat.sendMode."+index)
-                        )
+                        val selected = (index == 1) == queueNext
+                        val source = remember { MutableInteractionSource() }
+                        val pressed by source.collectIsPressedAsState()
+                        val shape = RoundedCornerShape(50)
+                        val colors = MaterialTheme.colorScheme
+                        Box(
+                            Modifier.padding(horizontal = 4.dp)
+                                .testTag("chat.sendMode." + index)
+                                .clip(shape)
+                                .chatSurfaceGlass(hazeState, containerColor, shape, GlassSurface.Lens, lensPressed = pressed)
+                                .background(if (selected) colors.primary.copy(alpha = .16f)
+                                    else colors.surface.copy(alpha = .22f), shape)
+                                .border(1.dp, if (selected) colors.primary.copy(.48f)
+                                    else colors.outlineVariant.copy(.46f), shape)
+                                .selectable(selected, source, GlassPress(Infoset.env.reducedMotion, colors.primary),
+                                    role = Role.RadioButton, onClick = { queueNext = index == 1 })
+                                .heightIn(min = 44.dp).padding(horizontal = 16.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(label, style = MaterialTheme.typography.labelLarge,
+                                color = if (selected) colors.primary else colors.onSurface)
+                        }
                     }
                 }
             }
@@ -394,12 +421,26 @@ fun ChatInput(
                         MediaFileInputRow(state = state)
                     }
 
-                    // Keep the editor in one composition slot through IME and draft changes.
-                    val stacked = paper && (state.textContent.text.length >= 16 ||
-                        '\n' in state.textContent.text)
-                    Box(Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
+                    // Measure the real available inline text space, not the count of UTF-16 units.
+                    // This one editor composition survives both directions of the layout change.
+                    val compactType = paperComposerTextStyle(MaterialTheme.typography.bodyMedium)
+                    val textMeasurer = rememberTextMeasurer()
+                    val quickActionPresent = settings.getQuickMessagesOfAssistant(assistant).isNotEmpty()
+                    val environment = Infoset.env
+                    val instant = !paper || environment.reducedMotion || environment.lowGpu ||
+                        environment.thermalSevere || !environment.active
+                    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 2.dp)
+                        .animateContentSize(animationSpec = if (instant) snap() else tween(180),
+                            alignment = Alignment.BottomCenter)) {
+                        val density = LocalDensity.current
+                        val currentDraft = state.textContent.text.toString()
+                        val compactWidth = paperComposerCompactTextWidth(density, constraints.maxWidth, quickActionPresent)
+                        val stacked = paper && remember(currentDraft, compactWidth, compactType, textMeasurer) {
+                            shouldStackPaperComposer(currentDraft, compactWidth, compactType, textMeasurer)
+                        }
                         TextInputRow(
                             state = state,
+                            backdrop = hazeState,
                             assistant = assistant,
                             completionProviders = completionProviders,
                             onSendMessage = { sendMessage() },
@@ -407,15 +448,16 @@ fun ChatInput(
                             onStickersClick = onStickersClick,
                             onMoreClick = onMoreClick,
                             modifier = if (stacked) {
-                                Modifier.padding(start = 10.dp, end = 10.dp, bottom = 48.dp)
+                                Modifier.padding(start = 10.dp, end = 10.dp, bottom = ComposerButtonSize)
                             } else {
-                                Modifier.padding(start = 50.dp, end = if (paper) 92.dp else 100.dp)
+                                Modifier.padding(start = ComposerCompactStart, end = if (paper) ComposerCompactEnd else 100.dp)
                             },
                         )
                         Row(
-                            Modifier.fillMaxWidth().align(if (stacked) Alignment.BottomCenter else Alignment.Center),
+                            Modifier.fillMaxWidth().align(if (stacked) Alignment.BottomCenter else Alignment.Center)
+                                .testTag(if (stacked) "chat.composer.stacked" else "chat.composer.compact"),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(ComposerControlGap),
                         ) {
                             ModelHoldPickerButton(
                                 state = modelListState,
@@ -427,7 +469,7 @@ fun ChatInput(
                             )
                             Spacer(Modifier.weight(1f))
                             if (paper) {
-                                ActionIconButton(onClick = onMoreClick, modifier = Modifier.size(40.dp)) {
+                                ActionIconButton(onClick = onMoreClick, modifier = Modifier.size(ComposerAddSize)) {
                                     Icon(HugeIcons.Add01, contentDescription = stringResource(R.string.more_options))
                                 }
                             } else {
@@ -449,9 +491,18 @@ fun ChatInput(
                             }
                         }
                     }
+                    if (assistant.enabledSkills.isNotEmpty() && chatModel != null &&
+                        ModelAbility.TOOL !in chatModel.abilities) {
+                        Text(
+                            text = stringResource(R.string.skill_no_tools),
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     if (!chatModelInPool) {
                         Text(
-                            text = "当前模型不在 Chat 模型范围内，请从模型调度的 Chat 候选池中选择。",
+                            text = "当前模型已不在此助手的可用范围内，请重新选择叙说模型。",
                             modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 2.dp),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.error,
@@ -477,6 +528,36 @@ fun ChatInput(
         state = modelListState,
         onSelect = onUpdateChatModel,
     )
+}
+
+private val ComposerButtonSize = 48.dp
+private val ComposerAddSize = 40.dp
+private val ComposerControlGap = 2.dp
+private val ComposerTextInset = 2.dp
+private val ComposerCompactStart = ComposerButtonSize + ComposerControlGap
+private val ComposerCompactEnd = ComposerAddSize + ComposerButtonSize + ComposerControlGap * 2
+
+internal fun paperComposerTextStyle(base: TextStyle): TextStyle =
+    base.copy(fontSize = 13.5.sp, lineHeight = 19.sp)
+
+/** Width before measurement is the exact same slot budget used by the real decorator/layout. */
+internal fun paperComposerCompactTextWidth(density: Density, totalWidthPx: Int, quickActionPresent: Boolean): Int =
+    with(density) {
+        (totalWidthPx - ComposerCompactStart.roundToPx() - ComposerCompactEnd.roundToPx() -
+            2 * ComposerTextInset.roundToPx() - (if (quickActionPresent) ComposerButtonSize.roundToPx() else 0))
+            .coerceAtLeast(0)
+    }
+
+internal fun shouldStackPaperComposer(text: String, availablePx: Int, style: TextStyle, measurer: TextMeasurer): Boolean {
+    if (availablePx <= 0) return true
+    if ('\n' in text || '\r' in text) return true
+    if (text.isEmpty()) return false
+    val inline = measurer.measure(
+        text = AnnotatedString(text), style = style,
+        softWrap = true, overflow = TextOverflow.Clip, maxLines = 2,
+        constraints = Constraints(maxWidth = availablePx),
+    )
+    return inline.lineCount > 1 || inline.hasVisualOverflow
 }
 
 private val ReasoningHoldRowHeight = 48.dp
@@ -508,7 +589,7 @@ private fun ModelHoldPickerButton(
     val reasoningEnabled = choices.size > 1
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
-    val buttonSize = 48.dp
+    val buttonSize = ComposerButtonSize
     val rowHeightPx = with(density) { ReasoningHoldRowHeight.toPx() }
     val popupWidthPx = with(density) { ReasoningHoldPopupWidth.toPx() }
     val gapPx = with(density) { HoldTargetGap.toPx() }
@@ -523,7 +604,7 @@ private fun ModelHoldPickerButton(
         // Reserve the popup's fading margins even on 340 dp screens.
         val space = minOf(window.width - maxOf(anchor.x + 20f * unit, 84f * unit), anchor.y - 54f * unit)
         val step = ((space - 35f * unit) / choices.size).coerceAtMost(36f * unit)
-        if (paper && step >= 23f * unit * density.fontScale.coerceAtLeast(1f)) {
+        if (paper && step >= 21f * unit * density.fontScale.coerceIn(1f, 1.45f)) {
             ReasoningOrbit(choices.size, step, unit)
         } else {
             null
@@ -786,7 +867,7 @@ private fun SendButton(
     val showStop = loading && empty
     val canSend = showStop || !empty
     val actionFill = if (LocalSoftwareSurface.current) {
-        Infoset.palette.accent
+        if (Infoset.palette.night) Color(0xFFB3C6D4) else Color(0xFF819FC1)
     } else {
         MaterialTheme.colorScheme.primary
     }
@@ -1035,6 +1116,7 @@ internal fun shouldSendOnKeyboardAction(sendOnEnter: Boolean, empty: Boolean, co
 @Composable
 private fun TextInputRow(
     state: ChatInputState,
+    backdrop: HazeState,
     assistant: Assistant,
     completionProviders: List<ChatCompletionProvider>,
     onSendMessage: () -> Unit,
@@ -1226,24 +1308,70 @@ private fun TextInputRow(
             stringResource(R.string.chat_input_placeholder)
         }
         if (LocalSoftwareSurface.current) {
-            val textStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp, lineHeight = 19.sp)
+            val textStyle = paperComposerTextStyle(MaterialTheme.typography.bodyMedium)
+            var selectionLayout by remember(state) { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+            val editorScroll = androidx.compose.foundation.rememberScrollState()
+            var sliding by remember(state, isFocused) { mutableStateOf(false) }
+            // A handle drag is owned by Android. Never display our lens over its magnifier.
+            val lensVisible = sliding
+            val lensOffset = state.textContent.selection.end
+            val caretInk = cursorInk(me.rerere.rikkahub.ui.theme.LocalDarkMode.current)
             BasicTextField(
                 state = state.textContent,
+                scrollState = editorScroll,
                 modifier = fieldModifier,
+                onTextLayout = { layout -> selectionLayout = layout() },
                 lineLimits = lineLimits,
                 keyboardOptions = keyboardOptions,
                 onKeyboardAction = sendAction,
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                cursorBrush = SolidColor(if (lensVisible) Color.Transparent else caretInk),
                 textStyle = textStyle.copy(color = MaterialTheme.colorScheme.onSurface),
                 decorator = { editor ->
                     Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        Modifier.fillMaxWidth().heightIn(min = ComposerButtonSize),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         quickAction?.invoke()
                         Box(
-                            Modifier.weight(1f).padding(horizontal = 2.dp, vertical = 6.dp)
-                                .captureOrigin(LocalBubbleMotion.current, text = true),
+                            Modifier.weight(1f).padding(horizontal = ComposerTextInset, vertical = 6.dp)
+                                .captureOrigin(LocalBubbleMotion.current, text = true)
+                                .testTag("chat.cursor.track")
+                                .drawWithCache {
+                                    val caret = if (lensVisible && isFocused) selectionLayout?.let {
+                                        it.getCursorRect(lensOffset.coerceIn(0, it.layoutInput.text.length))
+                                            .translate(Offset(0f, -editorScroll.value.toFloat()))
+                                    } else null
+                                    onDrawWithContent {
+                                        drawContent()
+                                        if (caret != null && caret.bottom > 0f && caret.top < size.height) {
+                                            val x = caret.center.x.coerceIn(0f, size.width)
+                                            drawLine(caretInk, Offset(x, caret.top.coerceAtLeast(0f)),
+                                                Offset(x, caret.bottom.coerceAtMost(size.height)), 2.dp.toPx(),
+                                                cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                                        }
+                                    }
+                                }
+                                .cursorSlide(state.textContent, isFocused, { selectionLayout }, { editorScroll.value }) {
+                                    sliding = it
+                                }
+                                .drawWithCache {
+                                    val selection = state.textContent.selection
+                                    val layout = selectionLayout
+                                    val path = if (selection.collapsed || layout == null ||
+                                        selection.max > layout.layoutInput.text.length || layout.lineCount > 6
+                                    ) null else layout.getPathForRange(selection.min, selection.max)
+                                    val sheen = Brush.verticalGradient(listOf(
+                                        Color.White.copy(alpha = .32f), Color(0xffb9d7ff).copy(alpha = .1f),
+                                        Color(0xffd7ecff).copy(alpha = .22f),
+                                    ))
+                                    onDrawBehind {
+                                        if (path != null) {
+                                            drawPath(path, sheen)
+                                            drawPath(path, Color.White.copy(alpha = .42f),
+                                                style = androidx.compose.ui.graphics.drawscope.Stroke(.8.dp.toPx()))
+                                        }
+                                    }
+                                },
                             contentAlignment = Alignment.CenterStart,
                         ) {
                             if (state.textContent.text.isEmpty()) {
@@ -1256,6 +1384,10 @@ private fun TextInputRow(
                                 )
                             }
                             editor()
+                            if (lensVisible && isFocused) selectionLayout?.let { layout ->
+                                CursorGlass(layout, lensOffset, editorScroll.value, backdrop,
+                                    state.textContent.selection)
+                            }
                         }
                         expandAction?.invoke()
                     }
@@ -1399,7 +1531,7 @@ private fun QuickMessageButton(
     val hapticFeedback = LocalHapticFeedback.current
     IconButton(onClick = {
         expanded = !expanded
-    }) {
+    }, modifier = Modifier.size(ComposerButtonSize)) {
         Icon(HugeIcons.Zap, "快捷消息")
         DropdownMenu(
             expanded = expanded,

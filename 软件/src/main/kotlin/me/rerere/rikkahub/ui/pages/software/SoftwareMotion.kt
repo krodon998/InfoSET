@@ -6,6 +6,11 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -43,23 +48,20 @@ internal enum class SoftwareMotion(private val disabled: Boolean) : MotionScheme
  * One NavDisplay transition drives both pages. Keep the parent painted behind its child, including
  * during predictive back. A cancelled swipe can seek directly back to its origin.
  */
-internal fun pageTravel(back: Boolean, rtl: Boolean, still: Boolean): ContentTransform {
+internal fun pageTravel(back: Boolean, rtl: Boolean, still: Boolean, dockSwitch: Boolean = false): ContentTransform {
     if (still) return EnterTransition.None togetherWith ExitTransition.None
-    val direction = if (rtl) -1 else 1
-    val elapsed = InfosetMotion.SHORT
-    val curve = InfosetMotion.Std
-    val childIn = slideInHorizontally(tween(elapsed, easing = curve)) { direction * it }
-    val childOut = slideOutHorizontally(tween(elapsed, easing = curve)) { direction * it }
-    val parentIn =
-        slideInHorizontally(tween(elapsed, easing = curve)) { -direction * it / 5 } +
-            scaleIn(tween(elapsed, easing = curve), initialScale = .975f) +
-            fadeIn(tween(elapsed, easing = curve), initialAlpha = .74f)
-    val parentOut =
-        slideOutHorizontally(tween(elapsed, easing = curve)) { -direction * it / 5 } +
-            scaleOut(tween(elapsed, easing = curve), targetScale = .975f) +
-            fadeOut(tween(elapsed, easing = curve), targetAlpha = .74f)
-    return if (back) (parentIn togetherWith childOut).apply { targetContentZIndex = -1f }
-    else (childIn togetherWith parentOut).apply { targetContentZIndex = 1f }
+    // Both sheets travel and recede around the same centre. A reverse gesture
+    // seeks the same curves backwards, leaving the host's persistent dock alone.
+    val direction = pageTravelDirection(back, rtl)
+    val move = androidx.compose.animation.core.CubicBezierEasing(.24f, .68f, .28f, 1f)
+    val settle = androidx.compose.animation.core.CubicBezierEasing(.22f, .8f, .22f, 1f)
+    val incoming = slideInHorizontally(tween(330, easing = move)) { direction * it * 4 / 5 } +
+        scaleIn(tween(345, easing = settle), initialScale = .76f) +
+        fadeIn(tween(245, easing = move), initialAlpha = .08f)
+    val outgoing = slideOutHorizontally(tween(315, easing = move)) { -direction * it * 4 / 5 } +
+        scaleOut(tween(290, easing = move), targetScale = .76f) +
+        fadeOut(tween(260, easing = move))
+    return (incoming togetherWith outgoing).apply { targetContentZIndex = if (back && !dockSwitch) -1f else 1f }
 }
 
 /**
@@ -95,3 +97,41 @@ internal fun AnimatedContentTransitionScope<*>.sharedBackdrop(
         fadeIn(tween(InfosetMotion.MICRO, easing = InfosetMotion.Std)) togetherWith
             ExitTransition.KeepUntilTransitionsFinished
     }
+
+
+internal fun pageTravelDirection(back: Boolean, rtl: Boolean): Int = if (back == rtl) 1 else -1
+
+/** Local editor/workbench subscreens keep exactly one live composition (including cursor
+ * and payment/action effects). Full routes use pageTravel; a stateful local editor uses
+ * the same direction and easing on its single surface rather than composing outgoing
+ * controls or replaying a worker. Back reverses the direction at its existing depth. */
+@Composable
+internal fun Modifier.localPageTravel(key: Any?, depth: Int): Modifier {
+    val env = me.rerere.rikkahub.ui.pages.software.visual.Infoset.env
+    val still = env.lowGpu || env.reducedMotion || env.thermalSevere || systemReducedMotion()
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val phase = remember { androidx.compose.animation.core.Animatable(1f) }
+    var lastKey by remember { mutableStateOf(key) }
+    var lastDepth by remember { mutableStateOf(depth) }
+    var direction by remember { mutableStateOf(1) }
+    LaunchedEffect(key, depth, still, rtl) {
+        if (lastKey == key && lastDepth == depth) {
+            if (still) phase.snapTo(1f)
+            return@LaunchedEffect
+        }
+        direction = pageTravelDirection(depth < lastDepth, rtl)
+        lastKey = key
+        lastDepth = depth
+        if (still) phase.snapTo(1f) else {
+            phase.snapTo(0f)
+            phase.animateTo(1f, tween(330, easing = androidx.compose.animation.core.CubicBezierEasing(.24f, .68f, .28f, 1f)))
+        }
+    }
+    return if (still) this else graphicsLayer {
+        val remaining = 1f - phase.value
+        translationX = direction * size.width * .35f * remaining
+        scaleX = 1f - .10f * remaining
+        scaleY = scaleX
+        alpha = 1f - .88f * remaining
+    }
+}

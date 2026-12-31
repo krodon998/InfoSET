@@ -4,6 +4,7 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.limitContext
+import me.rerere.ai.ui.withoutPermanentlyDeleted
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
 
@@ -16,6 +17,7 @@ enum class ContextLayerKind(val insertionOrder: Int, val retentionPriority: Int)
     CORE_BOND(10, 900),
     USER_PROFILE(20, 700),
     STYLE_PROFILE(30, 680),
+    ADULT_PERMISSION(32, 810),
     CUSTOM_PROMPT(35, 820),
     PROJECT_CONTEXT(40, 850),
     LONG_TERM_MEMORY_SUMMARY(50, 550),
@@ -73,6 +75,10 @@ data class ContextItem(
     val depth: Int = 0,
     val cachePolicy: ContextCachePolicy = ContextCachePolicy.FOLLOW_PROVIDER,
     val trimmedFromTokens: Int? = null,
+    /** Internal tail-placement default is not a user's explicit provider cache opt-in. */
+    val implicitNoCache: Boolean = false,
+    /** Request-only classification set solely by the default runtime split. */
+    val stableRuntimeRoute: Boolean = false,
 ) {
     val sourceType get() = provenance.sourceType
     val sourceId get() = provenance.sourceId
@@ -135,6 +141,9 @@ object ContextComposer {
         layers.sortedBy(ContextLayer::insertionOrder).forEach { layer ->
             layer.items.sortedBy(ContextItem::insertionOrder).forEach { item ->
                 when {
+                    item.layer == ContextLayerKind.RETRIEVED_EVIDENCE &&
+                        (item.source == "branch_join" || item.sourceType == "branch_join") ->
+                        dropped += DroppedContextItem(item, "archived_branch")
                     !layer.enabled -> dropped += DroppedContextItem(item, "layer_disabled")
                     !item.enabled -> dropped += DroppedContextItem(item, "item_disabled")
                     item.estimatedTokens <= 0 && item.messages.none { it.hasContextContent() } ->
@@ -261,7 +270,7 @@ object ContextComposer {
         minimumRecentTurns: Int,
         conversationId: String? = null,
     ): HistoryContextLayers {
-        val limited = messages
+        val limited = messages.withoutPermanentlyDeleted()
         val checkpointIndex = limited.indexOfLast(UIMessage::isContextCheckpoint)
         val checkpointMessage = limited.getOrNull(checkpointIndex)?.takeIf(UIMessage::isContextCheckpoint)
         val tail = if (checkpointIndex >= 0) limited.drop(checkpointIndex + 1) else limited
@@ -314,6 +323,8 @@ object ContextComposer {
                     messageId = chunk.firstOrNull()?.id?.toString(),
                 ),
                 messages = chunk,
+                // Only savings inside this atomic turn survive independent history trimming.
+                estimatedTokens = estimateTokens(chunk.projectRepeatedResults()),
                 content = if (chunk.first().role == MessageRole.USER) contextText(chunk.take(1)) else contextText(chunk),
                 sourceTimestamp = chunk.firstOrNull()?.contextTimestamp(),
                 priority = if (required) 950 else ContextLayerKind.RECENT_RAW.retentionPriority,
@@ -336,6 +347,7 @@ object ContextComposer {
                     messageId = user.id.toString(),
                 ),
                 messages = turn,
+                estimatedTokens = estimateTokens(turn.projectRepeatedResults()),
                 content = contextText(listOf(user)),
                 sourceTimestamp = user.contextTimestamp(),
                 required = true,
@@ -481,10 +493,11 @@ object ContextComposer {
         tokenBudget: Int,
         minimumRecentTurns: Int,
     ): List<UIMessage> {
-        if (messages.isEmpty()) return emptyList()
-        val checkpointIndex = messages.indexOfLast(UIMessage::isContextCheckpoint)
-        val checkpoint = messages.getOrNull(checkpointIndex)?.takeIf(UIMessage::isContextCheckpoint)
-        val tail = if (checkpointIndex >= 0) messages.drop(checkpointIndex + 1) else messages
+        val visible = messages.withoutPermanentlyDeleted()
+        if (visible.isEmpty()) return emptyList()
+        val checkpointIndex = visible.indexOfLast(UIMessage::isContextCheckpoint)
+        val checkpoint = visible.getOrNull(checkpointIndex)?.takeIf(UIMessage::isContextCheckpoint)
+        val tail = if (checkpointIndex >= 0) visible.drop(checkpointIndex + 1) else visible
         val chunks = tail.toTurnChunks()
         if (chunks.isEmpty()) return listOfNotNull(checkpoint)
         val checkpointTokens = checkpoint?.let(::estimateTokens) ?: 0

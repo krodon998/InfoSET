@@ -60,7 +60,9 @@ import me.rerere.hugeicons.stroke.Attachment01
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.FavouriteCircle
 import me.rerere.hugeicons.stroke.Image01
-import me.rerere.hugeicons.stroke.Package01
+import me.rerere.rikkahub.ui.components.ai.CheckpointGlyph
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import me.rerere.hugeicons.stroke.Search01
 import me.rerere.hugeicons.stroke.SearchRemove
 import me.rerere.hugeicons.stroke.Wrench01
@@ -442,18 +444,8 @@ private fun PreviewCheckpointCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    imageVector = HugeIcons.Package01,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Text(
-                    text = stringResource(R.string.chat_page_compress_checkpoint_title),
-                    style = MaterialTheme.typography.titleSmallEmphasized,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
+                val description = stringResource(R.string.chat_page_compress_checkpoint_title)
+                CheckpointGlyph(Modifier.weight(1f).height(34.dp).semantics { contentDescription = description })
                 round.user?.let { user ->
                     Text(
                         text = remember(user.createdAt) {

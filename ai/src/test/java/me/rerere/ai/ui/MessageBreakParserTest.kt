@@ -239,14 +239,73 @@ class MessageBreakParserTest {
     }
 
     @Test
-    fun `automatic budget is independent and never discards paragraphs`() {
+    fun `automatic paragraphs stay independent beyond the old packing and tail limits`() {
         val raw = (0 until 120).joinToString("\n\n") { "第${it}段" }
         val message = UIMessage.assistant(raw)
         val autoSegments = message.derivedMessageSegments(auto, maxSegments = 1)
-        assertTrue(autoSegments.size in 2..MessageBreakConfig.AUTO_MAX_SEGMENTS)
+        assertEquals(120, autoSegments.size)
         assertEquals(raw, autoSegments.joinToString("\n\n") { it.text })
         assertEquals(autoSegments, message.derivedMessageSegments(auto, maxSegments = 5))
         assertEquals(listOf(raw), message.derivedMessageSegments(AssistantMessageBreakMode.OFF).map { it.text })
+    }
+
+    @Test
+    fun `long answers keep each paragraph and each framed block targetable through the last line`() {
+        val lead = (1..15).map { "第 $it 段" }
+        val code = "```text\r\nCore Identity\r\n\r\n当前消息\r\n```"
+        val json = "~~~json\r\n{\r\n\r\n}\r\n~~~"
+        val quote = "> 申请说明\r\n>\r\n> 1. 阅读申请\r\n> 2. 确认"
+        val list = "- 点赞\r\n- 评论\r\n\r\n  续行"
+        val blocks = lead + listOf("顺序可以是：", code, "下面继续", list, "至少要带：", json, quote, "相同", "相同")
+        val raw = blocks.joinToString("\r\n\r\n")
+        val message = UIMessage.assistant(raw)
+        val segments = message.derivedMessageSegments(auto)
+        assertEquals(blocks, segments.map { it.text })
+        assertEquals(blocks, segments.map { raw.substring(it.sourceRange) })
+        assertEquals(listOf(code, json), segments.filter { hasFramedMarkdown(it.text) }.map { it.text })
+        assertEquals("相同", message.replyPreview(segmentIndex = segments.lastIndex, mode = auto))
+        assertEquals(raw.dropLast(2) + "末段", raw.replaceRange(segments.last().sourceRange, "末段"))
+        assertEquals(segments, message.copy().derivedMessageSegments(auto))
+        assertEquals(raw, message.messageBreakDisplayText(auto))
+    }
+
+    @Test
+    fun `top level fences interrupt prose even without empty lines and do not absorb following prose`() {
+        val code = "````text\n```\n\n内容\n````"
+        val raw = "引子\n$code\n结论"
+        assertEquals(listOf("引子", code, "结论"), autoTexts(raw))
+        assertEquals(listOf("引子", code, "结论"), autoTexts(raw, streaming = true))
+        assertEquals(listOf(raw), UIMessage.assistant(raw).derivedMessageSegments(AssistantMessageBreakMode.OFF).map { it.text })
+        assertEquals(listOf(raw), UIMessage.assistant(raw).derivedMessageSegments(AssistantMessageBreakMode.MODEL_AUTHORED).map { it.text })
+        assertFalse(hasFramedMarkdown(raw))
+        assertFalse(hasFramedMarkdown("$code\n结论"))
+        assertFalse(hasFramedMarkdown("引子\n$code"))
+        assertTrue(hasFramedMarkdown(code))
+        assertTrue(hasFramedMarkdown("```json\n{"))
+        assertFalse(hasFramedMarkdown("> ```json\n> {}\n> ```"))
+        val table = "| 字段 | 含义 |\n| --- | --- |\n| key | 值 |"
+        assertTrue(hasFramedMarkdown(table))
+        assertFalse(hasFramedMarkdown("开头\n\n$table"))
+        assertFalse(hasFramedMarkdown("$table\n\n结尾"))
+        assertFalse(hasFramedMarkdown("普通 `代码` 与 a | b"))
+    }
+
+    @Test
+    fun `streaming a late code example never changes finished segment ids or ranges`() {
+        val lead = (1..18).joinToString("\n\n") { "短句 $it" }
+        val raw = "$lead\n\n示例：\n```json\n{\n\n}\n```\n然后\n\n最后"
+        val base = UIMessage.assistant(raw)
+        var committed = emptyList<DerivedMessageSegment>()
+        for (end in 1..raw.length) {
+            val current = base.copy(parts = listOf(UIMessagePart.Text(raw.take(end))))
+                .derivedMessageSegments(auto, streaming = true)
+            assertEquals("prefix $end", committed, current.take(committed.size))
+            committed = current.dropLast(1)
+        }
+        val final = base.derivedMessageSegments(auto)
+        assertEquals(committed, final.dropLast(1))
+        assertEquals(22, final.size)
+        assertEquals("最后", final.last().text)
     }
 
     @Test

@@ -1,0 +1,57 @@
+name: InfoSET · Legacy ledger native atom preservation
+on:
+  push:
+    branches: [fix/1260-legacy-ledger-no-drift, fix/1260-memory-delete-integration]
+permissions:
+  contents: read
+concurrency:
+  group: infoset-legacy-ledger-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  INFOSET_CENTRAL_MIRROR: google
+jobs:
+  legacy-ledger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+      - working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+      - uses: gradle/actions/setup-gradle@v4
+      - run: bash scripts/verify-tool-recovery.sh :app:testGithubDebugUnitTest --tests '*ReviewProgressTest' --tests '*GalaxyReviewStatusTest' --tests '*ReviewPendingActionsTest' :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          cores: 2
+          ram-size: 4096
+          profile: pixel_6
+          script: bash scripts/test-v1260-legacy-ledger.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: legacy-ledger
+          path: |
+            build/legacy-ledger
+            app/build/test-results/testGithubDebugUnitTest/TEST-*.xml
+          retention-days: 7
+          if-no-files-found: error

@@ -75,6 +75,19 @@ class ExtinguishSessionTrackerTest {
     }
 
     @Test
+    fun switchingGalaxyAndChangingProjectedMembershipNeverPretendsAStarWasDeleted() {
+        val tracker = ExtinguishSessionTracker()
+        val anchor = ExtinguishAnchor("a", Offset(10f, 20f), 4f)
+        val fullLibrary = setOf("a", "b")
+        tracker.update(fullLibrary, mapOf("a" to anchor), 0L, false, false, "overview")
+        assertTrue(tracker.update(fullLibrary, emptyMap(), 100L, false, false, "focus-b").isEmpty())
+        tracker.update(fullLibrary, mapOf("a" to anchor), 150L, false, false, "focus-a")
+        val trulyDeleted = tracker.update(setOf("b"), emptyMap(), 200L, false, false, "focus-a")
+        assertEquals("a", trulyDeleted.single().atomId)
+        assertTrue(tracker.update(setOf("b"), emptyMap(), 250L, false, false, "overview").isEmpty())
+    }
+
+    @Test
     fun reducedMotionAndLowGpuDisappearImmediately() {
         val tracker = ExtinguishSessionTracker()
         val anchor = ExtinguishAnchor("a", Offset.Zero, 4f)

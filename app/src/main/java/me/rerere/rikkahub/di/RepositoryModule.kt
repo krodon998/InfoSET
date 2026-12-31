@@ -1,8 +1,10 @@
 package me.rerere.rikkahub.di
 
 import android.content.Context
+import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.files.FileFolders
+import me.rerere.rikkahub.data.sync.ToolOutputStartupRetention
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.memory.MemoryAtomEditService
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
@@ -19,6 +21,7 @@ import me.rerere.rikkahub.data.memory.universe.events.EventWatermarkStore
 import me.rerere.rikkahub.data.memory.universe.events.SettingsEventWatermarkStore
 import me.rerere.rikkahub.data.repository.AtomMergeService
 import me.rerere.rikkahub.data.repository.AtomSnapshotStore
+import me.rerere.rikkahub.data.repository.memoryId
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.CrossAppOperationHandlerRegistry
@@ -114,7 +117,11 @@ val repositoryModule = module {
     }
 
     single {
-        AtomicMemoryRepository(get(), get())
+        AtomicMemoryRepository(get(), get(), mentionClocks = { library, refs ->
+            val owners = get<SettingsStore>().awaitLoaded().assistants
+                .filter { it.enableMemory && !it.isSecretary && it.memoryId == library }.mapTo(hashSetOf()) { it.id }
+            get<ConversationRepository>().sourceClocks(refs, owners)
+        }, clock = System::currentTimeMillis)
     }
 
     single {
@@ -126,6 +133,8 @@ val repositoryModule = module {
             database = get<AppDatabase>(),
             repository = get(),
             snapshots = get(),
+            settings = get(),
+            chats = get(),
         )
     }
 
@@ -133,6 +142,7 @@ val repositoryModule = module {
         GalaxyNamer(
             runtime = get(),
             settingsStore = get(),
+            background = me.rerere.rikkahub.data.ai.MemoryStageReader(get(), get(), get(), get<android.content.Context>()),
         )
     }
 
@@ -202,6 +212,30 @@ val repositoryModule = module {
             get(),
             get(),
             File(get<Context>().noBackupFilesDir, "atom-merges"),
+            candidateSettings = get<SettingsStore>()::awaitLoaded,
+            candidateArchive = get<ConversationRepository>(),
+        )
+    }
+
+    single {
+        me.rerere.rikkahub.data.repository.CrossGalaxyDecisionApplyService(
+            get<Context>(), get<AppDatabase>(), get(), get(), get(), get(),
+        )
+    }
+
+    single {
+        me.rerere.rikkahub.data.memory.universe.GalaxyRemovalService(
+            get(), get(), get(), get(), get(), get(), get(),
+        )
+    }
+
+    single {
+        me.rerere.rikkahub.data.repository.AireLedger(get(), get(), get())
+    }
+
+    single {
+        me.rerere.rikkahub.data.repository.CanonicalLedgerSync(
+            get(), get(), get(), get(), get(), get(), get(), get(), get(),
         )
     }
 
@@ -222,7 +256,11 @@ val repositoryModule = module {
     }
 
     single {
-        SharedStateRepository(get())
+        val settings = get<SettingsStore>()
+        SharedStateRepository(get()) {
+            val current = settings.awaitLoaded()
+            current.assistants.firstOrNull { it.id == current.assistantId }?.id?.toString()
+        }
     }
 
     single<RecoveryAlarmScheduler> { AndroidRecoveryAlarmScheduler(get()) }
@@ -257,6 +295,8 @@ val repositoryModule = module {
         ObjectSourceResolverRegistry(
             listOf(
                 DynamicPostObjectResolver(get()),
+                me.rerere.rikkahub.data.repository.DiaryResolver(get<Context>(), get<AppDatabase>().lifeDao(), get()),
+                me.rerere.rikkahub.data.repository.EventResolver(get<AppDatabase>().lifeDao()),
                 MailboxLetterObjectResolver(get()),
                 SourceDocumentObjectResolver(get<AppDatabase>().sourceMigrationDao()),
                 ReadingItemObjectResolver(get<AppDatabase>().readingDao()),
@@ -348,7 +388,7 @@ val repositoryModule = module {
                     target = "/builtin_skills",
                 ),
                 WorkspaceBindMount(
-                    source = File(context.filesDir, FileFolders.TOOL_OUTPUTS).apply { mkdirs() },
+                    source = ToolOutputStartupRetention.liveDirectory().apply { mkdirs() },
                     target = "/tool_outputs",
                 ),
                 WorkspaceBindMount(

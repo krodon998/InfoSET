@@ -77,10 +77,13 @@ internal fun BoxScope.MessageJumper(
     show: Boolean,
     onLeft: Boolean,
     scope: CoroutineScope,
-    state: LazyListState
+    state: LazyListState,
+    backdrop: dev.chrisbanes.haze.HazeState,
+    onLatest: () -> Unit,
+    readingPosition: ReadingPosition,
 ) {
     val p = chatJumpPalette()
-    val button = p.jumpButton(MaterialTheme.colorScheme.surfaceColorAtElevation(4.dp))
+    val button = p.jumpButton(MaterialTheme.colorScheme.surfaceColorAtElevation(4.dp)).copy(alpha = p.arrowBacking)
     AnimatedVisibility(
         visible = show,
         modifier = Modifier.align(if (onLeft) Alignment.CenterStart else Alignment.CenterEnd),
@@ -97,12 +100,12 @@ internal fun BoxScope.MessageJumper(
         ) {
             Surface(
                 onClick = {
-                    scope.launch {
-                        state.scrollToItem(0)
-                    }
+                    readingPosition.beginReaderScroll()
+                    scope.launch { state.scrollToItem(0) }
+                        .invokeOnCompletion { readingPosition.endReaderScroll() }
                 },
+                modifier = Modifier.jumpGlass(p, backdrop, false),
                 shape = CircleShape,
-                tonalElevation = 4.dp,
                 color = button,
                 contentColor = p.ink
             ) {
@@ -115,16 +118,17 @@ internal fun BoxScope.MessageJumper(
             }
             Surface(
                 onClick = {
+                    readingPosition.beginReaderScroll()
                     scope.launch {
                         state.animateScrollToItem(
                             (state.firstVisibleItemIndex - 1).fastCoerceAtLeast(
                                 0
                             )
                         )
-                    }
+                    }.invokeOnCompletion { readingPosition.endReaderScroll() }
                 },
+                modifier = Modifier.jumpGlass(p, backdrop, false),
                 shape = CircleShape,
-                tonalElevation = 4.dp,
                 color = button,
                 contentColor = p.ink
             ) {
@@ -137,10 +141,12 @@ internal fun BoxScope.MessageJumper(
             }
             Surface(
                 onClick = {
+                    readingPosition.beginReaderScroll()
                     scope.launch {
-                        state.animateScrollToItem(state.firstVisibleItemIndex + 1)
-                    }
+                        state.animateScrollToItem(minOf(state.firstVisibleItemIndex + 1, (state.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)))
+                    }.invokeOnCompletion { readingPosition.endReaderScroll() }
                 },
+                modifier = Modifier.jumpGlass(p, backdrop, false),
                 shape = CircleShape,
                 color = button,
                 contentColor = p.ink
@@ -154,10 +160,9 @@ internal fun BoxScope.MessageJumper(
             }
             Surface(
                 onClick = {
-                    scope.launch {
-                        state.scrollToItem(state.layoutInfo.totalItemsCount - 1)
-                    }
+                    onLatest()
                 },
+                modifier = Modifier.jumpGlass(p, backdrop, false),
                 shape = CircleShape,
                 color = button,
                 contentColor = p.ink,

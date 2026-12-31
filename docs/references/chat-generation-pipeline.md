@@ -234,3 +234,44 @@ app/src/main/java/me/rerere/rikkahub/
         └── local/
             └── LocalTools.kt       # 本地工具注册表
 ```
+
+## CHAT-046 · 叙说中的原生交互界面
+
+### 生成与传输
+
+Aire 可在正常回答中混排说明、多个图形或交互面板和后续文字。ChatRequestFactory 在 runtime_state 增加一行能力提示。具备工具能力时，从 Tool Directory 搜索、描述并执行只读的 infoset_ui_guide，按需获取 UiCatalog。纯文本模型遇到明确的可视化需求时使用同一份说明，日常轮次只附短提示。后台唤醒沿用既有工具范围。
+
+Codex 和 OpenAI Responses 的 output_text、Chat Completions 的字符串或分块内容最终进入 UIMessagePart.Text。子代理由主模型交付到可见回答的内容沿用这条路径。没有独立的子代理执行器或新增网络调用。用户正文、推理、工具原始输出、系统消息及嵌套在示例围栏内的代码不创建可交互界面。
+
+每个 infoset-ui 围栏对应一处界面。第一行声明 ID 和初值，其余行逐项添加组件，也可在首行用 nodes 数组一次交付。每行是独立的完整 JSON 对象。UiStream 在正文片段内按顺序保留文字和界面，只提交完整记录，复用已解析的行。半行等待下一个增量，生成期间禁止操作。异常围栏提供原文入口，其余面板和正文继续显示。
+
+```infoset-ui
+{"id":"gain","title":"改变增益","style":"glass","state":{"a":2}}
+{"type":"plot","y":"=a*sin(x)","xmin":-6,"xmax":6}
+{"type":"slider","bind":"a","label":"增益","min":0,"max":4}
+{"type":"button","label":"加倍","set":{"a":"=min(4,a*2)"}}
+{"type":"button","label":"交给 Aire","event":"gain","send":["a"],"receive":["a"]}
+```
+
+### 布局、计算和触摸
+
+UiElement 以 parent 指向已出现的行、列或网格，支持文字、表格、输入、开关、选择、标签、进度、滑块和按钮。show 控制子树可见性。界面默认融入正文，也可用原有 hairlineGlass、强调色和触感。曲线采用本地采样，遇到奇点断开。图表提供柱形、折线与数值。画板以归一化笔迹保存，支持撤销和清空。SVG 使用受限的几何元素、路径、文字和属性动画，原生 Canvas 绘制。低性能、减少动态效果或高热状态默认静止。动画可暂停或重播，单次播放限时 60 秒。
+
+UiFormula 只接受受限标量、运算、条件和数学函数，不解释用户输入为程序。每段最多 8 个界面，每个界面最多 96 个组件、6 层布局、8 个图形、40 个变量。表达式限制长度和递归深度。SVG 拒绝文档类型、外部实体、脚本、事件属性和资源链接。没有 WebView、JavaScript、宿主 API、任意工具调用或文件访问入口。
+
+### 状态、回传与分支
+
+UiAddress 核对来源会话、节点、当前消息版本、稳定 partId、面板 ID 和定义指纹。指纹用于检查结构变化。正文保存结构，UIMessage.inlineUiState 保存该版本的局部值，随现有消息节点入库及备份。旧消息缺字段时默认空，旧片段沿用确定性的 partId。重新生成、分支和编辑后的界面按身份与定义隔离。永久删除同时清空本地输入，asModelHistoryVersion 在组装模型历史前移除它们。
+
+本地按钮的 set 同时读取同一份旧值，滑块松手提交，输入合并保存。ChatService.interact 在原会话的最新状态上校验再写回。仅 event 按钮可在用户核对字段并确认后把 send 指定的值交给现有发件队列。Aire 可文字回复，或在紧接着的回答中输出如下单行围栏内容。
+
+```infoset-ui
+{"patch":"上条交互结果里的 token","set":{"a":3}}
+```
+
+更新只投影到本次回传的来源界面，限 receive 允许的字段，默认与 send 相同。令牌、原事件正文摘要、所选应答、变量类型和选项均参与校验。模型不能通过更新增加按钮、改写结构或触发发送。切换应答时随所选消息重新计算投影。状态冲突、删除或历史窗口缺失时拒绝写入。
+
+### 参考和许可核查
+
+- [Serai IntelligentUI，c1d4fc98](https://github.com/KKarsyline/Serai_intelligentUI/tree/c1d4fc98ac9f008f72574c0b34fbbec467836800)。对照 inline_ui.py 的可见文本分流与按需说明、InlineCardStreamInbox 和 PaintQueue 的增量合并、InlineUICard 的本地状态、ChatInlineHistory 的来源更新。该版本根目录未列出项目整体许可证，Vendor 内的许可各自对应第三方组件。本实现未复制或打包其代码、素材、SwiftUI 视图或 Python 网关。
+- [A2UI v1.0 协议，e5b34f59](https://github.com/a2ui-project/a2ui/blob/e5b34f59902b75d491eb3a9221aefa97351d8ab4/specification/v1_0/docs/a2ui_protocol.md) 与 [Apache-2.0 许可](https://github.com/a2ui-project/a2ui/blob/e5b34f59902b75d491eb3a9221aefa97351d8ab4/LICENSE)。参考界面标识、组件目录、数据绑定、局部操作和事件回传的分工。InfoSET 使用独立的 Kotlin 协议和渲染器，未引入 A2UI SDK，线格式不直接互通。

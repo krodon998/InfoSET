@@ -21,7 +21,12 @@ class DeliveryJournalTest {
         val item =
             queued("hello")
                 .copy(
-                    annotations = listOf(UIMessageAnnotation.MomentReference("moment")),
+                    annotations = listOf(
+                        UIMessageAnnotation.MomentReference("moment"),
+                        UIMessageAnnotation.LetterReference("letter"),
+                        UIMessageAnnotation.ChatObjectReference("reading_item", "reading:fixture", 3),
+                        UIMessageAnnotation.ChatObjectReference("shared_diary", "11111111-1111-1111-1111-111111111111"),
+                    ),
                     immediate = true,
                     isEditing = true,
                     answer = false,

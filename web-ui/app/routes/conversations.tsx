@@ -28,7 +28,7 @@ import { useCurrentModel } from "~/hooks/use-current-model";
 import { getAssistantDisplayName, getModelDisplayName } from "~/lib/display";
 import { convertConversationToMarkdown, downloadMarkdown } from "~/lib/export-markdown";
 import { cn } from "~/lib/utils";
-import api, { sse } from "~/services/api";
+import api, { ApiError, sse } from "~/services/api";
 import { useChatInputStore, useAppStore } from "~/stores";
 import { WorkbenchHost } from "~/components/workbench/workbench-host";
 import {
@@ -318,6 +318,7 @@ function useConversationDetail(activeId: string | null, updateSummary: Conversat
   const [detailLoading, setDetailLoading] = React.useState(false);
   const [detailError, setDetailError] = React.useState<string | null>(null);
 
+  const [refreshVersion, refreshDetail] = React.useReducer((version: number) => version + 1, 0);
   const resetDetail = React.useCallback(() => {
     setDetail(null);
     setDetailError(null);
@@ -331,6 +332,7 @@ function useConversationDetail(activeId: string | null, updateSummary: Conversat
     }
 
     let mounted = true;
+    let hasSnapshot = false;
     setDetailLoading(true);
     setDetailError(null);
 
@@ -339,17 +341,17 @@ function useConversationDetail(activeId: string | null, updateSummary: Conversat
     api
       .get<ConversationDto>(`conversations/${activeId}`)
       .then((data) => {
-        if (!mounted) return;
+        if (!mounted || hasSnapshot) return;
         setDetail(data);
         updateSummary(toConversationSummaryUpdate(data));
       })
       .catch((err: Error) => {
-        if (!mounted) return;
+        if (!mounted || hasSnapshot) return;
         setDetailError(err.message || t("conversations.errors.load_detail_failed"));
         setDetail(null);
       })
       .finally(() => {
-        if (!mounted) return;
+        if (!mounted || hasSnapshot) return;
         setDetailLoading(false);
       });
 
@@ -365,6 +367,7 @@ function useConversationDetail(activeId: string | null, updateSummary: Conversat
           }
 
           if (event === "snapshot" && data.type === "snapshot") {
+            hasSnapshot = true;
             useAppStore.getState().setClockOffset(data.serverTime);
             setDetail(data.conversation);
             updateSummary(toConversationSummaryUpdate(data.conversation));
@@ -400,15 +403,15 @@ function useConversationDetail(activeId: string | null, updateSummary: Conversat
       mounted = false;
       abortController.abort();
     };
-  }, [activeId, resetDetail, t, updateSummary]);
+  }, [activeId, refreshVersion, resetDetail, t, updateSummary]);
 
   const selectedNodeMessages = React.useMemo<SelectedNodeMessage[]>(() => {
-    if (!detail) return [];
+    if (!detail || detail.id !== activeId) return [];
     return detail.messages.map((node) => ({
       node,
       message: node.messages[node.selectIndex] ?? node.messages[0],
     }));
-  }, [detail]);
+  }, [activeId, detail]);
 
   return {
     detail,
@@ -416,6 +419,7 @@ function useConversationDetail(activeId: string | null, updateSummary: Conversat
     detailError,
     selectedNodeMessages,
     resetDetail,
+    refreshDetail,
   };
 }
 
@@ -575,6 +579,7 @@ const ConversationTimeline = React.memo(
     onRegenerate: (messageId: string) => Promise<void>;
     onSelectBranch: (nodeId: string, selectIndex: number) => Promise<void>;
     onToolApproval: (
+      message: MessageDto,
       toolCallId: string,
       approved: boolean,
       reason: string,
@@ -658,7 +663,12 @@ const ConversationTimeline = React.memo(
                     onFork={onFork}
                     onRegenerate={onRegenerate}
                     onSelectBranch={onSelectBranch}
-                    onToolApproval={onToolApproval}
+                    onToolApproval={
+                      message.approvalTurnId && index === selectedNodeMessages.length - 1
+                        ? (callId, approved, reason, answer) =>
+                            onToolApproval(message, callId, approved, reason, answer)
+                        : undefined
+                    }
                   />
                 </div>
               );
@@ -746,7 +756,7 @@ function ConversationsPageInner() {
   const [homeDraftId, setHomeDraftId] = React.useState(() => createHomeDraftId());
   const [editingSession, setEditingSession] = React.useState<EditingSession | null>(null);
 
-  const { detail, detailLoading, detailError, selectedNodeMessages, resetDetail } =
+  const { detail, detailLoading, detailError, selectedNodeMessages, resetDetail, refreshDetail } =
     useConversationDetail(activeId, updateConversationSummary);
   const { currentModel, currentProvider } = useCurrentModel(detail);
 
@@ -806,7 +816,7 @@ function ConversationsPageInner() {
       setActiveId(null);
       resetDetail();
       if (routeId) {
-        navigate("/", { replace: true });
+        navigate("/chat", { replace: true });
       }
       refreshList();
     },
@@ -814,16 +824,33 @@ function ConversationsPageInner() {
   );
 
   const handleToolApproval = React.useCallback(
-    async (toolCallId: string, approved: boolean, reason: string, answer?: string) => {
-      if (!activeId) return;
-      await api.post<{ status: string }>(`conversations/${activeId}/tool-approval`, {
-        toolCallId,
-        approved,
-        reason,
-        ...(answer != null ? { answer } : {}),
-      });
+    async (message: MessageDto, toolCallId: string, approved: boolean, reason: string, answer?: string) => {
+      const requestKey = message.approvalKeys?.[toolCallId];
+      if (!activeId || !message.approvalTurnId || !requestKey) {
+        toast.error(t("conversations.errors.expired_approval"));
+        refreshDetail();
+        return;
+      }
+      try {
+        await api.post<{ status: string }>(`conversations/${activeId}/tool-approval`, {
+          messageId: message.id,
+          turnId: message.approvalTurnId,
+          requestKey,
+          toolCallId,
+          approved,
+          reason,
+          ...(answer != null ? { answer } : {}),
+        });
+      } catch (error) {
+        if (error instanceof ApiError && error.code === 409) {
+          toast.error(t("conversations.errors.expired_approval"));
+          refreshDetail();
+        } else {
+          toast.error(t("conversations.errors.approval_failed"));
+        }
+      }
     },
-    [activeId],
+    [activeId, refreshDetail, t],
   );
 
   const handleRegenerate = React.useCallback(
@@ -948,7 +975,7 @@ function ConversationsPageInner() {
         resetDetail();
         setHomeDraftId(createHomeDraftId());
         if (routeId === conversationId) {
-          navigate("/", { replace: true });
+          navigate("/chat", { replace: true });
         }
       }
       refreshList();
@@ -974,7 +1001,7 @@ function ConversationsPageInner() {
         resetDetail();
         setHomeDraftId(createHomeDraftId());
         if (routeId === conversationId) {
-          navigate("/", { replace: true });
+          navigate("/chat", { replace: true });
         }
       }
       refreshList();
@@ -1026,7 +1053,7 @@ function ConversationsPageInner() {
     setHomeDraftId(createHomeDraftId());
 
     if (routeId) {
-      navigate("/");
+      navigate("/chat");
     }
   }, [closePanel, navigate, resetDetail, routeId, setActiveId]);
 

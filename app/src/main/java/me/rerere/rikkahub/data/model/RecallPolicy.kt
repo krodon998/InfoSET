@@ -42,10 +42,14 @@ data class RecallPreferences(
     val weights: RecallWeights = RecallWeights(),
     val includeSegments: Boolean = true,
     val evidencePreference: EvidencePreference = EvidencePreference.BALANCED,
+    val includeGalaxyLedgers: Boolean = true,
+    val semanticRecall: Boolean = false,
+    val semanticThreshold: Double = 0.78,
 ) {
     init {
         require(topK == null || topK in 1..12)
         require(threshold in 0.0..1.0)
+        require(semanticThreshold in 0.65..1.0)
         require(tokenBudget == null || tokenBudget in 0..50_000)
     }
 

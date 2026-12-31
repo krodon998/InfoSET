@@ -126,7 +126,7 @@ internal fun WindowFolderBar(
 }
 
 @Composable
-private fun WindowFolderChip(
+internal fun WindowFolderChip(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
@@ -148,17 +148,17 @@ private fun WindowFolderChip(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
-            .semantics { this.selected = selected }
-            .padding(vertical = 5.dp),
+            .semantics { this.selected = selected },
     ) {
-        Text(
-            text = label,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            style = MaterialTheme.typography.labelLarge,
-            color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

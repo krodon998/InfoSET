@@ -23,7 +23,6 @@ import java.util.zip.ZipInputStream
 private const val monthlyLifeLettersSource = "monthly_life_letters"
 private const val monthlyLifeLettersKind = "MONTHLY_LIFE_LETTER"
 private const val monthlyLifeLettersTimezone = "Asia/Shanghai"
-private const val monthlyLifeLettersFolder = "给未来一年的十二封生活信"
 private const val maxMonthlyArchiveEntries = 5_000
 private const val maxMonthlyTextFileBytes = 2 * 1024 * 1024
 private const val maxMonthlyImportedTextBytes = 64 * 1024 * 1024
@@ -214,7 +213,7 @@ object MonthlyLifeLettersArchiveParser {
 
         val manifestCandidates = textEntries.mapNotNull { entry ->
             if (entry.path.substringAfterLast('/') != "manifest.json") return@mapNotNull null
-            if (manifestRoot(entry.path) == null && !isMonthlyManifest(entry.bytes.toString(Charsets.UTF_8))) {
+            if (entry.path != "manifest.json" && !isMonthlyManifest(entry.bytes.toString(Charsets.UTF_8))) {
                 return@mapNotNull null
             }
             entry.path.removeSuffix("manifest.json") to entry
@@ -334,15 +333,6 @@ object MonthlyLifeLettersArchiveParser {
         )
     }
 
-    private fun manifestRoot(path: String): String? {
-        if (path == "manifest.json") return ""
-        val marker = "$monthlyLifeLettersFolder/"
-        val markerIndex = path.indexOf(marker)
-        if (markerIndex < 0) return null
-        val suffix = path.substring(markerIndex + marker.length)
-        return if (suffix == "manifest.json") path.substring(0, markerIndex + marker.length) else null
-    }
-
     private fun safeArchivePath(rawPath: String): String? {
         val path = rawPath.replace('\\', '/').trimStart('/')
         val segments = path.split('/').filter(String::isNotBlank)
@@ -382,5 +372,5 @@ object MonthlyLifeLettersArchiveParser {
 
     private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
         .digest(bytes)
-        .joinToString("") { "%02x".format(it) }
+        .toHexString()
 }

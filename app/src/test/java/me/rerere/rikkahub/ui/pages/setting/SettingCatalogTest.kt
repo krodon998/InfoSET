@@ -6,6 +6,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SettingCatalogTest {
+    @Test fun dataManagementSearchFollowsTheNewHierarchy() {
+        assertEquals(SettingDestination.MOVE_CENTER, SettingCatalog.search("搬家") { "" }.first().destination)
+        assertEquals(null, SettingCatalog.recentEntry("support.quick_start"))
+        assertEquals(R.string.infoset_data_management, SettingCatalog.recentEntry("backup.page")?.breadcrumbRes?.last())
+    }
+
     @Test
     fun bubbleMaterialAndReplySegmentationHaveDistinctSettings() {
         for (word in listOf("液态玻璃", "玻璃气泡", "bubble material")) {
@@ -53,12 +59,16 @@ class SettingCatalogTest {
         assertEquals("memory.recall", index.search("召回").first().id)
         assertTrue(index.search("召回").size >= 5)
         for ((q, route) in mapOf(
+            "召回星系账本条目" to "recall/ledgers",
+            "星系账本召回" to "recall/ledgers",
+            "galaxy ledger recall" to "recall/ledgers",
+            "星系账本" to "galaxies",
             "原子记忆最低匹配分" to "recall/score",
+            "原子与账本最低匹配分" to "recall/score",
             "最低匹配分" to "recall/score",
             "召回条数" to "recall/count",
             "召回预算上限" to "recall/limit",
             "召回默认预算" to "recall/budget",
-            "召回检查器" to "recall/inspector",
             "请求上下文总预算" to "recall/request",
             "回滚批次" to "windows",
             "历史压缩" to "compression",
@@ -73,11 +83,17 @@ class SettingCatalogTest {
     }
 
     @Test fun recallSearchOpensAireMemoryGroup() {
-        for (q in listOf("召回", "召回条数", "最低匹配分", "召回检查器")) {
+        for (q in listOf("召回", "召回条数", "最低匹配分")) {
             val hit = SettingCatalog.search(q) { "" }.first()
             assertEquals("recall", hit.memorySection)
             assertEquals(R.string.infoos_settings_aire_intelligence, hit.breadcrumbRes[1])
         }
+    }
+
+    @Test fun obsoleteSyntheticRecallIsNotASettingsDestination() {
+        assertEquals(null, SettingCatalog.recentEntry("memory.recall.inspector"))
+        assertTrue(SettingCatalog.entries.none { it.memoryRoute == "recall/inspector" })
+        assertTrue(SettingCatalog.search("recall inspector") { "" }.none { it.memoryRoute == "recall/inspector" })
     }
 
     @Test
@@ -154,7 +170,10 @@ class SettingCatalogTest {
         val aire = R.string.infoos_settings_aire_intelligence
         val routes = mapOf(
             "search.page" to listOf(settings, aire, R.string.setting_page_providers),
-            "models.page" to listOf(settings, aire, R.string.setting_model_routing_title),
+            "models.page" to listOf(settings, aire, R.string.setting_page_assistant,
+                R.string.assistant_page_tab_prompt, R.string.setting_model_routing_title),
+            "aire.context_workbench" to listOf(settings, aire, R.string.setting_page_assistant,
+                R.string.assistant_page_tab_prompt),
             "infoos.autonomous_activity" to listOf(settings, aire, R.string.setting_page_assistant),
             "aire.daddy_home" to listOf(settings, aire, R.string.infoset_desktop_habitat),
             "infoos.appearance" to listOf(settings, display),
@@ -181,5 +200,33 @@ class SettingCatalogTest {
 
         assertTrue(results.any { it.id == "backup.local_import" })
         assertTrue(results.none { it.id == "backup.local_export" })
+    }
+
+    @Test fun recallAndPermissionSearchFindBothWordOrdersAndReturnToAire() {
+        val index = SettingCatalog.SearchIndex { id -> when (id) {
+            R.string.infoos_settings_aire_intelligence -> "Aire"
+            R.string.memory_settings_title -> "记忆设置"
+            R.string.memory_group_recall -> "召回与上下文预算"
+            else -> ""
+        } }
+        for ((query, route) in mapOf(
+            "召回" to "recall",
+            "召回记忆" to "recall",
+            "记忆召回设置" to "recall",
+            "Aire 召回记忆设置" to "recall",
+            "召回阈值" to "recall/score",
+            "召回数量" to "recall/count",
+            "召回权重" to "recall/time",
+            "召回原文" to "recall/messages",
+            "默认召回预算" to "recall/budget",
+            "记忆召回预算上限" to "recall/limit",
+            "召回保留轮次" to "recall/turns",
+            "撤销工具授权" to "grants",
+            "持久授权" to "grants",
+        )) {
+            val hit = index.search(query).first()
+            assertEquals(query, route, hit.memoryRoute)
+            assertEquals(R.string.infoos_settings_aire_intelligence, hit.breadcrumbRes[1])
+        }
     }
 }

@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.ai
 
+import me.rerere.rikkahub.data.ai.prompts.TaskPrompt
+
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -33,6 +35,7 @@ class TranslationHandler(
         conversationId: Uuid? = null,
         messageId: Uuid? = null,
         onStreamUpdate: ((String) -> Unit)? = null,
+        owner: Uuid? = null,
         commitTranslation: suspend (String) -> Unit = {},
     ): Flow<String> = flow {
         val preferredModel = settings.providers.findModelById(settings.translateModeId)
@@ -42,18 +45,19 @@ class TranslationHandler(
         } else {
             null
         }
+        val translation = TaskPrompt.TRANSLATE.resolve(settings.assistants.singleOrNull { it.id == owner }, settings.translatePrompt)
         val sourceKey = messageId?.toString() ?: sourceText.hashCode().toString()
-        val checkpoint = "translation:${conversationId ?: "global"}:$sourceKey:${targetLanguage.toLanguageTag()}"
+        val checkpoint = "translation:${owner ?: "shared"}:${conversationId ?: "global"}:$sourceKey:${targetLanguage.toLanguageTag()}:${memoryStamp(translation).take(16)}"
 
         runtimeModelExecutor.executeSingleStep(
             taskId = checkpoint,
             operation = ModelOperation.TRANSLATION,
             checkpointRef = checkpoint,
-            usageTag = UsageTag(UsageSource.TRANSLATION, conversationId = conversationId),
+            usageTag = UsageTag(UsageSource.TRANSLATION, assistantId = owner, conversationId = conversationId),
             preferredCandidate = preferred,
             request = { prepared ->
                 if (!ModelRegistry.QWEN_MT.match(prepared.model.modelId)) {
-                    val prompt = settings.translatePrompt.applyPlaceholders(
+                    val prompt = translation.applyPlaceholders(
                         "source_text" to sourceText,
                         "target_lang" to targetLanguage.toString(),
                     )

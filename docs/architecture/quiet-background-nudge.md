@@ -1,5 +1,17 @@
 # Quiet Background Nudge Runtime
 
+## 1234-rc.1 · 当前行为
+
+旧版安静心跳继续作为默认路径。按助手在本机开启「轻拍时唤醒叙说」后，手动轻拍和定时心跳使用同一条主时间线。手动轻拍允许在前台发起。两者都检查时段、暂停、重复、设备状态、活动上限、当前角色和权限。
+
+- AireNudgeRuntime 只投递带活动 ID、角色、窗口与活动范围的结构化事件。日记和收件箱只传有无待处理事项。
+- WakeSession 依照本轮实际注册的唯一工具名生成行动建议。目录按动作限制参数，执行时再查权限。MCP 沿用该窗口的绑定，复核服务与工具。
+- 每轮 12 个模型步骤，至多 10 次业务调用。成功行动按轮计入 Activity Journal，分步记录只保留活动名称、结果和短编号。普通聊天与安静心跳保留各自原有路径。
+
+[操作与验证](../maintenance/software-1234.md)
+
+## Historical v1 design
+
 Status: 入住扩建 1 / 窗口 5 v1  
 Branch: `feature/memory-sync-and-bubble-editor`  
 Implementation baseline: `836aee19fbf8fe9ca305dcb2bf47ef4c6d388292`

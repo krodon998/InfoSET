@@ -14,6 +14,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,6 +59,15 @@ fun BackupPage(vm: BackupVM = koinViewModel()) {
     val pagerState = rememberPagerState { BackupTab.entries.size }
     var showRestartDialog by remember { mutableStateOf(false) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    // Entering local backup/preflight must not contact a configured external
+    // store. List data only after the user actually selects a cloud tab.
+    LaunchedEffect(pagerState.settledPage) {
+        when (BackupTab.entries[pagerState.settledPage]) {
+            BackupTab.WEBDAV -> vm.loadBackupFileItems()
+            BackupTab.S3 -> vm.loadS3BackupFileItems()
+            else -> Unit
+        }
+    }
 
     Scaffold(
         topBar = {

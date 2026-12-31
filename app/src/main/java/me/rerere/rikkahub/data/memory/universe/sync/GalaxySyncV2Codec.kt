@@ -166,6 +166,9 @@ internal class GalaxySyncV2Codec(
     fun changeFile(value: MemoryGalaxyChangeEntity): GalaxyChangeSyncFileV2 =
         normalize(GalaxyChangeSyncFileV2(change = GalaxyChangeRecordV2.fromEntity(value)))
 
+    // changeFile has already normalized both snapshots. Avoid a second decode/encode pass.
+    fun encodeChangeEntity(value: MemoryGalaxyChangeEntity): String = json.encodeToString(changeFile(value))
+
     fun encodeChange(value: GalaxyChangeSyncFileV2): String = json.encodeToString(normalize(value))
 
     fun decodeChange(value: String): GalaxyChangeSyncFileV2 =

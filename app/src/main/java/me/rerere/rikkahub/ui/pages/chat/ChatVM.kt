@@ -28,6 +28,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import me.rerere.rikkahub.data.ai.intelligent.UiAction
+import me.rerere.rikkahub.data.ai.intelligent.UiPatches
+import me.rerere.rikkahub.data.ai.intelligent.uiPatches
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.InfoSetQuestionnaire
 import me.rerere.ai.ui.InfoSetQuestionnaireAnswer
@@ -37,10 +41,10 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.isEmptyInputMessage
 import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.R
-import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
-import me.rerere.rikkahub.data.datastore.resolveModelCandidates
+import me.rerere.rikkahub.data.datastore.chatPickerCandidates
+import me.rerere.rikkahub.data.datastore.chatPickerRef
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Avatar
@@ -82,6 +86,7 @@ class ChatVM(
     private val filesManager: FilesManager,
     private val favoriteRepository: FavoriteRepository,
     private val backgroundShellManager: BackgroundShellManager,
+    private val nudgeRuntime: me.rerere.rikkahub.service.AireNudgeRuntime,
 ) : ViewModel() {
     private val _conversationId: Uuid = Uuid.parse(id)
     private val live = chatService.getConversationFlow(_conversationId)
@@ -155,6 +160,9 @@ class ChatVM(
             .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     internal val compressionFlow: StateFlow<CompressionEvent?> = chatService.getCompressionFlow(_conversationId)
+    internal val stagedCheckpoint = chatService.getStagedCheckpoint(_conversationId)
+    internal val preparedCheckpoint = chatService.getPreparedCheckpoint(_conversationId)
+    internal val backgroundCheckpointLandings = chatService.getBackgroundCheckpointLandings(_conversationId)
 
     val processingStatus: StateFlow<String?> =
         chatService
@@ -190,12 +198,16 @@ class ChatVM(
                     )
                 } == true
             } == true
-            if (first == null || sessionReady.value || needsRecovery) {
+            if (first == null || sessionReady.value) {
                 fullConversation()
             } else {
                 val display = first.display.bindConfig(settingsStore.awaitLoaded())
                 settingsStore.selectAssistant(display.assistantId)
+                // The bounded, persisted display is available even when an
+                // interrupted request still needs full-conversation recovery.
+                // Recovery never blocks reading these committed recent rows.
                 window.value = first.copy(display = display)
+                if (needsRecovery) fullConversation()
                 sessionReady.first { it }
                 failedHistoryPage = null
                 window.value = null
@@ -307,10 +319,12 @@ class ChatVM(
     fun setChatModel(model: Model) {
         viewModelScope.launch {
             val settings = settingsStore.awaitLoaded()
-            val allowed = settings.resolveModelCandidates(ModelOperation.CHAT).any { it.model.id == model.id }
-            if (!allowed) {
+            // Recheck the live conversation owner and policy, even if the sheet opened before an edit.
+            val ownerId = settings.getAssistantOf(live.value).id
+            val ref = settings.chatPickerRef(model)
+            if (ref == null || ref !in settings.chatPickerCandidates(ownerId)) {
                 chatService.addError(
-                    error = IllegalArgumentException("该模型不在 Chat 模型范围内，请先在设置 → 模型调度 → Chat 中添加。"),
+                    error = IllegalArgumentException("该模型已不可用，请检查当前助手的叙说模型设置和供应商开关。"),
                     conversationId = _conversationId,
                     title = "模型不可用于当前叙说",
                 )
@@ -369,7 +383,7 @@ class ChatVM(
     }
 
     /**
-     * InfoSET 生活交互入口：记录一次结构化拍一拍并让当前会话自然回应。
+     * InfoSET 生活交互入口：真实拍一拍记在当前会话，是否醒来由同一自主活动执行器决定。
      *
      * UI 入口与动效由表现层决定；这里仅提供稳定调用面。
      */
@@ -389,8 +403,15 @@ class ChatVM(
             senderId = senderId,
             targetId = targetId,
             style = style,
-            requestResponse = requestResponse,
+            requestResponse = false,
         )
+        if (requestResponse) viewModelScope.launch {
+            val owner = conversation.value.assistantId
+            val current = settingsStore.awaitLoaded()
+            if (targetId == owner.toString() && current.assistantId == owner) {
+                nudgeRuntime.nudgeNow(owner.toString())
+            }
+        }
     }
 
     fun handleQuestionnaire(
@@ -421,6 +442,24 @@ class ChatVM(
         )
     }
 
+    private val uiWrites = Mutex()
+
+    internal suspend fun archivedUi(window: Uuid): UiPatches =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            chatService.getConversation(window)?.uiPatches().orEmpty()
+        }
+
+    internal fun interact(action: UiAction, done: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val ok = try {
+                uiWrites.withLock { chatService.interact(action) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) { false }
+            done(ok)
+        }
+    }
+
     suspend fun correctTextPart(messageId: Uuid, index: Int, expected: UIMessagePart.Text, replacement: String): Boolean =
         chatService.correctTextPart(_conversationId, messageId, index, expected, replacement)
 
@@ -445,12 +484,24 @@ class ChatVM(
         }
     }
 
+    suspend fun prepareBranch(id: Uuid, owner: Uuid, node: Uuid) = chatService.prepareBranch(id, owner, node)
+
+    suspend fun sendFork(
+        source: Uuid, messageId: Uuid, through: Uuid?, content: List<UIMessagePart>,
+        annotations: List<UIMessageAnnotation>, answer: Boolean,
+    ): Conversation? {
+        if (content.isEmptyInputMessage()) return null
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            chatService.sendBranchMessage(source, messageId, through, content, annotations, answer)
+        }
+    }
+
     suspend fun forkMessage(
         message: UIMessage,
         throughPartId: Uuid? = null,
         conversationId: Uuid = _conversationId,
     ): Conversation {
-        return chatService.forkConversationAtMessage(conversationId, message.id, throughPartId, beforeMessage = true)
+        return chatService.forkConversationAtMessage(conversationId, message.id, throughPartId, beforeMessage = false)
     }
 
     suspend fun forkEditedMessage(
@@ -465,13 +516,19 @@ class ChatVM(
         )
     }
 
+    internal val archiveNotice = MutableStateFlow<Pair<Uuid, Uuid>?>(null)
+
     fun setBubbleHidden(source: Uuid, message: Uuid, key: String, hide: Boolean) {
-        viewModelScope.launch { chatService.setBubbleHidden(source, message, key, hide) }
+        viewModelScope.launch {
+            chatService.setBubbleHidden(source, message, key, hide)
+            if (hide) archiveNotice.value = source to message
+        }
     }
 
     fun hideMessage(message: UIMessage, conversationId: Uuid = _conversationId) {
         viewModelScope.launch {
             chatService.hideMessage(conversationId, message.id)
+            archiveNotice.value = conversationId to message.id
         }
     }
 
@@ -484,6 +541,7 @@ class ChatVM(
     fun hideMessages(messages: List<UIMessage>, conversationId: Uuid = _conversationId) {
         viewModelScope.launch {
             chatService.setMessagesHidden(conversationId, messages.map { it.id }, hidden = true)
+            messages.firstOrNull()?.let { archiveNotice.value = conversationId to it.id }
         }
     }
 

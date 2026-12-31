@@ -54,24 +54,27 @@ internal object VaultToolAccess {
             val foreground = withContext(Dispatchers.Main.immediate) {
                 ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
             }
-            if (!foreground) return@withLock false
+            if (!foreground && !(capability == DaddyCapability.PRIVATE_VAULT_APPEND &&
+                me.rerere.rikkahub.data.ai.tools.HomeToolAccess.enabled(context, binding.actor.toString()))) return@withLock false
             try {
                 // Bind only the scope the owner approves; a human reader's grant is independent.
                 when (capability) {
                     DaddyCapability.PRIVATE_VAULT_READ -> {
-                        val grant = AireVaultGateway.authorize(context, VaultObjectLink(context).resolve())
+                        val grant = DeviceJournal.reader(context.applicationContext, binding, checkNotNull(VaultObjectLink(context).resolve()))
                         if (activeVaultGrants(home, capability) != ids) return@withLock false
                         VaultActorSession.reading.value =
-                            VaultActorLease(binding, grant.expiresAt, capability, ids, read = grant)
+                            VaultActorLease(binding, grant.expiresAt, capability, ids, read = grant, readIsCurrent = { true })
                     }
                     DaddyCapability.PRIVATE_VAULT_APPEND -> {
-                        val grant = AireVaultGateway.authorizeAppend(context)
+                        val app = context.applicationContext
                         if (activeVaultGrants(home, capability) != ids) return@withLock false
                         VaultActorSession.writing.value =
-                            VaultActorLease(binding, grant.expiresAt, capability, ids, append = grant::append)
+                            VaultActorLease(binding, System.currentTimeMillis() + 180_000L, capability, ids, append = { kind, request, body, allowed ->
+                                DeviceJournal.append(app, binding, kind, request, body, allowed)
+                            })
                     }
                     DaddyCapability.PRIVATE_VAULT_ORGANIZE -> {
-                        val grant = AireVaultGateway.authorizeMetadata(context)
+                        val grant = DeviceJournal.metadata(context.applicationContext, binding, checkNotNull(VaultObjectLink(context).resolve()))
                         if (activeVaultGrants(home, capability) != ids) return@withLock false
                         VaultOrganizer.current.value =
                             VaultOrganization(VaultActorLease(binding, grant.expiresAt, capability, ids), grant)

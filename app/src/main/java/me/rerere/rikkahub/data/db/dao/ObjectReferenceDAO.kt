@@ -17,6 +17,9 @@ interface ObjectReferenceDAO {
     )
     suspend fun atomRecallScopes(library: String): List<ObjectReferenceEdgeEntity>
 
+    @Query("SELECT * FROM object_reference_edge WHERE owner_actor_id = :library AND owner_app_id = 'infoset.memory' AND owner_object_type = 'memory_atom' AND slot_key = 'recall_scope' AND owner_object_id IN (:ids)")
+    suspend fun atomRecallScopesByIds(library: String, ids: List<String>): List<ObjectReferenceEdgeEntity>
+
     @Query(
         """
         SELECT owner_object_id AS atomId, COUNT(*) AS sourceEdgeCount
@@ -34,6 +37,27 @@ interface ObjectReferenceDAO {
         library: String,
         atomIds: List<String>,
     ): List<AtomSourceEdgeCount>
+
+    @Query(
+        "SELECT * FROM object_reference_edge WHERE owner_actor_id = :library " +
+            "AND owner_app_id = 'infoset.memory' AND owner_object_type = 'memory_atom' " +
+            "AND slot_key GLOB 'source_*' ORDER BY owner_object_id, id"
+    )
+    suspend fun libraryAtomSourceEdges(library: String): List<ObjectReferenceEdgeEntity>
+
+    @Query(
+        "SELECT * FROM object_reference_edge WHERE owner_actor_id = :library " +
+            "AND owner_app_id = 'infoset.memory' AND owner_object_type = 'memory_atom' " +
+            "AND slot_key GLOB 'source_*' AND owner_object_id IN (:atomIds) ORDER BY owner_object_id, id"
+    )
+    suspend fun libraryAtomSourceEdgesByIds(library: String, atomIds: List<String>): List<ObjectReferenceEdgeEntity>
+
+    @Query(
+        "SELECT * FROM object_reference_edge WHERE owner_actor_id = :library " +
+            "AND owner_app_id = 'infoset.memory' AND owner_object_type = 'memory_atom' " +
+            "AND (slot_key GLOB 'source_*' OR slot_key = 'recall_scope') ORDER BY owner_object_id, id"
+    )
+    fun observeLibraryAtomLedgerEdges(library: String): Flow<List<ObjectReferenceEdgeEntity>>
 
     @Query("""SELECT EXISTS(SELECT 1 FROM object_reference_edge WHERE
         (source_app_id = :app AND source_object_id = :id) OR (owner_app_id = :app AND owner_object_id = :id))
@@ -140,6 +164,10 @@ interface ObjectReferenceDAO {
             "AND source_object_type = 'memory_atom' AND source_object_id IN (:ids))"
     )
     suspend fun referencesMemoryAtoms(ids: List<String>): Boolean
+
+    @Query("SELECT DISTINCT source_object_id FROM object_reference_edge WHERE source_app_id = 'infoset.memory' " +
+        "AND source_object_type = 'memory_atom' AND source_object_id IN (:ids)")
+    suspend fun referencedMemoryAtomIds(ids: List<String>): List<String>
 
     @Query("SELECT * FROM object_reference_edge WHERE id = :id LIMIT 1")
     suspend fun getEdge(id: String): ObjectReferenceEdgeEntity?

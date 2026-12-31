@@ -140,8 +140,10 @@ fun ColumnScope.ChatMessageActionButtons(
             val tts = LocalTTSState.current
             val isSpeaking by tts.isSpeaking.collectAsState()
             val isAvailable by tts.isAvailable.collectAsState()
-            // 朗读中换成带底色的方角按钮
-            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+            // Generated audio is owned by its chronological speaker icon, not the whole-message read-aloud.
+            if (message.parts.filterIsInstance<me.rerere.ai.ui.UIMessagePart.Tool>()
+                    .none { generatedSpeechId(it) != null }
+            ) CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
                 IconToggleButton(
                     checked = isSpeaking,
                     onCheckedChange = { speak ->

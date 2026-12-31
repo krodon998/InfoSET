@@ -18,3 +18,14 @@ internal fun parseContextBudget(value: String): Int? {
 }
 
 internal fun Int.budgetText() = if (this % 1000 == 0) "${this / 1000}K" else "$this tokens"
+
+/** An explicit window length wins over the assistant. Auto leaves the legacy policy in place. */
+internal fun manualContextBudget(window: Int?, assistant: Int?): Int? =
+    window?.takeIf { it > 0 } ?: assistant?.takeIf { it > 0 }
+
+/** Shared by the request, the usage display and both automatic checkpoint boundaries. */
+internal fun availableContextTokens(requested: Int, modelWindow: Int, outputLimit: Int?): Int {
+    if (modelWindow <= 0) return requested
+    val reserve = outputLimit?.takeIf { it > 0 } ?: minOf(4096, modelWindow / 8)
+    return minOf(requested, (modelWindow - reserve).coerceAtLeast(1))
+}

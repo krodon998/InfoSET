@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.components.ui.SettingInfo
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -82,6 +83,12 @@ import kotlinx.coroutines.launch
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.providers.openai.OfficialOpenAITier
+import me.rerere.ai.provider.providers.openai.isOfficialOpenAI
+import me.rerere.ai.provider.providers.openai.officialTier
+import me.rerere.ai.provider.providers.openai.withOfficialTier
+import me.rerere.ai.provider.providers.openai.supportsOfficialFlex
+import me.rerere.ai.provider.providers.openai.supportsOfficialDiscountedBackground
 import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.ModelPricing
 import me.rerere.ai.provider.ModelType
@@ -119,6 +126,7 @@ import me.rerere.rikkahub.ui.components.ai.reasoningLabel
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
 import me.rerere.rikkahub.ui.components.ui.CardGroup
+import me.rerere.rikkahub.ui.pages.assistant.detail.MemoryModelPriceEditor
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
 import me.rerere.rikkahub.ui.components.ui.ConnectedMultiChoiceButtons
@@ -376,14 +384,8 @@ private fun SettingProviderConfigPage(
                         Icon(HugeIcons.Connect, null)
                     }
 
-                    if (!internalProvider.builtIn) {
-                        IconButton(
-                            onClick = {
-                                showDeleteDialog = true
-                            },
-                        ) {
-                            Icon(HugeIcons.Delete01, stringResource(R.string.delete))
-                        }
+                    IconButton(onClick = { showDeleteDialog = true }) {
+                        Icon(HugeIcons.Delete01, stringResource(R.string.delete))
                     }
                 },
             ) {
@@ -774,10 +776,28 @@ private fun ModelSettingsForm(
                             modifier = Modifier.fillMaxWidth(),
                         )
 
+                        OfficialTextControls(model.providerOverwrite ?: parentProvider, model, onModelChange)
+
+                        if (!(model.providerOverwrite ?: parentProvider).isOfficialOpenAI() && model.officialTier() != null) {
+                            Text("当前端点不支持已选官方处理档位；请求会暂停。")
+                            TextButton(onClick = { onModelChange(model.withOfficialTier(null)) }) { Text("清除官方处理档位") }
+                        }
+
+                        if (model.supportsOfficialDiscountedBackground() && parentProvider is ProviderSetting.OpenAI ||
+                            model.backgroundReviewWindow != null) {
+                            DiscountReviewChoice(parentProvider, model, onModelChange)
+                        }
+
                         ModelPricingEditor(
                             pricing = model.pricing,
                             onUpdate = { onModelChange(model.copy(pricing = it)) },
                         )
+
+                        // Memory-meter CNY prices belong to this exact saved model, not the memory workbench.
+                        if (isEdit && parentProvider != null &&
+                            parentProvider.models.any { it.id == model.id && it.modelId == model.modelId }) {
+                            MemoryModelPriceEditor("${parentProvider.id}/${model.id}/${model.modelId}")
+                        }
 
                         CustomHeaders(
                             headers = model.customHeaders,

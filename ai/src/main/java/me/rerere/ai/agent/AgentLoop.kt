@@ -1,5 +1,7 @@
 package me.rerere.ai.agent
 
+import me.rerere.ai.core.ToolTiming
+import me.rerere.ai.core.timedToolStage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -8,7 +10,9 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import me.rerere.ai.core.ExecutionApproval
 import me.rerere.ai.core.INTERRUPTED_BEFORE_DISPATCH
+import me.rerere.ai.core.ToolApprovalRequiredException
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ToolUnavailableException
 import me.rerere.ai.core.VAULT_UNAVAILABLE
@@ -29,6 +33,7 @@ import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.effectivePricing
 import me.rerere.ai.ui.ModelCallEvidence
+import me.rerere.ai.ui.passiveRecallUses
 import me.rerere.ai.ui.StreamChunk
 import me.rerere.ai.ui.StreamChunkHandler
 import me.rerere.ai.ui.ToolApprovalState
@@ -78,6 +83,7 @@ internal class AgentLoop(
     }
 
     private var repeatedAppend = false
+    private val repeatedReadProgress = RepeatedReadProgress()
 
     suspend fun run() {
         var steps = 0
@@ -89,8 +95,19 @@ internal class AgentLoop(
             if (current != null && current.getTools().any { !it.isExecuted }) {
                 val pending = requestApprovals(current)
                 if (pending.isNotEmpty()) return finish(AgentFinishReason.AwaitingApproval(pending))
-                executeTools()
+                val batchIds = current.getTools().filter { !it.isExecuted }.mapTo(HashSet()) { it.toolCallId }
+                val revoked = executeTools()
+                if (revoked != null) return finish(AgentFinishReason.AwaitingApproval(setOf(revoked)))
                 if (repeatedAppend) return finish(AgentFinishReason.Completed)
+                val actual = checkNotNull(message).getTools().filter { it.toolCallId in batchIds }
+                if (actual.size == batchIds.size && repeatedReadProgress.observe(actual)) {
+                    val latest = checkNotNull(message)
+                    update(latest.copy(parts = latest.parts + UIMessagePart.Notice(
+                        title = "重复读取已暂停",
+                        text = "连续三批查询已实际重新检查，但与此前完全相同，没有新证据。已暂停本轮以避免继续消耗额度；此前读取和操作回执仍保留。可以主动继续，或指定其他查询、范围及下一步操作。",
+                    )))
+                    return finish(AgentFinishReason.StepLimitReached)
+                }
                 toolsExecuted = true
             } else if (current != null && steps > 0) {
                 return finish(AgentFinishReason.Completed)
@@ -109,18 +126,25 @@ internal class AgentLoop(
     private suspend fun requestApprovals(current: UIMessage): Set<String> {
         val updated = current.copy(
             parts = current.parts.map { part ->
-                if (part is UIMessagePart.Tool && !part.isExecuted &&
-                    part.approvalState == ToolApprovalState.Auto &&
-                    findTool(part.toolName)?.needsApproval?.invoke(part.inputAsJson()) == true
-                ) {
-                    part.copy(approvalState = ToolApprovalState.Pending)
-                } else {
-                    part
-                }
+                if (part is UIMessagePart.Tool) checkApproval(part) else part
             }
         )
         if (updated != current) update(updated)
         return updated.getTools().filter { it.isPending }.mapTo(LinkedHashSet()) { it.toolCallId }
+    }
+
+    // A failed policy check must neither authorize this call nor strand the other calls.
+    private fun checkApproval(part: UIMessagePart.Tool): UIMessagePart.Tool {
+        if (part.isExecuted || part.approvalState != ToolApprovalState.Auto) return part
+        return try {
+            if (findTool(part.toolName)?.needsApproval?.invoke(part.inputAsJson()) == true) {
+                part.copy(approvalState = ToolApprovalState.Pending, startedAt = null, finishedAt = null)
+            } else part
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            part.copy(output = errorOutput("approval_check_failed"))
+        }
     }
 
     private suspend fun generateStep() {
@@ -207,7 +231,18 @@ internal class AgentLoop(
                 hooks.finishStep(
                     generated.discardUnfinishedTools().protectVaultToolProtocol().discardUnfinishedTools(),
                     newPartsFrom = base.parts.size,
-                ).copy(finishedAt = now())
+                ).copy(
+                    finishedAt = now(),
+                    passiveRecallUses = if (generated.interruption == null) {
+                        val prior = base.passiveRecallUses
+                        val used = passiveRecallUses(params.contextBlocks, base.parts.size)
+                        prior + used.mapNotNull { use ->
+                            val seen = prior.filter { it.traceId == use.traceId }.flatMap { it.atomIds }.toSet()
+                            val novel = use.atomIds.filterNot { it in seen }
+                            use.copy(atomIds = novel).takeIf { novel.isNotEmpty() }
+                        }
+                    } else base.passiveRecallUses,
+                )
             )
             hooks.onStepCommitted(checkNotNull(message))
             return
@@ -246,26 +281,38 @@ internal class AgentLoop(
                 var finish: StreamChunk.Finish? = null
                 val requestedAt = System.currentTimeMillis()
                 request.control?.requireOpen()
-                provider.streamText(providerSetting, messages, params).collect { chunk ->
-                    try {
-                        currentCoroutineContext().ensureActive()
+                val wait = currentCoroutineContext()[ToolTiming]?.start(ToolTiming.Stage.MODEL_WAIT)
+                try {
+                    val read: suspend () -> kotlinx.coroutines.flow.Flow<StreamChunk> = {
                         request.control?.requireOpen()
-                        if (!assembly.accept(chunk)) return@collect
-                        if (chunk is StreamChunk.Finish) finish = chunk
-                        val mark = firstChunk ?: TimeSource.Monotonic.markNow().also { firstChunk = it }
-                        attempt = handler.handle(listOf(attempt), chunk).single()
-                        if (chunk is StreamChunk.ToolCallStart)
-                            request.control?.enter(TurnPhase.BUILDING_TOOL_CALL)
-                        preview(
-                            attempt.withStepStats(base, mark.elapsedNow(), params.model.effectivePricing()),
-                            newPartsFrom = base.parts.size,
-                        )
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Throwable) {
-                        // 合并失败或下游处理失败都不是网络故障，不能重放模型请求
-                        throw StreamChunkHandlingException(e)
+                        provider.streamText(providerSetting, messages, params)
                     }
+                    val consume: suspend (StreamChunk) -> Unit = chunk@{ chunk ->
+                        if (firstChunk == null) wait?.end()
+                        try {
+                            currentCoroutineContext().ensureActive()
+                            request.control?.requireOpen()
+                            if (!assembly.accept(chunk)) return@chunk
+                            if (chunk is StreamChunk.Finish) finish = chunk
+                            val mark = firstChunk ?: TimeSource.Monotonic.markNow().also { firstChunk = it }
+                            attempt = handler.handle(listOf(attempt), chunk).single()
+                            if (chunk is StreamChunk.ToolCallStart)
+                                request.control?.enter(TurnPhase.BUILDING_TOOL_CALL)
+                            preview(
+                                attempt.withStepStats(base, mark.elapsedNow(), params.model.effectivePricing()),
+                                newPartsFrom = base.parts.size,
+                            )
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Throwable) {
+                            // 合并失败或下游处理失败都不是网络故障，不能重放模型请求
+                            throw StreamChunkHandlingException(e)
+                        }
+                    }
+                    if (request.control == null) read().collect(consume)
+                    else collectProviderStream(read, consume)
+                } finally {
+                    wait?.end()
                 }
                 currentCoroutineContext().ensureActive()
                 assembly.seal(attempt, finish)
@@ -304,7 +351,14 @@ internal class AgentLoop(
         val result = try {
             withRetry(request.retry, onRetry = { events.emit(AgentEvent.Retrying(it)) }) {
                 requestMark = TimeSource.Monotonic.markNow()
-                provider.generateText(providerSetting, messages, params)
+                timedToolStage(ToolTiming.Stage.MODEL_WAIT) {
+                    val control = request.control
+                    if (control == null) provider.generateText(providerSetting, messages, params)
+                    else awaitTurnOperation {
+                        control.requireOpen()
+                        provider.generateText(providerSetting, messages, params)
+                    }
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -327,6 +381,7 @@ internal class AgentLoop(
                 streamingFrom = if (result.finishReason.interruptedToolStream()) base.parts.size else Int.MAX_VALUE,
                 checkReceipts = true,
             )
+            .markToolDispatchBatch(base.getTools().mapTo(hashSetOf()) { it.toolCallId })
             .withModelCallEvidence(
                 params = params,
                 providerSetting = providerSetting,
@@ -342,11 +397,19 @@ internal class AgentLoop(
     }
 
     // 按调用顺序逐个执行，每执行完一个就更新一次，中途取消时已经执行的结果不会丢
-    private suspend fun executeTools() {
+    private suspend fun executeTools(): String? {
         val tools = checkNotNull(message).getTools().filter { !it.isExecuted }
         for (pending in tools) {
             currentCoroutineContext().ensureActive()
             request.control?.requireOpen()
+            // A grant could be revoked while a sibling was running. Re-check before
+            // publishing the in-flight marker, and guard again inside the capability.
+            val checked = checkApproval(pending)
+            if (checked != pending) {
+                updateTool(pending.toolCallId) { checked }
+                if (checked.isPending) return checked.toolCallId
+                continue
+            }
             val tool = pending.withWriteId(checkNotNull(message).id.toString())
             val prior = if (tool.isVaultAppend()) {
                 checkNotNull(message).getTools().firstOrNull {
@@ -375,7 +438,7 @@ internal class AgentLoop(
                 updateTool(tool.toolCallId) { it.copy(startedAt = Clock.System.now(), finishedAt = null) }
             }
             val output = try {
-                awaitToolResult {
+                awaitTurnOperation(ExecutionApproval(tool.approvalState == ToolApprovalState.Approved)) {
                     currentCoroutineContext().ensureActive()
                     if (runs) request.control?.enter(TurnPhase.TOOL_IN_FLIGHT)
                     currentCoroutineContext().ensureActive()
@@ -396,18 +459,32 @@ internal class AgentLoop(
                 // parent turn still owns the cancellation and must never dispatch another call.
                 currentCoroutineContext().ensureActive()
                 request.control?.enter(TurnPhase.APPLYING_RESULT)
-                listOf(UIMessagePart.Text("""{"status":"cancelled"}"""))
-            } catch (e: ToolUnavailableException) {
-                if (!e.autoRetryAllowed) {
+                // Cancellation of a local SDK operation is not proof of remote rollback.
+                listOf(UIMessagePart.Text("""{"status":"cancel_requested"}"""))
+            } catch (_: ToolApprovalRequiredException) {
+                if (tool.approvalState == ToolApprovalState.Auto) {
+                    // The guard rejected the operation before invoking the target. Release
+                    // the runtime reservation and leave exactly this call on its real card.
                     updateTool(tool.toolCallId) {
-                        it.copy(
-                            approvalState = ToolApprovalState.Pending,
-                            startedAt = null,
-                            finishedAt = null,
-                        )
+                        it.copy(approvalState = ToolApprovalState.Pending, startedAt = null, finishedAt = null)
                     }
+                    hooks.onToolExecutionCommitted(checkNotNull(message), tool.toolName, toolKey)
+                    return tool.toolCallId
                 }
-                throw e
+                errorOutput("permission_denied")
+            } catch (e: ToolUnavailableException) {
+                // Only the durable runtime can own a safe, isolated retry. A write of
+                // unknown outcome must not become a fresh request to authorize a replay.
+                if (e.autoRetryAllowed && autoRetryAllowed && request.runtimeTaskId != null && tools.size == 1) {
+                    // Runtime owns exactly one safe retry. Clear the prior attempt's
+                    // timestamps without fabricating an approval or an execution receipt.
+                    request.control?.enter(TurnPhase.APPLYING_RESULT)
+                    updateTool(tool.toolCallId) { it.copy(startedAt = null, finishedAt = null) }
+                    throw e
+                }
+                request.control?.enter(TurnPhase.APPLYING_RESULT)
+                if (tool.isProtectedVaultInvocation()) listOf(UIMessagePart.Text(VAULT_UNAVAILABLE))
+                else listOf(UIMessagePart.Text(UNAVAILABLE_RECEIPT))
             }
             currentCoroutineContext().ensureActive()
             if (runs) {
@@ -426,6 +503,7 @@ internal class AgentLoop(
             request.control?.requireOpen()
             if (runs) hooks.onToolExecutionCommitted(checkNotNull(message), tool.toolName, toolKey)
         }
+        return null
     }
 
     private suspend fun updateTool(toolCallId: String, transform: (UIMessagePart.Tool) -> UIMessagePart.Tool) {
@@ -463,8 +541,14 @@ internal class AgentLoop(
         val args = runCatching { json.parseToJsonElement(tool.input) }
             .getOrElse { error("Invalid tool arguments JSON for ${tool.toolName}: ${it.message}") }
         require(args is kotlinx.serialization.json.JsonObject) { "Invalid tool arguments" }
-        definition.execute(args).ifEmpty { listOf(UIMessagePart.Text(EMPTY_TOOL_OUTPUT)) }
+        val discovery = tool.toolName == "infoset_tool_directory" &&
+            (args["action"] as? kotlinx.serialization.json.JsonPrimitive)?.content != "execute"
+        timedToolStage(if (discovery) ToolTiming.Stage.DISCOVERY else ToolTiming.Stage.EXECUTE) {
+            definition.execute(args)
+        }.ifEmpty { listOf(UIMessagePart.Text(EMPTY_TOOL_OUTPUT)) }
     } catch (e: CancellationException) {
+        throw e
+    } catch (e: ToolApprovalRequiredException) {
         throw e
     } catch (e: ToolUnavailableException) {
         if (tool.isProtectedVaultInvocation()) {
@@ -481,7 +565,7 @@ internal class AgentLoop(
         if (tool.isProtectedVaultInvocation()) {
             listOf(UIMessagePart.Text(VAULT_UNAVAILABLE))
         } else {
-            errorOutput("[${e.javaClass.name}] ${e.message}\n${e.stackTraceToString()}")
+            errorOutput(toolFailure(e, tool.toolName))
         }
     }
 
@@ -516,6 +600,23 @@ internal class AgentLoop(
 
 private fun UIMessagePart?.isModelsTurn() =
     (this is UIMessagePart.Tool && isExecuted) || this is UIMessagePart.Notice
+
+private const val UNAVAILABLE_RECEIPT =
+    """{"error":"tool_unavailable","outcome":"unknown","retry":false,"next":"verify_before_retry"}"""
+
+// Never feed a stack trace, serialized response, or credentials into the next model step.
+private val sensitiveError = Regex(
+    """(?i)authorization|bearer|cookie|token|secret|password|api[_-]?key|https?://|[{}]|[A-Za-z0-9_-]{32}""",
+)
+
+private fun toolFailure(error: Throwable, name: String): String {
+    val type = error.javaClass.simpleName.take(60)
+    if (name == "historical_import_github" || name == "infoset_tool_directory") return type
+    val detail = error.message?.take(161)?.takeIf {
+        it.length <= 160 && it.none(Char::isISOControl) && !sensitiveError.containsMatchIn(it)
+    } ?: return type
+    return "[$type] $detail"
+}
 
 private fun errorOutput(error: String): List<UIMessagePart> =
     listOf(UIMessagePart.Text(buildJsonObject { put("error", error) }.toString()))

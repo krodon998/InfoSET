@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.db.fts
 
+import me.rerere.rikkahub.data.repository.memoryId
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.cancel
@@ -33,6 +34,7 @@ import me.rerere.rikkahub.data.db.AppDatabaseFactory
 import me.rerere.rikkahub.data.db.entity.ConversationEntity
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
+import me.rerere.rikkahub.data.memory.universe.UniverseActor
 import me.rerere.rikkahub.data.model.ArchiveVisibilityScope
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
@@ -128,10 +130,24 @@ class MessageFtsManagerTest {
             home,
             File(directory, "favorite-revisions"),
         )
-        suspend fun invoke(input: JsonObject): JsonObject {
-            val part = tool.execute(input).single() as UIMessagePart.Text
+        suspend fun invoke(input: JsonObject, using: Tool = tool): JsonObject {
+            val part = using.execute(input).single() as UIMessagePart.Text
             return Json.parseToJsonElement(part.text).jsonObject
         }
+
+        val foreignTool = favoriteTool(
+            otherAssistant,
+            FavoriteRepository(database.favoriteDao()),
+            repository,
+            home,
+            File(directory, "foreign-favorite-revisions"),
+        )
+        val foreignFavorite = invoke(buildJsonObject {
+            put("action", "add")
+            put("conversationId", foreign.id.toString())
+            put("nodeId", foreign.messageNodes.single().id.toString())
+        }, foreignTool).getValue("favorites").jsonArray.single()
+        val foreignRefKey = foreignFavorite.jsonObject.getValue("refKey").jsonPrimitive.content
 
         val add = invoke(buildJsonObject {
             put("action", "add")
@@ -148,6 +164,16 @@ class MessageFtsManagerTest {
             })
         }.isFailure)
 
+        val directory = invoke(buildJsonObject { put("action", "list") })
+        assertEquals(own.id.toString(), directory.getValue("folders").jsonArray.single().jsonObject.getValue("conversationId").jsonPrimitive.content)
+        assertTrue("favorites" !in directory)
+        assertEquals("directory", directory.getValue("scope").jsonPrimitive.content)
+        assertEquals(1, directory.getValue("favorite_total").jsonPrimitive.int)
+        assertFalse(directory.getValue("has_more").jsonPrimitive.boolean)
+        val scoped = invoke(buildJsonObject { put("action", "list"); put("conversationId", own.id.toString()) })
+        assertEquals(1, scoped.getValue("favorites").jsonArray.size)
+        val foreignScope = invoke(buildJsonObject { put("action", "list"); put("conversationId", foreign.id.toString()) })
+        assertTrue(foreignScope.getValue("favorites").jsonArray.isEmpty())
         val exported = invoke(buildJsonObject { put("action", "export") })
         assertEquals("infoset-favorites-v1", exported.getValue("format").jsonPrimitive.content)
         val refKey = add.getValue("favorites").jsonArray.single().jsonObject.getValue("refKey").jsonPrimitive.content
@@ -180,10 +206,67 @@ class MessageFtsManagerTest {
         assertEquals(1, undoRemove.getValue("favorites").jsonArray.size)
 
         val listed = invoke(buildJsonObject { put("action", "list") })
+        assertEquals("directory", listed.getValue("scope").jsonPrimitive.content)
         assertEquals(1, listed.getValue("count").jsonPrimitive.int)
+        assertTrue("favorites" !in listed)
+        assertEquals(1, listed.getValue("favorite_total").jsonPrimitive.int)
         assertEquals(
             own.id.toString(),
-            listed.getValue("favorites").jsonArray.single().jsonObject.getValue("conversationId").jsonPrimitive.content
+            listed.getValue("folders").jsonArray.single().jsonObject.getValue("conversationId").jsonPrimitive.content
+        )
+
+        val all = invoke(buildJsonObject { put("action", "list"); put("scope", "all") })
+        assertEquals(1, all.getValue("total").jsonPrimitive.int)
+        assertEquals(refKey, all.getValue("favorites").jsonArray.single().jsonObject.getValue("refKey").jsonPrimitive.content)
+        val exact = invoke(buildJsonObject { put("action", "list"); put("refKey", refKey) })
+        assertEquals(add.getValue("favorites"), exact.getValue("favorites"))
+        val foreignExact = invoke(buildJsonObject { put("action", "list"); put("refKey", foreignRefKey) })
+        assertTrue(foreignExact.getValue("favorites").jsonArray.isEmpty())
+        assertEquals(
+            foreignFavorite,
+            invoke(buildJsonObject { put("action", "list"); put("refKey", foreignRefKey) }, foreignTool)
+                .getValue("favorites").jsonArray.single()
+        )
+
+        // A second owned favorite exercises continuation and a stale rollback receipt.
+        val second = conversation("favorite-own-second", UIMessage.user("second favorite fixture"))
+        repository.insertConversation(second)
+        val secondAdd = invoke(buildJsonObject {
+            put("action", "add")
+            put("conversationId", second.id.toString())
+            put("nodeId", second.messageNodes.single().id.toString())
+        })
+        val firstPage = invoke(buildJsonObject { put("action", "list"); put("scope", "all"); put("limit", 1) })
+        assertEquals(2, firstPage.getValue("total").jsonPrimitive.int)
+        assertEquals(1, firstPage.getValue("count").jsonPrimitive.int)
+        assertTrue(firstPage.getValue("has_more").jsonPrimitive.boolean)
+        val next = firstPage.getValue("next_offset").jsonPrimitive.int
+        val lastPage = invoke(buildJsonObject {
+            put("action", "list"); put("scope", "all"); put("limit", 1); put("offset", next)
+        })
+        assertEquals(2, lastPage.getValue("total").jsonPrimitive.int)
+        assertEquals(1, lastPage.getValue("count").jsonPrimitive.int)
+        assertFalse(lastPage.getValue("has_more").jsonPrimitive.boolean)
+        assertTrue("next_offset" !in lastPage)
+        assertEquals(
+            secondAdd.getValue("favorites").jsonArray.map { it.jsonObject.getValue("refKey") },
+            (firstPage.getValue("favorites").jsonArray + lastPage.getValue("favorites").jsonArray)
+                .map { it.jsonObject.getValue("refKey") }
+        )
+        assertTrue(runCatching {
+            invoke(buildJsonObject { put("action", "rollback"); put("receipt", importReceipt) })
+        }.isFailure)
+        assertEquals(2, invoke(buildJsonObject { put("action", "list"); put("scope", "all") })
+            .getValue("total").jsonPrimitive.int)
+        val restored = invoke(buildJsonObject {
+            put("action", "rollback"); put("receipt", secondAdd.getValue("receipt"))
+        })
+        assertEquals(1, restored.getValue("favorites").jsonArray.size)
+        assertEquals(refKey, restored.getValue("favorites").jsonArray.single().jsonObject.getValue("refKey").jsonPrimitive.content)
+        assertEquals(
+            foreignFavorite,
+            invoke(buildJsonObject { put("action", "list"); put("refKey", foreignRefKey) }, foreignTool)
+                .getValue("favorites").jsonArray.single()
         )
     }
 
@@ -901,6 +984,18 @@ class MessageFtsManagerTest {
             })
             assertEquals("fixture/model", generated.getValue("generatedByModel").jsonPrimitive.content)
             assertEquals(first.getValue("sourceArchiveRefs"), generated.getValue("sourceArchiveRefs"))
+            // Evidence version uses the material statement, excerpt and provenance, not access counters.
+            assertTrue(ledger().getContextFiles(library).any { it.path == draftPath })
+            val freshAtom = requireNotNull(atoms().getAtom(library, atom.id))
+            atoms().upsert(freshAtom.copy(surfaceCount = freshAtom.surfaceCount + 1, updatedAt = freshAtom.updatedAt + 1))
+            assertTrue(ledger().getContextFiles(library).any { it.path == draftPath })
+            atoms().upsert(freshAtom.copy(statement = "corrected fixture"))
+            assertTrue(ledger().getContextFiles(library).none { it.path == draftPath })
+            assertTrue(runCatching { generation.read(library, draftPath) }.isFailure)
+            assertEquals("fresh draft", requireNotNull(ledger().getFile(library, draftPath)).body.trim())
+            assertEquals(generated.getValue("version").jsonPrimitive.content, generation.versionForRewrite(library, draftPath))
+            atoms().upsert(freshAtom)
+            assertTrue(ledger().getContextFiles(library).any { it.path == draftPath })
             generation.undo(library, generationId)
             assertEquals(null, ledger().getFile(library, draftPath))
             atoms().upsert(atom)
@@ -1081,45 +1176,174 @@ class MessageFtsManagerTest {
     }
 
     @Test
-    fun atomizationIsOneAtomicReplayableAndReversibleBatch() = runBlocking {
+    fun activeRecallReturnsCompactPreviewsAndPagesAuthorizedOriginals() = runBlocking {
         val library = assistantId.toString()
+        val original = "前".repeat(720) + " quartz page marker " + "后".repeat(7_000)
+        val message = UIMessage.user(original)
+        val nearby = UIMessage.user("quartz nearby")
+        val archive = conversation("recall fixture", message, nearby)
+        repository.insertConversation(archive)
+        val atoms = AtomicMemoryRepository(database.memoryAtomDao(), database.objectReferenceDao())
+        val home = DaddyHomeRepository(database.daddyHomeDao())
+        home.grant(DaddyCapability.TOOL_EXECUTE)
+        home.grant(DaddyCapability.MEMORY_READ)
+        home.grant(DaddyCapability.ARCHIVE_READ)
+        val tool = buildActiveMemoryRecallTools(atoms, repository, library, assistantId, archive.id, database, home) { 200 }
+            .single { it.name == "memory_recall" }
+        suspend fun call(args: JsonObject): JsonObject =
+            Json.parseToJsonElement((tool.execute(args).single() as UIMessagePart.Text).text).jsonObject
+        val search = call(buildJsonObject { put("query", "quartz") })
+        val hits = search.getValue("archive").jsonArray
+        val preview = hits.first { it.jsonObject["source"]!!.jsonObject["message_id"]!!.jsonPrimitive.content == message.id.toString() }.jsonObject
+        assertTrue(preview.getValue("text").jsonPrimitive.content.contains("quartz"))
+        assertTrue(preview.getValue("text").jsonPrimitive.content.length <= 640)
+        assertTrue(preview.getValue("text_truncated").jsonPrimitive.boolean)
+        assertTrue(preview.getValue("context").jsonArray.isEmpty())
+        suspend fun page(offset: Int, id: Uuid = archive.id, version: String? = null): JsonObject =
+            call(buildJsonObject {
+                put("conversation_id", id.toString())
+                put("message_id", message.id.toString())
+                put("text_offset", offset)
+                put("text_limit", 6_000)
+                version?.let { put("if_source_version", it) }
+            })
+        val first = page(0).getValue("archive").jsonArray.single().jsonObject
+        val version = first.getValue("source_version").jsonPrimitive.content
+        val second = page(first.getValue("next_text_offset").jsonPrimitive.int, version = version)
+            .getValue("archive").jsonArray.single().jsonObject
+        assertTrue(runCatching { page(0, version = "stale") }.isFailure)
+        assertEquals(original, first.getValue("text").jsonPrimitive.content + second.getValue("text").jsonPrimitive.content)
+        assertTrue(page(0, Uuid.random()).getValue("archive").jsonArray.isEmpty())
+    }
+
+    @Test
+    fun atomizationIsOneAtomicReplayableAndReversibleBatch() = runBlocking {
+        val actor = Assistant(id = assistantId, name = "FixtureAire", enableMemory = true)
+        val library = actor.memoryId
         val archive = archiveInputWindow(
-            assistantId,
-            "fixture",
-            "candidate",
-            "Batch fixture",
-            listOf(ArchiveInputMessage(1, "user", "mintalpha"), ArchiveInputMessage(2, "user", "mintbeta")),
-            "candidate-origin",
-            1
+            assistantId, "fixture", "candidate", "Batch fixture",
+            listOf(ArchiveInputMessage(1, "user", "initial"), ArchiveInputMessage(2, "user", "edited fact"),
+                ArchiveInputMessage(3, "user", "a new fact"), ArchiveInputMessage(4, "user", "a new fact")),
+            "candidate-origin", 1
         )
         repository.appendArchiveToolBatch(archive, "candidate-origin", 1)
         val refs = requireNotNull(repository.getConversationById(archive.id)).messageNodes.map {
             AtomicMemoryRepository.chatSourceRef(archive.id.toString(), it.currentMessage.id.toString())
         }
         val atoms = AtomicMemoryRepository(database.memoryAtomDao(), database.objectReferenceDao())
-        val service =
-            AtomMergeService(database, atoms, MemoryGalaxyService(database), File(directory, "candidate-test"))
-        val base = atoms.create(library, "initial", sourceKind = "CHAT", sourceRef = refs.first())
+        val settings = Settings(assistants = listOf(actor))
+        val service = AtomMergeService(database, atoms, MemoryGalaxyService(database), File(directory, "candidate-test"),
+            candidateSettings = { settings }, candidateArchive = repository)
+        val base = atoms.create(library, "initial", sourceKind = "CHAT", sourceRef = refs[0])
+            .copy(sourceExcerpt = "隐：「initial」").also { atoms.upsert(it) }
         val rows = listOf(
-            AtomCandidate("create", "a new fact", refs.first()),
-            AtomCandidate("update", "edited fact", refs.first(), base.id, base.updatedAt),
-            AtomCandidate("merge", "edited fact", refs.last(), base.id, base.updatedAt),
+            AtomCandidate("create", "a new fact", refs[2]),
+            AtomCandidate("create", "a new fact", refs[3]),
+            AtomCandidate("update", "edited fact", refs[1], base.id, base.updatedAt),
+            AtomCandidate("merge", "edited fact", refs[1], base.id, base.updatedAt),
         )
         val before = atoms.getAtoms(library)
         assertTrue(runCatching {
-            service.commitCandidates(library, rows, "bad-source") { check(it.source != refs.last()) }
+            service.commitCandidates(library, rows, "bad-source", actorId = actor.id) { check(it.source != refs.last()) }
         }.isFailure)
         assertEquals(before, atoms.getAtoms(library))
-        val receipt = service.commitCandidates(library, rows, "first-batch") { check(it.source in refs) }
-        assertEquals(receipt, service.commitCandidates(library, rows, "first-batch") { error("replayed") })
-        assertTrue(runCatching { service.commitCandidates(library, rows.take(1), "first-batch") {} }.isFailure)
-        assertEquals(before.size + 1, atoms.getAtoms(library).size)
+        val receipt = service.commitCandidates(library, rows, "first-batch", actorId = actor.id) { check(it.source in refs) }
+        assertEquals(receipt, service.commitCandidates(library, rows, "first-batch", actorId = actor.id) { error("replayed") })
+        assertTrue(runCatching { service.commitCandidates(library, rows.take(1), "first-batch", actorId = actor.id) {} }.isFailure)
+        assertEquals(before.size + 2, atoms.getAtoms(library).size)
+        val repeated = atoms.getAtoms(library).filter { it.statement == "a new fact" }
+        assertEquals(2, repeated.size)
+        assertEquals(setOf(setOf(refs[2]), setOf(refs[3])), repeated.map {
+            atoms.sourcesOf(library, it.id).map { ref -> ref.second }.toSet()
+        }.toSet())
         assertEquals("edited fact", atoms.getAtom(library, base.id)?.statement)
-        assertEquals(refs.toSet(), atoms.sourcesOf(library, base.id).map { it.second }.toSet())
+        assertEquals(setOf(refs[0], refs[1]), atoms.sourcesOf(library, base.id).map { it.second }.toSet())
         val undo = service.undo(library, receipt, "memory_atom_batch")
         assertEquals(undo, service.undo(library, receipt, "memory_atom_batch"))
         assertEquals("initial", atoms.getAtom(library, base.id)?.statement)
-        assertEquals(listOf("CHAT" to refs.first()), atoms.sourcesOf(library, base.id))
+        assertEquals(listOf("CHAT" to refs[0]), atoms.sourcesOf(library, base.id))
+    }
+
+    @Test
+    fun candidateCreatesNeverTouchHiddenFixedOrIndependentSameTextAtoms() = runBlocking {
+        val actor = Assistant(id = assistantId, name = "FixtureAire", enableMemory = true)
+        val library = actor.memoryId
+        val atoms = AtomicMemoryRepository(database.memoryAtomDao(), database.objectReferenceDao())
+        val galaxies = MemoryGalaxyService(database)
+        val galaxyRepo = MemoryGalaxyRepository(database.memoryGalaxyDao(), database.memoryAtomDao(), galaxies)
+        val settings = Settings(assistants = listOf(actor))
+        val service = AtomMergeService(database, atoms, galaxies, File(directory, "candidate-isolation"),
+            candidateSettings = { settings }, candidateArchive = repository)
+        suspend fun source(key: String, text: String, role: String = "user"): Pair<Conversation, String> {
+            val input = archiveInputWindow(actor.id, key, key, "Fixture", listOf(ArchiveInputMessage(1, role, text)), key, 1)
+            repository.appendArchiveToolBatch(input, key, 1)
+            val actual = requireNotNull(repository.getConversationById(input.id))
+            return actual to AtomicMemoryRepository.chatSourceRef(actual.id.toString(), actual.currentMessages.single().id.toString())
+        }
+        val mint = "我喜欢薄荷茶"
+        val lemon = "我喜欢柠檬茶"
+        val hidden = source("candidate-hidden-origin", mint)
+        val fixed = source("candidate-fixed-origin", lemon)
+        val oldHidden = atoms.create(library, mint, sourceKind = "CHAT", sourceRef = hidden.second)
+            .copy(sourceExcerpt = "隐：「$mint」").also { atoms.upsert(it) }
+        val oldFixed = atoms.create(library, lemon, sourceKind = "CHAT", sourceRef = fixed.second)
+            .copy(sourceExcerpt = "隐：「$lemon」").also { atoms.upsert(it) }
+        val fixedGalaxy = galaxyRepo.create(library, "固定星系", "fixture")
+        assertTrue(galaxyRepo.addAtomToGalaxy(oldFixed.id, fixedGalaxy.id, "fixture"))
+        galaxies.lock(library, UniverseActor.User, fixedGalaxy.id, "FIXED")
+        repository.changeSourceVisibility(actor.id, "candidate-hidden-origin", true, setOf(hidden.first.id),
+            ArchiveSnapshotStore(File(directory, "candidate-hidden-snapshot")))
+        assertTrue(requireNotNull(repository.getConversationById(hidden.first.id)).currentMessages.single().isHiddenFromTimeline)
+        val beforeHidden = atoms.revision(library, oldHidden.id)
+        val beforeFixed = atoms.revision(library, oldFixed.id)
+        val memberships = database.memoryGalaxyDao().getMembershipsForAtom(oldFixed.id)
+        val freshMint = source("candidate-mint", mint).second
+        val freshLemon = source("candidate-lemon", lemon).second
+        val attribution = "林岚喜欢红茶"
+        val user = source("candidate-user", attribution).second
+        val assistant = source("candidate-assistant", attribution, "assistant").second
+        val episode = "今天去公园散步"
+        val event1 = source("candidate-event-1", episode).second
+        val event2 = source("candidate-event-2", episode).second
+        val rows = listOf(
+            AtomCandidate("create", mint, freshMint), AtomCandidate("create", lemon, freshLemon),
+            AtomCandidate("create", attribution, user, interpretation = attribution),
+            AtomCandidate("create", attribution, assistant, speaker = actor.name, interpretation = attribution),
+            AtomCandidate("create", episode, event1), AtomCandidate("create", episode, event2),
+        )
+        val allowed = rows.map { it.source }.toSet()
+        val receipt = service.commitCandidates(library, rows, "isolated-create", actorId = actor.id) { check(it.source in allowed) }
+        assertEquals(beforeHidden, atoms.revision(library, oldHidden.id))
+        assertEquals(beforeFixed, atoms.revision(library, oldFixed.id))
+        assertEquals(memberships, database.memoryGalaxyDao().getMembershipsForAtom(oldFixed.id))
+        val created = atoms.getAtoms(library).filter { it.id !in setOf(oldHidden.id, oldFixed.id) }
+        assertEquals(6, created.size)
+        assertEquals(allowed.map { setOf(it) }.toSet(), created.map { atom ->
+            atoms.sourcesOf(library, atom.id).map { it.second }.toSet()
+        }.toSet())
+        assertEquals(2, created.count { it.statement == attribution })
+        assertEquals(2, created.count { it.statement == episode })
+        val authored = created.single { it.sourceRef == user }
+        val authoredBefore = atoms.revision(library, authored.id)
+        val differentSpeaker = AtomCandidate("merge", attribution, assistant, authored.id, authored.updatedAt,
+            speaker = actor.name, interpretation = attribution)
+        assertTrue(runCatching {
+            service.commitCandidates(library, listOf(differentSpeaker), "deny-other-speaker", actorId = actor.id) {}
+        }.isFailure)
+        assertEquals(authoredBefore, atoms.revision(library, authored.id))
+        val noProof = AtomMergeService(database, atoms, galaxies, File(directory, "candidate-missing-auth"))
+        val literal = AtomCandidate("merge", attribution, user, authored.id, authored.updatedAt, interpretation = attribution)
+        assertTrue(runCatching { noProof.commitCandidates(library, listOf(literal), "deny-missing-auth") {} }.isFailure)
+        assertEquals(authoredBefore, atoms.revision(library, authored.id))
+        // Explicit ID/version still does not authorize an excluded old target.
+        for ((old, ref) in listOf(beforeHidden.atom to freshMint, beforeFixed.atom to freshLemon)) {
+            val edit = AtomCandidate("merge", old.statement, ref, old.id, old.updatedAt)
+            assertTrue(runCatching { service.commitCandidates(library, listOf(edit), "deny-${old.id}", actorId = actor.id) {} }.isFailure)
+        }
+        assertEquals(beforeHidden, atoms.revision(library, oldHidden.id))
+        assertEquals(beforeFixed, atoms.revision(library, oldFixed.id))
+        assertEquals(memberships, database.memoryGalaxyDao().getMembershipsForAtom(oldFixed.id))
+        assertEquals(receipt, service.commitCandidates(library, rows, "isolated-create", actorId = actor.id) { error("replayed") })
     }
 
     @Test

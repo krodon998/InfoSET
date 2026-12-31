@@ -22,9 +22,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** Mask only the scrolling content. Keep headers, wallpaper and all hit coordinates intact. */
-internal fun Modifier.scrollEdge(inset: Dp, scrolled: () -> Float): Modifier = this
+internal fun Modifier.scrollEdge(inset: Dp, scrolled: () -> Float): Modifier = scrollEdge(inset, 0.dp, scrolled)
+
+private fun Modifier.scrollEdge(inset: Dp, bottomFade: Dp, scrolled: () -> Float): Modifier = this
     .graphicsLayer {
-        compositingStrategy = if (scrolled() > 0f) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+        compositingStrategy = if (scrolled() > 0f || bottomFade > 0.dp) CompositingStrategy.Offscreen else CompositingStrategy.Auto
     }.drawWithCache {
         val height = minOf(size.height, inset.toPx() + 30.dp.toPx()).coerceAtLeast(1f)
         val mask = Brush.verticalGradient(
@@ -34,6 +36,10 @@ internal fun Modifier.scrollEdge(inset: Dp, scrolled: () -> Float): Modifier = t
             1f to Color.Transparent,
             endY = height,
         )
+        val bottomPx = bottomFade.toPx().coerceIn(0f, size.height * .4f)
+        val tail = if (bottomPx > 0f) Brush.verticalGradient(
+            listOf(Color.Transparent, Color.Black), startY = size.height - bottomPx, endY = size.height
+        ) else null
         onDrawWithContent {
             drawContent()
             val amount = (scrolled() / 24.dp.toPx()).coerceIn(0f, 1f)
@@ -41,6 +47,9 @@ internal fun Modifier.scrollEdge(inset: Dp, scrolled: () -> Float): Modifier = t
                 // DstOut scales the strength of the mask without dimming the whole layer.
                 drawRect(mask, size = Size(size.width, height), alpha = amount, blendMode = BlendMode.DstOut)
             }
+            if (tail != null) drawRect(tail,
+                topLeft = androidx.compose.ui.geometry.Offset(0f, size.height - bottomPx),
+                size = Size(size.width, bottomPx), blendMode = BlendMode.DstOut)
         }
     }
 
@@ -55,10 +64,11 @@ internal fun FadingColumn(
     verticalArrangement: Arrangement.Vertical = Arrangement.Top,
     horizontalAlignment: Alignment.Horizontal = Alignment.Start,
     fadeInset: Dp = contentPadding.calculateTopPadding(),
+    fadeBottom: Dp = 0.dp,
     content: LazyListScope.() -> Unit,
 ) {
     LazyColumn(
-        modifier = modifier.scrollEdge(fadeInset) {
+        modifier = modifier.scrollEdge(fadeInset, fadeBottom) {
             if (state.firstVisibleItemIndex > 0) Float.MAX_VALUE else state.firstVisibleItemScrollOffset.toFloat()
         },
         state = state,
@@ -67,4 +77,26 @@ internal fun FadingColumn(
         horizontalAlignment = horizontalAlignment,
         content = content,
     )
+}
+
+/** Reader controls float independently. Fade only their underlying scrolling sheet
+ * at both viewport edges; never cover or move the controls or their hit coordinates. */
+internal fun Modifier.readerEdges(top: Dp, bottom: Dp): Modifier = graphicsLayer {
+    compositingStrategy = CompositingStrategy.Offscreen
+}.drawWithCache {
+    val topPx = top.toPx().coerceIn(0f, size.height * .4f)
+    val bottomPx = bottom.toPx().coerceIn(0f, size.height * .4f)
+    val head = if (topPx > 0f) Brush.verticalGradient(
+        listOf(Color.Black, Color.Transparent), startY = 0f, endY = topPx
+    ) else null
+    val tail = if (bottomPx > 0f) Brush.verticalGradient(
+        listOf(Color.Transparent, Color.Black), startY = size.height - bottomPx, endY = size.height
+    ) else null
+    onDrawWithContent {
+        drawContent()
+        if (head != null) drawRect(head, size = Size(size.width, topPx), blendMode = BlendMode.DstOut)
+        if (tail != null) drawRect(tail,
+            topLeft = androidx.compose.ui.geometry.Offset(0f, size.height - bottomPx),
+            size = Size(size.width, bottomPx), blendMode = BlendMode.DstOut)
+    }
 }

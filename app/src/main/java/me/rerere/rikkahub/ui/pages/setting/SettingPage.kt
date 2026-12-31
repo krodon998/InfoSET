@@ -1,6 +1,5 @@
 package me.rerere.rikkahub.ui.pages.setting
 
-import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.repository.memoryId
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -128,7 +127,7 @@ import org.koin.compose.koinInject
 
 @Composable
 fun SettingPage(vm: SettingVM = koinViewModel()) {
-    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val navController = LocalNavController.current
     val settings by vm.settings.collectAsStateWithLifecycle()
     val filesManager: FilesManager = koinInject()
@@ -173,10 +172,26 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
         if (destination != SettingDestination.ROOT) {
             val target = when {
                 destination != SettingDestination.MEMORY -> destination.screen(owner)
-                entry.memoryRoute == "recall/inspector" -> {
-                    Screen.MemoryRecallInspector(settings.getCurrentAssistant().memoryId)
-                }
                 else -> Screen.AssistantMemory(owner, management = true, section = entry.memoryRoute)
+            }
+            // Search may jump straight into a focused workbench folder. Local
+            // folder navigation now uses actual entries, so seed its immediate
+            // parent for the same hardware/toolbar/predictive return behavior.
+            // Normal workbench navigation already has that parent and bypasses
+            // this search-only dispatcher.
+            if (target is Screen.AssistantMemory) {
+                val section = target.section
+                val group = when (section?.substringBefore('/')) {
+                    "recall" -> if (section?.contains('/') == true) "recall-settings" else "recall"
+                    "sync" -> "models"
+                    "clock" -> "base"
+                    else -> section?.substringBefore('/')
+                }
+                me.rerere.rikkahub.ui.pages.assistant.detail.memoryParent(group)?.let { parent ->
+                    navController.navigate(Screen.AssistantMemory(owner, management = true, section = parent)) {
+                        launchSingleTop = true
+                    }
+                }
             }
             navController.navigate(target)
         }
@@ -206,7 +221,7 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                         )
                     }
                 } else {
-                    TopAppBar(
+                    androidx.compose.material3.LargeFlexibleTopAppBar(
                         title = {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -322,14 +337,6 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
             }
 
             if (!searchActive) {
-                if (settings.isNotConfigured()) {
-                    item {
-                        ProviderConfigWarningCard(
-                            onClick = { navController.navigate(Screen.QuickStart) }
-                        )
-                    }
-                }
-
                 if (localNetworkPermission?.allRequiredPermissionsGranted == false) {
                     item("localNetworkPermission") {
                         LocalNetworkPermissionCard(permissionState = localNetworkPermission)
@@ -607,9 +614,6 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                     }
 
                     item("aboutSettings") {
-                        val shareText = stringResource(R.string.setting_page_share_text)
-                        val share = stringResource(R.string.setting_page_share)
-                        val noShareApp = stringResource(R.string.setting_page_no_share_app)
                         val containerColor = MaterialTheme.colorScheme.primaryContainer
                         val contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                         CardGroup(
@@ -628,18 +632,6 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                                 headlineContent = { Text(stringResource(R.string.setting_page_about)) },
                             )
                             item(
-                                onClick = { navController.navigate(Screen.QuickStart) },
-                                leadingContent = {
-                                    CardGroupIcon(
-                                        HugeIcons.Rocket01,
-                                        containerColor = containerColor,
-                                        contentColor = contentColor
-                                    )
-                                },
-                                supportingContent = { Text(stringResource(R.string.setting_page_quick_start_desc)) },
-                                headlineContent = { Text(stringResource(R.string.setting_page_quick_start)) },
-                            )
-                            item(
                                 onClick = { navController.navigate(Screen.Log) },
                                 leadingContent = {
                                     CardGroupIcon(
@@ -650,27 +642,6 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                                 },
                                 supportingContent = { Text(stringResource(R.string.setting_page_request_logs_desc)) },
                                 headlineContent = { Text(stringResource(R.string.setting_page_request_logs)) },
-                            )
-                            item(
-                                onClick = {
-                                    val intent = Intent(Intent.ACTION_SEND)
-                                    intent.type = "text/plain"
-                                    intent.putExtra(Intent.EXTRA_TEXT, shareText)
-                                    try {
-                                        context.startActivity(Intent.createChooser(intent, share))
-                                    } catch (e: ActivityNotFoundException) {
-                                        Toast.makeText(context, noShareApp, Toast.LENGTH_SHORT).show()
-                                    }
-                                },
-                                leadingContent = {
-                                    CardGroupIcon(
-                                        HugeIcons.Share04,
-                                        containerColor = containerColor,
-                                        contentColor = contentColor
-                                    )
-                                },
-                                supportingContent = { Text(stringResource(R.string.setting_page_share_desc)) },
-                                headlineContent = { Text(stringResource(R.string.setting_page_share)) },
                             )
                         }
                     }
@@ -759,7 +730,9 @@ private fun SettingDestination.screen(owner: String): Screen = when (this) {
     SettingDestination.BACKUP -> Screen.Backup
     SettingDestination.STORAGE -> Screen.SettingFiles
     SettingDestination.ABOUT -> Screen.SettingAbout
-    SettingDestination.QUICK_START -> Screen.QuickStart
+    SettingDestination.DATA_MANAGEMENT -> Screen.InfoOsSetting(InfoOsSettingSection.DATA_MANAGEMENT.name)
+    SettingDestination.REFERENCES -> Screen.ObjectReferences()
+    SettingDestination.MOVE_CENTER -> Screen.SourceMigration
     SettingDestination.REQUEST_LOGS -> Screen.Log
 }
 

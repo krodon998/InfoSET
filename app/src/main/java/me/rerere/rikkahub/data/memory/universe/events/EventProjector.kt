@@ -258,25 +258,38 @@ object EventProjector {
         memoryId: String,
         changes: List<EventGalaxyChangeSource>,
     ): List<ProjectedUniverseEvent> {
-        val undone = changes.mapNotNullTo(hashSetOf()) { it.undoOfChangeId }
-        val acceptedBirthProposalIds =
-            changes
-                .asSequence()
-                .filter { it.kind == "ACCEPT_PROPOSAL" && it.proposalKind == "BIRTH" }
-                .mapNotNull { it.proposalId }
-                .toSet()
+        val reducer = GalaxyEvents(memoryId)
+        for (change in changes) reducer.add(change)
+        return reducer.finish()
+    }
 
-        return buildList {
-            changes.forEach { change ->
-                if (change.id !in undone) {
-                    if (change.proposalId !in acceptedBirthProposalIds || change.kind != "CREATE") {
-                        projectGalaxyBorn(memoryId, change)?.let(::add)
-                    }
-                    projectCapture(memoryId, change)?.let(::add)
-                    projectGalaxyMergeOrSplit(memoryId, change)?.let(::add)
-                }
-                projectGalaxyUndo(memoryId, change)?.let(::add)
+    /** Project each undo snapshot once, retaining the small event and its cross-page cancellation keys. */
+    internal class GalaxyEvents(private val memoryId: String) {
+        private val undone = hashSetOf<String>()
+        private val births = hashSetOf<String>()
+        private val events = mutableListOf<Pair<ProjectedUniverseEvent, String?>>()
+        var latest: Long? = null
+            private set
+
+        fun add(change: EventGalaxyChangeSource) {
+            latest = maxOf(latest ?: change.createdAt, change.createdAt)
+            change.undoOfChangeId?.let(undone::add)
+            if (change.kind == "ACCEPT_PROPOSAL" && change.proposalKind == "BIRTH") {
+                change.proposalId?.let(births::add)
             }
+            val event = when (change.kind) {
+                "CREATE", "ACCEPT_PROPOSAL" -> projectGalaxyBorn(memoryId, change)
+                "ASSIGN" -> projectCapture(memoryId, change)
+                "MERGE", "SPLIT", "SPIN_OFF" -> projectGalaxyMergeOrSplit(memoryId, change)
+                "UNDO" -> projectGalaxyUndo(memoryId, change)
+                else -> null
+            } ?: return
+            events.add(event to change.proposalId?.takeIf { change.kind == "CREATE" })
+        }
+
+        fun finish(): List<ProjectedUniverseEvent> = events.mapNotNull { (event, proposal) ->
+            if (event.kind == UniverseEventKind.GALAXY_UNMERGE || event.kind == UniverseEventKind.GALAXY_UNSPLIT ||
+                (event.sourceId !in undone && proposal !in births)) event else null
         }
     }
 

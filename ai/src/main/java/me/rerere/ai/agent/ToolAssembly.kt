@@ -49,14 +49,26 @@ internal class ToolAssembly(private val base: UIMessage) {
             started.filterTo(broken) { it !in ended }
         }
         if (broken.isEmpty()) return message.discardUnfinishedTools(checkReceipts = true)
+            .markToolDispatchBatch(previous)
         return message.copy(
             parts = message.parts.filterIndexed { index, part ->
                 index < base.parts.size || part !is UIMessagePart.Tool || part.toolCallId !in broken
             },
             interruption = INTERRUPTED_BEFORE_DISPATCH,
             translation = null,
-        ).discardUnfinishedTools(checkReceipts = true)
+        ).discardUnfinishedTools(checkReceipts = true).markToolDispatchBatch(previous)
     }
+}
+
+// A single provider response may dispatch several parallel tools. Adjacent tools
+// from a later model response must not be merged with that earlier response.
+internal fun UIMessage.markToolDispatchBatch(previous: Set<String>): UIMessage {
+    val batchId = getTools().firstOrNull { it.toolCallId !in previous }?.toolCallId ?: return this
+    return copy(parts = parts.map { part ->
+        if (part is UIMessagePart.Tool && part.toolCallId !in previous)
+            part.copy(dispatchBatchId = batchId)
+        else part
+    })
 }
 
 // Some providers send an explicit [DONE] without a reason. An explicit tool end is

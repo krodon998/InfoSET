@@ -67,6 +67,42 @@ class AtomicMemoryDormancyTest {
         assertEquals(MemoryAtomState.ACTIVE, deriveDormancy(atom, now))
     }
 
+    @Test
+    fun `dormancy follows an unused relative tail and a successful wake cannot immediately resleep`() {
+        val now = 200L * DAY_MS
+        val rows = List(10) { n ->
+            atom(lastTouch = now - (10L + n) * DAY_MS).copy(
+                id = "a$n", recallCount = n, surfaceCount = n,
+            )
+        }
+        val dormant = deriveLibraryDormancy(rows, now).filterValues { it == MemoryAtomState.DORMANT }.keys
+        assertEquals(setOf("a0", "a1", "a2"), dormant)
+        val woken = rows.map {
+            if (it.id == "a0") it.copy(lastRecalledAt = now, recallCount = 1) else it
+        }
+        val after = deriveLibraryDormancy(woken, now)
+        assertEquals(MemoryAtomState.ACTIVE, after["a0"])
+        assertEquals(setOf("a1", "a2", "a3"), after.filterValues { it == MemoryAtomState.DORMANT }.keys)
+        assertEquals(0, deriveLibraryDormancy(rows.map { it.copy(updatedAt = now) }, now)
+            .count { it.value == MemoryAtomState.DORMANT })
+        assertEquals(0, deriveLibraryDormancy(rows, now, 0)
+            .count { it.value == MemoryAtomState.DORMANT })
+    }
+
+    @Test
+    fun `tail does not penalize new or pinned material and uses imported source dates`() {
+        val now = 200L * DAY_MS
+        val imported = atom(lastTouch = now).copy(id = "old", importedAt = now, occurredAt = 1L)
+        val rows = listOf(imported, atom(now).copy(id = "new"),
+            atom(now).copy(id = "pin", pinned = true), atom(now).copy(id = "fresh"),
+            atom(now).copy(id = "tombstone", state = MemoryAtomState.TOMBSTONED))
+        val result = deriveLibraryDormancy(rows, now, 40)
+        assertEquals(MemoryAtomState.DORMANT, result["old"])
+        assertEquals(MemoryAtomState.ACTIVE, result["new"])
+        assertEquals(MemoryAtomState.ACTIVE, result["pin"])
+        assertEquals(MemoryAtomState.TOMBSTONED, result["tombstone"])
+    }
+
     private fun atom(
         lastTouch: Long,
         state: MemoryAtomState = MemoryAtomState.ACTIVE,

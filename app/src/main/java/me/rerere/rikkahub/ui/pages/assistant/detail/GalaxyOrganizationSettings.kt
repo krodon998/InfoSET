@@ -25,7 +25,6 @@ import me.rerere.rikkahub.data.memory.universe.CalibrationSummary
 import me.rerere.rikkahub.data.memory.universe.DefaultSeedStatus
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
 import me.rerere.rikkahub.data.memory.universe.UniverseActor
-import me.rerere.rikkahub.data.memory.universe.events.EventRunResult
 import me.rerere.rikkahub.data.memory.universe.events.EventRunner
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupValue
@@ -62,7 +61,9 @@ internal fun GalaxyOrganizationSettingsCard(
     var seedDialogOpen by remember(memoryId) { mutableStateOf(false) }
     var seedActionError by remember(memoryId) { mutableStateOf<String?>(null) }
     var seedLastChangeId by remember(memoryId) { mutableStateOf<String?>(null) }
-    var rebuildResult by remember(memoryId) { mutableStateOf<EventRunResult?>(null) }
+    var rebuildNotice by remember(memoryId) { mutableStateOf("") }
+    var rebuildFailed by remember(memoryId) { mutableStateOf(false) }
+    MemoryNotice(rebuildNotice) { rebuildNotice = "" }
     var rebuildRunning by remember(memoryId) { mutableStateOf(false) }
 
     fun setMode(mode: UniverseAutoMode) {
@@ -172,22 +173,28 @@ internal fun GalaxyOrganizationSettingsCard(
             onClick = {
                 if (!rebuildRunning) {
                     rebuildRunning = true
+                    rebuildFailed = false
                     scope.launch {
-                        rebuildResult = runCatching { eventRunner.rebuild(memoryId) }.getOrNull()
-                        rebuildRunning = false
+                        try {
+                            val result = eventRunner.rebuild(memoryId)
+                            rebuildNotice = "重建并标为已读 · ${result.inserted} 条天象"
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            rebuildFailed = true
+                        } finally {
+                            rebuildRunning = false
+                        }
                     }
                 }
             },
             headlineContent = { Text("重建天象记录") },
             supportingContent = {
-                val result = rebuildResult
-                Text(
-                    when {
-                        rebuildRunning -> "正在从最近 30 天事实重建"
-                        result != null -> "已重建并标记为已看过 · ${result.inserted} 条事件"
-                        else -> "根据最近 30 天的记忆变化重建记录，旧动画不会补播"
-                    }
-                )
+                when {
+                    rebuildRunning -> me.rerere.ui.toast.QuietLoading("正在重建天象记录")
+                    rebuildFailed -> Text("重建失败，点此重试", color = androidx.compose.material3.MaterialTheme.colorScheme.error)
+                    else -> Text("最近 30 天 · 旧动画不重播")
+                }
             },
         )
     }
@@ -237,7 +244,7 @@ private fun CalibrationSummaryDialog(
         text = {
             val value = summary
             if (value == null) {
-                Text("正在读取当前校准记录。")
+                me.rerere.ui.toast.QuietLoading("读取校准记录")
             } else {
                 Column(
                     Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),

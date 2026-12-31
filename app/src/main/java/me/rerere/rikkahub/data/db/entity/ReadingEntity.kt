@@ -10,6 +10,7 @@ import androidx.room.PrimaryKey
     Index(value = ["series_id", "series_order"]),
     Index(value = ["last_opened_at"]),
 ])
+@kotlinx.serialization.Serializable
 data class ReadingItemEntity(
     @PrimaryKey @ColumnInfo("reading_item_id") val readingItemId: String,
     @ColumnInfo("source_object_id") val sourceObjectId: String,
@@ -28,6 +29,7 @@ data class ReadingItemEntity(
 )
 
 @Entity(tableName = "reading_series", indices = [Index(value = ["owner_actor_id", "updated_at"])])
+@kotlinx.serialization.Serializable
 data class ReadingSeriesEntity(
     @PrimaryKey @ColumnInfo("series_id") val seriesId: String,
     val title: String,
@@ -38,6 +40,7 @@ data class ReadingSeriesEntity(
 )
 
 @Entity(tableName = "reading_series_member", primaryKeys = ["series_id", "reading_item_id"], indices = [Index(value = ["reading_item_id"])])
+@kotlinx.serialization.Serializable
 data class ReadingSeriesMemberEntity(
     @ColumnInfo("series_id") val seriesId: String,
     @ColumnInfo("reading_item_id") val readingItemId: String,

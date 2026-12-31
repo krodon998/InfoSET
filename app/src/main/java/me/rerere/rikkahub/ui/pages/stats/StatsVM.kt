@@ -49,6 +49,10 @@ data class UsagePoint(
     val promptTokens: Long,
     val completionTokens: Long,
     val cachedTokens: Long,
+    val cacheWriteTokens: Long = 0,
+    val reasoningTokens: Long = 0,
+    val unknownReadRequests: Long = 0,
+    val unknownWriteRequests: Long = 0,
 ) {
     val totalTokens get() = promptTokens + completionTokens
 }
@@ -66,6 +70,7 @@ data class UsageStats(
     val byMonth: Boolean,
     val models: List<ModelUsageItem>,
     val sources: List<SourceUsage>,
+    val reportedModels: List<me.rerere.rikkahub.data.db.dao.ReportedModelUsage> = emptyList(),
 )
 
 class StatsVM(
@@ -140,6 +145,7 @@ class StatsVM(
                 byMonth = byMonth,
                 models = models,
                 sources = usageRecordDAO.getTotalsBySource(since),
+                reportedModels = usageRecordDAO.getTotalsByReportedModel(since),
             )
         }
     }
@@ -171,5 +177,9 @@ class StatsVM(
         promptTokens = this?.promptTokens ?: 0,
         completionTokens = this?.completionTokens ?: 0,
         cachedTokens = this?.cachedTokens ?: 0,
+        cacheWriteTokens = this?.cacheWriteTokens ?: 0,
+        reasoningTokens = this?.reasoningTokens ?: 0,
+        unknownReadRequests = this?.unknownReadRequests ?: 0,
+        unknownWriteRequests = this?.unknownWriteRequests ?: 0,
     )
 }

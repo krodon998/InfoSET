@@ -6,11 +6,50 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.launch
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.UIMessageAnnotation
+import me.rerere.rikkahub.data.repository.sourceRefOrNull
 import kotlin.uuid.Uuid
 
+/**
+ * Owned by one input, on the main thread. A double tap shares the in-flight save. A different
+ * message can be handed to the journal immediately, even while Android is still saving the first.
+ */
+internal class InputReceipts<T> {
+    private val pending = mutableListOf<T>()
+
+    fun submit(scope: CoroutineScope, draft: T, send: () -> Deferred<Boolean>, saved: () -> Unit) {
+        if (draft in pending) return
+        val receipt = send()
+        pending.add(draft)
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                if (receipt.await()) saved()
+            } finally {
+                pending.remove(draft)
+            }
+        }
+    }
+}
+
 class ChatInputState {
+    private data class Draft(val parts: List<UIMessagePart>, val references: List<UIMessageAnnotation>)
+    private val receipts = InputReceipts<Draft>()
+
+    internal fun submitInput(scope: CoroutineScope, send: () -> Deferred<Boolean>) {
+        if (isEditing() || isEmpty()) return
+        val draft = Draft(getContents(), outgoingAnnotations())
+        receipts.submit(scope, draft, send) {
+            if (!isEditing() && draft.parts == getContents() && draft.references == outgoingAnnotations()) {
+                clearInput()
+            }
+        }
+    }
+
     val textContent = TextFieldState()
     internal var composerFocused = false
     internal var resumeTypingOnAttach = false
@@ -20,6 +59,30 @@ class ChatInputState {
 
     var momentIds by mutableStateOf(emptyList<String>())
         private set
+
+    var letterShares by mutableStateOf(emptyMap<String, String>())
+        private set
+
+    var objectShares by mutableStateOf(emptyList<UIMessageAnnotation.ChatObjectReference>())
+        private set
+
+    fun attachObject(reference: UIMessageAnnotation.ChatObjectReference) {
+        if (reference.sourceRefOrNull() != null && reference !in objectShares) {
+            objectShares = objectShares + reference
+        }
+    }
+
+    fun removeObject(reference: UIMessageAnnotation.ChatObjectReference) {
+        objectShares = objectShares - reference
+    }
+
+    fun attachLetter(id: String, text: String) {
+        if (id.isNotBlank() && text.isNotBlank()) letterShares = letterShares + (id to "信件")
+    }
+
+    fun removeLetter(id: String) {
+        letterShares = letterShares - id
+    }
 
     fun attachMoment(id: String) {
         if (id.isNotBlank() && id !in momentIds) momentIds = momentIds + id
@@ -31,7 +94,11 @@ class ChatInputState {
 
     fun outgoingAnnotations(): List<UIMessageAnnotation> = buildList {
         replyReference?.let { add(it) }
-        if (!isEditing()) momentIds.forEach { add(UIMessageAnnotation.MomentReference(it)) }
+        if (!isEditing()) {
+            momentIds.forEach { add(UIMessageAnnotation.MomentReference(it)) }
+            letterShares.keys.forEach { add(UIMessageAnnotation.LetterReference(it)) }
+            addAll(objectShares)
+        }
     }
 
     /** 编辑中的消息允许改思考内容时不为 null，见 [setContents] */
@@ -43,7 +110,11 @@ class ChatInputState {
 
     fun clearInput() {
         // A share received while editing is for the next new turn, never the old message.
-        if (!isEditing()) momentIds = emptyList()
+        if (!isEditing()) {
+            momentIds = emptyList()
+            letterShares = emptyMap()
+            objectShares = emptyList()
+        }
         textContent.setTextAndPlaceCursorAtEnd("")
         messageContent = emptyList()
         editingMessage = null
@@ -83,7 +154,9 @@ class ChatInputState {
         inlineParts = emptyList()
     }
 
-    fun getContents(): List<UIMessagePart> {
+    fun getContents(): List<UIMessagePart> = typedContents()
+
+    private fun typedContents(): List<UIMessagePart> {
         val text = textContent.text.toString()
         if (isEditing()) {
             val originalParts = editingParts
@@ -131,10 +204,14 @@ class ChatInputState {
             }
             return if (text.isBlank()) messageContent else listOf(UIMessagePart.Text(text)) + messageContent
         }
-        if (momentIds.isNotEmpty() && text.replace(INLINE_PART_MARKER, "").isBlank() && messageContent.isEmpty()) {
+        if ((momentIds.isNotEmpty() || letterShares.isNotEmpty() || objectShares.isNotEmpty()) && text.replace(INLINE_PART_MARKER, "").isBlank() && messageContent.isEmpty()) {
             // The inbox rejects empty turns. A short caption keeps a reference-only turn valid
             // without persisting a second copy of the source post.
-            return listOf(UIMessagePart.Text("分享此刻"))
+            return listOf(UIMessagePart.Text(when {
+                objectShares.isNotEmpty() -> "分享引用"
+                letterShares.isNotEmpty() -> "分享信件"
+                else -> "分享此刻"
+            }))
         }
         if (inlineParts.isNotEmpty()) {
             val availableInlineParts = inlineParts.filter { it in messageContent }
@@ -153,10 +230,10 @@ class ChatInputState {
 
     /** Builds one user turn containing one text part per non-empty blank-line-delimited segment. */
     fun getSplitContents(): List<UIMessagePart> =
-        splitBubbleText(textContent.text.toString()).map { UIMessagePart.Text(it) } + messageContent
+        (splitBubbleText(textContent.text.toString()).map { UIMessagePart.Text(it) } + messageContent).ifEmpty { getContents() }
 
     fun isEmpty(): Boolean {
-        return (isEditing() || momentIds.isEmpty()) &&
+        return (isEditing() || (momentIds.isEmpty() && letterShares.isEmpty() && objectShares.isEmpty())) &&
             textContent.text.toString().replace(INLINE_PART_MARKER, "").isBlank() && messageContent.isEmpty()
     }
 

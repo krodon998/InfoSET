@@ -22,7 +22,6 @@ import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -40,6 +39,7 @@ import kotlinx.coroutines.launch
 import me.rerere.ai.ui.ContextProvenanceSnapshot
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.activeApprovalTools
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Copy01
@@ -48,13 +48,11 @@ import me.rerere.hugeicons.stroke.InformationCircle
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.findModelById
-import me.rerere.rikkahub.data.runtime.RuntimeFactStore
 import me.rerere.rikkahub.data.runtime.RuntimeTaskDetail
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import me.rerere.rikkahub.utils.writeClipboardText
-import org.koin.compose.koinInject
 import java.util.Locale
 
 @Composable
@@ -63,22 +61,20 @@ internal fun ChatMessageCopySheet(
     target: MessageBubbleTarget = MessageBubbleTarget(),
     onCorrectText: (suspend (kotlin.uuid.Uuid, Int, UIMessagePart.Text, String) -> Boolean)? = null,
     editImmediately: Boolean = false,
+    initiallyShowDetails: Boolean = false,
+    runtimeDetail: RuntimeTaskDetail? = null,
+    runtimeDetailLoaded: Boolean = false,
     onDismissRequest: () -> Unit
 ) {
     val context = LocalContext.current
     val navController = LocalNavController.current
     val settings = LocalSettings.current
-    val runtimeFacts = koinInject<RuntimeFactStore>()
-    val runtimeDetail by produceState<RuntimeTaskDetail?>(
-        initialValue = null,
-        key1 = message.runtimeTaskId,
-        key2 = message.modelCalls,
-    ) {
-        value = message.runtimeTaskId?.let { runtimeFacts.taskDetail(it) }
-    }
     val modelName = remember(settings.providers, message.modelId, message.modelSnapshot) {
         settings.findModelById(message.modelId)?.let { it.displayName.ifBlank { it.modelId } }
             ?: message.modelSnapshot?.displayName
+    }
+    val contextLength = remember(settings.providers, message.modelId) {
+        settings.findModelById(message.modelId)?.contextLength?.takeIf { it > 0 }
     }
     val display = settings.displaySetting
     val mode = display.assistantMessageBreakMode
@@ -96,8 +92,9 @@ internal fun ChatMessageCopySheet(
     var showDetails by rememberSaveable(
         message.id.toString(),
         target.partIndex,
-        target.segmentIndex
-    ) { mutableStateOf(false) }
+        target.segmentIndex,
+        initiallyShowDetails,
+    ) { mutableStateOf(initiallyShowDetails) }
     var editPart by remember(
         message.id,
         target
@@ -213,7 +210,7 @@ internal fun ChatMessageCopySheet(
                     rawScroll
                 } else {
                     callScroll
-                }),
+                }).testTag(if (showDetails && !rawTab) "chat.message.detail.calls" else "chat.message.detail.content"),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) content@{
                 if (!showDetails) {
@@ -260,6 +257,36 @@ internal fun ChatMessageCopySheet(
                     return@content
                 }
                 Text("调用详情", style = MaterialTheme.typography.titleMedium)
+                if (details.totalUsage != null || details.lastUsage != null) {
+                    Text("用量", style = MaterialTheme.typography.titleMedium)
+                    val showTotal = details.stepCount > 1 || details.attempts.size > 1 || details.lastUsage == null
+                    details.lastUsage?.let { usage ->
+                        ContextUsageBar(lastUsage = usage, contextLength = contextLength)
+                        UsageSummary("末次有回执", usage)
+                    } ?: MessageDetailRow("末次用量", "旧记录累计 · 末次未知")
+                    if (showTotal) details.totalUsage?.let { UsageSummary("累计", it) }
+                    details.estimatedCostMicros?.let {
+                        MessageDetailRow("估算费用", "$" + "%.6f".format(Locale.US, it / 1_000_000.0).trimEnd('0').trimEnd('.'))
+                    }
+                    if (details.hasUnknownCost) MessageDetailRow("费用完整性", "含未知费用字段")
+                    var fullUsage by rememberSaveable(message.id.toString()) { mutableStateOf(false) }
+                    TextButton(onClick = { fullUsage = !fullUsage }, modifier = Modifier.testTag("chat.usage.full")) {
+                        Text(if (fullUsage) "收起完整用量" else "查看完整用量")
+                    }
+                    if (fullUsage) {
+                        details.lastUsage?.let { UsageReceiptDetails("末次", it) }
+                        if (showTotal) details.totalUsage?.let { UsageReceiptDetails("累计", it) }
+                    }
+                }
+                if (message.runtimeTaskId != null && details.attempts.isEmpty()) {
+                    // Do not imply that a message-only usage fallback is a per-call receipt.
+                    Text(
+                        if (runtimeDetailLoaded) "暂无逐次调用明细" else "读取调用明细中",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                MessageUsageAttempts(details.attempts)
                 details.modelCalls.lastOrNull()?.let { call ->
                     Text("模型与调用", style = MaterialTheme.typography.titleMedium)
                     MessageDetailRow("配置模型", call.configuredModel)
@@ -286,6 +313,7 @@ internal fun ChatMessageCopySheet(
                     call.actualModelEvidenceSource?.let { MessageDetailRow("核验证据", it) }
                 }
                 MessageDetailRow("消息 ID", details.messageId)
+                details.runtimeTaskId?.let { MessageDetailRow("Task ID", it) }
                 MessageDetailRow("角色", details.role)
                 MessageDetailRow("创建时间", details.createdAt)
                 details.finishedAt?.let { MessageDetailRow("完成时间", it) }
@@ -296,36 +324,28 @@ internal fun ChatMessageCopySheet(
                 details.reasoningLevel?.let { MessageDetailRow("思考力度", it) }
                 details.contextSegmentId?.let { MessageDetailRow("Context segment", it) }
                 if (details.stepCount > 1) MessageDetailRow("模型请求次数", details.stepCount.toString())
-                details.durationMillis?.let { MessageDetailRow("模型生成耗时", "%.3fs".format(Locale.US, it / 1000.0)) }
-                details.lastUsage?.let { usage ->
-                    MessageDetailRow("本次输入", usage.promptTokens.toString())
-                    MessageDetailRow("本次输出", usage.completionTokens.toString())
-                    MessageDetailRow("缓存读取", usage.cachedTokens.toString())
-                    MessageDetailRow("未缓存输入", (usage.promptTokens - usage.cachedTokens).coerceAtLeast(0).toString())
-                    MessageDetailRow("缓存写入", usage.cacheWriteTokens.toString())
-                    MessageDetailRow("推理 Token", usage.reasoningTokens.toString())
-                }
-                if (details.stepCount > 1) {
-                    details.totalUsage?.let { usage ->
-                        MessageDetailRow("累计输入", usage.promptTokens.toString())
-                        MessageDetailRow("累计输出", usage.completionTokens.toString())
+                details.durationMillis?.let { duration ->
+                    MessageDetailRow("模型生成耗时", "%.3fs".format(Locale.US, duration / 1000.0))
+                    if (duration > 0) details.totalUsage?.let { usage ->
+                        MessageDetailRow("生成速度", "%.1f tok/s".format(Locale.US, usage.completionTokens * 1000.0 / duration))
                     }
                 }
-                details.estimatedCostMicros?.let {
-                    MessageDetailRow("估算费用", "$" + "%.6f".format(Locale.US, it / 1_000_000.0).trimEnd('0').trimEnd('.'))
-                }
-                if (details.attempts.isNotEmpty()) {
-                    Text("开发者调用记录", style = MaterialTheme.typography.titleMedium)
-                    details.attempts.forEachIndexed { index, attempt ->
-                        val requested = attempt.modelName
-                        val actual = attempt.actualModel ?: "Provider 未回传"
-                        MessageDetailRow(
-                            "Attempt ${index + 1}",
-                            "$requested → $actual · ${attempt.status}",
-                        )
-                        attempt.responseId?.let { MessageDetailRow("Response ID", it) }
-                        attempt.actualModelEvidenceSource?.let { MessageDetailRow("Evidence", it) }
-                        attempt.failureReason?.let { MessageDetailRow("失败原因", it.fallbackReasonLabel()) }
+                message.turnTiming?.let { timing ->
+                    Text("本轮耗时", style = MaterialTheme.typography.titleMedium)
+                    fun time(us: Long, count: Int) =
+                        "%.2f ms · %d 次".format(Locale.US, us / 1000.0, count)
+                    MessageDetailRow("等待首个响应", time(timing.modelWaitUs, timing.modelAttempts))
+                    MessageDetailRow("上下文编译", time(timing.compileUs, timing.compilations))
+                    if (timing.projectionReuses > 0) MessageDetailRow("复用已编译上下文", "${timing.projectionReuses} 次")
+                    MessageDetailRow("工具注册与发现", time(timing.discoveryUs, timing.discoveries))
+                    val awaiting = timing.awaitingSinceMs != null && message.activeApprovalTools().isNotEmpty()
+                    if (timing.approvalBatches > 0 || awaiting) {
+                        val waiting = if (awaiting) " · 仍在等待" else ""
+                        MessageDetailRow("审批等待", "${timing.approvalMs} ms$waiting")
+                    }
+                    MessageDetailRow("工具执行", time(timing.executeUs, timing.executions))
+                    if (timing.networkRequests > 0) {
+                        MessageDetailRow("其中 GitHub / MCP 请求累计", time(timing.networkUs, timing.networkRequests))
                     }
                 }
                 if (details.contextBlocks.isNotEmpty()) {
@@ -507,7 +527,7 @@ private fun ContextSourceButton(
 }
 
 @Composable
-private fun MessageDetailRow(label: String, value: String) {
+internal fun MessageDetailRow(label: String, value: String) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -523,4 +543,32 @@ private fun MessageDetailRow(label: String, value: String) {
             Text(value, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.End)
         }
     }
+}
+
+/** A concise entry summary, with the full receipt only expanded on demand. */
+@Composable
+private fun UsageSummary(scope: String, usage: me.rerere.ai.core.TokenUsage) {
+    val cache = usage.cacheUsage()
+    MessageDetailRow(scope + "输入 / 输出", "${usage.promptTokens} / ${usage.completionTokens}")
+    MessageDetailRow(scope + "缓存读取", if (cache == null) "未回传" else
+        cacheCountLabel(cache.read, cache.readReported) + " · " + (cache.hitRate ?: "完整性未知"))
+}
+
+/** Keep absent/partial cache receipts distinct from explicit provider zero. */
+@Composable
+private fun UsageReceiptDetails(scope: String, usage: me.rerere.ai.core.TokenUsage) {
+    val cache = usage.cacheUsage()
+    MessageDetailRow(scope + "推理 Token", usage.reasoningTokens.toString())
+    if (cache != null) {
+        MessageDetailRow(scope + "缓存写入", cacheCountLabel(cache.written, cache.writeReported))
+        MessageDetailRow(scope + "普通输入", cache.ordinary?.toString() ?: "未完整报告")
+    } else {
+        MessageDetailRow(scope + "缓存", "无可确认回执")
+    }
+    MessageDetailRow(scope + "实际服务层级", usage.serviceTier ?: "未回传")
+    usage.cacheWriteTtlUsage?.let { split ->
+        MessageDetailRow(scope + "缓存写入时长", "30 分钟 ${split.ttl30mTokens} · 12 小时 ${split.ttl12hTokens}")
+    } ?: if (usage.cacheWriteTokens > 0) {
+        MessageDetailRow(scope + "缓存写入时长", "供应商未回传拆分；费用可能为上界估算")
+    } else Unit
 }

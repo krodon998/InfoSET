@@ -12,6 +12,7 @@ import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.repository.ChatReferenceKind
 import me.rerere.rikkahub.data.repository.DaddyCapability
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import me.rerere.rikkahub.data.repository.SourceMigrationRepository
@@ -22,10 +23,10 @@ internal fun sourceMigrationTool(
 ) = Tool(
     name = "infoset_source_migration",
     description = """
-        Deterministic source/object migration hand. Discover bound source trees, inspect stable source refs,
-        register/reconcile object identity, import immutable raw-byte revisions, move or rename source files,
-        verify hashes, resolve conflicts and roll back committed imports. Pass binding/path/object refs only;
-        never pass document bodies through the model. Import commits raw bytes before optional enrichment.
+        Ordinary documents: preflight_document(binding_id, query) finds a unique file, detects its format
+        and returns pinned arguments for import_document. Import verifies bytes and returns operation_id for
+        rollback_import. Never pass bodies. Use infoset_life_import for native letters, delayed boxes, novels, posts and pools; historical_import_github for monthly manifests.
+        Lists use after and next. For reading shelf folders and series use infoset_reading list_items scope=directory. list_registry shows compact metadata in bounded pages; supply exact object_id or full infoset.source/document/ reference for detailed registry metadata. Moves, identity conflicts and rollback require separate decisions.
     """.trimIndent().replace("\n", " "),
     needsApproval = { raw ->
         raw.jsonObject["action"]?.jsonPrimitive?.content in setOf(
@@ -51,6 +52,7 @@ internal fun sourceMigrationTool(
                                 "list_sources",
                                 "list_source_tree",
                                 "inspect_source_ref",
+                                "preflight_document",
                                 "list_registry",
                                 "register_object",
                                 "reconcile_source",
@@ -85,7 +87,7 @@ internal fun sourceMigrationTool(
                 put("limit", buildJsonObject {
                     put("type", "integer")
                     put("minimum", 1)
-                    put("maximum", 500)
+                    put("maximum", 100)
                 })
             },
             required = listOf("action"),
@@ -100,6 +102,7 @@ internal fun sourceMigrationTool(
         val bindingActions = setOf(
             "list_source_tree",
             "inspect_source_ref",
+            "preflight_document",
             "register_object",
             "reconcile_source",
             "import_document",
@@ -135,13 +138,22 @@ internal fun sourceMigrationTool(
                     }
                 })
             }
+            "preflight_document" -> {
+                val id = required("binding_id")
+                documentPreflight(
+                    binding = id,
+                    query = required("query"),
+                    search = { query -> repository.listSourceTree(id, arg("revision"), query, limit = 4) },
+                    inspect = { path, revision, blob -> repository.inspectSourceRef(id, path, revision, blob) },
+                )
+            }
             "list_source_tree" -> {
                 val page = repository.listSourceTree(
                     bindingId = required("binding_id"),
                     revisionOrBranch = arg("revision"),
                     query = arg("query").orEmpty(),
                     after = arg("after").orEmpty(),
-                    limit = args["limit"]?.jsonPrimitive?.content?.toIntOrNull() ?: 100,
+                    limit = arg("limit")?.toIntOrNull()?.coerceIn(1, 100) ?: 12,
                 )
                 buildJsonObject {
                     put("revision", page.revision)
@@ -169,11 +181,25 @@ internal fun sourceMigrationTool(
                 inspectionJson(inspection)
             }
             "list_registry" -> buildJsonObject {
-                put("objects", buildJsonArray {
-                    repository.allObjects().forEach { row ->
-                        add(registryJson(row))
+                val after = arg("after").orEmpty()
+                val limit = arg("limit")?.toIntOrNull()?.coerceIn(1, 12) ?: 8
+                val exactId = arg("object_id")?.let { ChatReferenceKind.SOURCE.id(it) }
+                val rows = repository.allObjects().asSequence()
+                    .filter { it.objectId > after && (bindingId == null || it.sourceBindingId == bindingId) }
+                    .filter { exactId == null || it.objectId == exactId }
+                    .filter { it.currentPath.contains(arg("query").orEmpty(), ignoreCase = true) }
+                    .sortedBy { it.objectId }.take(limit + 1).toList()
+                put("objects", JsonArray(rows.take(limit).map { row ->
+                    if (exactId != null) registryJson(row) else buildJsonObject {
+                        put("object_id", row.objectId); put("source_binding_id", row.sourceBindingId)
+                        put("source_repo", row.sourceRepo); put("current_path", row.currentPath)
+                        put("target_kind", row.targetKind); put("document_version", row.documentVersion)
+                        put("state", row.state)
                     }
-                })
+                }))
+                put("has_more", rows.size > limit)
+                if (rows.size > limit) put("next", rows[limit - 1].objectId)
+                put("hint", "指定 object_id 查看完整迁移登记。查看实际书架目录请调用 infoset_reading list_items scope=directory。")
             }
             "register_object" -> {
                 val row = repository.registerObject(
@@ -359,5 +385,7 @@ private fun importJson(
     put("source_ref", result.sourceRef)
     put("document_version", result.documentVersion)
     put("inserted", result.inserted)
+    put("verified", true)
+    put("rollbackAvailable", result.operationId != null)
     put("content_sha256", result.contentSha256)
 }

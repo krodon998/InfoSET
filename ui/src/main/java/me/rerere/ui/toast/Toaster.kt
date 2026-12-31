@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -68,6 +69,7 @@ import kotlin.math.sign
 fun Toaster(
     state: ToasterState,
     modifier: Modifier = Modifier,
+    glass: Modifier? = null,
 ) {
     val motionScheme = MaterialTheme.motionScheme
     Column(
@@ -95,6 +97,7 @@ fun Toaster(
                 ) {
                     ToastContent(
                         item = item,
+                            glass = glass,
                         onDismiss = { state.dismiss(item) },
                         modifier = Modifier.padding(vertical = 4.dp),
                     )
@@ -107,10 +110,14 @@ fun Toaster(
 @Composable
 private fun ToastContent(
     item: ToastItem,
+    glass: Modifier?,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = toastColors(item.type)
+    val scheme = MaterialTheme.colorScheme
+    val original = toastColors(item.type)
+    val colors = if (glass == null) original else original.copy(container = Color.Transparent,
+        content = scheme.onSurface, iconTint = if (item.type == ToastType.Error) scheme.error else scheme.primary)
     val scope = rememberCoroutineScope()
     val offsetX = remember { Animatable(0f) }
     var width by remember { mutableIntStateOf(0) }
@@ -123,7 +130,7 @@ private fun ToastContent(
         shape = RoundedCornerShape(24.dp),
         color = colors.container,
         contentColor = colors.content,
-        shadowElevation = 6.dp,
+        shadowElevation = if (glass != null) 0.dp else 6.dp,
         modifier = modifier
             .onSizeChanged { width = it.width }
             .graphicsLayer {
@@ -144,21 +151,24 @@ private fun ToastContent(
                     }
                 },
             )
-            .semantics { liveRegion = LiveRegionMode.Polite },
+            .semantics { liveRegion = LiveRegionMode.Polite }
+            .then(glass ?: Modifier),
     ) {
         Row(
             modifier = Modifier
-                .heightIn(min = 48.dp)
+                .heightIn(min = if (glass == null) 48.dp else 40.dp)
                 .padding(
-                    start = if (colors.icon != null) 14.dp else 20.dp,
-                    end = 20.dp,
-                    top = 12.dp,
-                    bottom = 12.dp,
+                    start = if (colors.icon != null) 12.dp else 16.dp,
+                    end = 16.dp,
+                    top = 8.dp,
+                    bottom = 8.dp,
                 ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (colors.icon != null) {
+            if (item.progress) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = colors.content, strokeWidth = 2.dp)
+            } else if (colors.icon != null) {
                 Icon(
                     imageVector = colors.icon,
                     contentDescription = null,
@@ -166,10 +176,10 @@ private fun ToastContent(
                     modifier = Modifier.size(20.dp),
                 )
             }
-            Text(
+            if (item.message.isNotEmpty()) Text(
                 text = item.message,
                 style = MaterialTheme.typography.bodyMedium,
-                maxLines = 5,
+                maxLines = if (item.routine) 2 else 5,
                 overflow = TextOverflow.Ellipsis,
             )
         }

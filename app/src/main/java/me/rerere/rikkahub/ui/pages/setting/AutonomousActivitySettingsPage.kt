@@ -1,6 +1,19 @@
 package me.rerere.rikkahub.ui.pages.setting
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.platform.testTag
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.*
+import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.ui.components.ui.SetGlassAction
+import me.rerere.rikkahub.ui.context.LocalNavController
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,6 +24,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
@@ -21,6 +37,8 @@ import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import me.rerere.rikkahub.data.ai.tools.WAKE_STEP_LIMIT
+import me.rerere.rikkahub.data.ai.tools.WAKE_TOOL_LIMIT
 import me.rerere.rikkahub.data.datastore.AutonomousActivityKind
 import me.rerere.rikkahub.data.datastore.AutonomousActivityPolicy
 import me.rerere.rikkahub.data.datastore.activityPolicyFor
@@ -30,6 +48,8 @@ import me.rerere.rikkahub.data.repository.ActivityPeriod
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import me.rerere.rikkahub.data.repository.activityRange
 import me.rerere.rikkahub.service.AIRE_NUDGE_EXECUTION_SOURCE
+import me.rerere.rikkahub.service.NEUTRAL_PEEK_EXECUTION_SOURCE
+import me.rerere.rikkahub.service.WakeOpportunityBudget
 import me.rerere.rikkahub.service.AireNudgeRuntime
 import me.rerere.rikkahub.service.AireNudgeRuntimeState
 import me.rerere.rikkahub.ui.components.nav.BackButton
@@ -53,8 +73,19 @@ fun AutonomousActivitySettingsPage(
         if (assistantId == null) it.id == settings.assistantId else it.id.toString() == assistantId
     } ?: return
     val policy = settings.activityPolicyFor(target.id)
+    val context = LocalContext.current
+    val bridge = remember(context) { context.getSharedPreferences("narration-wake", android.content.Context.MODE_PRIVATE) }
+    var wake by remember(target.id) { mutableStateOf(bridge.getBoolean(target.id.toString(), false)) }
     val runtimeStates by activityVm.runtimeState.collectAsStateWithLifecycle()
     val runtimeSnapshot = runtimeStates[target.id.toString()]
+    val nav = LocalNavController.current
+    val key = target.id.toString()
+    val running = activityVm.pending[key] == true || runtimeSnapshot?.state == AireNudgeRuntimeState.RUNNING
+    val usageDao = org.koin.compose.koinInject<me.rerere.rikkahub.data.db.dao.UsageRecordDAO>()
+    val usageFlow = remember(target.id) {
+        usageDao.observeCache(target.id.toString(), activityRange(ActivityPeriod.DAY).fromInclusive)
+    }
+    val usage by usageFlow.collectAsStateWithLifecycle(initialValue = null)
     val recentFlow = remember(target.id) { activityVm.recent(target.id.toString()) }
     val recent by recentFlow.collectAsStateWithLifecycle(initialValue = emptyList())
 
@@ -82,56 +113,108 @@ fun AutonomousActivitySettingsPage(
             contentPadding = contentPadding + PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            item("heartbeat") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SetGlassAction(HugeIcons.Clock01, if (policy.enabled) "心跳已开" else "开心跳",
+                            Modifier.weight(1f).testTag("wake.enable"), checked = policy.enabled) {
+                            update { it.copy(enabled = !it.enabled) }
+                        }
+                        SetGlassAction(if (policy.paused) HugeIcons.Play else HugeIcons.Pause,
+                            if (policy.paused) "继续" else "暂停", Modifier.weight(1f).testTag("wake.pause"),
+                            enabled = policy.enabled) { update { it.copy(paused = !it.paused) } }
+                        SetGlassAction(HugeIcons.Zap, if (running) "唤醒中" else "轻拍一下",
+                            Modifier.weight(1f).testTag("wake.now"),
+                            enabled = policy.enabled && !policy.paused && !running) {
+                            activityVm.nudge(key)
+                        }
+                    }
+                    val detail = when {
+                        !policy.enabled -> "心跳已关闭"
+                        policy.paused -> "已暂停 · 恢复后沿用当前设置"
+                        else -> activityVm.failure[key] ?: runtimeSnapshot?.detail ?: "等待下一次心跳"
+                    }
+                    Text(detail, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             item("runtime") {
-                CardGroup(title = { Text("运行状态") }) {
+                val access = me.rerere.rikkahub.data.ai.tools.HomeToolAccess
+                var connected by remember(target.id) { mutableStateOf(access.enabled(context, target.id.toString())) }
+                CardGroup(title = { Text("街机与叙说") }) {
                     switchItem(
-                        checked = policy.enabled,
-                        onCheckedChange = { value -> update { it.copy(enabled = value) } },
-                        headlineContent = { Text("允许自主活动") },
-                        supportingContent = { Text("heartbeat 只在 InfoSET 内部提供一次行动机会，不产生 Android 通知。") },
+                        checked = connected,
+                        onCheckedChange = { value ->
+                            access.set(context, target.id.toString(), value)
+                            connected = value
+                        },
+                        headlineContent = { Text("已连接工具直接执行") },
+                        supportingContent = { Text("当前伴侣可直接使用已连接的工具，包括写入、删除和外部服务。关闭后恢复逐项授权。") },
                     )
                     switchItem(
-                        checked = policy.paused,
-                        enabled = policy.enabled,
-                        onCheckedChange = { value -> update { it.copy(paused = value) } },
-                        headlineContent = { Text(if (policy.paused) "已暂停" else "暂停自主活动") },
-                        supportingContent = { Text("暂停状态会跨重启保留；恢复后继续沿用同一份策略。") },
+                        checked = wake,
+                        enabled = policy.enabled || wake,
+                        onCheckedChange = { value ->
+                            bridge.edit().putBoolean(target.id.toString(), value).apply()
+                            wake = value
+                        },
+                        headlineContent = { Text("轻拍时唤醒叙说") },
+                        supportingContent = { Text("仅此设备。心跳和手动轻拍都能在主时间线自由行动或休息。每轮最多 $WAKE_STEP_LIMIT 个模型步骤、$WAKE_TOOL_LIMIT 次业务调用，可能产生消息和模型费用。需后台唤醒、活动记录、原文读取与工具授权。") },
                     )
                 }
             }
-
+            item("event-inbox") { EventInboxCard(key) }
             item("nudge-state") {
-                CardGroup(title = { Text("街机状态") }) {
-                    item(
-                        headlineContent = { Text("当前状态") },
-                        supportingContent = {
-                            Text(runtimeSnapshot?.detail ?: if (policy.enabled) "等待系统调度" else "街机已关闭")
-                        },
-                        trailingContent = {
-                            CardGroupValue(runtimeSnapshot?.state?.label() ?: if (policy.enabled) "待调度" else "已关闭")
-                        },
-                    )
+                var visible by remember(key) { mutableStateOf(4) }
+                val completed = recent.count {
+                    it.executionSource == AIRE_NUDGE_EXECUTION_SOURCE && it.result == "SUCCEEDED"
+                }
+                val opportunities = WakeOpportunityBudget.used(context, key)
+                CardGroup(title = { Text("今日完成 $completed · 模型唤醒 $opportunities/${policy.maxActivitiesPerDay} · " + when {
+                    !policy.enabled -> "已关闭"
+                    policy.paused -> "已暂停"
+                    else -> runtimeSnapshot?.state?.label() ?: "待调度"
+                }) }) {
                     if (recent.isEmpty()) {
                         item(
                             headlineContent = { Text("最近活动") },
                             supportingContent = { Text("还没有后台轻拍记录。") },
                         )
                     } else {
-                        recent.take(4).forEach { row ->
+                        recent.take(visible).forEach { row ->
                             item(
+                                onClick = { nav.navigate(Screen.ActivityDetail(row.id)) },
                                 headlineContent = { Text(nudgeTimeLabel(row.startedAt)) },
                                 supportingContent = { Text(row.summary ?: row.title) },
                                 trailingContent = { CardGroupValue(row.result.resultLabel()) },
                             )
                         }
+                        if (recent.size > 4) item(
+                            onClick = { visible = if (visible >= recent.size) 4 else visible + 12 },
+                            headlineContent = {
+                                Text(if (visible >= recent.size) "收起记录" else "查看更多 · 还有 ${recent.size - visible} 条")
+                            },
+                        )
                     }
                 }
             }
 
+            item("usage") {
+                CardGroup(title = { Text("今天的模型用量 · 当前助手") }) {
+                    val u = usage
+                    if (u != null) item(
+                        headlineContent = { Text("${u.requests} 次 · 输入 ${u.inputTokens} tokens") },
+                        supportingContent = {
+                            val ratio = me.rerere.rikkahub.data.ai.cachePercentage(u.inputTokens, u.hits, u.writes)
+                            Text("缓存读取 ${u.hits}（$ratio） · 写入 ${u.writes} tokens。仅统计服务商回传的用量。")
+                        },
+                    )
+                }
+            }
             item("rhythm") {
                 CardGroup(title = { Text("节奏与预算") }) {
                     formItem(
-                        headlineContent = { Text("heartbeat 间隔") },
+                        headlineContent = { Text("心跳间隔") },
                         supportingContent = { Text("每次唤醒都可以选择继续休息。") },
                         trailingContent = { CardGroupValue("${policy.heartbeatIntervalMinutes} 分钟") },
                     ) {
@@ -148,7 +231,7 @@ fun AutonomousActivitySettingsPage(
                     }
                     formItem(
                         headlineContent = { Text("每日自主活动额度") },
-                        supportingContent = { Text("只统计真正开始并完成的自主活动；选择休息不扣额度。") },
+                        supportingContent = { Text("一轮完成行动只计一次；系统巡查不冒充 Aire 的活动。另限制每日模型唤醒机会：发起后即预留一次，休息或中断也算机会。未发起的略过不扣。非人民币计费上限。") },
                         trailingContent = { CardGroupValue("${policy.maxActivitiesPerDay} 次") },
                     ) {
                         SetGlassSlider(
@@ -205,31 +288,36 @@ fun AutonomousActivitySettingsPage(
             }
 
             item("allowed") {
-                CardGroup(title = { Text("允许的活动类型") }) {
-                    AutonomousActivityKind.entries.forEach { kind ->
-                        switchItem(
-                            checked = kind in policy.allowedKinds,
-                            onCheckedChange = { checked ->
-                                update {
-                                    it.copy(
-                                        allowedKinds = if (checked) {
-                                            it.allowedKinds + kind
-                                        } else {
-                                            it.allowedKinds - kind
-                                        }
-                                    )
+                var show by remember(key) { mutableStateOf<AutonomousActivityKind?>(null) }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("允许的活动 · 长按查看范围", style = MaterialTheme.typography.titleSmall)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        AutonomousActivityKind.entries.forEach { kind ->
+                            val glyph = when (kind) {
+                                AutonomousActivityKind.PLAY -> HugeIcons.Play
+                                AutonomousActivityKind.ORGANIZE -> HugeIcons.Brain02
+                                AutonomousActivityKind.CREATE -> HugeIcons.Edit01
+                                AutonomousActivityKind.MAINTAIN -> HugeIcons.Settings03
+                            }
+                            SetGlassAction(glyph, kind.label(), Modifier.weight(1f).testTag("wake.kind." + kind.name),
+                                checked = kind in policy.allowedKinds, holdLabel = "查看活动范围",
+                                hold = { show = if (show == kind) null else kind }) {
+                                show = kind
+                                update { current ->
+                                    val kinds = current.allowedKinds
+                                    current.copy(allowedKinds = if (kind in kinds) kinds - kind else kinds + kind)
                                 }
-                            },
-                            headlineContent = { Text(kind.label()) },
-                            supportingContent = { Text(kind.description()) },
-                        )
+                            }
+                        }
                     }
+                    show?.let { Text(it.label() + " · " + it.description(), style = MaterialTheme.typography.bodySmall) }
                 }
             }
 
             item("note") {
                 Text(
-                    "同一时刻只允许一个自主活动。聊天、人工接管、设备忙等运行条件由 heartbeat runtime 统一判断；Android 只提供近似后台时机，不常驻，也不发送通知。",
+                    "自动心跳只在空闲时轻拍。手动轻拍可在前台发起，同样遵循活跃时段、额度、空闲与各项授权。",
+                    style = MaterialTheme.typography.bodySmall,
                 )
             }
         }
@@ -247,23 +335,43 @@ private fun AutonomousActivityKind.label(): String = when (this) {
 }
 
 private fun AutonomousActivityKind.description(): String = when (this) {
-    AutonomousActivityKind.PLAY -> "游戏、轻量娱乐等已经获准的活动"
-    AutonomousActivityKind.ORGANIZE -> "整理房间、收藏、记忆或自己的资料"
-    AutonomousActivityKind.CREATE -> "写作、设计、生成可保存的生活产出"
-    AutonomousActivityKind.MAINTAIN -> "低风险维护、检查与可幂等修复"
+    AutonomousActivityKind.PLAY -> "主时间线连接的游戏、共读批注、抽奖池与小纸条"
+    AutonomousActivityKind.ORGANIZE -> "回查原话、补充证据、整理记忆片段与星系、栖所收藏、书架分组和查信"
+    AutonomousActivityKind.CREATE -> "叙说留言、此刻状态与互动、日记和申请、收寄信件、创作与续写小说"
+    AutonomousActivityKind.MAINTAIN -> "日历、提醒、待办、已绑定的 GitHub 项目读写与其他 MCP"
 }
 
 
 class AutonomousActivityVM(
     private val home: DaddyHomeRepository,
-    runtime: AireNudgeRuntime,
+    private val runtime: AireNudgeRuntime,
 ) : ViewModel() {
     val runtimeState = runtime.state
+    internal val pending = mutableStateMapOf<String, Boolean>()
+    internal val failure = mutableStateMapOf<String, String>()
+
+    fun nudge(assistantId: String) {
+        if (pending[assistantId] == true) return
+        pending[assistantId] = true
+        failure.remove(assistantId)
+        viewModelScope.launch {
+            try {
+                runtime.nudgeNow(assistantId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                failure[assistantId] = "轻拍未送达，请检查授权后重试"
+            } finally {
+                pending.remove(assistantId)
+            }
+        }
+    }
 
     fun recent(assistantId: String): Flow<List<ActivityJournalEntity>> =
         home.observeAssistantActivities(assistantId, activityRange(ActivityPeriod.DAY))
             .map { rows ->
-                rows.filter { it.executionSource == AIRE_NUDGE_EXECUTION_SOURCE }.take(12)
+                rows.filter { it.executionSource in setOf(AIRE_NUDGE_EXECUTION_SOURCE, NEUTRAL_PEEK_EXECUTION_SOURCE) ||
+                    it.executionSource == me.rerere.rikkahub.data.ai.tools.WAKE_ACTION }
             }
 }
 
@@ -282,6 +390,7 @@ private fun nudgeTimeLabel(epochMillis: Long): String =
     DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(epochMillis))
 
 private fun String.resultLabel(): String = when (this) {
+    "RUNNING" -> "进行中"
     "SUCCEEDED" -> "完成"
     "RESTED" -> "休息"
     "FAILED" -> "失败"

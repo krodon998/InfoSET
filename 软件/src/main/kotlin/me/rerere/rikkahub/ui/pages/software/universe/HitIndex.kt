@@ -30,23 +30,26 @@ class HitIndex {
         cellSizePx: Float,
         projection: ProjectionBuffer,
         minimumStarRadius: Float = 18f,
+        allowStars: Boolean = true,
+        shiftX: Float = 0f,
+        shiftY: Float = 0f,
     ) {
         require(cellSizePx > 0f)
-        configure(width, height, cellSizePx, projection.starX.size, projection.galaxyX.size)
+        starCount = if (allowStars) projection.starX.size else 0
+        configure(width, height, cellSizePx, starCount, projection.galaxyX.size)
 
         starVisible = projection.starVisible
         galaxyVisible = projection.galaxyVisible
-        starCount = projection.starX.size
         for (index in 0 until starCount) {
-            starX[index] = projection.starX[index]
-            starY[index] = projection.starY[index]
+            starX[index] = projection.starX[index] + shiftX
+            starY[index] = projection.starY[index] + shiftY
             starRadius[index] = max(minimumStarRadius, legacyHitRadius(projection.starRadius[index]))
         }
 
         galaxyCount = projection.galaxyX.size
         for (index in 0 until galaxyCount) {
-            galaxyX[index] = projection.galaxyX[index]
-            galaxyY[index] = projection.galaxyY[index]
+            galaxyX[index] = projection.galaxyX[index] + shiftX
+            galaxyY[index] = projection.galaxyY[index] + shiftY
             galaxyRadius[index] = projection.galaxyHitRadius[index]
         }
 

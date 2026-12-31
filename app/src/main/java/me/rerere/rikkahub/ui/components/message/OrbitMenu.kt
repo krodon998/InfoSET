@@ -22,7 +22,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.luminance
@@ -192,6 +191,7 @@ internal fun OrbitInteraction(
     BoxWithConstraints(
         Modifier.fillMaxSize()
             .onGloballyPositioned {
+                bounds?.track(it)
                 screenOrigin = it.localToScreen(Offset.Zero).takeIf { pos -> pos.isSpecified }
             }
             .graphicsLayer { alpha = opening.value.coerceIn(0f, 1f) }
@@ -238,19 +238,20 @@ internal fun OrbitInteraction(
         val w = constraints.maxWidth.toFloat()
         val h = constraints.maxHeight.toFloat()
         val origin = screenOrigin ?: return@BoxWithConstraints
+        val bubble = bounds?.frame
         val pole =
             contact?.origin?.takeIf { it.isSpecified }?.minus(origin)
-                ?: bounds?.rect()?.center?.minus(origin)
+                ?: bubble?.visible?.center
                 ?: Offset(w * .5f, h * .5f)
         val field =
-            remember(pole, count, w, h, density.density, bounds) {
+            remember(pole, count, w, h, density.density, bounds, origin) {
                 orbitFieldGeometry(
                     pole,
                     w,
                     h,
                     density.density,
                     count,
-                    bounds?.rect()?.translate(-origin),
+                    bubble?.visible,
                 )
             }
         val points = field.slots
@@ -284,6 +285,7 @@ internal fun OrbitInteraction(
             clock,
             still,
             page,
+            bounds,
         ) { index ->
             if (!closing && chosen == null) chosen = index
         }
@@ -315,6 +317,7 @@ internal fun BoxScope.OrbitSelectionSurface(
     clock: State<Float>,
     still: Boolean,
     page: androidx.compose.ui.graphics.layer.GraphicsLayer,
+    bounds: OrbitBounds?,
     choose: (Int) -> Unit,
 ) {
     val pulls =
@@ -350,24 +353,13 @@ internal fun BoxScope.OrbitSelectionSurface(
         remember(field, target, density.density) {
             target?.let { field.focus(it, density.density, stage) }
         }
+    val preview = rememberOrbitPreview(bounds)
     Canvas(Modifier.fillMaxSize()) {
         val u = opening.value.coerceIn(0f, 1f)
         val exit = burst.value.coerceIn(0f, 1f)
         val a = u * (1f - window(exit, .68f, 1f))
         drawRect(paper, alpha = (if (still) .47f else .35f) * a)
-        field.bubble?.let { rect ->
-            val shape =
-                Path().apply {
-                    addRoundRect(
-                        androidx.compose.ui.geometry.RoundRect(
-                            rect,
-                            androidx.compose.ui.geometry.CornerRadius(15.dp.toPx()),
-                        )
-                    )
-                }
-            clipPath(shape) { drawLayer(page) }
-            drawPath(shape, tint, alpha = .26f * a, style = Stroke(.8.dp.toPx()))
-        }
+        preview?.let { mask -> drawOrbitPreview(mask, tint, a) { drawLayer(page) } }
         // Restore the original bubble before drawing the lens at the contact point.
         val slot = target?.let { field.slots[it] }
         val handoff = orbitHandoff(exit)

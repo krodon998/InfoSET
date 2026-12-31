@@ -1,5 +1,9 @@
 package me.rerere.rikkahub.data.vault
 
+import me.rerere.rikkahub.data.ai.prompts.privateOrganization
+
+import me.rerere.rikkahub.data.ai.prompts.TaskPrompt
+
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.*
@@ -62,8 +66,8 @@ internal object VaultOrganizer {
                     }
                 }
                 check(allowed())
-                val output = brain.run("你是 Aire。参考获准的信息整理自己的一条私密记录。只返回 JSON 对象，" +
-                    "字段为 " + change.fields.joinToString() + "。title 是简短标题，category 是简短分类；保留原语言。", input.toString())
+                val output = brain.run(brain.instruction(TaskPrompt.PRIVATE_ORGANIZE,
+                    privateOrganization).replace("{{fields}}", change.fields.joinToString()), input.toString())
                 val fields = Json.parseToJsonElement(output).jsonObject
                 require(fields.keys == change.fields)
                 for ((key, element) in fields) {

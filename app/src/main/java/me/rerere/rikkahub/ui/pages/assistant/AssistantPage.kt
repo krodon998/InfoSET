@@ -227,7 +227,7 @@ fun AssistantPage(vm: AssistantVM = koinViewModel()) {
                             },
                             onCopy = {
                                 // 全局记忆是共享的, 复制后的助手本来就能读到, 无需询问
-                                if (!assistant.useGlobalMemory && memories.isNotEmpty()) {
+                                if (!assistant.isSecretary && !assistant.useGlobalMemory && memories.isNotEmpty()) {
                                     cloneWithMemories = false
                                     cloneTarget = assistant
                                 } else {
@@ -379,6 +379,16 @@ private fun AssistantCreationSheet(
                     .padding(horizontal = 16.dp, vertical = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = !assistant.isSecretary,
+                        onClick = { update(assistant.copy(isSecretary = false,
+                            name = assistant.name.takeUnless { it == "秘书" }.orEmpty())) },
+                        label = { Text("生活 Agent") })
+                    FilterChip(selected = assistant.isSecretary,
+                        onClick = { update(assistant.copy(isSecretary = true,
+                            name = assistant.name.ifBlank { "秘书" })) },
+                        label = { Text("秘书") })
+                }
                 OutlinedTextField(
                     value = assistant.name,
                     onValueChange = {
@@ -393,7 +403,7 @@ private fun AssistantCreationSheet(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                AssistantImporter(
+                if (!assistant.isSecretary) AssistantImporter(
                     onUpdate = {
                         update(it)
                         state.confirm()
@@ -469,7 +479,9 @@ private fun AssistantItem(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (assistant.enableMemory) {
+                    if (assistant.isSecretary) {
+                        Tag { Text(if (assistant.secretaryEnabled) "秘书" else "秘书 · 已停用") }
+                    } else if (assistant.enableMemory) {
                         Tag(type = TagType.SUCCESS) {
                             val atoms = koinInject<AtomicMemoryRepository>()
                             val stars by remember(assistant.memoryId, atoms) { atoms.observeAtoms(assistant.memoryId) }

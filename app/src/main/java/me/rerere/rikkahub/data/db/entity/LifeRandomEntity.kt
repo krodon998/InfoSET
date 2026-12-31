@@ -20,6 +20,7 @@ data class LifeRandomPoolEntity(
     primaryKeys = ["pool_id", "source_object_id"],
     indices = [Index(value = ["source_object_id"])],
 )
+@kotlinx.serialization.Serializable
 data class LifeRandomPoolMemberEntity(
     @ColumnInfo("pool_id") val poolId: String,
     @ColumnInfo("source_object_id") val sourceObjectId: String,

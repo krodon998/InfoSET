@@ -134,6 +134,26 @@ class SourceMigrationStoreTest {
     }
 
     @Test
+    fun invalidStoredBytesAbortTheEntireCommit() = runBlocking {
+        val sql = db.openHelper.writableDatabase
+        sql.execSQL("""
+            CREATE TRIGGER damage_new_version AFTER INSERT ON source_document_version BEGIN
+                UPDATE source_document_version SET bytes = x'00'
+                WHERE object_id = NEW.object_id AND document_version = NEW.document_version;
+            END
+        """.trimIndent())
+        val source = input()
+        val result = runCatching { SourceMigrationStore(db).importSnapshot(source) }
+        assertEquals("Snapshot verification failed", result.exceptionOrNull()?.message)
+        assertNull(db.sourceMigrationDao().getObject(source.objectId))
+        assertEquals(0, db.sourceMigrationDao().versionCount(source.objectId))
+        sql.query("SELECT COUNT(*) FROM source_import_receipt").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(0, cursor.getInt(0))
+        }
+    }
+
+    @Test
     fun repeatedImportIsIdempotent() = runBlocking {
         val store = SourceMigrationStore(db)
         val source = input(bytes = "unchanged".toByteArray())

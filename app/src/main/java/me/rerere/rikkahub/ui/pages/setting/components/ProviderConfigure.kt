@@ -436,7 +436,9 @@ private fun ProviderConfigureAccount(
         }
     }
 
-    if (provider.supportsQuota) {
+    if (provider is ProviderSetting.ChatGPT) {
+        me.rerere.rikkahub.ui.components.ai.SubscriptionUsageButton(listOf(provider))
+    } else if (provider.supportsQuota) {
         AccountUsage(provider)
     }
 

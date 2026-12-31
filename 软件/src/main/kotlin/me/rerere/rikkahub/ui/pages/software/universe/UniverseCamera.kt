@@ -6,15 +6,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import me.rerere.rikkahub.ui.pages.software.memoryGalaxyDragComponent
-import me.rerere.rikkahub.ui.pages.software.memoryPitchAfterVerticalDrag
 import me.rerere.rikkahub.ui.pages.software.memoryYawAfterHorizontalDrag
+import me.rerere.rikkahub.ui.pages.software.memoryPitchAfterVerticalDrag
 import kotlin.math.PI
 
 @Stable
 class UniverseCamera(
-    initialYaw: Float = -0.34f,
-    initialPitch: Float = 0.56f,
+    initialYaw: Float = SKY_YAW,
+    initialPitch: Float = SKY_PITCH,
     initialZoom: Float = 1f,
 ) {
     internal val sky = SkyBearing(initialYaw, initialPitch)
@@ -36,7 +35,6 @@ class UniverseCamera(
         dragX: Float,
         dragY: Float,
         focused: Boolean,
-        rotationDegrees: Float = 0f,
         viewportPx: Float = 0f,
     ) {
         if (focused) {
@@ -49,13 +47,10 @@ class UniverseCamera(
             pitch = (pitch - dragY * radiansPerPixel) % turn
             return
         }
-        val orbitX = memoryGalaxyDragComponent(dragX, focused)
-        val orbitY = memoryGalaxyDragComponent(dragY, focused)
-        sky.turn(orbitX * (.34f / 360f), orbitY * (.34f / 420f))
-        yaw =
-            memoryYawAfterHorizontalDrag(yaw, orbitX) +
-            rotationDegrees * (PI.toFloat() / 180f) * 0.35f
-        pitch = memoryPitchAfterVerticalDrag(pitch, orbitY)
+        // The overview drags the viewpoint (1242); the focused disc turns the object.
+        sky.turn(dragX * (.34f / 360f), dragY * (.34f / 420f))
+        yaw = memoryYawAfterHorizontalDrag(yaw, dragX) % (2f * PI.toFloat())
+        pitch = memoryPitchAfterVerticalDrag(pitch, dragY)
     }
 
     fun zoomBy(factor: Float) {

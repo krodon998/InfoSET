@@ -23,6 +23,7 @@ data class ExtinguishVisual(
 
 class ExtinguishSessionTracker {
     private var previousAtomIds: Set<String> = emptySet()
+    private var previousSceneScope: String? = null
     private var previousProjected: Map<String, ExtinguishAnchor> = emptyMap()
     private val active = linkedMapOf<String, ActiveExtinguish>()
 
@@ -32,7 +33,14 @@ class ExtinguishSessionTracker {
         now: Long,
         reducedMotion: Boolean,
         lowGpu: Boolean,
+        sceneScope: String? = null,
     ): List<ExtinguishVisual> {
+        // An anchor in the catalogue is not an anchor in a local disc.
+        if (sceneScope != previousSceneScope) {
+            reset(currentAtomIds, currentProjected)
+            previousSceneScope = sceneScope
+            return emptyList()
+        }
         if (reducedMotion || lowGpu) {
             active.clear()
             previousAtomIds = currentAtomIds.toSet()
@@ -76,6 +84,7 @@ class ExtinguishSessionTracker {
         currentProjected: Map<String, ExtinguishAnchor> = emptyMap(),
     ) {
         active.clear()
+        previousSceneScope = null
         previousAtomIds = currentAtomIds.toSet()
         previousProjected = currentProjected.toMap()
     }

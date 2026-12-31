@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.pages.software.universe
 
 import android.graphics.Paint
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import kotlin.math.PI
@@ -16,12 +17,14 @@ import kotlin.random.Random
 internal class FocusedGalaxyLight(
     private val economical: Boolean = false,
     galaxyId: String = "",
-    tint: Int = 0xFF6F9CFF.toInt(),
+    tint: Int,
 ) {
     private val plane = GalaxyPlane(galaxyId)
     private val hues = lightBands(tint)
     private val skyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
-    private val points = FloatArray(SKY_COUNT * 2)
+    // Sky and disc draw in succession. Reserve one disjoint slice per disc depth band.
+    private val points = FloatArray(maxOf(SKY_COUNT * 2, bandStride * DUST_DEPTH_BANDS))
+    private val usedByDepth = IntArray(DUST_DEPTH_BANDS)
     private val diffraction = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
 
     // A celestial sphere has no touch targets and no planar seams at either pole.
@@ -101,7 +104,7 @@ internal class FocusedGalaxyLight(
         }
     }
 
-    fun draw(scope: DrawScope, camera: UniverseCamera, extent: Float, seconds: Float = 0f) {
+    fun draw(scope: DrawScope, camera: UniverseCamera, extent: Float, seconds: Float = 0f, opticalShift: Offset = Offset.Zero) {
         val cy = cos(camera.yaw)
         val sy = sin(camera.yaw)
         val cp = cos(camera.pitch)
@@ -114,9 +117,9 @@ internal class FocusedGalaxyLight(
         val oz = camera.targetZ
         val stride = if (economical) 5 else 1
         scope.drawIntoCanvas { canvas ->
-            for (band in populations.indices) {
+            for (band in 0 until discBandCount) {
                 if (economical && band == 6) continue
-                val xyz = populations[band]
+                val xyz = discPopulation(band)
                 // Rotate the luminous populations within the inclined galaxy, not the
                 // projected bitmap. The cooler gas spans a wider, slower arc than the knots.
                 val turn = if (economical) 0f else dustDrift(seconds, band)
@@ -132,7 +135,7 @@ internal class FocusedGalaxyLight(
                 val zu = plane.z(c, 0f, s)
                 val zv = plane.z(0f, extent, 0f)
                 val zw = plane.z(-s, 0f, c)
-                var used = 0
+                usedByDepth.fill(0)
                 for (i in xyz.indices step 3 * stride) {
                     val u = xyz[i]
                     val v = xyz[i + 1]
@@ -147,18 +150,25 @@ internal class FocusedGalaxyLight(
                     val perspective = scale * 2.75f / distance
                     val px = width * .5f + (x * cy + z * sy) * perspective
                     val py = height * .5f + (y * cp - rotatedZ * sp) * perspective
-                    if (px < 0f || px > width || py < 0f || py > height) continue
-                    points[used++] = px
-                    points[used++] = py
+                    if (px + opticalShift.x !in 0f..width || py + opticalShift.y !in 0f..height) continue
+                    val layer = dustDepthBand(depth)
+                    val offset = layer * bandStride + usedByDepth[layer]
+                    points[offset] = px
+                    points[offset + 1] = py
+                    usedByDepth[layer] += 2
                 }
-                if (used == 0) continue
                 skyPaint.color = hues[band]
                 if (!economical && (band == 0 || band >= 4)) {
                     val light = .88f + .12f * sin(seconds * (.71f + band * .17f) + band * 2.1f)
                     skyPaint.alpha = (skyPaint.alpha * light).toInt()
                 }
-                skyPaint.strokeWidth = widths[band] * scope.density * camera.zoom.coerceIn(.62f, 1.65f)
-                canvas.nativeCanvas.drawPoints(points, 0, used, skyPaint)
+                skyPaint.strokeWidth = discWidth(band) * scope.density * camera.zoom.coerceIn(.62f, 1.65f)
+                val alpha = skyPaint.alpha
+                for (layer in usedByDepth.indices) {
+                    if (usedByDepth[layer] == 0) continue
+                    skyPaint.alpha = (alpha * dustOpacity(layer)).toInt()
+                    canvas.nativeCanvas.drawPoints(points, layer * bandStride, usedByDepth[layer], skyPaint)
+                }
             }
         }
     }
@@ -202,6 +212,7 @@ internal class FocusedGalaxyLight(
 
         // A warm spheroid, diffuse gas, paired arms, sparse amber giants and light knots.
         private val counts = intArrayOf(3300, 4600, 6200, 2200, 520, 1600, 1800)
+        private val bandStride = counts.max() * 2
 
         // Colour the gas and arms with the parent galaxy. Keep the hottest stars warm.
         internal fun lightBands(tint: Int): IntArray {
@@ -248,19 +259,27 @@ internal class FocusedGalaxyLight(
                             .09f * sin(t * 27f + arm) + (if (band == 5) .22f else 0f)
                     }
                     val thickness = if (core) {
-                        .71f * radius
+                        1.08f * radius
                     } else if (broad) {
-                        .115f
+                        .145f + .06f * radius
                     } else {
-                        .028f
+                        .041f + .019f * sin(phase * 3f)
+
                     }
                     positions[3 * index] = radius * cos(phase)
-                    positions[3 * index + 1] = thickness * scatter() + .035f * radius * sin(phase * 2f + t)
+                    positions[3 * index + 1] = thickness * scatter() + .085f * radius * sin(phase * 2f + t)
                     positions[3 * index + 2] = radius * sin(phase)
                 }
                 positions
             }
         }
+        // The total sky and miniature record read these exact same normalized XYZ
+        // populations. Distance may decimate samples; no second generator or shape.
+        internal val discBandCount get() = counts.size
+        internal val discBands get() = 0 until discBandCount
+        internal fun discPopulation(band: Int): FloatArray = populations[band]
+        internal fun discWidth(band: Int): Float = widths[band]
+
         fun prepare() {
             populations.size
         }

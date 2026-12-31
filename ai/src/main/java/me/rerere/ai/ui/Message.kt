@@ -63,6 +63,11 @@ data class UIMessage(
     val interruption: String? = null,
     val hiddenSegments: Set<String> = emptySet(),
     val toolLifecycle: ToolTurnSnapshot? = null,
+    val turnTiming: TurnTiming? = null,
+    // Local form values belong to this message version, never to a provider request.
+    val inlineUiState: Map<String, String> = emptyMap(),
+    /** Exact successful request boundary; references only, never memory text. */
+    val passiveRecallUses: List<PassiveRecallUse> = emptyList(),
 ) {
     fun summaryAsText(maxLength: Int = Int.MAX_VALUE): String {
         val text = "[${role.name}]: " + parts.joinToString(separator = "\n") { part ->
@@ -209,6 +214,7 @@ fun UIMessage.withDirectCorrection(
 
 /** Provider/context replay uses the pre-correction parts; the correction remains a UI/archive projection only. */
 fun UIMessage.asModelHistoryVersion(): UIMessage {
+    if (inlineUiState.isNotEmpty()) return copy(inlineUiState = emptyMap()).asModelHistoryVersion()
     val revision = messageRevision ?: return this
     return copy(
         parts = revision.originalParts,
@@ -242,6 +248,7 @@ fun UIMessage.withLifecycleState(state: MessageLifecycleState?, hiddenByArchiveB
  * keep their structure; user content, attachments, translation and embedded reference snapshots are removed.
  */
 fun UIMessage.asPermanentDeleteTombstone(): UIMessage = copy(
+    inlineUiState = emptyMap(),
     parts = emptyList(),
     annotations = listOf(UIMessageAnnotation.MessageLifecycle(MessageLifecycleState.DELETED)),
     translation = null,
@@ -399,8 +406,24 @@ data class ContextProvenanceSnapshot(
     val selectedBranch: Boolean? = null,
 )
 
+@Serializable
+data class PassiveRecallUse(val traceId: String, val atomIds: List<String>, val partStart: Int)
+
+/** Select only explicitly mapped atom items from an actual successful request. */
+fun passiveRecallUses(blocks: List<ContextBlockSnapshot>, partStart: Int): List<PassiveRecallUse> =
+    blocks.filter { it.enabled }.flatMap { it.items }.mapNotNull { item ->
+        if (!item.enabled || item.providerTarget.isNullOrBlank() || item.provenance.sourceType != "memory_atom" ||
+            item.source !in setOf("memory_atom_recall", "galaxy_ledger_recall")) return@mapNotNull null
+        val atom = item.provenance.sourceId
+        val trace = item.id.removePrefix("atomic:").removeSuffix(":$atom")
+        if (item.id != "atomic:$trace:$atom" || trace.isBlank() || ':' in trace) return@mapNotNull null
+        trace to atom
+    }.groupBy({ it.first }, { it.second }).map { (trace, atoms) ->
+        PassiveRecallUse(trace, atoms.distinct(), partStart)
+    }
+
 /** 按模型价格估算一次或多步请求的费用，单位为 micro USD。 */
-fun TokenUsage.estimatedCostMicros(pricing: ModelPricing): Long? {
+fun TokenUsage.estimatedCostMicros(pricing: ModelPricing, officialExplicitCache: Boolean = false): Long? {
     val inputPrice = pricing.inputPerMillion ?: return null
     val cachedPrice = pricing.cachedInputPerMillion ?: inputPrice
     val cacheWritePrice = pricing.cacheWritePerMillion ?: inputPrice
@@ -411,7 +434,14 @@ fun TokenUsage.estimatedCostMicros(pricing: ModelPricing): Long? {
     val longContext = pricing.longContextThreshold?.let { promptTokens > it } == true
     val inputMultiplier = if (longContext) pricing.longContextInputMultiplier else 1.0
     val outputMultiplier = if (longContext) pricing.longContextOutputMultiplier else 1.0
-    val usd = (uncachedInput * inputPrice + cachedTokens * cachedPrice + cacheWriteTokens * cacheWritePrice) *
+    val cacheWriteCost = if (officialExplicitCache) {
+        val breakdown = cacheWriteTtlUsage?.takeIf { it.total == cacheWriteTokens }
+        if (breakdown != null) breakdown.ttl30mTokens * inputPrice * 1.25 + breakdown.ttl12hTokens * inputPrice * 2.5
+        // An aggregate-only receipt cannot establish the lifetime mix. Upper-bound estimate
+        // protects the user's budget and deliberately does not claim invoice precision.
+        else cacheWriteTokens * maxOf(cacheWritePrice, inputPrice * 2.5)
+    } else cacheWriteTokens * cacheWritePrice
+    val usd = (uncachedInput * inputPrice + cachedTokens * cachedPrice + cacheWriteCost) *
         inputMultiplier / 1_000_000.0 +
         (visibleOutput * outputPrice + reasoningTokens * reasoningPrice) * outputMultiplier / 1_000_000.0
     return (usd * 1_000_000.0).roundToLong()
@@ -886,3 +916,22 @@ fun <T> List<T>.migrateToolNodes(
 
     return result
 }
+
+/** Local call-detail counters. No prompt text, tool payloads or approval events. */
+@Serializable
+data class TurnTiming(
+    val modelWaitUs: Long = 0,
+    val modelAttempts: Int = 0,
+    val discoveryUs: Long = 0,
+    val discoveries: Int = 0,
+    val approvalMs: Long = 0,
+    val approvalBatches: Int = 0,
+    val awaitingSinceMs: Long? = null,
+    val networkUs: Long = 0,
+    val networkRequests: Int = 0,
+    val compileUs: Long = 0,
+    val compilations: Int = 0,
+    val projectionReuses: Int = 0,
+    val executeUs: Long = 0,
+    val executions: Int = 0,
+)

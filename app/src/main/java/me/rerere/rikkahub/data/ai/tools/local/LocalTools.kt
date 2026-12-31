@@ -31,7 +31,7 @@ class LocalTools(
 
     val clipboardTool by lazy { buildClipboardTool(context) }
 
-    val ttsTool by lazy { buildTextToSpeechTool(eventBus, ttsManager, settingsStore) }
+    val ttsTool by lazy { buildTextToSpeechTool(context, eventBus, ttsManager, settingsStore) }
 
     val askUserTool by lazy { buildAskUserTool() }
 
@@ -73,6 +73,7 @@ class LocalTools(
     fun getTools(
         options: List<LocalToolOption>,
         mailboxRecipientId: String? = null,
+        mailboxReferences: suspend () -> Set<String> = { emptySet() },
     ): List<Tool> {
         val tools = mutableListOf<Tool>()
         if (options.contains(LocalToolOption.JavascriptEngine)) {
@@ -106,7 +107,11 @@ class LocalTools(
         if (options.contains(LocalToolOption.Mailbox)) {
             tools.add(mailboxWriteTool(mailboxRecipientId))
             mailboxRecipientId?.takeIf { it.isNotBlank() }?.let {
-                tools.add(buildMailboxOpenTool(mailboxLetterDAO, it, home = daddyHomeRepository))
+                tools.add(buildMailboxOpenTool(
+                    mailboxLetterDAO, it, home = daddyHomeRepository,
+                    sharedLetters = mailboxReferences,
+                    hiddenLetters = { me.rerere.rikkahub.ui.pages.mailbox.MailTrash.ids(context) },
+                ))
                 tools.add(buildMailboxQueryTool(mailboxLetterDAO, it, home = daddyHomeRepository))
                 tools.add(mailboxExportTool(it, mailboxLetterDAO, filesManager, home = daddyHomeRepository))
             }

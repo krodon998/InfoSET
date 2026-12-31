@@ -64,7 +64,7 @@ class P8LabelAcceptanceTest {
         val large = overviewLabelPresentation(2f)
 
         assertTrue(normal.showLeaderLines)
-        assertTrue(normal.showMeta)
+        assertFalse(normal.showMeta)
         assertFalse(large.showLeaderLines)
         assertFalse(large.showMeta)
     }

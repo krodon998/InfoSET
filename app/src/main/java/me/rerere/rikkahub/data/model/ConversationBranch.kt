@@ -4,7 +4,7 @@ import kotlinx.serialization.Serializable
 import kotlin.uuid.Uuid
 
 @Serializable
-data class ConversationForkOrigin(val parentId: Uuid, val parentNode: Uuid, val childNode: Uuid, val partId: Uuid? = null)
+data class ConversationForkOrigin(val parentId: Uuid, val parentNode: Uuid, val childNode: Uuid, val partId: Uuid? = null, val waitForReply: Boolean = false)
 
 data class BranchEndpoint(val conversationId: Uuid, val nodeId: Uuid)
 data class BranchSwitch(val currentTitle: String, val nextTitle: String, val next: BranchEndpoint, val partId: Uuid? = null)
@@ -18,6 +18,7 @@ data class BranchJoin(
     val summary: String,
     val topicNodeId: Uuid? = null,
     val topicMessageId: Uuid? = null,
+    val label: String = "",
 )
 
 data class BranchMetadata(val id: Uuid, val title: String, val origin: ConversationForkOrigin?, val join: BranchJoin? = null)
@@ -70,4 +71,18 @@ internal fun joinCandidates(current: Uuid, rows: List<BranchMetadata>): List<Bra
         links[queue.removeFirst()].orEmpty().forEach { if (family.add(it)) queue.addLast(it) }
     }
     return rows.filter { it.id != current && it.id in family && it.join == null }
+}
+
+/** Only resolve for narration entry. Explicit archive links stay read-only. */
+internal fun writableBranch(start: Uuid, owned: List<BranchMetadata>): Uuid? {
+    val index = owned.associateBy { it.id }
+    val visited = mutableSetOf<Uuid>()
+    var current = start
+    while (visited.add(current)) {
+        val row = index[current] ?: return null
+        val join = row.join ?: return current
+        if (join.archiveId != current) return null
+        current = join.mainId
+    }
+    return null
 }

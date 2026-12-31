@@ -143,6 +143,12 @@ fun MomentSheet(
     val continuity = LocalObjectContinuity.current
     val painter = LocalPhotoPainter.current
     val sourceI = remember { MutableInteractionSource() }
+    val pressed by sourceI.collectIsPressedAsState()
+    val quiet = Infoset.env.reducedMotion || Infoset.env.lowGpu || Infoset.env.thermalSevere
+    val contact by androidx.compose.animation.core.animateFloatAsState(
+        if (pressed && !quiet) 1f else 0f, androidx.compose.animation.core.spring(.81f, 500f),
+        label = "动态与时间轴",
+    )
     val focused by sourceI.collectIsFocusedAsState()
     val shape = RoundedCornerShape(14.dp)
     Row(
@@ -152,7 +158,15 @@ fun MomentSheet(
             drawLine(p.line, Offset(x, if (first) ny else 0f), Offset(x, if (last) ny else size.height), .75.dp.toPx())
             drawLine(p.line, Offset(x, ny), Offset(RailInset.toPx(), ny), .75.dp.toPx())
             val c = if (moment.aire) p.gold else p.accent
-            halo(Offset(x, ny), 9.dp.toPx(), c.copy(alpha = .35f))
+            val event = Offset(x, ny)
+            val opening = (if (quiet) 0f else 1f - revealProgress.coerceIn(0f, 1f))
+            val energy = maxOf(contact, opening)
+            halo(event, (9f + 7f * energy).dp.toPx(), c.copy(alpha = .35f + .24f * energy))
+            if (energy > .005f) {
+                drawLine(c, event, Offset(x + (RailInset.toPx() - x) * energy, ny), 1.3.dp.toPx())
+                drawCircle(c.copy(.56f * energy), (4f + 4f * energy).dp.toPx(), event,
+                    style = Stroke(.7f.dp.toPx()))
+            }
             drawCircle(p.base, 3.6.dp.toPx(), Offset(x, ny))
             drawCircle(
                 c,
@@ -181,7 +195,10 @@ fun MomentSheet(
                             size.height * .4f
                         ))
                     }
-                    .border(.75.dp, p.lineFaint, shape)
+                    .border(.75.dp, Brush.linearGradient(
+                        listOf(if (moment.aire) p.gold.copy(.42f) else p.accent.copy(.29f),
+                            p.lineFaint, p.lineFaint, p.line)
+                    ), shape)
                     .clickable(
                         sourceI,
                         indication = null,

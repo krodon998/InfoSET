@@ -24,7 +24,15 @@ fun TTSAutoPlay(vm: ChatVM, setting: Settings, conversation: Conversation) {
                 updatedSetting.displaySetting.autoPlayTTSAfterGeneration
             ) {
                 val lastMessage = currentConversation.currentMessages.lastOrNull()
-                if (lastMessage != null && lastMessage.role == MessageRole.ASSISTANT) {
+                // A tool call can be in an earlier assistant node in the same turn.
+                // Never synthesize the entire final prose again after such a voice reply.
+                val turnHasSavedSpeech = currentConversation.currentMessages
+                    .takeLastWhile { it.role != MessageRole.USER }
+                    .any { message ->
+                        message.parts.filterIsInstance<me.rerere.ai.ui.UIMessagePart.Tool>()
+                            .any { me.rerere.rikkahub.ui.components.message.generatedSpeechId(it) != null }
+                    }
+                if (lastMessage != null && lastMessage.role == MessageRole.ASSISTANT && !turnHasSavedSpeech) {
                     val text = lastMessage.toText()
                     var textToSpeak = text
                     if (updatedSetting.displaySetting.ttsOnlyReadQuoted) {

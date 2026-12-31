@@ -33,6 +33,7 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
     private val reasoningDetailsByIndex = linkedMapOf<Int, JsonObject>()
     private var responseId: String? = null
     private var responseModel: String? = null
+    private var serviceTier: String? = null
     private var finishReason: String? = null
     private var finished = false
 
@@ -47,6 +48,7 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
                 payload["error"]?.let { throw it.parseErrorDetail() }
                 responseId = payload["id"]?.jsonPrimitive?.contentOrNull ?: responseId
                 responseModel = payload["model"]?.jsonPrimitive?.contentOrNull ?: responseModel
+                serviceTier = payload["service_tier"]?.jsonPrimitive?.contentOrNull ?: serviceTier
 
                 payload["choices"]?.jsonArrayOrNull?.firstOrNull()?.jsonObjectOrNull?.let { choice ->
                     (choice["delta"]?.jsonObjectOrNull ?: choice["message"]?.jsonObjectOrNull)?.let { message ->
@@ -78,7 +80,7 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
                     }
                     choice["finish_reason"]?.jsonPrimitive?.contentOrNull?.let { finishReason = it }
                 }
-                parseUsage(payload["usage"] as? JsonObject)?.let { add(StreamChunk.Usage(it)) }
+                parseUsage(payload["usage"] as? JsonObject)?.let { add(StreamChunk.Usage(it.copy(serviceTier = serviceTier))) }
             }
         }
         return DecodeResult(chunks)
@@ -174,19 +176,20 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
 
     private fun parseUsage(usage: JsonObject?): TokenUsage? {
         if (usage == null) return null
+        fun count(value: kotlinx.serialization.json.JsonElement?): Int? =
+            (value as? JsonPrimitive)?.intOrNull?.takeIf { it >= 0 }
+        val details = usage["prompt_tokens_details"] as? JsonObject
+        val cachedReceipt = count(details?.get("cached_tokens")) ?: count(usage["cached_tokens"])
+            ?: count(usage["prompt_cache_hit_tokens"])
+        val writeReceipt = count(details?.get("cache_write_tokens")) ?: count(usage["cache_creation_input_tokens"])
         return TokenUsage(
             promptTokens = usage["prompt_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
             completionTokens = usage["completion_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
             totalTokens = usage["total_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
-            cachedTokens = usage["prompt_tokens_details"]?.jsonObjectOrNull
-                ?.get("cached_tokens")?.jsonPrimitive?.intOrNull
-                ?: usage["cached_tokens"]?.jsonPrimitive?.intOrNull
-                ?: usage["prompt_cache_hit_tokens"]?.jsonPrimitive?.intOrNull
-                ?: 0,
-            cacheWriteTokens = usage["prompt_tokens_details"]?.jsonObjectOrNull
-                ?.get("cache_write_tokens")?.jsonPrimitive?.intOrNull
-                ?: usage["cache_creation_input_tokens"]?.jsonPrimitive?.intOrNull
-                ?: 0,
+            cachedTokens = cachedReceipt ?: 0,
+            cacheWriteTokens = writeReceipt ?: 0,
+            cacheReadReported = cachedReceipt != null,
+            cacheWriteReported = writeReceipt != null,
             reasoningTokens = usage["completion_tokens_details"]?.jsonObjectOrNull
                 ?.get("reasoning_tokens")?.jsonPrimitive?.intOrNull
                 ?: usage["reasoning_tokens"]?.jsonPrimitive?.intOrNull

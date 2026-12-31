@@ -44,6 +44,7 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.service.ChatErrorSolution
+import me.rerere.rikkahub.service.diagnosticText
 import me.rerere.rikkahub.ui.context.LocalNavController
 import kotlin.uuid.Uuid
 
@@ -223,32 +224,4 @@ fun ErrorCard(
             }
         }
     }
-}
-
-
-private fun ChatError.diagnosticText(): String = buildString {
-    appendLine("InfoSET chat diagnostic")
-    title?.let { appendLine("title: $it") }
-    appendLine("timestampEpochMs: $timestamp")
-    conversationId?.let { appendLine("conversationId: $it") }
-    runtimeTaskId?.let { appendLine("runtimeTaskId: $it") }
-    activeModel?.let { model ->
-        appendLine("provider: ${model.providerName} (${model.providerId})")
-        appendLine("model: ${model.modelDisplayName} (${model.modelId})")
-    }
-    appendLine("exception: ${error::class.qualifiedName ?: error.javaClass.name}")
-    appendLine("message: ${error.message ?: "Unknown error"}")
-    runtimeDiagnostic?.let {
-        appendLine("runtime:")
-        appendLine(it)
-    }
-    var cause = error.cause
-    var depth = 1
-    while (cause != null && depth <= 6) {
-        appendLine("cause[$depth]: ${cause::class.qualifiedName ?: cause.javaClass.name}: ${cause.message.orEmpty()}")
-        cause = cause.cause
-        depth += 1
-    }
-    appendLine("stackTrace:")
-    append(error.stackTraceToString())
 }

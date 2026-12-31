@@ -20,7 +20,6 @@ import me.rerere.rikkahub.data.memory.universe.UniverseActor
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.repository.MemoryGalaxy
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
-import me.rerere.rikkahub.data.repository.primaryMemoryGalaxies
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
@@ -39,7 +38,7 @@ internal fun MemoryGalaxyHeader(
     LaunchedEffect(service, memoryId) {
         service.ensureUniverseBootstrap(memoryId)
     }
-    val primaryGalaxies = remember(galaxies) { primaryMemoryGalaxies(galaxies) }
+    val primaryGalaxies = remember(galaxies) { galaxies.filter { it.status == "ACTIVE" } }
     val assigned = remember(primaryGalaxies) {
         primaryGalaxies.flatMapTo(linkedSetOf()) { it.atomIds }
     }
@@ -57,7 +56,7 @@ internal fun MemoryGalaxyHeader(
         Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Mono("主题星系 · ${primaryGalaxies.size}/6 · 游离星 $unassigned", micro = true)
+        Mono("主题星系 · ${primaryGalaxies.size} · 漂流星 $unassigned", micro = true)
         QuietAction("管理星系", { managerOpen = true })
     }
 
@@ -79,7 +78,7 @@ internal fun MemoryGalaxyHeader(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (primaryGalaxies.isEmpty()) {
-                        IText("六个主题星系正在建立。", Infoset.type.bodySmall)
+                        IText("还没有可用星系。", Infoset.type.bodySmall)
                     } else {
                         primaryGalaxies.forEach { galaxy ->
                             QuietAction(
@@ -168,7 +167,7 @@ internal fun MemoryGalaxyMembershipEditor(
         service.ensureUniverseBootstrap(memoryId)
     }
     val selectableGalaxies = remember(galaxies, primaryOnly) {
-        if (primaryOnly) primaryMemoryGalaxies(galaxies) else galaxies
+        if (primaryOnly) galaxies.filter { it.status == "ACTIVE" } else galaxies
     }
     val selectableIds = remember(selectableGalaxies) { selectableGalaxies.mapTo(linkedSetOf()) { it.id } }
     val currentIds = remember(selectableGalaxies, atom.id) {
@@ -209,7 +208,7 @@ internal fun MemoryGalaxyMembershipEditor(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     if (selectableGalaxies.isEmpty()) {
-                        IText("六个主题星系正在建立。", Infoset.type.bodySmall)
+                        IText("还没有可用星系。", Infoset.type.bodySmall)
                     } else {
                         selectableGalaxies.forEach { galaxy ->
                             val selected = galaxy.id in draft

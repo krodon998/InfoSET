@@ -104,6 +104,7 @@ fun UIAvatar(
     additionalActionLabel: String? = null,
     onAdditionalAction: (() -> Unit)? = null,
     showEditBadge: Boolean = onUpdate != null,
+    onForget: (() -> Unit)? = null,
 ) {
     val filesManager: FilesManager = koinInject()
     var showPickOption by remember { mutableStateOf(false) }
@@ -202,6 +203,14 @@ fun UIAvatar(
         }
     }
 
+    var confirmForget by remember(value) { mutableStateOf(false) }
+    if (confirmForget && onForget != null) SoftwareAlertDialog(
+        onDismissRequest={confirmForget=false},
+        title={Text("删除这张头像？")},
+        text={Text("移除本机头像副本，保留相册原图。")},
+        confirmButton={TextButton(onClick={confirmForget=false;onForget()}) {Text("删除")}},
+        dismissButton={TextButton(onClick={confirmForget=false}) {Text("取消")}}
+    )
     if (showPickOption) {
         SoftwareAlertDialog(
             onDismissRequest = {
@@ -242,7 +251,9 @@ fun UIAvatar(
                     ) {
                         Text(text = stringResource(id = R.string.avatar_input_url))
                     }
-                    Button(
+                    if (onForget!=null) TextButton(onClick={showPickOption=false;confirmForget=true},
+                        modifier=Modifier.fillMaxWidth()) { Text("删除头像") }
+                    if (additionalActionLabel==null) Button(
                         onClick = {
                             showPickOption = false
                             onUpdate?.invoke(Avatar.Dummy)

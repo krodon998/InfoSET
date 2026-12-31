@@ -12,6 +12,9 @@ import me.rerere.rikkahub.data.db.entity.SourceObjectEntity
 
 @Dao
 interface SourceMigrationDAO {
+    @Query("SELECT EXISTS(SELECT 1 FROM source_object_registry WHERE target_ref = :ref)")
+    suspend fun targetsLetter(ref: String): Boolean
+
     @Query("SELECT * FROM source_object_registry ORDER BY updated_at DESC, object_id")
     fun observeObjects(): Flow<List<SourceObjectEntity>>
 
@@ -33,6 +36,13 @@ interface SourceMigrationDAO {
     )
     suspend fun objectAtPath(bindingId: String, path: String): SourceObjectEntity?
 
+    @Query("SELECT * FROM source_object_registry WHERE source_binding_id = :bindingId AND current_path = :path LIMIT 2")
+    suspend fun letterSources(bindingId: String, path: String): List<SourceObjectEntity>
+
+    @Query("""SELECT * FROM source_object_registry WHERE source_binding_id = :bindingId
+        AND blob_sha = :blob AND previous_paths_json != '[]'""")
+    suspend fun movedLetterSources(bindingId: String, blob: String): List<SourceObjectEntity>
+
     @Upsert
     suspend fun upsertObject(entity: SourceObjectEntity)
 
@@ -53,6 +63,16 @@ interface SourceMigrationDAO {
             "WHERE object_id = :objectId ORDER BY document_version DESC"
     )
     suspend fun versions(objectId: String): List<SourceDocumentVersionEntity>
+
+    @Query("SELECT content_sha256 FROM source_document_version WHERE object_id = :objectId AND document_version = :version")
+    suspend fun versionHash(objectId: String, version: Int): String?
+
+    // Compare inside SQLite. Avoid materializing a second large document in a CursorWindow.
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM source_document_version WHERE object_id = :objectId " +
+            "AND document_version = :version AND content_sha256 = :hash COLLATE NOCASE AND bytes = :expected)"
+    )
+    suspend fun matchesSnapshot(objectId: String, version: Int, hash: String, expected: ByteArray): Boolean
 
     @Query("SELECT COUNT(*) FROM source_document_version WHERE object_id = :objectId")
     suspend fun versionCount(objectId: String): Int

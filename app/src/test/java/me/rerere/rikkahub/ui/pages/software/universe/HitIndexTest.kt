@@ -52,6 +52,19 @@ class HitIndexTest {
     }
 
     @Test
+    fun rightEdgeStarsUseActualViewportForCullingAndTaps() {
+        val field = scene(floatArrayOf(1.28f), floatArrayOf(0f), floatArrayOf(2f))
+        val frame = ProjectionBuffer()
+        UniverseProjection.project(field, 480f, 480f, 0f, 0f, 1f, 0f, 0f, 0f, frame,
+            shiftX = -40f, shiftY = -60f)
+        check(frame.starX[0] > 480f)
+        assertEquals(1, frame.starVisible[0].toInt())
+        val hits = HitIndex()
+        hits.rebuild(480f, 480f, 48f, frame, shiftX = -40f, shiftY = -60f)
+        assertEquals(0, hits.hitStar(frame.starX[0] - 40f, frame.starY[0] - 60f))
+    }
+
+    @Test
     fun emptyCellReturnsNoHit() {
         val scene =
             scene(

@@ -4,13 +4,13 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.AppDatabase
-import me.rerere.rikkahub.data.db.entity.MemoryAtomEntity
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyChangeEntity
 import me.rerere.rikkahub.data.db.entity.MemoryUniverseEventEntity
 import me.rerere.rikkahub.data.memory.universe.GalaxyChangeCodec
 import me.rerere.rikkahub.data.memory.universe.GalaxyChangeSnapshot
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
-import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.utils.JsonInstant
 import java.time.ZoneId
@@ -52,7 +52,9 @@ class EventRunner(
 ) {
     private val codec = GalaxyChangeCodec()
 
-    suspend fun run(memoryId: String): EventRunResult = runAt(memoryId, clock())
+    private val projection = Mutex()
+
+    suspend fun run(memoryId: String): EventRunResult = projection.withLock { runAt(memoryId, clock()) }
 
     private suspend fun runAt(
         memoryId: String,
@@ -60,10 +62,9 @@ class EventRunner(
     ): EventRunResult {
         val watermark = watermarks.get(memoryId, now - REBUILD_WINDOW_MS)
         val through = now
-        val atomFacts = atoms.getAtoms(memoryId)
-        val factsById = atomFacts.associateBy { it.id }
-
-        val createdRows = readCreatedAtoms(memoryId, watermark, through)
+        // The event pass needs no message, evidence or Markdown text. Never retain a second library.
+        val atomFacts = readFacts(memoryId)
+        val createdRows = atomFacts.filter { it.createdAt in watermark..through }
         val changes = readChanges(memoryId, watermark, through)
         val audits = readAudits(memoryId, watermark, through)
         val recallFrom = minOf(watermark, now - FLARE_LOOKBACK_MS)
@@ -97,8 +98,8 @@ class EventRunner(
                     memoryId = memoryId,
                     now = now,
                     fromInclusive = watermark,
-                    atoms = createdRows.map { row -> row.toEventSource(factsById[row.id]) },
-                    atomFacts = atomFacts.map { it.toEventSource() },
+                    atoms = createdRows,
+                    atomFacts = atomFacts,
                     recalls =
                     recalls.map { row ->
                         EventRecallSource(
@@ -115,7 +116,7 @@ class EventRunner(
                             conversationId = row.conversationId,
                         )
                     },
-                    changes = changes.map { row -> row.toEventSource() },
+
                     audits =
                     audits.map { row ->
                         EventAtomAuditSource(
@@ -135,7 +136,7 @@ class EventRunner(
                     existingEvents = existing,
                     zoneId = ZoneId.systemDefault().id,
                 )
-            )
+            ) + changes.finish()
 
         var inserted = 0
         val eventDao = database.memoryUniverseDao()
@@ -166,7 +167,7 @@ class EventRunner(
         val sourceMax =
             buildList {
                 createdRows.filter { it.createdAt >= watermark }.maxOfOrNull { it.createdAt }?.let(::add)
-                changes.filter { it.createdAt >= watermark }.maxOfOrNull { it.createdAt }?.let(::add)
+                changes.latest?.let(::add)
                 audits.filter { it.occurredAt >= watermark }.maxOfOrNull { it.occurredAt }?.let(::add)
                 recalls.filter { it.createdAt >= watermark }.maxOfOrNull { it.createdAt }?.let(::add)
             }.maxOrNull()
@@ -182,35 +183,31 @@ class EventRunner(
         )
     }
 
-    suspend fun rebuild(memoryId: String): EventRunResult {
+    suspend fun rebuild(memoryId: String): EventRunResult = projection.withLock {
         val now = clock()
         database.memoryUniverseDao().clearEvents(memoryId)
         val reset = now - REBUILD_WINDOW_MS
         watermarks.set(memoryId, reset)
         val result = runAt(memoryId, now)
         database.memoryUniverseDao().markAllEventsSeen(memoryId, now)
-        return result
+        result
     }
 
-    private suspend fun readCreatedAtoms(
-        memoryId: String,
-        fromInclusive: Long,
-        throughInclusive: Long,
-    ): List<MemoryAtomEntity> {
-        val result = mutableListOf<MemoryAtomEntity>()
-        var offset = 0
+    private suspend fun readFacts(memoryId: String): List<EventAtomSource> {
+        val result = mutableListOf<EventAtomSource>()
         while (true) {
-            val page =
-                database.memoryAtomDao().eventAtomsCreated(
-                    memoryId = memoryId,
-                    fromInclusive = fromInclusive,
-                    throughInclusive = throughInclusive,
-                    limit = PAGE_SIZE,
-                    offset = offset,
+            val page = database.memoryAtomDao().eventFactsPage(memoryId, result.lastOrNull()?.id)
+            if (page.isEmpty()) break
+            page.mapTo(result) { row ->
+                EventAtomSource(
+                    id = row.id, memoryId = row.memoryId, createdAt = row.createdAt,
+                    occurredAt = row.occurredAt, sourceKind = row.sourceKind, sourceRef = row.sourceRef,
+                    pinned = row.pinned, importance = row.importance,
+                    relations = row.relationsJson?.let {
+                        runCatching { JsonInstant.decodeFromString<List<String>>(it) }.getOrNull()
+                    }.orEmpty(),
                 )
-            result += page
-            if (page.size < PAGE_SIZE) break
-            offset += page.size
+            }
         }
         return result
     }
@@ -242,20 +239,15 @@ class EventRunner(
         memoryId: String,
         fromInclusive: Long,
         throughInclusive: Long,
-    ): List<MemoryGalaxyChangeEntity> {
-        val result = mutableListOf<MemoryGalaxyChangeEntity>()
+    ): EventProjector.GalaxyEvents {
+        val result = EventProjector.GalaxyEvents(memoryId)
         var offset = 0
         while (true) {
-            val page =
-                database.memoryUniverseDao().changesForEvents(
-                    memoryId = memoryId,
-                    fromInclusive = fromInclusive,
-                    throughInclusive = throughInclusive,
-                    limit = PAGE_SIZE,
-                    offset = offset,
-                )
-            result += page
-            if (page.size < PAGE_SIZE) break
+            val page = database.memoryUniverseDao().changesForEvents(
+                memoryId, fromInclusive, throughInclusive, CHANGE_PAGE, offset,
+            )
+            for (row in page) result.add(row.toEventSource())
+            if (page.size < CHANGE_PAGE) break
             offset += page.size
         }
         return result
@@ -285,6 +277,7 @@ class EventRunner(
     }
 
     private suspend fun MemoryGalaxyChangeEntity.toEventSource(): EventGalaxyChangeSource {
+        val needsState = kind in setOf("ASSIGN", "MERGE", "SPLIT", "SPIN_OFF", "CREATE", "ACCEPT_PROPOSAL", "UNDO")
         val proposalKind =
             proposalId?.let { database.memoryUniverseDao().proposal(it)?.kind }
         val undoKind =
@@ -295,8 +288,8 @@ class EventRunner(
             actorKind = actorKind,
             actorId = actorId,
             reason = reason,
-            before = codec.decode(beforeJson).toEventSnapshot(),
-            after = codec.decode(afterJson).toEventSnapshot(),
+            before = if (needsState) codec.decode(beforeJson).toEventSnapshot() else EventGalaxySnapshot(),
+            after = if (needsState) codec.decode(afterJson).toEventSnapshot() else EventGalaxySnapshot(),
             affectedAtomCount = affectedAtomCount,
             createdAt = createdAt,
             galaxyIds =
@@ -328,33 +321,8 @@ class EventRunner(
             },
         )
 
-    private fun MemoryAtomEntity.toEventSource(fact: MemoryAtom?): EventAtomSource =
-        fact?.toEventSource()
-            ?: EventAtomSource(
-                id = id,
-                memoryId = memoryId,
-                createdAt = createdAt,
-                occurredAt = occurredAt,
-                sourceKind = sourceKind,
-                sourceRef = sourceRef,
-                pinned = pinned,
-                importance = importance,
-            )
-
-    private fun MemoryAtom.toEventSource() =
-        EventAtomSource(
-            id = id,
-            memoryId = memoryId,
-            createdAt = createdAt,
-            occurredAt = occurredAt,
-            sourceKind = sourceKind,
-            sourceRef = sourceRef,
-            pinned = pinned,
-            importance = importance,
-            relations = relations,
-        )
-
     companion object {
+        private const val CHANGE_PAGE = 2
         private const val PAGE_SIZE = 250
         private const val HOUR_MS = 60L * 60 * 1000
         private const val DAY_MS = 24L * HOUR_MS

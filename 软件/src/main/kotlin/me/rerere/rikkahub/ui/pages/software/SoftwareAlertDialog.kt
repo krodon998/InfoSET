@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.ui.pages.software
 
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,30 +35,20 @@ internal fun SoftwareAlertDialog(
     containerColor: Color = AlertDialogDefaults.containerColor,
     properties: DialogProperties = DialogProperties(),
 ) {
-    if (!LocalSoftwareSurface.current) {
-        AlertDialog(
-            onDismissRequest = onDismissRequest,
-            confirmButton = confirmButton,
-            modifier = modifier,
-            dismissButton = dismissButton,
-            icon = icon,
-            title = title,
-            text = text,
-            containerColor = containerColor,
-            properties = properties,
-        )
-        return
-    }
     val env = Infoset.env
     val still = env.lowGpu || env.reducedMotion || env.thermalSevere || systemReducedMotion()
     val p = if (MaterialTheme.colorScheme.surface.luminance() < .4f) NightPalette else DayPalette
+    val edge = CutCornerShape(topEnd = 12.dp, bottomStart = 4.dp)
+    val polished = Brush.linearGradient(
+        0f to p.ice.copy(.83f), .21f to p.line, .62f to p.lineFaint, 1f to p.steel.copy(.66f)
+    )
     AlertDialog(
         onDismissRequest = onDismissRequest,
-        modifier = modifier.promptArrival(still),
+        modifier = modifier.promptArrival(still).border(.86.dp, polished, edge),
         confirmButton = confirmButton,
         dismissButton = dismissButton,
         icon = icon,
-        shape = CutCornerShape(topEnd = 12.dp, bottomStart = 4.dp),
+        shape = edge,
         containerColor = p.sheet,
         tonalElevation = 0.dp,
         titleContentColor = p.ink,

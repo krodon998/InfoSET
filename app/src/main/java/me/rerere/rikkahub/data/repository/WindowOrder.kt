@@ -3,7 +3,7 @@ package me.rerere.rikkahub.data.repository
 import kotlinx.coroutines.flow.first
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.model.Conversation
-import me.rerere.rikkahub.data.model.softwarePrimaryConversationId
+import me.rerere.rikkahub.data.model.narrationWindow
 import kotlin.uuid.Uuid
 
 /** New windows keep their relative order, below the manually sorted rows of their pin group. */
@@ -33,8 +33,9 @@ internal class WindowOrder(
     private val conversations: ConversationRepository,
 ) {
     suspend fun move(owner: Uuid, window: Uuid, position: Int, visibleBand: List<String>? = null): Int {
-        val primary = softwarePrimaryConversationId(owner)
-        val source = conversations.getConversationsOfAssistant(owner).first().filterNot { it.id == primary }
+        val windows = conversations.getConversationsOfAssistant(owner).first()
+        val primary = windows.narrationWindow(owner)
+        val source = windows.filterNot { it.id == primary || it.config?.branchJoin != null }
         val target = requireNotNull(source.find { it.id == window })
         val key = owner.toString()
         settings.update { live ->

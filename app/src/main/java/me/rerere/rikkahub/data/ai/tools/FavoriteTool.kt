@@ -11,6 +11,7 @@ import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.isHiddenFromTimeline
 import me.rerere.ai.ui.isPermanentlyDeleted
+import me.rerere.rikkahub.data.model.favoriteMessage
 import me.rerere.rikkahub.data.db.entity.FavoriteEntity
 import me.rerere.rikkahub.data.model.FavoriteType
 import me.rerere.rikkahub.data.model.NodeFavoriteTarget
@@ -40,7 +41,9 @@ internal fun favoriteTool(
     description = """
         Search and maintain this assistant's saved chat favorites using the same FavoriteRepository as the UI.
         list/search/export only return favorites whose referenced conversation belongs to this assistant.
-        add validates the current node; remove and import are versioned with encrypted local receipts.
+        list starts with conversation folders (count only); choose conversationId, refKey, or scope=all for paged previews. Search uses query. Keep the same scope and filters with next_offset. Exact refKey retains the saved preview; read original via conversation tool.
+        add accepts an optional messageId to pin a visible version of the given node.
+        remove and import are versioned with encrypted local receipts.
         import supports merge or replace. rollback refuses when favorites changed after the receipt.
     """.trimIndent().replace("\n", " "),
     needsApproval = {
@@ -55,10 +58,11 @@ internal fun favoriteTool(
                         "list", "search", "add", "remove", "export", "import", "rollback"
                     ).map(::JsonPrimitive)))
                 })
-                for (key in listOf("query", "conversationId", "nodeId", "refKey", "receipt")) {
+                for (key in listOf("query", "conversationId", "nodeId", "messageId", "refKey", "receipt", "scope")) {
                     put(key, buildJsonObject { put("type", "string") })
                 }
                 put("limit", buildJsonObject { put("type", "integer"); put("minimum", 1); put("maximum", 100) })
+                put("offset", buildJsonObject { put("type", "integer"); put("minimum", 0) })
                 put("mode", buildJsonObject {
                     put("type", "string")
                     put("enum", JsonArray(listOf("merge", "replace").map(::JsonPrimitive)))
@@ -96,7 +100,9 @@ internal fun favoriteTool(
             require(conversation.assistantId == actor) { "Favorite belongs to another assistant" }
             val node = conversation.messageNodes.firstOrNull { it.id == ref.nodeId }
                 ?: error("Favorite message node no longer exists")
-            val message = node.currentMessage
+            val message = requireNotNull(node.messages.favoriteMessage(node.selectIndex, ref.messageId)) {
+                "Favorite message version no longer exists"
+            }
             require(!message.isPermanentlyDeleted) { "Favorite target is permanently deleted" }
         }
 
@@ -148,6 +154,7 @@ internal fun favoriteTool(
                 put("refKey", entity.refKey)
                 put("conversationId", ref.conversationId.toString())
                 put("nodeId", ref.nodeId.toString())
+                ref.messageId?.let { put("messageId", it.toString()) }
                 put("title", meta?.title)
                 put("preview", meta?.previewText)
                 put("createdAt", entity.createdAt)
@@ -164,20 +171,41 @@ internal fun favoriteTool(
             "list", "search" -> {
                 home.requireCapability(DaddyCapability.ARCHIVE_READ)
                 val query = args["query"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
-                val limit = args["limit"]?.jsonPrimitive?.intOrNull?.coerceIn(1, 100) ?: 50
+                val limit = args["limit"]?.jsonPrimitive?.intOrNull
+                val offset = args["offset"]?.jsonPrimitive?.intOrNull
+                val conversationId = args["conversationId"]?.jsonPrimitive?.contentOrNull
+                val refKey = args["refKey"]?.jsonPrimitive?.contentOrNull
+                val scope = args["scope"]?.jsonPrimitive?.contentOrNull ?: if (action == "search" ||
+                    conversationId != null || refKey != null || "limit" in args || "offset" in args || query.isNotEmpty()) "all" else "directory"
+                require(scope in setOf("directory", "all"))
                 val rows = current().filter { entity ->
-                    if (action == "list" || query.isEmpty()) true
-                    else {
-                        val meta = NodeFavoriteAdapter.decodeMeta(entity)
+                    val ref = requireNotNull(NodeFavoriteAdapter.decodeRef(entity))
+                    (conversationId == null || ref.conversationId.toString() == conversationId) &&
+                        (refKey == null || entity.refKey == refKey) && (query.isEmpty() ||
                         entity.refKey.contains(query, true) ||
-                            meta?.title?.contains(query, true) == true ||
-                            meta?.previewText?.contains(query, true) == true
-                    }
-                }.take(limit)
-                buildJsonObject {
-                    put("count", rows.size)
-                    put("favorites", buildJsonArray { rows.forEach { add(item(it)) } })
+                        NodeFavoriteAdapter.decodeMeta(entity)?.let { meta ->
+                            meta.title?.contains(query, true) == true || meta.previewText?.contains(query, true) == true
+                        } == true)
                 }
+                if (scope == "directory") {
+                    val groups = rows.groupBy { requireNotNull(NodeFavoriteAdapter.decodeRef(it)).conversationId }
+                    val folders = groups.map { (id, entries) -> buildJsonObject {
+                        put("conversationId", id.toString())
+                        put("title", conversations.getConversationById(id)?.title?.nowPreview(120))
+                        put("count", entries.size)
+                    } }
+                    boundedToolPage("folders", folders, offset, limit) {
+                        put("scope", "directory"); put("favorite_total", rows.size)
+                    }
+                } else boundedToolPage("favorites", rows.map { entity ->
+                    val full = item(entity)
+                    if (refKey != null) full else JsonObject(full + buildJsonObject {
+                        NodeFavoriteAdapter.decodeMeta(entity)?.let { meta ->
+                            put("title", meta.title?.nowPreview(120))
+                            put("preview", meta.previewText?.nowPreview(160))
+                        }
+                    })
+                }, offset, limit) { put("scope", "all") }
             }
 
             "export" -> {
@@ -194,12 +222,16 @@ internal fun favoriteTool(
                 }
                 require(conversation.assistantId == actor) { "Conversation belongs to another assistant" }
                 val node = conversation.messageNodes.firstOrNull { it.id == nodeId } ?: error("Message node not found")
-                require(!node.currentMessage.isPermanentlyDeleted && !node.currentMessage.isHiddenFromTimeline) {
+                val messageId = args["messageId"]?.jsonPrimitive?.contentOrNull?.let { Uuid.parse(it) }
+                val version = requireNotNull(node.messages.favoriteMessage(node.selectIndex, messageId)) {
+                    "Message version not found in this node"
+                }
+                require(!version.isPermanentlyDeleted && !version.isHiddenFromTimeline) {
                     "Only visible messages can be favorited"
                 }
                 val (receipt, after) = mutate {
                     favorites.addNodeFavorite(
-                        NodeFavoriteTarget(conversationId, conversation.title, nodeId, node)
+                        NodeFavoriteTarget(conversationId, conversation.title, nodeId, node, messageId)
                     )
                 }
                 buildJsonObject {

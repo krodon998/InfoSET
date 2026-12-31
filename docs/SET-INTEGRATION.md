@@ -77,7 +77,7 @@ XAPP-002/003/004/005/007：恢复的信箱跨页路由原来直接装载可拆�
 | 未实现 | NOW-012 当前 picker 限图片，视频的受管导入、失效占位、恢复和播放权限尚待端到端接线。已有共享 VideoPlayerDialog；待验证其 URI 与此刻媒体授权契约，再接入。 |
 | 本轮之外 | InfoOS 桌面、游戏、栖所电梯视觉概念、合并及发布。 |
 
-依据：[软件 README](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/软件/README.md)、[功能总表 NOW-012、NOW-027、XAPP-007](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/共通/模块设计/InfoSET全产品功能实现总表.md)。
+依据：[软件 README](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/功能总表/软件/README.md)、[功能总表 NOW-012、NOW-027、XAPP-007](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/功能总表/共通/模块设计/InfoSET全产品功能实现总表.md)。
 
 ## NOW-012 视频 · 受管导入准备
 
@@ -114,7 +114,7 @@ FilesManager 的 moment_videos 导入仅接受有读取授权的 content URI、�
 **可交接验收完成度 5/17 = 29.4%；实现进度 (5+9)/17 = 82.4%。** 此为首份基线，暂无前期同口径增量。后续按编号记状态迁移、证据和日期。每次增删分母列明对应条款、旧值和新值。点点的最终视觉签收、真机及整个常规套件状态均单列；任何尚缺必要视觉/设备判据的 UI 项不能计 A。
 
 范围待映射：软件 README 提到的栖所/Daddy 已有私库与日志入口、聊天其余共享页、记忆之宇、日记、共读及设置尚未逐项核明本轮所需功能 ID 和具体交付边界；不以已有壳记分，也不假定这些内容全部在本轮之外。排除已明确的 InfoOS、游戏、栖所电梯概念及发版。
-证据：[权威软件范围](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/软件/README.md) · [功能总表](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/共通/模块设计/InfoSET全产品功能实现总表.md) · [#278](https://github.com/krodon998/InfoSET/actions/runs/46503510183) · [#281 设备报告](https://github.com/krodon998/InfoSET/actions/runs/46515217685/artifacts/15425168566) · [#286](https://github.com/krodon998/InfoSET/actions/runs/46532205788) · [视频 JVM](https://github.com/krodon998/InfoSET/actions/runs/46534724033/job/142257526910)。
+证据：[权威软件范围](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/功能总表/软件/README.md) · [功能总表](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/功能总表/共通/模块设计/InfoSET全产品功能实现总表.md) · [#278](https://github.com/krodon998/InfoSET/actions/runs/46503510183) · [#281 设备报告](https://github.com/krodon998/InfoSET/actions/runs/46515217685/artifacts/15425168566) · [#286](https://github.com/krodon998/InfoSET/actions/runs/46532205788) · [视频 JVM](https://github.com/krodon998/InfoSET/actions/runs/46534724033/job/142257526910)。
 
 ### #288 试用与设备交接 · 运行代码 e9bde3c
 
@@ -143,7 +143,7 @@ FilesManager 的 moment_videos 导入仅接受有读取授权的 content URI、�
 | CHAT-026、NOW-012/017～027/030、MAIL-002～008、XAPP-002～007 | 已映射的具体行为沿用 01～17；其他聊天、设置与跨 App 能力按来源确认，不能把完整条目重复并入本轮。 |
 | HOME-031、READ-006/035/036、DADDY-034/035、FUT 与栖所电梯概念 | 正式表中明确未来或非当前必做的部分留待后续；游戏、Mac 后端、外部支付与本轮软件无关。现有 Claude 软件壳仍按本轮验收。 |
 
-[软件 README](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/软件/README.md) · [权威功能总表](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/共通/模块设计/InfoSET全产品功能实现总表.md)。#288 开屏与信箱各 1/1，常规未完；设备报告见上节。
+[软件 README](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/功能总表/软件/README.md) · [权威功能总表](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/功能总表/共通/模块设计/InfoSET全产品功能实现总表.md)。#288 开屏与信箱各 1/1，常规未完；设备报告见上节。
 
 视频另备独立仪器用例 ManagedMomentVideoTest。已装同 SHA 的 debug 与 tests APK 后，用 adb shell am instrument -w -e class me.rerere.rikkahub.ui.software.ManagedMomentVideoTest com.infoset.app.debug.test/androidx.test.runner.AndroidJUnitRunner，核对合成 MP4 经 content URI 导入、读回、伪视频拒绝后无新增记录、缺件安全降级。该夹具仅在 androidTest 源集中。设备执行和播放器、备份端到端仍待验。
 
@@ -151,7 +151,7 @@ FilesManager 的 moment_videos 导入仅接受有读取授权的 content URI、�
 
 隐反馈自己实际试过的操作均 OK；未列出具体操作或机型，记为真机用户烟测。#288 两个专项设备通过与常规 77 项未跑完的证据继续分别保留。
 
-只读原件 infoset-r2-complete.zip SHA-256 为 cbb6aa62166f8678a669bd2125e0f930246125b7b73cfa5170f0f310bc236223。DESIGN.md「信息架构」、index.html 的 nav.axis、js/app.js 定义全局五轴，宽屏在左、手机在底，切换与历史返回关联。R2.md 说明 R2 在 R1 上重点展开此刻。原生 [Claude 交接](CLAUDE-VISUAL-HANDOFF.md)「此间」记载的是球面地平线和六条首页轨道；[Atlas A1](claude-visual-brief/07-visual-design-atlas-a1.md) 分列星核、Daddy 和浑仪。[软件 README](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/软件/README.md) 指向原生首页与共用对象。当前 RouteActivity 与 SoftwareHomePage 没有 R2 全局五轴。
+只读原件 infoset-r2-complete.zip SHA-256 为 cbb6aa62166f8678a669bd2125e0f930246125b7b73cfa5170f0f310bc236223。DESIGN.md「信息架构」、index.html 的 nav.axis、js/app.js 定义全局五轴，宽屏在左、手机在底，切换与历史返回关联。R2.md 说明 R2 在 R1 上重点展开此刻。原生 [Claude 交接](CLAUDE-VISUAL-HANDOFF.md)「此间」记载的是球面地平线和六条首页轨道；[Atlas A1](claude-visual-brief/07-visual-design-atlas-a1.md) 分列星核、Daddy 和浑仪。[软件 README](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/功能总表/软件/README.md) 指向原生首页与共用对象。当前 RouteActivity 与 SoftwareHomePage 没有 R2 全局五轴。
 
 | R2 槽位（顺序） | 原件路由与语义 | 原生代码及差额 |
 | --- | --- | --- |
@@ -208,7 +208,7 @@ R2 四环按「星核、叙说、同轨、衡准」从内至外、从上至下�
 
 ## 功能交接范围 · 2026-12-01 UTC
 
-以[软件 README](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/软件/README.md)、[功能总表（各行自带通过判据）](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/共通/模块设计/InfoSET全产品功能实现总表.md)及隐批准的 A 案为准。下表是开发索引；范围大于固定 25 项。共享模块仍由原 App/Repository 管理。每条实际使用链要有正确角色和对象、拒绝或失效反馈、持久化与来源返回；“待核”保留工作量，不自动转下轮。用户调整后视觉精修排在功能之后。
+以[软件 README](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/功能总表/软件/README.md)、[功能总表（各行自带通过判据）](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/功能总表/共通/模块设计/InfoSET全产品功能实现总表.md)及隐批准的 A 案为准。下表是开发索引；范围大于固定 25 项。共享模块仍由原 App/Repository 管理。每条实际使用链要有正确角色和对象、拒绝或失效反馈、持久化与来源返回；“待核”保留工作量，不自动转下轮。用户调整后视觉精修排在功能之后。
 
 | 总表范围 | 软件侧可用或本批已接 | 余下验收／依赖与当前边界 |
 |---|---|---|

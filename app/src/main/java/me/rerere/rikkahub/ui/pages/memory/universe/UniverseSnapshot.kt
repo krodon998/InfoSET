@@ -118,6 +118,23 @@ data class UniverseSnapshot(
     val sourceEdgeCounts: Map<String, Int> = emptyMap(),
     val recallCount30d: Map<String, Int> = emptyMap(),
 ) {
+    // Include the fan-out of Coupling's cross-galaxy evidence, not just the number of stars.
+    // This estimates temporary scene work only. The archive and its search retain the complete library.
+    fun canBuildSky(headroom: Long): Boolean {
+        var left = headroom - 24L * 1024 * 1024 - atoms.size * 2048L - activeGalaxies.size * 32768L
+        if (left <= 0L) return false
+        for (atom in atoms) {
+            val n = activeMembershipsByAtom[atom.id].orEmpty().size.toLong()
+            left -= n * (n - 1) / 2 * 640L
+            if (left <= 0L) return false
+            for (id in atom.relations) {
+                left -= 192L + 480L * n * activeMembershipsByAtom[id].orEmpty().size
+                if (left <= 0L) return false
+            }
+        }
+        return true
+    }
+
     companion object {
         fun empty(memoryId: String): UniverseSnapshot =
             UniverseSnapshot(
@@ -208,36 +225,21 @@ internal fun buildUniverseSnapshot(
             )
             .toList()
 
-    val membersByGalaxy =
-        allGalaxies.associate { galaxy ->
-            val ids =
-                stableMemberships
-                    .asSequence()
-                    .filter { it.galaxyId == galaxy.id }
-                    .map { it.atomId }
-                    .distinct()
-                    .sortedBy { atomOrder[it] ?: Int.MAX_VALUE }
-                    .toList()
-            galaxy.id to ids
-        }
-
-    val activeMembershipsByAtom =
-        visibleAtoms.associate { atom ->
-            val activeMemberships =
-                stableMemberships
-                    .asSequence()
-                    .filter { membership ->
-                        membership.atomId == atom.id && membership.galaxyId in activeIndex
-                    }
-                    .sortedWith(
-                        compareBy<UniverseMembership>(
-                            { activeIndex[it.galaxyId] ?: Int.MAX_VALUE },
-                            { it.galaxyId },
-                        )
-                    )
-                    .toList()
-            atom.id to activeMemberships
-        }
+    // stableMemberships already follows atom order inside each galaxy.
+    val members = linkedMapOf<String, MutableList<String>>()
+    val active = linkedMapOf<String, MutableList<UniverseMembership>>()
+    for (entry in stableMemberships) {
+        val ids = members.getOrPut(entry.galaxyId) { mutableListOf() }
+        if (ids.lastOrNull() != entry.atomId) ids.add(entry.atomId)
+        if (entry.galaxyId in activeIndex) active.getOrPut(entry.atomId) { mutableListOf() }.add(entry)
+    }
+    val membersByGalaxy = allGalaxies.associate { it.id to members[it.id].orEmpty() }
+    val byGalaxy = compareBy<UniverseMembership>({ activeIndex[it.galaxyId] ?: Int.MAX_VALUE }, { it.galaxyId })
+    val activeMembershipsByAtom = visibleAtoms.associate { atom ->
+        val entries = active[atom.id]
+        if (entries != null && entries.size > 1) entries.sortWith(byGalaxy)
+        atom.id to entries.orEmpty()
+    }
 
     val anchorByAtom =
         activeMembershipsByAtom.mapNotNull { (atomId, membershipsForAtom) ->

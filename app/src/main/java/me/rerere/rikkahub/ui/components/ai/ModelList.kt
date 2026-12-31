@@ -384,6 +384,15 @@ fun ModelListSheet(
     }
 }
 
+internal fun visibleModelFavorites(
+    providers: List<ProviderSetting>,
+    order: List<Uuid>,
+): List<Pair<Model, ProviderSetting>> = order.mapNotNull { id ->
+    val model = providers.findModelById(id) ?: return@mapNotNull null
+    val provider = model.findProvider(providers, checkOverwrite = false) ?: return@mapNotNull null
+    model to provider
+}
+
 @Composable
 private fun ColumnScope.ModelList(
     currentModel: Uuid? = null,
@@ -400,12 +409,8 @@ private fun ColumnScope.ModelList(
     // 拖动排序时先改这份本地顺序，松手再写回设置。设置是异步回到界面的，拖到边缘自动滚动时拖拽库每帧都会按
     // 旧布局再算一次移动，直接改设置会让顺序被反复改回去，看起来就是来回抽搐
     var draggingFavoriteOrder by remember { mutableStateOf<List<Uuid>?>(null) }
-    val favoriteModels = (draggingFavoriteOrder ?: settings.value.favoriteModels).mapNotNull { modelId ->
-        val model = settings.value.providers.findModelById(modelId) ?: return@mapNotNull null
-        if (model.type != modelType) return@mapNotNull null
-        val provider = model.findProvider(providers = settings.value.providers, checkOverwrite = false) ?: return@mapNotNull null
-        model to provider
-    }
+    // Keep the stored order intact, but only offer favorites that this sheet can select.
+    val favoriteModels = visibleModelFavorites(providers, draggingFavoriteOrder ?: settings.value.favoriteModels)
 
     var searchKeywords by remember { mutableStateOf("") }
     var providerFilter by rememberSaveable { mutableStateOf<String?>(null) }
@@ -652,7 +657,9 @@ private fun ColumnScope.ModelList(
 
                     Spacer(modifier = Modifier.weight(1f))
 
-                    ProviderQuotaText(
+                    if (providerSetting is ProviderSetting.Account) {
+                        SubscriptionUsageButton(listOf(providerSetting))
+                    } else ProviderQuotaText(
                         providerSetting = providerSetting,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,

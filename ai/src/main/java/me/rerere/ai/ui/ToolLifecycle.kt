@@ -18,19 +18,29 @@ data class ToolTurnSnapshot(
     val calls: Map<String,TurnPhase>,
 )
 
-fun UIMessagePart.Tool.argumentsComplete() =
-    toolName.isNotBlank() && toolCallId.isNotBlank() &&
-        runCatching { Json.parseToJsonElement(input) is JsonObject }.getOrDefault(false)
+/** A complete outer object is not sufficient for an interrupted directory call. */
+fun UIMessagePart.Tool.argumentsComplete(): Boolean {
+    if (toolName.isBlank() || toolCallId.isBlank()) return false
+    val obj = runCatching { Json.parseToJsonElement(input) }.getOrNull() as? JsonObject ?: return false
+    if (toolName != "infoset_tool_directory") return true
+    val action = (obj["action"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+    return when (action) {
+        "execute" -> (obj["tool_name"] as? JsonPrimitive)?.let { it.isString && it.content.isNotBlank() } == true &&
+            ("arguments" !in obj || obj["arguments"] is JsonObject)
+        "catalog", "search", "describe" -> true
+        else -> false
+    }
+}
 
 private val closedPhases = setOf(TurnPhase.INTERRUPTED,TurnPhase.CANCELLED,TurnPhase.COMPLETED)
 
 private fun UIMessagePart.Tool.receiptPhase(): TurnPhase {
     // Only parse small status envelopes. Large and protected results are already terminal.
     val raw = (output.singleOrNull() as? UIMessagePart.Text)?.text
-    val status = raw?.takeIf { it.length <= 2048 }?.let { value ->
+    val status = raw?.takeIf { it.length <= 65_536 }?.let { value ->
         runCatching { ((Json.parseToJsonElement(value) as? JsonObject)?.get("status") as? JsonPrimitive)?.content }.getOrNull()
     }
-    return when(status) {
+    return when(status?.trim()?.lowercase()) {
         "cancelled","cancel_requested","canceled" -> TurnPhase.CANCELLED
         "interrupted","interrupted_before_dispatch" -> TurnPhase.INTERRUPTED
         else -> TurnPhase.COMPLETED
@@ -43,8 +53,8 @@ fun UIMessage.withToolLifecycle(conversationId: Uuid, phase: TurnPhase): UIMessa
         tool.toolCallId to when {
             tool.isExecuted -> tool.receiptPhase()
             phase == TurnPhase.INTERRUPTED || phase == TurnPhase.CANCELLED -> phase
+            phase == TurnPhase.COMPLETED || tool.finishedAt != null -> TurnPhase.INTERRUPTED
             tool.startedAt != null -> TurnPhase.TOOL_IN_FLIGHT
-            tool.finishedAt != null -> TurnPhase.INTERRUPTED
             tool.isPending && tool.argumentsComplete() -> TurnPhase.AWAITING_APPROVAL
             tool.canResumeExecution -> TurnPhase.APPLYING_RESULT
             else -> TurnPhase.BUILDING_TOOL_CALL
@@ -79,38 +89,55 @@ fun UIMessage.activeApprovalTools(conversationId: Uuid? = null): List<UIMessageP
     }
 }
 
-/** Called without a live job. Orphans never become executable on a later send. A real
- * approval object or an interrupted write explicitly owned by Runtime can be restored. */
+/** Called without a live job. Keep only a real approval or a matching, not-yet-started
+ * runtime continuation. A started write without a receipt cannot be safely replayed. */
 fun UIMessage.reconcileTools(
     conversationId: Uuid,
     isTail: Boolean,
     waitingForConfirmation: Boolean,
     resumable: Boolean,
+    terminalTask: Boolean = false,
+    retryableTool: String? = null,
 ): UIMessage {
     if(role != MessageRole.ASSISTANT || isPermanentlyDeleted) return this
     val state = toolLifecycle
     val open = getTools().filterNot { it.isExecuted }
     if(open.isEmpty() && (state==null || state.phase in closedPhases && state.calls.values.all { it in closedPhases })) return this
-    // A boolean in a legacy row is not itself an approval object after a cold start.
-    val valid = if(isTail && (state != null || waitingForConfirmation || (resumable && runtimeTaskId != null)))
-        activeApprovalTools(conversationId) else emptyList()
+    // A waiting flag belongs to a specific generation. Never use a task-wide flag to
+    // resurrect a cancelled sibling, a copied message, or a write with unknown outcome.
+    val owned = isTail && !terminalTask && !isHiddenFromTimeline &&
+        (interruption == null || interruption == "interrupted_before_dispatch") &&
+        (state == null || (state.phase !in closedPhases &&
+            state.turnId == (runtimeTaskId ?: id.toString()) && state.conversationId == conversationId.toString()))
+    val confirming = owned && waitingForConfirmation && runtimeTaskId != null
+    val resuming = owned && resumable && runtimeTaskId != null
+    val valid = if (owned && (state != null || confirming)) activeApprovalTools(conversationId) else emptyList()
+    val counts = getTools().groupingBy { it.toolCallId }.eachCount()
     val interrupted = mutableSetOf<String>()
     var partial = false
+    var kept = false
     val updated = parts.mapNotNull { part ->
-        if(part !is UIMessagePart.Tool || part.isExecuted || part in valid) return@mapNotNull part
-        if (!part.argumentsComplete()) {
-            partial=true
-            interrupted += part.toolCallId
+        if (part !is UIMessagePart.Tool || part.isExecuted || part in valid) return@mapNotNull part
+        val id = part.toolCallId
+        if (!part.argumentsComplete() || counts[id] != 1) {
+            partial = true
+            interrupted += id
             return@mapNotNull null
         }
-        if (isTail && !isHiddenFromTimeline && state?.phase !in closedPhases && (
-            waitingForConfirmation || (resumable && part.startedAt==null && part.canResumeExecution) ||
-                (valid.isNotEmpty() && !part.isPending && part.startedAt==null)
-        )) return@mapNotNull part
-        interrupted += part.toolCallId
-        part.copy(output=listOf(UIMessagePart.Text("""{"status":"interrupted"}""")))
+        val available = state == null || state.calls[id] == TurnPhase.BUILDING_TOOL_CALL ||
+            state.calls[id] == TurnPhase.APPLYING_RESULT
+        val isolatedRead = open.size == 1 && retryableTool == part.toolName
+        if (available && !part.isPending && part.startedAt == null && part.finishedAt == null &&
+            (confirming || (resuming && (part.canResumeExecution || isolatedRead)) || valid.isNotEmpty())) {
+            kept = true
+            return@mapNotNull part
+        }
+        interrupted += id
+        val status = if (part.startedAt == null) """{"status":"interrupted"}"""
+            else """{"status":"interrupted","outcome":"unknown","next":"verify_before_retry"}"""
+        part.copy(output = listOf(UIMessagePart.Text(status)))
     }
-    val interruptedTurn = valid.isEmpty() && (!isTail || (!resumable && !waitingForConfirmation))
+    val interruptedTurn = valid.isEmpty() && !kept && (open.isNotEmpty() || !resuming)
     val reason = when {
         partial || (state?.phase == TurnPhase.BUILDING_TOOL_CALL && open.isEmpty()) -> "interrupted_before_dispatch"
         interruptedTurn && interrupted.isNotEmpty() -> interruption ?: "interrupted"
@@ -120,7 +147,7 @@ fun UIMessage.reconcileTools(
     val phase = when {
         valid.isNotEmpty() -> TurnPhase.AWAITING_APPROVAL
         interruptedTurn -> TurnPhase.INTERRUPTED
-        else -> state?.phase ?: TurnPhase.APPLYING_RESULT
+        else -> TurnPhase.APPLYING_RESULT
     }
     val result=next.withToolLifecycle(conversationId,phase)
     val snapshot=result.toolLifecycle ?: return result

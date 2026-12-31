@@ -80,6 +80,19 @@ class VaultWriteEngineTest {
     }
 
     @Test
+    fun missingKindCannotWriteOrReplayAPreviousJournalReceipt() = runBlocking {
+        val original = write()
+        assertEquals("written", Json.parseToJsonElement(original).jsonObject.field("status"))
+        steps.clear()
+        val before = rows.toMap()
+        for (bad in listOf(JsonObject(args - "kind"), JsonObject(args + ("kind" to JsonNull)))) {
+            assertEquals(VaultWriteError.INVALID_ARGUMENT.json(), write(input = bad))
+        }
+        assertTrue(steps.isEmpty())
+        assertEquals(before, rows)
+    }
+
+    @Test
     fun journalConsentNeverCoversOtherCategoriesOrReading() {
         assertTrue(isJournalOnly(args))
         fun changed(key: String, value: JsonPrimitive) = JsonObject(args + (key to value))

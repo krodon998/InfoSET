@@ -675,13 +675,16 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                         }
 
                         item("vault-status") {
-                            SectionTitle("Private Vault")
+                            SectionTitle("本地私密库")
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = MaterialTheme.shapes.extraLarge,
                                 color = MaterialTheme.colorScheme.surfaceContainer,
                             ) {
                                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    TextButton(onClick = { navController.navigate(Screen.SettingModelRouting) }) {
+                                        Text("私库专用模型与连接测试")
+                                    }
                                     val read = sectors[DaddyCapability.PRIVATE_VAULT_READ.ordinal].active
                                     val organize = sectors[DaddyCapability.PRIVATE_VAULT_ORGANIZE.ordinal].active
                                     val append = sectors[DaddyCapability.PRIVATE_VAULT_APPEND.ordinal].active
@@ -695,11 +698,11 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                                         style = MaterialTheme.typography.bodySmall,
                                     )
                                     Text(
-                                        "storage link · " + if (vaultTargetBound) "已绑定" else "未绑定",
+                                        "本机加密 · 旧库仅供迁入",
                                         style = MaterialTheme.typography.bodySmall,
                                     )
                                     Text(
-                                        "星核只显示授权/存储高层状态；正文仍只在 ProtectedVaultReader / Vault Tool 内出现。",
+                                        "仅显示存储与授权状态。迁入和加密导出在搬家中心。",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -714,7 +717,7 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                                                 onCheckedChange = { vm.setJournalConsent(actor.id, it) },
                                                 headlineContent = { Text("始终允许此助手写自己的私密日记") },
                                                 supportingContent = {
-                                                    Text("${actor.name.ifBlank { "Aire" }} · 只允许新增日记，可随时关闭。保险箱解锁独立生效。")
+                                                    Text("${actor.name.ifBlank { "Aire" }} · 只允许新增日记，可随时关闭。保存到本机加密私库。")
                                                 },
                                             )
                                         }

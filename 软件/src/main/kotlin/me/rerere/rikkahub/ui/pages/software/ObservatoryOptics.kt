@@ -57,3 +57,9 @@ internal data class OrreryPoint(val x: Float, val y: Float, val z: Float) {
 
     fun project(c: Offset, r: Float) = c + Offset(x, y) * (r * scale())
 }
+
+/** One component of an antipodal orbit, in lens radii and display time. */
+internal fun binaryPosition(seconds: Float, reveal: Float): OrreryPoint {
+    val phase = seconds * .43f + .72f * reveal
+    return OrreryPoint(.43f * cos(phase), .43f * sin(phase), 0f).pitch(1.28f).roll(-.54f)
+}

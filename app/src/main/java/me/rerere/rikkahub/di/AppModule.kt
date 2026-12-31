@@ -124,6 +124,9 @@ val appModule = module {
 
     single {
         ChatToolFactory(
+            memoryScheduler = lazy { get() },
+            vaultProviders = get(),
+            vaultAvailability = get(),
             chatGptMigrator = get(),
             filesManager = get(),
             sourceHttpClient = get(),
@@ -131,6 +134,7 @@ val appModule = module {
             database = get(),
             lazyChatService = lazy { get() },
             runtimeModels = get(),
+            memoryMeter = get(),
             github = get(),
             daddyHome = get(),
             context = get(),
@@ -150,6 +154,7 @@ val appModule = module {
             objectReferenceRepository = get(),
             sourceMigrationRepository = get(),
             readingRepository = get(),
+            lifeRandom = get(),
             crossAppOperationRepository = get(),
             navigationOriginRepository = get(),
             recoverySchedulerRepository = get(),
@@ -179,6 +184,7 @@ val appModule = module {
             chatToolFactory = get(),
             memoryRepository = get(),
             atomicMemoryRepository = get(),
+            memoryGalaxyRepository = get(),
             conversationRepository = get(),
             sharedStateRepository = get(),
             runtimeModelExecutor = get(),
@@ -186,6 +192,9 @@ val appModule = module {
             templateTransformer = get(),
             workspaceRepository = get(),
             dynamicPostRepository = get(),
+            memoryMeter = get(),
+            objectReferences = get(),
+            readingRepository = get(),
         )
     }
 
@@ -207,6 +216,8 @@ val appModule = module {
             runtimeModelExecutor = get(),
             diagnosticCenter = get(),
             atomicMemoryRepository = get(),
+            cacheUsageRecorder = get(),
+            cacheHttpClient = get(),
         )
     }
 
