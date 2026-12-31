@@ -148,7 +148,7 @@ jobs:
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
       github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
-      github.event.before == 'PENDING_V1260_EXACT_GREEN_SOURCE'
+      github.event.before == 'be84e74419bf22acbc2183aa7e284fc01492bca1'
     runs-on: ubuntu-latest
     timeout-minutes: 80
     permissions:
@@ -162,7 +162,7 @@ jobs:
         run: |
           set -euo pipefail
           case "$(git rev-parse HEAD^)" in
-            PENDING_V1260_EXACT_GREEN_SOURCE) ;;
+            be84e74419bf22acbc2183aa7e284fc01492bca1) ;;
             *) exit 1 ;;
           esac
           git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/migration-recovery.yml'
