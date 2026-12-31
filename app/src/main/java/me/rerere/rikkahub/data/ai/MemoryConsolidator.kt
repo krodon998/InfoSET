@@ -139,6 +139,11 @@ private const val RECENT_CONTEXT_MESSAGE_LENGTH = 500
 private const val USER_MESSAGE_LENGTH = 8000
 private const val ASSISTANT_MESSAGE_LENGTH = 2000
 
+// 批间累计承接：跨批保留最近若干条原文摘要，按 ~500 token 预算（旧的最先丢弃），
+// 取代原来只取当前批最后 5 条，保证长任务滚动理解有连贯上下文。
+private const val CARRY_TOKEN_BUDGET = 500
+private const val CARRY_MAX_IDS = 32
+
 // 更早的对话不再补整理：刚开启记忆或导入了一批旧对话时，不该把整段历史都交给模型
 private const val PENDING_WINDOW_MS = 7L * 24 * 60 * 60 * 1000
 
@@ -817,7 +822,19 @@ class MemoryConsolidator(
                         !livePrivacy.maintenanceRestricted(it) }
             }
             val safeCarry = if (driftOnly) recheck(carryRows) else carryRows
-            val carry = safeCarry.joinToString("\n") { it.statement.take(130) }
+            // 累计承接：按 ~500 token 预算保留最近若干条原文（旧的最先丢弃），跨批连贯。
+            val carry = run {
+                val kept = mutableListOf<String>()
+                var budget = CARRY_TOKEN_BUDGET
+                for (atom in safeCarry.asReversed()) {
+                    val line = atom.statement.take(130)
+                    val cost = ContextComposer.estimateTextTokens(line) + 1
+                    if (cost > budget) break
+                    budget -= cost
+                    kept += line
+                }
+                kept.asReversed().joinToString("\n")
+            }
             suspend fun currentCatalog(): List<me.rerere.rikkahub.data.repository.MemoryGalaxy> {
                 val guard = liveAuthorization().first
                 return memoryGalaxyRepository.observe(memoryId).first().filter { it.status == "ACTIVE" && it.lockLevel != "FIXED" &&
@@ -976,7 +993,7 @@ class MemoryConsolidator(
                 }
             }
             report("本批已处理", index + 1, key = null)
-            carryIds = group.takeLast(5).map { it.id }
+            carryIds = (carryIds + group.map { it.id }).takeLast(CARRY_MAX_IDS)
             organized += outcome.getTools()
             index++
         } } catch (failure: CancellationException) {
