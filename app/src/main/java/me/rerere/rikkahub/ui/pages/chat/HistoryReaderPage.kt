@@ -841,7 +841,7 @@ internal fun WindowFloatingActions(backdrop: HazeState?, inline: Boolean = false
 }
 
 @Composable
-private fun WindowAction(
+internal fun WindowAction(
     label: String,
     icon: ImageVector,
     enabled: Boolean = true,
@@ -853,13 +853,17 @@ private fun WindowAction(
         IconButton(
             onClick = onClick,
             enabled = enabled,
-            modifier = Modifier.setPressFeedback(press),
+            modifier = modifier.setPressFeedback(press),
             interactionSource = press
         ) {
             Icon(
                 icon,
                 contentDescription = label,
-                tint = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                tint = when {
+                    !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = .38f)
+                    destructive -> MaterialTheme.colorScheme.error
+                    else -> MaterialTheme.colorScheme.primary
+                }
             )
         }
     }
