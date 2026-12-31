@@ -260,7 +260,9 @@ class PendingMemoryDeleteComposeTest {
                 val added = UIMessage.user("额外新消息，不修改旧窗口的归属。")
                 archive.updateConversation(saved.updateCurrentMessages(saved.currentMessages + added))
                 editor.restoreRemoved(library, owner.id.toString(), receipt)
-                assertEquals(old, atoms.revision(library, ids[5]))
+                val restored = atoms.revision(library, ids[5])
+                assertTrue(restored.atom.updatedAt > old.atom.updatedAt)
+                assertEquals(old, restored.copy(atom = restored.atom.copy(updatedAt = old.atom.updatedAt)))
                 assertEquals(setOf(source.id), db.memoryGalaxyDao().getMembershipsForAtom(ids[5]).map { it.galaxyId }.toSet())
                 assertEquals((messages + added).map { it.toText() },
                     requireNotNull(archive.getConversationById(window.id)).currentMessages.map { it.toText() })
