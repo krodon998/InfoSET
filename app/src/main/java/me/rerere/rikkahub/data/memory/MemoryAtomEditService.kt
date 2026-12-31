@@ -311,11 +311,11 @@ internal class MemoryAtomEditService(
                 val conversationId = Uuid.parse(ref)
                 val chat = requireNotNull(chats.getConversationById(conversationId))
                 require(chat.assistantId == actorId)
-                // This is NOT an original-message proof. If the old window
-                // changes in any way before restoration, stop rather than
-                // silently restore a potentially withdrawn or hidden source.
-                sourceProof["LEGACY_CHAT:$ref"] =
-                    atomDigest("legacy-window-owner:$ref:$owner:${chat.updateAt.toEpochMilli()}")
+                // This is NOT an original-message proof. Bind only the
+                // authentic window identity and its owner. Additional messages
+                // are irrelevant; removal/owner or archive permission change
+                // makes recomputing this proof fail.
+                sourceProof["LEGACY_CHAT:$ref"] = atomDigest("legacy-window-owner:$ref:$owner")
                 continue
             }
             val chat = requireNotNull(chats.getConversationById(Uuid.parse(ref.substringBefore('#'))))
