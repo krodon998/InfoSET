@@ -287,7 +287,15 @@ internal class MemoryAtomEditService(
         val guard = me.rerere.rikkahub.data.ai.RecallIntent("", excluded)
         require(!guard.maintenanceRestricted(revision.atom)) { "此记忆不在可恢复范围内" }
         val sourceProof = linkedMapOf<String, String>()
-        for ((kind, ref) in revision.sources) {
+        // Some legacy atoms contain an authentic conversation locator but no
+        // message locator or stored source edge. For a human's explicit soft
+        // delete, verify ownership of that existing window; do not invent a
+        // message or add a source edge. The encrypted revision remains exact.
+        val legacyPrimary = revision.atom.sourceRef?.takeIf {
+            revision.atom.sourceKind == AtomicMemoryRepository.CHAT_SOURCE && '#' !in it &&
+                runCatching { Uuid.parse(it) }.isSuccess
+        }?.let { AtomicMemoryRepository.CHAT_SOURCE to it }
+        for ((kind, ref) in revision.sources + listOfNotNull(legacyPrimary)) {
             // Manual originals are self-owned, never external chat links. The
             // encrypted before/after snapshot and tombstone CAS protect the
             // local source note. Foreign manual IDs still cannot be restored.
@@ -296,7 +304,20 @@ internal class MemoryAtomEditService(
                 sourceProof["MANUAL:$ref"] = manualSourceProof(library, owner, revision)
                 continue
             }
-            require(kind == AtomicMemoryRepository.CHAT_SOURCE && '#' in ref && ref.substringBefore('#') !in excluded)
+            require(kind == AtomicMemoryRepository.CHAT_SOURCE && ref.substringBefore('#') !in excluded)
+            if ('#' !in ref) {
+                // Only an actual old locator, owned by this same user/assistant.
+                // A missing exact message never falls back to this route.
+                val conversationId = Uuid.parse(ref)
+                val chat = requireNotNull(chats.getConversationById(conversationId))
+                require(chat.assistantId == actorId)
+                // This is NOT an original-message proof. If the old window
+                // changes in any way before restoration, stop rather than
+                // silently restore a potentially withdrawn or hidden source.
+                sourceProof["LEGACY_CHAT:$ref"] =
+                    atomDigest("legacy-window-owner:$ref:$owner:${chat.updateAt.toEpochMilli()}")
+                continue
+            }
             val chat = requireNotNull(chats.getConversationById(Uuid.parse(ref.substringBefore('#'))))
             require(chat.assistantId == actorId)
             val text = requireNotNull(AtomQueue.sourceText(chat, ref)) { "原文已撤回或不再可见" }
