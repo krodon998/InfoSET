@@ -5,6 +5,7 @@ import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.providers.google.usesInteractionsApi
 import me.rerere.ai.provider.providers.openai.supportsExplicitResponseCache
 import me.rerere.ai.provider.providers.openai.supportsLeadingDeveloperCache
+import me.rerere.ai.provider.providers.openai.supportsOfficialCacheLifetimeModelId
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.PromptCacheDirective
@@ -142,7 +143,16 @@ object ContextProviderAdapter {
         // repeated by the Responses serializer before any provider-specific fields are emitted.
         val officialResponses = provider is ProviderSetting.OpenAI && provider.useResponseApi &&
             provider.baseUrl.trimEnd('/') == "https://api.openai.com/v1" && provider.responsesPath == "/responses"
-        val optedIn = selected.any { item ->
+        // Auto-opt-in for official direct Responses + models that document the 12h cache lifetime.
+        // supportsExplicitResponseCache gates whether explicit breakpoints can be emitted at all;
+        // supportsOfficialCacheLifetimeModelId gates whether the 12h default is documented.
+        // explicitCacheModelId is null when the caller supplies custom input/model/instructions
+        // overrides, so ChatGPT OAuth, compatible gateways and custom-body callers are excluded.
+        val autoOptIn = officialResponses &&
+            explicitCacheModelId?.let {
+                supportsExplicitResponseCache(it) && supportsOfficialCacheLifetimeModelId(it)
+            } == true
+        val optedIn = autoOptIn || selected.any { item ->
             item.cachePolicy in setOf(ContextCachePolicy.CACHEABLE, ContextCachePolicy.TTL_30M, ContextCachePolicy.TTL_12H) ||
                 item.cachePolicy == ContextCachePolicy.NO_CACHE && !item.implicitNoCache && item.layer !in setOf(ContextLayerKind.RUNTIME_STATE,
                     ContextLayerKind.RETRIEVED_EVIDENCE, ContextLayerKind.CURRENT_USER_MESSAGE)

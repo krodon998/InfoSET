@@ -44,12 +44,18 @@ fun Model.supportsOfficialFlex(): Boolean {
 }
 
 /** Verified official model IDs from the current pricing and cache docs, not a generic name regex. */
+private val officialCacheLifetimeModelIds = setOf(
+    "gpt-5.6", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
+    "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-6.1-sol", "gpt-6.1-terra",
+    "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra",
+)
+
+/** String-based ID check for use without a full Model instance (e.g. from context projection). */
+fun supportsOfficialCacheLifetimeModelId(modelId: String): Boolean =
+    modelId.lowercase() in officialCacheLifetimeModelIds
+
 fun Model.supportsOfficialCacheLifetime(): Boolean =
-    type == ModelType.CHAT && modelId.lowercase() in setOf(
-        "gpt-5.6", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
-        "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-6.1-sol", "gpt-6.1-terra",
-        "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra",
-    )
+    type == ModelType.CHAT && supportsOfficialCacheLifetimeModelId(modelId)
 
 @kotlinx.serialization.Serializable
 enum class OfficialOpenAICacheTtl(val wire: String) { SHORT("30m"), LONG("12h") }
