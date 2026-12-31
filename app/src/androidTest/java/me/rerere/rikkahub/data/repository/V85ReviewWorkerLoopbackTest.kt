@@ -65,7 +65,12 @@ class V85ReviewWorkerLoopbackTest {
     fun interruptedScopedLedgerCanResumeFromItsOwnGalaxyWithoutRepeatingReview() =
         exercise(false, ledgerOnly = true)
 
-    private fun exercise(moveOnly: Boolean, budgetOnly: Boolean = false, bridgeOnly: Boolean = false, ledgerOnly: Boolean = false) = runBlocking {
+    @Test(timeout = 120_000)
+    fun legacyLedgerFinishReusesCanonicalAtomRatherThanReprojectingAReviewedFact() =
+        exercise(false, legacyLedgerOnly = true)
+
+    private fun exercise(moveOnly: Boolean, budgetOnly: Boolean = false, bridgeOnly: Boolean = false, ledgerOnly: Boolean = false,
+        legacyLedgerOnly: Boolean = false) = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val koin = GlobalContext.get()
         val settings = koin.get<SettingsStore>()
@@ -75,7 +80,7 @@ class V85ReviewWorkerLoopbackTest {
         val db = koin.get<AppDatabase>()
         val merge = koin.get<AtomMergeService>()
         val meter = koin.get<MemoryMeter>()
-        val previousLimits = if (budgetOnly || ledgerOnly) meter.load().limits else null
+        val previousLimits = if (budgetOnly || ledgerOnly || legacyLedgerOnly) meter.load().limits else null
         val conversations = koin.get<ConversationRepository>()
         val previous = settings.awaitLoaded()
         val actor = Assistant(name = "V85 synthetic reviewer", enableMemory = true,
@@ -167,6 +172,57 @@ class V85ReviewWorkerLoopbackTest {
                 assertEquals("already committed atom review must not be billed twice", 1, server.requests.size)
             }
             if (ledgerOnly) { ledgerOnlyScenario(); return@runBlocking }
+            if (legacyLedgerOnly) {
+                meter.configure { it.copy(enabled = false, paused = false, prices = emptyMap()) }
+                val atom = fixture("阅读时喜欢清楚的章节目录")
+                assertTrue(assignReviewFixture(koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>(),
+                    galaxies, library, actor.id.toString(), atom.id, firstGalaxy.id, "v85-fixture"))
+                val source = galaxies.observeAll(library).first().single { it.id == firstGalaxy.id }
+                val reviews = GalaxyReviews(context, actor.id, library, source.id)
+                session = reviews
+                val files = koin.get<MemoryRepository>()
+                val path = "/topics/legacy-review-synthetic.md"
+                // This is the very native memory_write tool used by the old
+                // legacy model stage, with its old finish_batch flag. No HTTP.
+                val write = me.rerere.rikkahub.data.ai.tools.buildMemoryTools(files, library)
+                    .single { it.name == me.rerere.rikkahub.data.ai.tools.MemoryToolNames.WRITE }
+                write.execute(buildJsonObject {
+                    put("path", path); put("if_version", "new")
+                    put("content", "# 阅读\n- " + atom.statement)
+                    put("finish_batch", true)
+                })
+                val duplicated = atoms.getAtoms(library).filter { it.state != MemoryAtomState.TOMBSTONED && it.id != atom.id }
+                assertEquals(1, duplicated.size)
+                assertEquals(atom.statement, duplicated.single().statement)
+                assertEquals(AtomicMemoryRepository.MARKDOWN_SOURCE, duplicated.single().sourceKind)
+                assertTrue(db.memoryGalaxyDao().getMembershipsForAtom(duplicated.single().id).isEmpty())
+                assertEquals(setOf(firstGalaxy.id), db.memoryGalaxyDao().getMembershipsForAtom(atom.id).map { it.galaxyId }.toSet())
+                // Remove only our synthetic reproduction file before the upgraded path.
+                assertTrue(files.deleteFile(library, path, requireNotNull(files.getFile(library, path)).version) is MemoryWriteResult.Success)
+                val run = UUID.randomUUID().toString()
+                val initial = ReviewProgress(run, source.id, source.revision, listOf(atom.id), 0, 1,
+                    completed = 1, processedCursor = 1, versions = mapOf(atom.id to atom.updatedAt),
+                    ledgerIds = listOf(atom.id), pendingDecision = true, affectedGalaxyIds = null)
+                home.grant(DaddyCapability.MEMORY_WRITE, "GALAXY_REVIEW", run,
+                    expiresAt = System.currentTimeMillis() + 60_000L * 60)
+                reviews.save(initial)
+                reviews.enqueue(initial)
+                waitFor { reviews.read()?.let { it.readyForDecision || it.done } == true }
+                val checked = requireNotNull(reviews.read())
+                assertEquals(1, checked.completed)
+                assertEquals(1, checked.processedStart)
+                assertEquals(1, checked.ledgerCursor)
+                assertEquals(1, checked.ledgerVerifiedCount)
+                assertEquals(0, checked.ledgerWrites)
+                assertTrue(server.requests.isEmpty())
+                // The final canonical publication remains on the normal worker path.
+                waitFor { reviews.read()?.done == true }
+                assertTrue(server.requests.isEmpty())
+                val live = atoms.getAtoms(library).filter { it.state != MemoryAtomState.TOMBSTONED }
+                assertEquals(listOf(atom.id), live.map { it.id })
+                assertEquals(setOf(firstGalaxy.id), db.memoryGalaxyDao().getMembershipsForAtom(atom.id).map { it.galaxyId }.toSet())
+                return@runBlocking
+            }
             suspend fun bridgeOnlyScenario() {
                 val a = fixture("使用星图记录月相日期")
                 val b = fixture("查阅星图比较月相变化")
