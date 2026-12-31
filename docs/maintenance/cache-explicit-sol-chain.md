@@ -2,8 +2,8 @@
 
 **日期**：2026-12-31  
 **作者**：克（Claude Opus 5.5）  
-**状态**：调查完成，代码未改动，C3 修复留待后续对齐  
-**关联**：PR #110（C1 breakpoint C 层序修复，已合，非本文范围）
+**状态**：调查完成，C3 修复已在本分支实施（`ecb376be`）  
+**关联**：PR #110（C1/C2，独立进行中，未合，非本文范围）
 
 ---
 
@@ -131,9 +131,9 @@ PromptCacheKeepAliveProjection.fromFreshRequest()
 
 ---
 
-## C3 修复方向（待对齐后实施）
+## C3 修复方案（已在本分支实施）
 
-**核心改动**：让 `optedIn` 在官方 Responses 路由 + 支持 cacheLifetime 的模型上自动为 true。
+**核心改动**：让 `optedIn` 在官方 Responses 路由 + 支持 cacheLifetime 的模型上自动为 true。最终实现同时要求 `supportsExplicitResponseCache(modelId)` 与 `supportsOfficialCacheLifetimeModelId(modelId)`，`explicitCacheModelId=null` 时短路（见 `ContextProviderAdapter.kt`）。
 
 **候选方案 A（推荐）**：在 ContextProviderAdapter.optedIn 末尾加短路条件：
 ```kotlin
@@ -147,7 +147,7 @@ val optedIn = officialResponses &&
 **修复后需同步验证的点**：
 
 1. `officialLeadingDeveloper`（gpt-5.6-sol `supportsLeadingDeveloperCache=false`）→ system 文本进入 input developer block（wireCache!=null 时已有此路径，见 ResponseAPI:413–421），不再写入 `instructions` 字段
-2. `addContentItem(role, parts, cache)` 中 cache 非 null → 单文本快捷路径绕过（见 ResponseAPI:757）→ 改为 content 数组，breakpoint 才能附上
+2. `addContentItem(role, parts, cache)` 中 cache 非 null → 已核对 ResponseAPI:757 现为 `parts.isOnlyTextPart() && (cache == null || role != USER)`，USER 且有 cache 时已走 content 数组，无需改动
 3. `shortSeen` 下移风险：stable runtimeState block → `INHERIT_REQUEST_TTL` → `defaultTtl=="12h"` → 不触发 `shortSeen`，不影响后续历史 breakpoint 的 TTL
 4. keep-alive 计划器：只支持 30m breakpoint（`PromptCacheKeepAliveProjection:44`）→ 12h 场景 keep-alive 无需激活（12h 寿命本身足够），确认无误后无需改动
 5. `promptCacheAuthorizationVersion` 路径（`ChatRequestFactory:1572`）：tools 非空时为 null → Flex 请求通常无 user tools，可激活；验证标准聊天场景是否能生成非空版本
