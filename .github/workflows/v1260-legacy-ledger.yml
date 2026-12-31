@@ -1,0 +1,72 @@
+name: InfoSET · Legacy ledger native atom preservation
+on:
+  push:
+    branches: [fix/1260-legacy-ledger-no-drift]
+permissions:
+  contents: read
+concurrency:
+  group: infoset-legacy-ledger-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  INFOSET_CENTRAL_MIRROR: google
+jobs:
+  legacy-ledger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+      - working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+      - uses: gradle/actions/setup-gradle@v4
+      - run: bash scripts/verify-tool-recovery.sh :app:testGithubDebugUnitTest --tests '*ReviewProgressTest' --tests '*GalaxyReviewStatusTest' --tests '*ReviewPendingActionsTest' :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          cores: 2
+          ram-size: 4096
+          profile: pixel_6
+          script: |
+            set -euo pipefail
+            dir=build/legacy-ledger
+            mkdir -p "$dir"
+            app=com.infoset.app.debug
+            trap 'adb logcat -b crash -d > "$dir/crashes.txt" || true; adb logcat -d -t 3000 > "$dir/logcat.txt" || true' EXIT
+            adb install -r -t "$(find app/build/outputs/apk/github/debug -iname '*x86_64*.apk' -print -quit)"
+            adb install -r -t "$(find app/build/outputs/apk/androidTest/github/debug -iname '*.apk' -print -quit)"
+            component=$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER "$app" | tr -d '\r' | tail -1)
+            adb shell am start -W -n "$component" | tr -d '\r' | tee "$dir/launcher.txt"
+            grep -Fx 'Status: ok' "$dir/launcher.txt"
+            adb shell input keyevent KEYCODE_HOME
+            adb shell am wait-for-broadcast-idle
+            sleep 2
+            adb shell am instrument -w -r -e class 'me.rerere.rikkahub.data.repository.V85ReviewWorkerLoopbackTest#legacyLedgerFinishReusesCanonicalAtomRatherThanReprojectingAReviewedFact' "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$dir/instrument.txt"
+            grep -Eq '^OK \(1 test\)' "$dir/instrument.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: legacy-ledger
+          path: |
+            build/legacy-ledger
+            app/build/test-results/testGithubDebugUnitTest/TEST-*.xml
+          retention-days: 7
+          if-no-files-found: error
