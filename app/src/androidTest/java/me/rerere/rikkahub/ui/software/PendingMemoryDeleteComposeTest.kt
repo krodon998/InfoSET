@@ -53,7 +53,8 @@ class PendingMemoryDeleteComposeTest {
         val owner = Assistant(name = "待审删除测试", enableMemory = true, atomizationModelEnabled = true, useGlobalMemory = false)
         val library = owner.memoryId
         val messages = listOf(UIMessage.user("我喜欢蓝色封面。"), UIMessage.user("我喜欢清楚的阅读目录。"),
-            UIMessage.user("我会整理书架。"), UIMessage.user("保留原书签颜色。"), UIMessage.user("这批尚未核对的观星记录。"))
+            UIMessage.user("我会整理书架。"), UIMessage.user("保留原书签颜色。"), UIMessage.user("这批尚未核对的观星记录。"),
+            UIMessage.user("旧版整窗口来源：阅读后把书放回原位。"))
         val window = Conversation.ofId(Uuid.random(), assistantId = owner.id).updateCurrentMessages(messages)
         val ids = List(messages.size) { UUID.randomUUID().toString() }
         val rows = runBlocking {
@@ -62,7 +63,8 @@ class PendingMemoryDeleteComposeTest {
             val galaxy = galaxies.create(library, "阅读", "本地测试")
             val related = galaxies.create(library, "偏好", "本地测试")
             messages.forEachIndexed { i, message ->
-                val ref = AtomicMemoryRepository.chatSourceRef(window.id.toString(), message.id.toString())
+                val ref = if (i == 5) window.id.toString()
+                else AtomicMemoryRepository.chatSourceRef(window.id.toString(), message.id.toString())
                 val atom = MemoryAtom(ids[i], library, message.toText(), sourceKind = "CHAT",
                     sourceRef = ref, sourceExcerpt = message.toText(), createdAt = 1, updatedAt = 1)
                 atoms.insertRevision(AtomRevision(atom, setOf("CHAT" to ref)))
@@ -234,6 +236,42 @@ class PendingMemoryDeleteComposeTest {
                 assertEquals(MemoryAtomState.TOMBSTONED, atoms.revision(library, ids[0]).atom.state)
                 assertEquals(shown.completed, session.read()?.completed)
                 editor.restoreRemoved(library, owner.id.toString(), result.receipt)
+            }
+            // An old locator-only atom has a real owner/window, not a known
+            // specific original message. Human soft delete is still reversible.
+            val old = runBlocking { atoms.revision(library, ids[5]) }
+            val oldNote = ReviewNote(ids[5], old.atom.updatedAt, rewrite = "阅读后整理书架")
+            val oldProgress = requireNotNull(session.read()).copy(notes = listOf(oldNote),
+                paused = true, uncertainWork = null, processedCursor = ids.size, pendingDecision = true)
+            session.save(oldProgress)
+            val oldDelete = "memory.review.delete." + ids[5]
+            compose.waitUntil(10000) { compose.onAllNodes(hasTestTag(oldDelete) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("memory.review.pendingList").performScrollToNode(hasTestTag(oldDelete))
+            compose.onNodeWithTag(oldDelete).performClick()
+            compose.onNodeWithTag("memory.review.deleteConfirm").assertIsEnabled().performTouchInput { click() }
+            compose.waitUntil(10000) { session.read()?.changes?.any {
+                it.atomId == ids[5] && it.action.startsWith("已手动删除")
+            } == true }
+            runBlocking {
+                assertEquals(MemoryAtomState.TOMBSTONED, atoms.revision(library, ids[5]).atom.state)
+                val receipt = requireNotNull(session.read()).changes.first { it.atomId == ids[5] }.receipt
+                val saved = requireNotNull(archive.getConversationById(window.id))
+                assertEquals(messages.map { it.toText() }, saved.currentMessages.map { it.toText() })
+                val added = UIMessage.user("额外新消息，不修改旧窗口的归属。")
+                archive.updateConversation(saved.updateCurrentMessages(saved.currentMessages + added))
+                editor.restoreRemoved(library, owner.id.toString(), receipt)
+                assertEquals(old, atoms.revision(library, ids[5]))
+                assertEquals(setOf(source.id), db.memoryGalaxyDao().getMembershipsForAtom(ids[5]).map { it.galaxyId }.toSet())
+                assertEquals((messages + added).map { it.toText() },
+                    requireNotNull(archive.getConversationById(window.id)).currentMessages.map { it.toText() })
+                val unknownId = UUID.randomUUID().toString()
+                val unknownRef = UUID.randomUUID().toString()
+                val unknown = old.atom.copy(id = unknownId, sourceRef = unknownRef)
+                atoms.insertRevision(AtomRevision(unknown, setOf("CHAT" to unknownRef)))
+                assertTrue(runCatching {
+                    editor.delete(library, unknownId, unknown.updatedAt, owner = owner.id.toString())
+                }.isFailure)
+                assertNotEquals(MemoryAtomState.TOMBSTONED, atoms.revision(library, unknownId).atom.state)
             }
         } finally {
             runBlocking {
