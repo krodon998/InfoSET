@@ -321,7 +321,7 @@ class V85ReviewWorkerLoopbackTest {
                 assertTrue(meter.load().charges.none { it.task == reviewChargeKey(run) })
             }
             if (budgetOnly) { budgetOnlyScenario(); return@runBlocking }
-            if (ownRebaseOnly) {
+            suspend fun ownRebaseScenario() {
                 val waiting = fixture("待核的旧阅读偏好")
                 val external = fixture("外部版本变化的旧阅读偏好")
                 val moving = fixture("移动书架条目这一册")
@@ -369,8 +369,8 @@ class V85ReviewWorkerLoopbackTest {
                 assertEquals(stale.destinationVersion, noRebase.destinationVersion)
                 assertNull(noRebase.restore(liveAtoms, liveRows))
                 assertTrue(server.requests.isEmpty())
-                return@runBlocking
             }
+            if (ownRebaseOnly) { ownRebaseScenario(); return@runBlocking }
             suspend fun moveOnlyScenario() {
                 val emptyDestination = galaxies.create(library, "空目的地丙", "v85-fixture")
                 val untouched = galaxies.create(library, "仍保留丁", "v85-fixture")
