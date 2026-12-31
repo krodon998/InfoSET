@@ -300,6 +300,28 @@ class AtomicMemoryRepository(
     }
 
     /**
+     * Physically delete tombstoned atoms that nothing references anymore.
+     *
+     * Tombstones exist so a stable id stays resolvable from relations and galaxy history.
+     * Once both external references are gone, the row is pure cost: every batch scan still
+     * reads it and its id keeps growing the token window. Two hard references guard a delete:
+     *  - [ObjectReferenceDAO.referencesMemoryAtoms] (any object still points at the atom), and
+     *  - another atom's `relations_json` still naming this id ([incomingRelationIds]).
+     *
+     * Recall trace/candidate snapshots are redacted by the existing `memory_clear_deleted_recall`
+     * trigger on physical DELETE, so traceability is preserved without keeping the row.
+     */
+    suspend fun purgeUnreferencedTombstones(library: String): Int {
+        val tombstones = dao.tombstoneIds(library)
+        if (tombstones.isEmpty()) return 0
+        val objectReferenced = objectReferenceDao.referencedMemoryAtomIds(tombstones).toSet()
+        val relationReferenced = incomingRelationIds(library, tombstones.toSet())
+        val purgeable = tombstones.filter { it !in objectReferenced && it !in relationReferenced }
+        for (id in purgeable) dao.deleteAtom(id)
+        return purgeable.size
+    }
+
+    /**
      * Permanent chat deletion keeps the atom id as a safe tombstone so Galaxy/relation references
      * do not dangle, while removing every semantic field that could reproduce the deleted message.
      * Legacy conversation-only refs are invalidated conservatively because they cannot identify

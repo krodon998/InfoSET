@@ -36,6 +36,7 @@ import org.junit.runners.Suite
     me.rerere.rikkahub.data.db.dao.MemoryGalaxyV53DAOTest::class,
     GalaxyRecallInvarianceTest::class,
     me.rerere.rikkahub.data.repository.MemoryRecallP4Test::class,
+    me.rerere.rikkahub.data.repository.TombstonePurgeRoomTest::class,
     me.rerere.rikkahub.ui.pages.memory.MemoryRecallInspectorComposeTest::class,
     me.rerere.rikkahub.ui.software.MemoryUniverseP8ComposeTest::class,
     me.rerere.rikkahub.ui.software.MemoryUniverseP9DetailTest::class,
