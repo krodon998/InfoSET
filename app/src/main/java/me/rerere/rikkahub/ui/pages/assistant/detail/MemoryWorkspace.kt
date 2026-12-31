@@ -422,7 +422,7 @@ internal fun GalaxyWorkspace(header: ArchiveActions, library: String, rows: List
     val db = koinInject<AppDatabase>()
     val visibleCounts = currentGalaxySizes(db, library)
     active.forEach { galaxy ->
-        ObservedGalaxyWorkspaceRow(assistant, library, galaxy, visibleCounts?.get(galaxy.id), open)
+        ObservedGalaxyWorkspaceRow(assistant, library, galaxy, visibleCounts?.let { it[galaxy.id] ?: 0 }, open)
     }
     if (active.isEmpty()) Text("暂无星系")
     if (create) SoftwareAlertDialog(
@@ -1868,7 +1868,9 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(fullStatus, Modifier.testTag("memory.review.status.full"))
                 if (p != null) {
-                    Text(p.stageLabels.joinToString(" · "), style = MaterialTheme.typography.labelMedium)
+                    val stages = p.stageLabels.toMutableList()
+                    if (staleNotes > 0 && changes.isEmpty()) stages[0] = "原子待复核"
+                    Text(stages.joinToString(" · "), style = MaterialTheme.typography.labelMedium)
                     Text(p.workCountLabel,
                         Modifier.testTag("memory.review.fullWorkCount"), style = MaterialTheme.typography.bodySmall)
                     p.batchTiming.observedLabel()?.let {
