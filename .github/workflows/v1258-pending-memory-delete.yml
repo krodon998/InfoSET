@@ -1,7 +1,7 @@
 name: InfoSET · Pending memory delete journey
 on:
   push:
-    branches: [fix/1258-pending-memory-delete, fix/1259-memory-product-integration, fix/1260-pending-native-delete]
+    branches: [fix/1258-pending-memory-delete, fix/1259-memory-product-integration, fix/1260-pending-native-delete, fix/1260-legacy-native-recycle]
 permissions:
   contents: read
 concurrency:
