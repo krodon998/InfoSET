@@ -271,6 +271,7 @@ internal data class ReviewProgress(
             else -> "✓ 核对账本"
         }
         val third = when {
+            done && reviewUnresolved -> "整理待核"
             done -> "✓ 整理结束"
             readyForDecision -> "汇总星系账本"
             else -> "3  汇总星系账本"
