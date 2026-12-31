@@ -520,7 +520,7 @@ class ResponseAPI(
             }
             .forEach { message ->
                 if (message.role == MessageRole.ASSISTANT) {
-                    addAssistantItems(message, capabilities)
+                    addAssistantItems(message, capabilities, cache)
                 } else {
                     if (message.isSynthetic && message.developerInstruction) {
                         add(buildJsonObject {
@@ -537,6 +537,7 @@ class ResponseAPI(
     private fun JsonArrayBuilder.addAssistantItems(
         message: UIMessage,
         capabilities: ResponseProviderCapabilities,
+        cache: ExplicitResponseCachePlan? = null,
     ) {
         val groups = groupPartsByToolBoundary(message.parts)
         val contentBuffer = mutableListOf<UIMessagePart>()
@@ -686,11 +687,17 @@ class ResponseAPI(
                                     }
                                 }
                             } else {
-                                put(
-                                    "output",
-                                    tool.output.filterIsInstance<UIMessagePart.Text>()
-                                        .joinToString("\n") { it.text }
-                                )
+                                val text = tool.output.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }
+                                if (cache?.textToolOutput(tool) == true) {
+                                    // Responses accepts plain input_text output blocks. Keep one block
+                                    // with exactly the former joined string on every eligible replay,
+                                    // even if this tool's rolling breakpoint is no longer selected.
+                                    putJsonArray("output") { add(buildJsonObject {
+                                        put("type", "input_text")
+                                        put("text", text)
+                                        cache.breakpoint(tool)?.let { put("prompt_cache_breakpoint", it) }
+                                    }) }
+                                } else put("output", text)
                             }
                         })
                     }

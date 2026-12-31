@@ -71,7 +71,8 @@ class RuntimePrefixTest {
         assertEquals(PromptCacheDirective.INHERIT_REQUEST_TTL,
             defaults.single { "context_segment=segment" in it.first }.second)
         assertEquals(PromptCacheDirective.NO_BREAKPOINT, defaults.single { "fresh-time" in it.first }.second)
-        assertEquals(PromptCacheDirective.NO_BREAKPOINT, defaults.single { it.first == "current" }.second)
+        assertEquals(PromptCacheDirective.INHERIT_REQUEST_TTL, defaults.single { it.first == "current" }.second)
+// Its directive does not permit crossing the preceding live NO_BREAKPOINT boundary.
         for (configured in listOf(slot.copy(version=2), slot.copy(cachePolicy=ContextCachePolicy.NO_CACHE),
             slot.copy(version=2,insertionPoint=ContextInsertionPoint.BEFORE_RECENT))) {
             val unsplit = hints(configured).single { "context_segment=segment" in it.first }

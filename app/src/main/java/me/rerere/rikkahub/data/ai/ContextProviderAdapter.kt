@@ -156,20 +156,28 @@ object ContextProviderAdapter {
                 item.contentKind == ContextContentKind.RUNTIME && item.slotId == "runtime_state" &&
                 item.insertionPoint == ContextInsertionPoint.BEFORE_RECENT &&
                 item.cachePolicy == ContextCachePolicy.FOLLOW_PROVIDER -> PromptCacheDirective.INHERIT_REQUEST_TTL
-            item.layer in setOf(ContextLayerKind.RUNTIME_STATE, ContextLayerKind.RETRIEVED_EVIDENCE,
-                ContextLayerKind.CURRENT_USER_MESSAGE) -> PromptCacheDirective.NO_BREAKPOINT
+            item.layer in setOf(ContextLayerKind.RUNTIME_STATE, ContextLayerKind.RETRIEVED_EVIDENCE) -> PromptCacheDirective.NO_BREAKPOINT
             item.cachePolicy == ContextCachePolicy.TTL_12H -> PromptCacheDirective.TTL_12H
             item.cachePolicy == ContextCachePolicy.TTL_30M -> PromptCacheDirective.TTL_30M
             else -> PromptCacheDirective.INHERIT_REQUEST_TTL
         }
-        fun mark(part: UIMessagePart, item: ContextItem): UIMessagePart =
-            if (!officialResponses || !optedIn) part else when (part) {
-                is UIMessagePart.Text -> part.copy(promptCacheDirective = cacheDirective(item))
-                // Only the selected historical dialogue layer can opt in tool replay.
-                is UIMessagePart.Tool -> part.copy(promptCacheDirective = if (item.layer == ContextLayerKind.RECENT_RAW)
-                    cacheDirective(item) else PromptCacheDirective.NO_BREAKPOINT)
+        fun mark(part: UIMessagePart, item: ContextItem, message: UIMessage? = null): UIMessagePart {
+            if (!officialResponses || !optedIn) return part
+            val current = item.layer == ContextLayerKind.CURRENT_USER_MESSAGE
+            val dialogue = item.layer == ContextLayerKind.RECENT_RAW || current
+            val nativeDialogue = dialogue && message != null && !message.isSynthetic &&
+                message.role in setOf(MessageRole.USER, MessageRole.ASSISTANT)
+            val directive = if (current && !nativeDialogue) PromptCacheDirective.NO_BREAKPOINT else cacheDirective(item)
+            return when (part) {
+                is UIMessagePart.Text -> part.copy(promptCacheDirective = directive)
+                // Only actual selected native dialogue can authorize the tool-output representation.
+                // The provider still checks executed/approved/plain text and private protocol.
+                is UIMessagePart.Tool -> part.copy(promptCacheDirective =
+                    if (nativeDialogue) directive else PromptCacheDirective.NO_BREAKPOINT,
+                    promptCacheToolOutput = nativeDialogue && directive != PromptCacheDirective.NO_BREAKPOINT)
                 else -> part
             }
+        }
 
         val systemParts = ordered.filter(::top).flatMap { item ->
             val parts = item.messages.flatMap { it.parts }.filterIsInstance<UIMessagePart.Text>().map { mark(it, item) }
@@ -196,7 +204,7 @@ object ContextProviderAdapter {
             val role = item.authority()
             val index = messages.size
             for (original in item.messages) {
-                val message = if (officialResponses) original.copy(parts = original.parts.map { mark(it, item) }) else original
+                val message = if (officialResponses) original.copy(parts = original.parts.map { mark(it, item, original) }) else original
                 messages += when (role) {
                     // Imported transcript rows are evidence. A legacy SYSTEM row would otherwise
                     // become Responses' first top-level instruction, or disappear behind another.

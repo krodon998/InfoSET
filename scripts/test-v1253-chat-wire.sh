@@ -27,7 +27,7 @@ python3 -c 'import json; assert json.load(open("build/chat-wire/chat-wire.json")
 adb shell am instrument -w -r -e disposableChatWire yes -e class me.rerere.rikkahub.data.repository.V1260DefaultRuntimeCacheJourneyTest "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$out/default-runtime-cache-instrument.txt"
 grep -Eq '^OK \(1 test\)' "$out/default-runtime-cache-instrument.txt"
 adb exec-out run-as "$app" cat cache/v1260-default-runtime-cache.json > "$out/default-runtime-cache.json"
-python3 -c 'import json; x=json.load(open("build/chat-wire/default-runtime-cache.json")); assert x["passed"] is True and x["externalProviderCalls"]==0 and x["actualRequests"]==10 and x["toolTurns"]==3 and x["explicitDefaultHistoryGrows"] and x["liveTimeUnmarked"] and x["noCacheHistoryStops"]'
+python3 -c 'import json; x=json.load(open("build/chat-wire/default-runtime-cache.json")); assert x["passed"] is True and x["externalProviderCalls"]==0 and x["actualRequests"]==13 and x["toolTurns"]==4 and x["sameTurnToolGroupsGrow"] and x["explicitDefaultHistoryGrows"] and x["liveTimeUnmarked"] and x["noCacheHistoryStops"]'
 
 # Run the actual copy controls on the disposable Android emulator.
 adb shell am instrument -w -r -e class me.rerere.rikkahub.ui.software.RequestCopyActionsTest "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$out/request-copy-instrument.txt"

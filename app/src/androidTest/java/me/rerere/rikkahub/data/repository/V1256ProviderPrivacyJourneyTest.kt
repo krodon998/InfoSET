@@ -422,6 +422,12 @@ class V1257HistoricalToolCacheJourneyTest {
                     assertEquals(3,bodies.size)
                     fun tools(b:JsonObject)=b.getValue("input").jsonArray.filter { row ->
                         row.jsonObject["type"] in setOf(JsonPrimitive("function_call"),JsonPrimitive("function_call_output"))
+                    }.map { item ->
+                        val row=item.jsonObject
+                        val output=row["output"] as? JsonArray
+                        if(output==null) row else JsonObject(row+("output" to JsonPrimitive(output.joinToString("\n") {
+                            it.jsonObject.getValue("text").jsonPrimitive.content
+                        })))
                     }
                     fun endpoints(b:JsonObject)=b.getValue("input").jsonArray.flatMap { row ->
                         (row.jsonObject["content"] as? JsonArray).orEmpty().mapNotNull { entry ->
@@ -433,9 +439,14 @@ class V1257HistoricalToolCacheJourneyTest {
                         assertEquals(tools(bodies.first()),tools(body))
                         assertEquals(bodies.first()["tools"],body["tools"])
                         assertTrue(tools(body).any { it.jsonObject["output"]==JsonPrimitive("original stored tool output") })
-                        assertEquals("completed=$completed turn=$i markers=${endpoints(body).map { it.take(55) }}", completed,endpoints(body).contains("Historical question after tool."))
-                        assertFalse(endpoints(body).contains("Live fixture turn "+i))
-                        if(completed && i>0) assertTrue("turn=$i markers=${endpoints(body).map { it.take(55) }}", endpoints(body).contains("Live fixture turn "+(i-1)))
+                        if(completed) {
+                            if(i==0) assertTrue(endpoints(body).contains("Historical question after tool."))
+                            assertTrue("completed history reaches current user turn=$i",endpoints(body).contains("Live fixture turn "+i))
+                            if(i>0) assertTrue("prior user remains an explicit endpoint",endpoints(body).contains("Live fixture turn "+(i-1)))
+                        } else {
+                            assertFalse(endpoints(body).contains("Historical question after tool."))
+                            assertFalse(endpoints(body).contains("Live fixture turn "+i))
+                        }
                     }
                 } finally { archive.deleteConversation(chat) }
             }

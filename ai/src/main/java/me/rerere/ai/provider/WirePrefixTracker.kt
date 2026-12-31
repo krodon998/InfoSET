@@ -276,14 +276,16 @@ class WirePrefixTracker {
         for (item in input) {
             val row = item as? JsonObject ?: return null
             if ("prompt_cache_breakpoint" in row) return null
-            val content = row["content"] as? JsonArray
             val role = (row["role"] as? JsonPrimitive)?.contentOrNull
-            if (content == null || role !in setOf("user", "developer", "system")) {
+            val field = if ((row["type"] as? JsonPrimitive)?.contentOrNull == "function_call_output")
+                "output" else "content".takeIf { role in setOf("user", "developer", "system") }
+            val content = field?.let { row[it] as? JsonArray }
+            if (content == null) {
                 if (row.toString().contains("\"prompt_cache_breakpoint\":")) return null
                 if (!step("item:", row.toString())) return null
                 continue
             }
-            if (!step("start:", JsonObject(row.filterKeys { it != "content" }).toString())) return null
+            if (!step("start:", JsonObject(row.filterKeys { it != field }).toString())) return null
             for (entry in content) {
                 val part = entry as? JsonObject ?: return null
                 val marker = part["prompt_cache_breakpoint"]
@@ -308,10 +310,11 @@ class WirePrefixTracker {
     // Item diagnostics distinguish content changes from rolling marker metadata. The legacy
     // character/structural walk remains a literal sampled wire comparison.
     private fun normalizedMarkerItem(item: JsonObject): JsonObject {
-        val content = item["content"] as? JsonArray ?: return item
+        val field = if ((item["type"] as? JsonPrimitive)?.contentOrNull == "function_call_output") "output" else "content"
+        val content = item[field] as? JsonArray ?: return item
         if (content.none { it is JsonObject && validExplicitMarker(it) }) return item
         return JsonObject(item.mapValues { (key, value) ->
-            if (key != "content") value else JsonArray(content.map { part ->
+            if (key != field) value else JsonArray(content.map { part ->
                 if (part is JsonObject && validExplicitMarker(part)) JsonObject(part.filterKeys { it != "prompt_cache_breakpoint" })
                 else part
             })
@@ -367,7 +370,10 @@ class WirePrefixTracker {
                 val ttl = options["ttl"]?.let { it as? JsonPrimitive }?.contentOrNull
                 val mode = options["mode"]?.let { it as? JsonPrimitive }?.contentOrNull
                 val markers = (body["input"] as? JsonArray).orEmpty().flatMap { item ->
-                    ((item as? JsonObject)?.get("content") as? JsonArray).orEmpty().mapNotNull {
+                    val row = item as? JsonObject
+                    val field = if ((row?.get("type") as? JsonPrimitive)?.contentOrNull == "function_call_output")
+                        "output" else "content"
+                    (row?.get(field) as? JsonArray).orEmpty().mapNotNull {
                         (it as? JsonObject)?.get("prompt_cache_breakpoint")
                     }
                 }

@@ -401,7 +401,7 @@ class V1260DefaultRuntimeCacheJourneyTest {
             apiKey="synthetic-only",baseUrl="https://api.openai.com/v1",useResponseApi=true)
         val wire=ChatWireFixture("api",model.modelId)
         manager.registerProvider("openai",OpenAIProvider(wire.client,ctx))
-        val actor=Assistant(name="Default runtime cache fixture",systemPrompt="Stable synthetic identity. ".repeat(600),
+        var actor=Assistant(name="Default runtime cache fixture",systemPrompt="Stable synthetic identity. ".repeat(600),
             enableMemory=false,autoConsolidateMemory=false,streamOutput=false,
             recallPolicy=RecallPolicy(RecallPreferences(includeSegments=false,includeAtoms=false,includeArchive=false,
                 includeGalaxyLedgers=false,semanticRecall=false)),enableTimeReminder=true,timeReminderIntervalMinutes=60,
@@ -439,14 +439,32 @@ class V1260DefaultRuntimeCacheJourneyTest {
             }
             fun rows(body:JsonObject)=body.getValue("input").jsonArray
             fun markers(body:JsonObject)=rows(body).flatMap { row ->
-                (row.jsonObject["content"] as? JsonArray).orEmpty().mapNotNull { part ->
+                val field=if(row.jsonObject["type"]==JsonPrimitive("function_call_output")) "output" else "content"
+                (row.jsonObject[field] as? JsonArray).orEmpty().mapNotNull { part ->
                     part.jsonObject["prompt_cache_breakpoint"]?.let { marker ->
                         part.jsonObject.getValue("text").jsonPrimitive.content to marker.jsonObject
                     }
                 }
             }
             fun toolRows(body:JsonObject)=rows(body).filter { it.jsonObject["type"] in
-                setOf(JsonPrimitive("function_call"),JsonPrimitive("function_call_output")) }
+                setOf(JsonPrimitive("function_call"),JsonPrimitive("function_call_output")) }.map { item ->
+                    val row=item.jsonObject
+                    val output=row["output"] as? JsonArray
+                    if(output==null) row else JsonObject(row+("output" to JsonPrimitive(output.joinToString("\n") {
+                        it.jsonObject.getValue("text").jsonPrimitive.content
+                    })))
+                }
+            fun latestMarkerIndex(body:JsonObject):Int=rows(body).indexOfLast { item ->
+                listOf("output","content").any { field -> (item.jsonObject[field] as? JsonArray).orEmpty().any {
+                    "prompt_cache_breakpoint" in it.jsonObject
+                } }
+            }
+            fun userIndex(body:JsonObject,text:String)=rows(body).indexOfFirst { it.jsonObject["role"]==JsonPrimitive("user") &&
+                text in it.toString() }
+            fun toolMarkers(body:JsonObject)=rows(body).filter { row ->
+                row.jsonObject["type"]==JsonPrimitive("function_call_output") &&
+                    (row.jsonObject["output"] as? JsonArray).orEmpty().any { "prompt_cache_breakpoint" in it.jsonObject }
+            }.map { it.jsonObject.getValue("call_id").jsonPrimitive.content }
             val one=request("First actual tool turn")
             val two=request("Second actual tool turn")
             val three=request("Third actual tool turn")
@@ -465,10 +483,10 @@ class V1260DefaultRuntimeCacheJourneyTest {
             assertTrue("default runtime must not permanently block the preceding history",
                 markerTexts(one.last()).contains("Historical initial fixture"))
             assertFalse(markerTexts(one.last()).contains("First actual tool turn"))
-            assertTrue(markerTexts(two.last()).contains("First actual tool turn"))
-            assertFalse(markerTexts(two.last()).contains("Second actual tool turn"))
-            assertTrue(markerTexts(three.last()).containsAll(listOf("First actual tool turn","Second actual tool turn")))
-            assertFalse(markerTexts(three.last()).contains("Third actual tool turn"))
+            assertTrue(latestMarkerIndex(two.last())>=userIndex(two.last(),"First actual tool turn"))
+            assertTrue(latestMarkerIndex(two.last())<userIndex(two.last(),"Second actual tool turn"))
+            assertTrue(latestMarkerIndex(three.last())>=userIndex(three.last(),"Second actual tool turn"))
+            assertTrue(latestMarkerIndex(three.last())<userIndex(three.last(),"Third actual tool turn"))
             assertEquals(6,toolRows(one.last()).size)
             assertEquals(toolRows(one.last()),toolRows(two.last()).take(6))
             assertEquals(toolRows(two.last()),toolRows(three.last()).take(12))
@@ -476,10 +494,26 @@ class V1260DefaultRuntimeCacheJourneyTest {
             val blocked=request("History explicitly not cacheable",tools=false).single()
             assertTrue(rows(blocked).toString().contains("First actual tool turn"))
             assertTrue(markerTexts(blocked).none { it.contains("actual tool turn") || it=="Historical initial fixture" })
+            // No live runtime/recall is in this second scenario. The same real tool agent
+            // can now mark the actual user and successively completed tool-group outputs.
+            actor=actor.copy(enableTimeReminder=false)
+            store.update { it.copy(assistants=it.assistants.map { if(it.id==actor.id) actor else it },
+                contextConfiguration=configuration()) }
+            val same=request("Stable current user with tool continuation")
+            assertEquals(3,same.size)
+            assertTrue(markerTexts(same[0]).contains("Stable current user with tool continuation"))
+            val firstGroup=toolMarkers(same[1]).last()
+            assertTrue(toolMarkers(same[2]).contains(firstGroup))
+            assertNotEquals(firstGroup,toolMarkers(same[2]).last())
+            assertTrue(latestMarkerIndex(same[2])>latestMarkerIndex(same[1]))
+            assertTrue(same.all { rows(it).none { row -> "<time_reminder>" in row.toString() } })
+            assertEquals(toolRows(same[1]),toolRows(same[2]).take(toolRows(same[1]).size))
+            assertTrue(same.all { body -> body["service_tier"]==JsonPrimitive("flex") &&
+                markers(body).all { it.second["ttl"]==JsonPrimitive("12h") } })
             File(ctx.cacheDir,"v1260-default-runtime-cache.json").writeText(buildJsonObject {
                 put("passed",true);put("externalProviderCalls",0);put("actualRequests",wire.bodies.size)
-                put("toolTurns",3);put("explicitDefaultHistoryGrows",true)
-                put("liveTimeUnmarked",true);put("noCacheHistoryStops",true)
+                put("toolTurns",4);put("explicitDefaultHistoryGrows",true)
+                put("liveTimeUnmarked",true);put("noCacheHistoryStops",true);put("sameTurnToolGroupsGrow",true)
             }.toString())
         } finally {
             archive.deleteConversation(chat)

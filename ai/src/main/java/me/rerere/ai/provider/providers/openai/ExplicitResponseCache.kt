@@ -14,6 +14,8 @@ import me.rerere.ai.core.isProtectedVaultInvocation
 import me.rerere.ai.agent.ToolReceipt
 import me.rerere.ai.core.CacheWriteTtlUsage
 import me.rerere.ai.provider.TextGenerationParams
+import me.rerere.ai.provider.providers.PartGroup
+import me.rerere.ai.provider.providers.groupPartsByToolBoundary
 import me.rerere.ai.ui.PromptCacheDirective
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
@@ -41,15 +43,17 @@ fun supportsLeadingDeveloperCache(modelId: String): Boolean {
 }
 
 internal class ExplicitResponseCachePlan(
-    private val boundaries: IdentityHashMap<UIMessagePart.Text, String>,
+    private val boundaries: IdentityHashMap<UIMessagePart, String>,
+    private val textToolOutputs: IdentityHashMap<UIMessagePart.Tool, Boolean>,
     defaultTtl: String,
 ) {
     val hasBreakpoints: Boolean get() = boundaries.isNotEmpty()
+    fun textToolOutput(tool: UIMessagePart.Tool): Boolean = textToolOutputs.containsKey(tool)
     val options = buildJsonObject {
         put("mode", "explicit")
         put("ttl", defaultTtl)
     }
-    fun breakpoint(part: UIMessagePart.Text): JsonObject? = boundaries[part]?.let { ttl ->
+    fun breakpoint(part: UIMessagePart): JsonObject? = boundaries[part]?.let { ttl ->
         buildJsonObject {
             put("mode", "explicit")
             put("ttl", ttl)
@@ -82,12 +86,20 @@ internal fun responseExplicitCachePlan(
     val requestedTtl = params.customBody.lastOrNull { it.key == "prompt_cache_options" }
         ?.value.let { it as? JsonObject }?.get("ttl").let { it as? JsonPrimitive }?.contentOrNull
     val defaultTtl = requestedTtl?.takeIf { it == "30m" || it == "12h" } ?: "30m"
-    val boundaries = IdentityHashMap<UIMessagePart.Text, String>()
-    data class Candidate(val part: UIMessagePart.Text, val ttl: String, val stablePrefix: Boolean)
+    val boundaries = IdentityHashMap<UIMessagePart, String>()
+    val textToolOutputs = IdentityHashMap<UIMessagePart.Tool, Boolean>()
+    data class Candidate(val part: UIMessagePart, val ttl: String, val stablePrefix: Boolean)
     val runs = mutableListOf<MutableList<Candidate>>()
     var shortSeen = false
     var estimated = 0L
     var firstSystem = true
+    fun candidate(part: UIMessagePart, stable: Boolean) {
+        if (estimated < 1024L) return
+        val ttl = if (shortSeen) "30m" else "12h"
+        val row = Candidate(part, ttl, stable)
+        if (runs.lastOrNull()?.lastOrNull()?.ttl == ttl) runs.last().add(row)
+        else runs.add(mutableListOf(row))
+    }
     loop@ for (message in messages) {
         if (message.role == MessageRole.SYSTEM) {
             if (!firstSystem) continue
@@ -117,17 +129,30 @@ internal fun responseExplicitCachePlan(
                 (text.isNotEmpty() || message.parts.filterIsInstance<UIMessagePart.Tool>().any(::eligibleTool)) &&
                     text.all { it.promptCacheDirective != null && it.promptCacheDirective != PromptCacheDirective.NO_BREAKPOINT }
             }
+        val groupEnds = IdentityHashMap<UIMessagePart.Tool, Boolean>()
+        val grouped = IdentityHashMap<UIMessagePart.Tool, Boolean>()
+        if (eligibleHistoricalAnswer) groupPartsByToolBoundary(message.parts).filterIsInstance<PartGroup.Tools>()
+            .filter { group -> group.tools.all { it.promptCacheToolOutput && eligibleTool(it) } }.forEach { group ->
+                group.tools.forEach { grouped[it] = true }
+                groupEnds[group.tools.last()] = true
+            }
         for (part in message.parts) {
             // A completed reasoning item inside an already selected historical answer is
             // ordinary replay, not a writable breakpoint. The serializer still scopes/filters
             // opaque reasoning as before; never infer authorization from this cache hint.
             if (part is UIMessagePart.Reasoning && eligibleHistoricalAnswer && part.finishedAt != null) continue
-            // Tool items cannot carry input_text markers here. Only pass the already selected,
-            // completed, executed text tools, with their original arguments/results unchanged.
+            // A completed ordinary tool response may use the documented input_text output block.
+            // Only mark the end of the actual complete tool group; retain the same representation
+            // for every eligible output in later requests, including those whose marker rolls off.
             // Untimed legacy, refused, answered, pending, synthetic or media tools remain barriers.
             if (part is UIMessagePart.Tool && eligibleHistoricalAnswer && eligibleTool(part)) {
                 if (part.promptCacheDirective == PromptCacheDirective.TTL_30M ||
                     part.promptCacheDirective == PromptCacheDirective.INHERIT_REQUEST_TTL && defaultTtl == "30m") shortSeen = true
+                if (grouped.containsKey(part)) {
+                    textToolOutputs[part] = true
+                    estimated += part.input.length / 4L + part.output.filterIsInstance<UIMessagePart.Text>().sumOf { it.text.length / 4L }
+                    if (groupEnds.containsKey(part)) candidate(part, false)
+                }
                 continue
             }
             // Unclassified tool/media, live reasoning, and explicit no-cache terminate the prefix.
@@ -139,11 +164,7 @@ internal fun responseExplicitCachePlan(
             estimated += (part.text.length / 4L)
             // Only input_text supports this marker. Never attach to an assistant output part.
             if (message.role == MessageRole.ASSISTANT || estimated < 1024L || part.text.isBlank()) continue
-            val ttl = if (shortSeen) "30m" else "12h"
-            val candidate = Candidate(part, ttl,
-                message.role == MessageRole.SYSTEM || message.isSynthetic && message.developerInstruction)
-            if (runs.lastOrNull()?.lastOrNull()?.ttl == ttl) runs.last().add(candidate)
-            else runs.add(mutableListOf(candidate))
+            candidate(part, message.role == MessageRole.SYSTEM || message.isSynthetic && message.developerInstruction)
         }
     }
     // Explicit-only lookup considers the endpoints in the incoming request, so sliding a
@@ -168,7 +189,7 @@ internal fun responseExplicitCachePlan(
     }
     selected.forEach { boundaries[it.part] = it.ttl }
     // No eligible breakpoint is intentionally explicit-only with no writes.
-    return ExplicitResponseCachePlan(boundaries, defaultTtl)
+    return ExplicitResponseCachePlan(boundaries, textToolOutputs, defaultTtl)
 }
 
 /** Provider-observed receipts only. Never infer writes from requested TTL or estimated lengths. */

@@ -216,4 +216,40 @@ class ExplicitResponseCacheTest {
         assertEquals(15_150L, requireNotNull(usage.estimatedCostMicros(price, officialExplicitCache = true)))
         assertEquals(18_900L, requireNotNull(usage.copy(cacheWriteTtlUsage = null).estimatedCostMicros(price, officialExplicitCache = true)))
     }
+    @Test fun actualCompletedToolGroupsHaveStableExplicitOutputShapeAndRollingMarkers() {
+        val directive = PromptCacheDirective.TTL_12H
+        val identity = msg(MessageRole.SYSTEM, "stable identity ".repeat(700), directive)
+        val current = msg(MessageRole.USER, "current query fixture", directive)
+        val now = Instant.parse("2026-01-01T00:00:00Z")
+        fun tool(id: String, batch: String) = UIMessagePart.Tool(id,"fixture_read","{}",listOf(UIMessagePart.Text("output-$id")),
+            ToolApprovalState.Auto,startedAt=now,finishedAt=now,dispatchBatchId=batch,
+            promptCacheDirective=directive,promptCacheToolOutput=true)
+        val a=tool("a","first"); val b=tool("b","first"); val c=tool("c","second")
+        fun body(parts:List<UIMessagePart>, tail:UIMessage?=null)=api.buildRequestBody(ResponseProviderCapabilities(),
+            listOf(identity)+listOfNotNull(tail)+listOf(current,UIMessage(role=MessageRole.ASSISTANT,parts=parts)),
+            params,false,true).getValue("input").jsonArray
+        fun output(rows:JsonArray,id:String)=rows.single { it.jsonObject["type"]==JsonPrimitive("function_call_output") &&
+            it.jsonObject["call_id"]==JsonPrimitive(id) }.jsonObject.getValue("output")
+        fun marker(output:JsonElement)=(output as? JsonArray)?.singleOrNull()?.jsonObject?.get("prompt_cache_breakpoint")
+        val one=body(listOf(a,b))
+        val two=body(listOf(a,b,c))
+        assertNull(marker(output(one,"a")))
+        assertNotNull(marker(output(one,"b")))
+        assertNotNull(marker(output(two,"b")))
+        assertNotNull(marker(output(two,"c")))
+        assertEquals(output(one,"a"),output(two,"a"))
+        assertEquals(output(one,"b"),output(two,"b"))
+        assertEquals("output-c",output(two,"c").jsonArray.single().jsonObject.getValue("text").jsonPrimitive.content)
+        val noCache=msg(MessageRole.USER,"live state",PromptCacheDirective.NO_BREAKPOINT)
+        val blocked=body(listOf(a,b,c),noCache)
+        assertTrue(listOf("a","b","c").all { marker(output(blocked,it))==null && output(blocked,it) is JsonPrimitive })
+        val failed=c.copy(output=listOf(UIMessagePart.Text("""{"status":"cancel_requested"}""")))
+        assertNull(marker(output(body(listOf(a,b,failed)),"c")))
+        val private=c.copy(toolName="infoset_vault_search")
+        assertNull(marker(output(body(listOf(a,b,private)),"c")))
+        val dynamic=c.copy(output=listOf(UIMessagePart.Text("live-state",promptCacheDirective=PromptCacheDirective.NO_BREAKPOINT)))
+        assertNull(marker(output(body(listOf(a,b,dynamic)),"c")))
+        assertFalse(Json.encodeToString(UIMessagePart.serializer(),a).contains("promptCacheToolOutput"))
+    }
+
 }
