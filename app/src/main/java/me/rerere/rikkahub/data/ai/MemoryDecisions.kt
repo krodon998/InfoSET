@@ -219,10 +219,11 @@ internal class MemoryDecisions(
     suspend fun scopedReviewStep(library: String, actorId: Uuid, galaxyId: String,
         affectedGalaxies: Set<String>?): ReviewLedgerOutcome {
         checkNotNull(resume) { "星系整理需要本地账本断点" }
-        var deferred = false
-        val done = publish(library, actorId, galaxyId = null, decide = true, reviewTarget = galaxyId,
-            reviewScope = affectedGalaxies?.plus(galaxyId), onDeferred = { deferred = true }) != null
-        return ReviewLedgerOutcome(done, deferred)
+        // A local galaxy review is not consent to separately billed global
+        // ledger/decision generation, even for an older incremental snapshot.
+        val done = publish(library, actorId, galaxyId = null, decide = false, reviewTarget = galaxyId,
+            reviewScope = affectedGalaxies.orEmpty() + galaxyId) != null
+        return ReviewLedgerOutcome(done, globalDeferred = true)
     }
 
     suspend fun scopedReviewStep(library: String, actorId: Uuid, galaxyId: String,
