@@ -80,7 +80,7 @@ internal suspend fun GalaxyReviews.deletePendingMemory(
             val result = try { editor.delete(library, fresh.id, fresh.updatedAt, owner = actor.toString()) }
             catch (e: IllegalArgumentException) { throw ReviewHistoryUndoUnavailable("原话或拥有者无法核对，未删除记忆；已完成的批次保留。") }
             pendingDeleteCheck(result is MemoryAtomEditResult.Success) { "原子版本已变化，未删除。" }
-            val receipt = result.operationId
+            val receipt = (result as MemoryAtomEditResult.Success).operationId
             // The native recycle receipt is the sole undo path; do not manufacture a second
             // batch receipt. Persist a conservative invalidation before the outer Room commit.
             for ((session, report) in touched) {
