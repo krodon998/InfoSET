@@ -712,6 +712,9 @@ internal class MemoryDecisions(
         """.trimIndent())
         val input = buildJsonObject {
             put("name", title.take(96))
+            // 可变背景（上轮决策、共享状态、档案）放进 user 侧的 JSON 字段；ORGANIZATION 任务只允许
+            // [system, user, assistant…]，不能再插第二条 user 消息。system 只留稳定前缀以便前缀缓存命中。
+            if (prefix.background.isNotBlank()) put("background", prefix.background)
             put("entries", buildJsonArray {
                 facts.forEachIndexed { index, fact -> add(buildJsonObject {
                     put("n", index)
@@ -720,9 +723,7 @@ internal class MemoryDecisions(
                 }) }
             })
         }
-        // 可变背景（上轮决策、共享状态、档案）作为独立的 user 消息，entries JSON 保持干净可独立解析；
-        // system 只留稳定前缀，便于记忆任务吃到前缀缓存。
-        val requestStamp = memoryStamp(systemPrompt + "\u0000" + prefix.background + "\u0000" + input.toString())
+        val requestStamp = memoryStamp(systemPrompt + "\u0000" + input.toString())
         // Saved before provider invocation. A process death or transport failure
         // remains uncertain and must never silently start a new billed request.
         resume?.loadDispatch(dispatchKey)?.let { saved ->
@@ -758,11 +759,7 @@ internal class MemoryDecisions(
                     resume?.saveDispatch(dispatchKey, LedgerDispatchReceipt(requestStamp, attemptId = task, configuration = configuration))
                     marked = true
                     val raw = prepared.provider.generateText(prepared.providerSetting,
-                        listOf(
-                            UIMessage.system(systemPrompt),
-                            UIMessage.user(prefix.background),
-                            UIMessage.user(input.toString()),
-                        ), params).message.toText()
+                        listOf(UIMessage.system(systemPrompt), UIMessage.user(input.toString())), params).message.toText()
                     currentCoroutineContext()[MemoryStepObservation]?.providerReturned()
                     val result = selectedOrdinals(raw, facts.size)
                     // Record the verified selection before the independent routing
