@@ -377,6 +377,34 @@ internal fun GalaxyWorkspaceRow(
     }
 }
 
+/** The same Room/authorized candidate projection drives real galaxy list rows and details. */
+@Composable
+internal fun ObservedGalaxyWorkspaceRow(assistant: Assistant, library: String, galaxy: MemoryGalaxy,
+    visibleCount: Int?, open: (String, String) -> Unit) {
+    val app = LocalContext.current.applicationContext
+    key(assistant.id, library, galaxy.id) {
+        val session = remember { GalaxyReviews(app, assistant.id, library, galaxy.id) }
+        val report = reviewReport(session, resolveCandidates = true)
+        val signal = report?.let { reviewSignal(session, it) }
+        val detail = when {
+            report == null -> "未整理"
+            !report.done && !report.paused -> signal?.title ?: report.label
+            report.pending > 0 -> "待审 ${report.pending}"
+            report.stale > 0 -> "待复核 ${report.stale}"
+            report.waiting > 0 -> "等待核对 ${report.waiting}"
+            report.done && report.incomplete -> report.label
+            report.failed -> "可重试"
+            report.done -> "上轮完成"
+            report.paused -> "已暂停"
+            else -> report.label
+        }
+        GalaxyWorkspaceRow(name = galaxy.name,
+            countLabel = visibleCount?.let { "当前 $it 颗星" } ?: "读取星数",
+            detail = detail, tag = "memory.galaxy.workspace.row/${galaxy.id}",
+            onOpen = { open(galaxy.id, "review") })
+    }
+}
+
 @Composable
 internal fun GalaxyWorkspace(header: ArchiveActions, library: String, rows: List<MemoryGalaxy>, assistant: Assistant,
     running: Boolean = false, open: (String, String) -> Unit) {
@@ -393,32 +421,8 @@ internal fun GalaxyWorkspace(header: ArchiveActions, library: String, rows: List
     MemoryNotice(note) { note = "" }
     val db = koinInject<AppDatabase>()
     val visibleCounts = currentGalaxySizes(db, library)
-    val app = LocalContext.current.applicationContext
     active.forEach { galaxy ->
-        key(assistant.id, library, galaxy.id) {
-            val session = remember { GalaxyReviews(app, assistant.id, library, galaxy.id) }
-            val report = reviewReport(session, resolveCandidates = true)
-            val signal = report?.let { reviewSignal(session, it) }
-            val detail = when {
-                report == null -> "未整理"
-                !report.done && !report.paused -> signal?.title ?: report.label
-                report.pending > 0 -> "待审 ${report.pending}"
-                report.stale > 0 -> "待复核 ${report.stale}"
-                report.waiting > 0 -> "等待核对 ${report.waiting}"
-                report.done && report.incomplete -> report.label
-                report.failed -> "可重试"
-                report.done -> "上轮完成"
-                report.paused -> "已暂停"
-                else -> report.label
-            }
-            GalaxyWorkspaceRow(
-                name = galaxy.name,
-                countLabel = visibleCounts?.let { "当前 ${it[galaxy.id] ?: 0} 颗星" } ?: "读取星数",
-                detail = detail,
-                tag = "memory.galaxy.workspace.row/${galaxy.id}",
-                onOpen = { open(galaxy.id, "review") },
-            )
-        }
+        ObservedGalaxyWorkspaceRow(assistant, library, galaxy, visibleCounts?.get(galaxy.id), open)
     }
     if (active.isEmpty()) Text("暂无星系")
     if (create) SoftwareAlertDialog(
@@ -1960,8 +1964,10 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                             FlowRow(Modifier.fillMaxWidth().testTag("memory.review.pendingHeading"),
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(if (actionable.size == changes.size) "待审 ${actionable.size}" else "待审 ${actionable.size} · 待核 ${changes.size - actionable.size}", Modifier.padding(vertical = 12.dp),
+                                Text("待审 ${actionable.size}", Modifier.padding(vertical = 12.dp),
                                     style = MaterialTheme.typography.titleSmall)
+                                if (changes.size > actionable.size) Text("待核 ${changes.size - actionable.size}", Modifier.padding(vertical = 12.dp),
+                                    style = MaterialTheme.typography.labelMedium)
                                 ReviewIconAction(HugeIcons.Refresh01,
                                     if (chosen.isNotEmpty()) "所选保留原状" else if (actionable.size < changes.size) "保留可处理项" else "全部保留原状",
                                     modifier = Modifier.testTag("memory.review.retainSelected"),
