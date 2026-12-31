@@ -57,7 +57,10 @@ class ReviewOutputRecoveryTest {
         val done = isolated.copy(completed = isolated.total, processedCursor = ids.size,
             ledgerCursor = 2, pendingDecision = false)
         assertTrue(done.label.contains("部分复核完成"))
-        assertTrue(done.label.contains("账本/总决策保留"))
+        assertTrue(done.label.contains("账本保留"))
+        assertFalse(done.label.contains("总决策"))
+        assertEquals("账本待核", done.stageLabels[1])
+        assertEquals("整理待核", done.stageLabels[2])
     }
 
     @Test fun refusesPreparedIncrementalUnfrozenAndNonAtomStages() {
