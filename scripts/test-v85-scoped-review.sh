@@ -41,7 +41,7 @@ run_test dream-undo-source me.rerere.rikkahub.data.repository.V1252DreamUndoSour
 run_test history-receipts me.rerere.rikkahub.data.repository.V85ReviewHistoryReceiptTest 2
 run_test own-mutation me.rerere.rikkahub.data.repository.V85OwnMutationLedgerTest 1
 run_test disjoint me.rerere.rikkahub.data.repository.V85DisjointGalaxyLoopbackTest 4
-run_test worker me.rerere.rikkahub.data.repository.V85ReviewWorkerLoopbackTest 5
+run_test worker me.rerere.rikkahub.data.repository.V85ReviewWorkerLoopbackTest 6
 run_test cross-plan me.rerere.rikkahub.data.repository.CrossGalaxyDecisionPlannerRoomTest 1
 run_test cross-apply me.rerere.rikkahub.data.repository.V85CrossGalaxyApplyRoomTest 4
 run_test observed-date me.rerere.rikkahub.data.repository.V1252ObservedDateWorkerTest 1

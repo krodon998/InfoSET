@@ -1,7 +1,7 @@
 name: InfoSET · 1252 sky interaction evidence (no release)
 on:
   push:
-    branches: [preview/v1252-gesture-restore, fix/tool-efficiency-reliability, fix/1256-urgent-integration, fix/1257-memory-cache-integration, fix/1258-viewport-integration, fix/1259-memory-product-integration]
+    branches: [preview/v1252-gesture-restore, fix/tool-efficiency-reliability, fix/1256-urgent-integration, fix/1257-memory-cache-integration, fix/1258-viewport-integration, fix/1259-memory-product-integration, fix/1260-memory-delete-integration]
     paths-ignore: ['.github/workflows/migration-recovery.yml']
 permissions:
   contents: read

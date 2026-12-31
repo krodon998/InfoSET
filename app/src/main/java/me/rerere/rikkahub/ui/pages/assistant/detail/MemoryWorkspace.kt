@@ -16,6 +16,11 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.graphics.vector.ImageVector
 import me.rerere.hugeicons.stroke.Tick01
+import me.rerere.hugeicons.stroke.FolderLinks
+import me.rerere.hugeicons.stroke.Folder01
+import me.rerere.hugeicons.stroke.Connect
+import me.rerere.hugeicons.stroke.Favourite
+import me.rerere.rikkahub.ui.pages.chat.WindowAction
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -532,7 +537,8 @@ internal fun AtomWorkspace(header: ArchiveActions, library: String, atoms: List<
             TextButton({ open = true }) { Text((choices.find { it.first == filter }?.second ?: "选择星系") + " ▾",
                 maxLines = 1, overflow = TextOverflow.Ellipsis) }
             DropdownMenu(open, { open = false }) {
-                choices.forEach { (id, name) -> DropdownMenuItem(text = { Text(name) }, onClick = { filter = id; open = false }) }
+                choices.forEach { (id, name) -> DropdownMenuItem(text = { Text(name) },
+                    onClick = { filter = id; open = false }, modifier = Modifier.testTag("memory.atom.filter.$id")) }
             }
         }
 
@@ -544,19 +550,23 @@ internal fun AtomWorkspace(header: ArchiveActions, library: String, atoms: List<
     val toggleAll by rememberUpdatedState<() -> Unit>({ selected = if (allSelected) emptySet() else rows.mapTo(hashSetOf()) { it.id } })
     val clearSelection by rememberUpdatedState<() -> Unit>({ selected = emptySet() })
     val selectionControls by rememberUpdatedState<@Composable () -> Unit>({
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically) {
-            listOf("归属", "归类", "合并", "重要", "删除").forEach { op ->
-                TextButton({ start(op) }, enabled = !busy && when (op) {
-                    "合并" -> picked.size > 1 && !ledgerPicked
-                    "删除" -> !ledgerPicked
-                    "归类" -> enabled && !running
-                    "归属" -> galaxies.isNotEmpty()
-                    else -> true
-                }, modifier = Modifier.testTag("memory.atom.action.$op"), contentPadding = PaddingValues(horizontal = 8.dp)) {
-                    Text(op, color = if (op == "删除") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                        maxLines = 1)
-                }
+        // The existing shared glass capsule wraps its own children if the
+        // pane is too narrow: no hidden horizontally scrolling actions.
+        listOf(
+            "归属" to HugeIcons.FolderLinks,
+            "归类" to HugeIcons.Folder01,
+            "合并" to HugeIcons.Connect,
+            "重要" to HugeIcons.Favourite,
+            "删除" to HugeIcons.Delete01,
+        ).forEach { (op, icon) ->
+            WindowAction(op, icon, enabled = !busy && when (op) {
+                "合并" -> picked.size > 1 && !ledgerPicked
+                "删除" -> !ledgerPicked
+                "归类" -> enabled && !running
+                "归属" -> galaxies.isNotEmpty()
+                else -> true
+            }, destructive = op == "删除", modifier = Modifier.testTag("memory.atom.action.$op")) {
+                start(op)
             }
         }
     })

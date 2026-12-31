@@ -1,7 +1,7 @@
 name: InfoSET · V1258 scoped memory cache diagnosis (no release)
 on:
   push:
-    branches: [fix/1258-memory-cache-diagnostic, fix/1259-memory-product-integration]
+    branches: [fix/1258-memory-cache-diagnostic, fix/1259-memory-product-integration, fix/1260-memory-delete-integration]
     paths-ignore: ['.github/workflows/migration-recovery.yml']
 permissions:
   contents: read

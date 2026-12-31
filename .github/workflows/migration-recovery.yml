@@ -3,20 +3,20 @@ on:
   pull_request:
     branches: [feature/memory-sync-and-bubble-editor]
   push:
-    branches: [fix/tool-efficiency-reliability, fix/1256-urgent-integration, fix/1257-memory-cache-integration, fix/1258-viewport-integration, fix/1259-memory-product-integration]
+    branches: [fix/tool-efficiency-reliability, fix/1256-urgent-integration, fix/1257-memory-cache-integration, fix/1258-viewport-integration, fix/1259-memory-product-integration, fix/1260-memory-delete-integration]
 permissions:
   contents: read
 # Prefer the existing Central mirror for this build after the 1212 runner hit HTTP 429.
 env:
   INFOSET_CENTRAL_MIRROR: google
   # Source candidate is deliberately non-signing. The workflow-only gate commit
-  # must pin the published 1258 APK digest and verified source parent.
-  INFOSET_NEXT_VERSION_NAME: 0.1.0-preview.1259-rc.1
-  INFOSET_NEXT_VERSION_CODE: "899174462"
-  INFOSET_BASELINE_TAG: v0.1.0-preview.1258-rc.1
-  INFOSET_BASELINE_VERSION_CODE: "899174461"
-  INFOSET_BASELINE_SOURCE_HEAD: af91cc29533cfb2653e55257c3569e5caad32246
-  INFOSET_BASELINE_ARM64_SHA256: "974199dbc672f9346a2bdeb879dc4030d845a4ac1950b2c79e9defa6474a426d"
+  # must pin the published 1259 APK digest and verified source parent.
+  INFOSET_NEXT_VERSION_NAME: 0.1.0-preview.1260-rc.1
+  INFOSET_NEXT_VERSION_CODE: "899174463"
+  INFOSET_BASELINE_TAG: v0.1.0-preview.1259-rc.1
+  INFOSET_BASELINE_VERSION_CODE: "899174462"
+  INFOSET_BASELINE_SOURCE_HEAD: f1d6b761cd94821971d4c3844b5062d8e510da5e
+  INFOSET_BASELINE_ARM64_SHA256: "49d16a7344e7a9e36df6ea05b1217b885cc0ebb2e5f5a35a26c05770a26d8481"
 concurrency:
   group: migration-recovery-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -25,7 +25,7 @@ jobs:
     if: >-
       (github.event_name == 'pull_request' && github.head_ref == 'fix/monthly-letters-and-tool-recovery') ||
       (github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
-       (github.ref == 'refs/heads/fix/tool-efficiency-reliability' || github.ref == 'refs/heads/fix/1256-urgent-integration' || github.ref == 'refs/heads/fix/1257-memory-cache-integration' || github.ref == 'refs/heads/fix/1258-viewport-integration' || github.ref == 'refs/heads/fix/1259-memory-product-integration'))
+       (github.ref == 'refs/heads/fix/tool-efficiency-reliability' || github.ref == 'refs/heads/fix/1256-urgent-integration' || github.ref == 'refs/heads/fix/1257-memory-cache-integration' || github.ref == 'refs/heads/fix/1258-viewport-integration' || github.ref == 'refs/heads/fix/1259-memory-product-integration' || github.ref == 'refs/heads/fix/1260-memory-delete-integration'))
     strategy:
       fail-fast: false
       matrix:
@@ -142,13 +142,13 @@ jobs:
           retention-days: 7
 
 
-  # 1259 source: signing cannot run until the verified parent/digest gate is set.
+  # 1260 source: signing cannot run until the verified parent/digest gate is set.
   sign:
-    name: 1259 rc.1 APK · Build and sign ARM64 release
+    name: 1260 rc.1 APK · Build and sign ARM64 release
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
       github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
-      github.event.before == '5486d429aed08971a78db80836179773d3dc0d04'
+      github.event.before == 'PENDING_V1260_EXACT_GREEN_SOURCE'
     runs-on: ubuntu-latest
     timeout-minutes: 80
     permissions:
@@ -162,11 +162,11 @@ jobs:
         run: |
           set -euo pipefail
           case "$(git rev-parse HEAD^)" in
-            5486d429aed08971a78db80836179773d3dc0d04) ;;
+            PENDING_V1260_EXACT_GREEN_SOURCE) ;;
             *) exit 1 ;;
           esac
           git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/migration-recovery.yml'
-          [[ "$INFOSET_NEXT_VERSION_NAME" == 0.1.0-preview.1259-rc.1 ]]
+          [[ "$INFOSET_NEXT_VERSION_NAME" == 0.1.0-preview.1260-rc.1 ]]
           [[ "$INFOSET_NEXT_VERSION_CODE" =~ ^[0-9]+$ && "$INFOSET_BASELINE_VERSION_CODE" =~ ^[0-9]+$ ]]
           [[ "$INFOSET_NEXT_VERSION_CODE" -gt "$INFOSET_BASELINE_VERSION_CODE" && "$INFOSET_NEXT_VERSION_CODE" -le 2100000000 ]]
           [[ "$INFOSET_BASELINE_ARM64_SHA256" =~ ^[[:xdigit:]]{64}$ && "$INFOSET_BASELINE_ARM64_SHA256" != '0000000000000000000000000000000000000000000000000000000000000000' ]]
@@ -245,7 +245,7 @@ jobs:
           [[ "$signing" =~ ^[[:xdigit:]]{64}$ ]]
           old="$INFOSET_BASELINE_TAG"
           baseline_sha="$INFOSET_BASELINE_ARM64_SHA256"
-          [[ "$old" == v0.1.0-preview.1258-rc.1 ]]
+          [[ "$old" == v0.1.0-preview.1259-rc.1 ]]
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$old" --jq .sha)" == "$INFOSET_BASELINE_SOURCE_HEAD" ]]
           gh release download "$old" --repo "$GITHUB_REPOSITORY" --pattern "InfoSET-${old#v}-arm64-v8a.apk" --dir baseline
           for prior in baseline/*.apk; do
@@ -289,7 +289,7 @@ jobs:
           overwrite: true
 
   preview:
-    name: 1259 rc.1 APK · Publish GitHub Release
+    name: 1260 rc.1 APK · Publish GitHub Release
     needs: [check, sign]
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
