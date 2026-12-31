@@ -11,7 +11,7 @@ upgrade=v0.1.0-preview.1258-rc.1
 [[ "${INFOSET_NEXT_VERSION_CODE:?}" =~ ^[0-9]+$ && "${INFOSET_BASELINE_VERSION_CODE:?}" =~ ^[0-9]+$ ]]
 [[ "$INFOSET_NEXT_VERSION_CODE" -gt "$INFOSET_BASELINE_VERSION_CODE" && "$INFOSET_NEXT_VERSION_CODE" -le 2100000000 ]]
 [[ "${INFOSET_BASELINE_ARM64_SHA256:?}" =~ ^[[:xdigit:]]{64}$ && "$INFOSET_BASELINE_ARM64_SHA256" != 0000000000000000000000000000000000000000000000000000000000000000 ]]
-[[ "${INFOSET_BASELINE_SOURCE_HEAD:?}" == 8a980b06ff6c8b0c2264212a046f3f0fd5206bb4 ]]
+[[ "${INFOSET_BASELINE_SOURCE_HEAD:?}" == af91cc29533cfb2653e55257c3569e5caad32246 ]]
 root=InfoSET-$version
 apk=$root-arm64-v8a.apk
 record=$root-verification.txt
@@ -37,7 +37,7 @@ from pathlib import Path
 e = os.environ
 base = Path('docs/maintenance')
 draft = (base / 'software-1259.md').read_text(encoding='utf-8')
-assert [int(n) for n in re.findall(r'^\| (\d+) ', draft, re.M)] == list(range(628, 634))
+assert [int(n) for n in re.findall(r'^\| (\d+) ', draft, re.M)] == list(range(634, 642))
 fields = dict(x.split('=',1) for x in Path(e['record']).read_text().splitlines())
 repo = 'https://github.com/' + e['GITHUB_REPOSITORY']
 sha, run = e['GITHUB_SHA'], e['GITHUB_RUN_ID']
