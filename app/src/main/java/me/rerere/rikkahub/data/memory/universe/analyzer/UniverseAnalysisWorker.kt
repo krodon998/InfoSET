@@ -36,14 +36,17 @@ suspend fun observeUniverseAnalysisSchedule(
         .distinctUntilChanged()
         .collect { enabled ->
             if (enabled) {
+                // 聚类/提案是纯本地计算；命名与 embedding 只是可选增强，失败会确定性降级。
+                // 不要求"设备空闲 + 充电"：这两个门槛在真机上几乎永远凑不齐，会把每天一次的
+                // 本地分析卡死在排队里，新话题的原子因此长期无人提议归属（drift 只增不减）。
+                // 只需要网络可用即可，没网时命名/embedding 自行降级，不影响聚类提案。
                 val constraints =
                     Constraints.Builder()
-                        .setRequiresDeviceIdle(true)
-                        .setRequiresCharging(true)
+                        .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
                         .build()
                 manager.enqueueUniquePeriodicWork(
                     UNIVERSE_ANALYSIS_WORK,
-                    ExistingPeriodicWorkPolicy.KEEP,
+                    ExistingPeriodicWorkPolicy.UPDATE,
                     PeriodicWorkRequestBuilder<UniverseAnalysisWorker>(24, TimeUnit.HOURS)
                         .setConstraints(constraints)
                         .build(),
